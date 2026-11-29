@@ -395,6 +395,7 @@ public final class ConchValidator {
         }
         checkVague(action.title(), action.description(), path + ".description", warnings);
         checkKind(action, path, warnings);
+        checkUnmarkedDelete(action, path, warnings);
         Set<String> inputFields = action.input().keySet();
         for (Map.Entry<String, ParamSpec> param : action.input().entrySet()) {
             String paramPath = path + ".input." + param.getKey();
@@ -457,6 +458,24 @@ public final class ConchValidator {
                     path + ".mcp",
                     "同时是只读和敏感（mcp.read_only 与 mcp.destructive 都为 true），按敏感处理；"
                             + "不改数据的能力请去掉 destructive，会改数据的请去掉 read_only"));
+        }
+    }
+
+    private static void checkUnmarkedDelete(Action action, String path, List<ValidationIssue> warnings) {
+        if (action.mcp().readOnly() || action.mcp().destructiveSpecified()) {
+            return;
+        }
+        for (Step step : FlowSteps.flat(action.steps())) {
+            if ("request".equals(step.type())
+                    && step.def().get("method") instanceof String method
+                    && "DELETE".equalsIgnoreCase(method.trim())) {
+                warnings.add(issue(
+                        ValidationCodes.UNMARKED_DELETE,
+                        path + ".mcp",
+                        "步骤里有 DELETE 请求，但没写 mcp.destructive，会被当成普通写；"
+                                + "删除后撤不回的请写 mcp.destructive: true，确认只是普通写的请写 mcp.destructive: false"));
+                return;
+            }
         }
     }
 

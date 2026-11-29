@@ -39,6 +39,8 @@ export const importIssueLabels: Record<string, string> = {
   MISSING_NOTES: '缺少使用注意',
   MISSING_RELATED: '缺少相关能力',
   VAGUE_DESCRIPTION: '说明过于简略',
+  READ_ONLY_DESTRUCTIVE: '同时标了只读和敏感',
+  UNMARKED_DELETE: '删除请求未标是否敏感',
   UNKNOWN_RELATED: '相关能力不存在',
   SCRIPT_STEP: '脚本不合规',
   MCP_UPSTREAM: '上游无效',

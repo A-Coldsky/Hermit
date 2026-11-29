@@ -2099,12 +2099,12 @@ public final class RuleEngine implements ConchExecutor {
         if (!success) {
             error = new ExecutionError(
                     code,
-                    clipBusiness(code, HttpCalls.clipPublic(
-                            HttpCalls.presentUpstream(scrubLogText(message, logRedactor)))),
+                    HttpCalls.clipPublic(clipBusiness(
+                            code, HttpCalls.presentUpstream(scrubLogText(message, logRedactor)))),
                     index,
                     redactor.redact(type),
-                    clipBusiness(code, HttpCalls.clipPublic(
-                            HttpCalls.presentUpstream(scrubLogText(summary, logRedactor)))));
+                    HttpCalls.clipPublic(clipBusiness(
+                            code, HttpCalls.presentUpstream(scrubLogText(summary, logRedactor)))));
         }
         Object masked = success ? OutputMask.apply(data, redactor) : null;
         // 没有追踪要落库时不必再把所有秘密展开一遍。

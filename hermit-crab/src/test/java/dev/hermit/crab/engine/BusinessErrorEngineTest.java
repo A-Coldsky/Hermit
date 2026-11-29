@@ -64,6 +64,8 @@ class BusinessErrorEngineTest {
             case "/api/echo_spaced" -> write(exchange, 200,
                     "{\"code\":\"BAD\",\"msg\":\"口令 pass  word 1 不对\"}");
             case "/api/long" -> write(exchange, 200, "{\"code\":\"BAD\",\"msg\":\"" + "长".repeat(1000) + "\"}");
+            case "/api/padded" -> write(exchange, 200,
+                    "{\"code\":\"BAD\",\"msg\":\"第一行" + " ".repeat(9000) + "第二行\"}");
             case "/api/straddle" -> write(exchange, 200,
                     "{\"code\":\"BAD\",\"msg\":\"" + "长".repeat(295) + "secret-login-tok-1 尾巴\"}");
             default -> write(exchange, 404, "{}");
@@ -135,6 +137,9 @@ class BusinessErrorEngineTest {
             assertThat(longText.error().message())
                     .isEqualTo("上游拒绝了这次操作：" + "长".repeat(300) + "…");
 
+            // 大段空白先压掉再截断，后面的文字不丢。
+            assertThat(run(engine, doc, "padded").error().message()).isEqualTo("上游拒绝了这次操作：第一行 第二行");
+
             // 秘密跨在截断点上：先脱敏再截断，不留半截。
             ExecutionResult straddle = run(engine, doc, "straddle");
             assertThat(straddle.error().message())
@@ -161,7 +166,7 @@ class BusinessErrorEngineTest {
                     - extract: {tok: {jsonpath: "$.token"}}
                 actions:
                 """.formatted(base));
-        for (String name : new String[] {"ok", "empty_title", "unprocessable", "no_msg", "echo_secret", "long", "straddle", "echo_spaced"}) {
+        for (String name : new String[] {"ok", "empty_title", "unprocessable", "no_msg", "echo_secret", "long", "straddle", "echo_spaced", "padded"}) {
             yaml.append(action(name, name, "message: \"{{msg}}\""));
         }
         yaml.append(action("no_message", "empty_title", ""));

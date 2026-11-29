@@ -44,7 +44,7 @@ class AuthoringGuideTest {
         assertThat(guide.substring(quick, har).getBytes(StandardCharsets.UTF_8).length)
                 .as("速查不超过 3 KB")
                 .isLessThanOrEqualTo(3 * 1024);
-        assertThat(guide.substring(quick, har)).contains("- if:", "- repeat:", "retry:", "min_crab_version: 1.9.0");
+        assertThat(guide.substring(quick, har)).contains("- if:", "- repeat:", "retry:", "`" + CrabVersion.CURRENT + "`");
         assertThat(guide).doesNotContain("](").doesNotContain("github.com");
         assertThat(guide).doesNotContain(
                 "legacy_oa",
@@ -116,7 +116,7 @@ class AuthoringGuideTest {
                 .noneMatch(title -> title.startsWith("request：") || title.startsWith("assert："));
 
         AuthoringGuide.SectionMatch byId = AuthoringGuide.findSection("session_expiry").orElseThrow();
-        assertThat(byId.title()).isEqualTo("非 401/403 的会话失效判定");
+        assertThat(byId.title()).isEqualTo("上游响应怎么判");
         assertThat(byId.parentId()).isNull();
         assertThat(byId.content()).contains("expired_when").doesNotContain("](");
 
@@ -148,7 +148,7 @@ class AuthoringGuideTest {
 
         AuthoringGuide.SectionMatch starter = AuthoringGuide.findSection("starter").orElseThrow();
         assertThat(starter.id()).isEqualTo(AuthoringGuide.STARTER_SECTION);
-        assertThat(starter.content()).contains("conch: my_system").contains("min_crab_version: 1.15.0");
+        assertThat(starter.content()).contains("conch: my_system").contains("min_crab_version: " + CrabVersion.CURRENT);
         assertThat(AuthoringGuide.findSection("auth_component")).isPresent();
         assertThat(AuthoringGuide.findSection("授权器")).isPresent();
         assertThat(AuthoringGuide.findSection("starter_template")).isPresent();
@@ -187,7 +187,7 @@ class AuthoringGuideTest {
 
     @Test
     void starterTemplateValidatesCleanlyWithZeroWarningsAndAllRecoverySectionsExist() {
-        assertThat(AuthoringGuide.pitfalls()).hasSize(11);
+        assertThat(AuthoringGuide.pitfalls()).hasSize(10);
         assertThat(AuthoringGuide.pitfalls()).allSatisfy(item -> assertThat(item).contains("❌").contains("✅"));
 
         CrabRuntime runtime = CrabRuntime.open(new CrabPaths(temp.resolve("starter")), CrabConfig.defaults());
@@ -255,6 +255,65 @@ class AuthoringGuideTest {
                         .isPresent();
             }
         }
+    }
+
+    /** 盲测：多个关键词曾被当成一个词，必然 0 条；必填入参和输出改名只在 AI 不一定读的章节里。 */
+    @Test
+    void searchSplitsKeywordsAndStarterShowsRequiredInputAndRenamedOutput() {
+        assertThat(AuthoringGuide.search("可选 入参 省略 query")).isNotEmpty();
+        assertThat(AuthoringGuide.search("  csrf   不存在的词xyz ").toString()).contains("X-CSRF-Token");
+        assertThat(AuthoringGuide.search("不存在的词xyz 另一个不存在qwe")).isEmpty();
+        List<AuthoringGuide.SearchHit> both = AuthoringGuide.search("expired_when business_error");
+        assertThat(both.get(0).id()).isEqualTo("session_expiry");
+        assertThat(AuthoringGuide.search("expired_when").stream().map(AuthoringGuide.SearchHit::id))
+                .containsExactlyInAnyOrderElementsOf(AuthoringGuide.search("EXPIRED_WHEN 不存在的词xyz").stream()
+                        .map(AuthoringGuide.SearchHit::id)
+                        .toList());
+
+        for (String id : List.of("starter", "starter_auth_use")) {
+            assertThat(AuthoringGuide.findSection(id).orElseThrow().content())
+                    .as(id)
+                    .contains("required: true, description:", "value: \"{{rows}}\"", "只能写 GET 或 POST");
+        }
+    }
+
+    /** 同一条规则只写一处：给 AI 的文字不手写版本号，引用的章节要存在，响应判定只在「判定顺序」里讲。 */
+    @Test
+    void agentFacingTextKeepsOneSourceOfTruth() throws Exception {
+        Pattern version = Pattern.compile("\\b1\\.[1-9]\\d?\\.\\d+\\b");
+        for (String name : List.of("AuthoringGuide.java", "AuthoringCalls.java", "McpErrors.java", "McpCatalog.java")) {
+            String java = Files.readString(Path.of("src", "main", "java", "dev", "hermit", "crab", "mcp", name));
+            Matcher literal = Pattern.compile("\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(java);
+            while (literal.find()) {
+                assertThat(version.matcher(literal.group(1)).find())
+                        .as(name + " 里手写了版本号，改用 CrabVersion.CURRENT 或指向指南章节：" + literal.group(1))
+                        .isFalse();
+            }
+        }
+        assertThat(AuthoringGuide.starterTemplate()).contains("min_crab_version: " + CrabVersion.CURRENT + "\n");
+        assertThat(AuthoringGuide.pitfalls().get(0)).contains("min_crab_version: " + CrabVersion.CURRENT);
+
+        Matcher section = Pattern.compile("section=\\\\?\"?([a-z_]+)").matcher(String.join("\n", AuthoringGuide.pitfalls())
+                + String.join("\n", AuthoringGuide.workflow())
+                + Files.readString(Path.of("src", "main", "java", "dev", "hermit", "crab", "mcp", "AuthoringCalls.java")));
+        int referenced = 0;
+        while (section.find()) {
+            assertThat(AuthoringGuide.findSection(section.group(1))).as(section.group(1)).isPresent();
+            referenced++;
+        }
+        assertThat(referenced).isPositive();
+
+        AuthoringGuide.SectionMatch responses = AuthoringGuide.findSection("session_expiry").orElseThrow();
+        // 正文里用「章节名」指路的，章节名要能直接传给 section
+        assertThat(AuthoringGuide.findSection("上游响应怎么判")).isPresent();
+        assertThat(AuthoringGuide.findSection("判定顺序")).isPresent();
+        assertThat(AuthoringGuide.findSection("把 HAR 写成规则")).isPresent();
+        assertThat(responses.content()).contains("### 判定顺序", "实际走到的分支", "business_error", "SESSION_EXPIRED");
+        String guide = AuthoringGuide.text();
+        // 状态码怎么映射只在「判定顺序」里写一遍
+        assertThat(guide.split("没有步骤接手", -1).length - 1).isLessThanOrEqualTo(3);
+        assertThat(guide.replace(responses.content(), "")).doesNotContain("其它非 2xx");
+        assertThat(guide).contains("新规则包的 `min_crab_version` 直接写当前版本 `" + CrabVersion.CURRENT + "`");
     }
 
     private static List<String> codes(List<ValidationIssue> issues) {

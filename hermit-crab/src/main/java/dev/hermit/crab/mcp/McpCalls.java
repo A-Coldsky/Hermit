@@ -551,7 +551,7 @@ final class McpCalls {
         }
         String note = DevTraceDraft.UNTRUSTED_NOTE;
         if (hasCredentialBearingStep(devTrace)) {
-            note = note + "（含 credentialBearing=true 步骤：携带凭证或 credential: true 脚本派生签名的请求，其响应正文与紧邻提取的变量摘要在追踪中按防泄密策略显示为 ***，不影响非敏感字段的正式返回结果。）";
+            note = note + "（含 credentialBearing=true 步骤：携带凭证或 credential: true 脚本派生签名的请求，其响应正文不是 JSON 时整体隐藏，是 JSON 时保留结构、只把已知凭证、敏感字段名的值和形似令牌的长字符串换成 ***；紧邻提取的变量摘要显示为 ***，不影响非敏感字段的正式返回结果。）";
         }
         LinkedHashMap<String, Object> body = new LinkedHashMap<>();
         body.put("traceId", trace.traceId());

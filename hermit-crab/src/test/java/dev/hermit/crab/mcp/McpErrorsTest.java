@@ -25,6 +25,15 @@ class McpErrorsTest {
                 .doesNotContain("search_capabilities");
     }
 
+    /** 会话失效后 Crab 下一次调用会重新登录：先原样重试，不要一上来就找用户要凭证。 */
+    @Test
+    void sessionExpiredHintSaysToRetryOnceBeforeCheckingCredentials() {
+        assertThat(McpErrors.toolHint("SESSION_EXPIRED", "会话已失效"))
+                .contains("重新登录")
+                .contains("原样重试一次")
+                .doesNotContain("请检查凭证后重试");
+    }
+
     /** 上游 4xx 不是暂时故障：不再叫人「稍后重试」。5xx 仍可以重试。 */
     @Test
     void upstreamClientErrorsDoNotSayRetryLater() {

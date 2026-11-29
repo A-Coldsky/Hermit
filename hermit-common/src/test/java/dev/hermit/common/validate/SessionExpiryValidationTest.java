@@ -244,8 +244,16 @@ class SessionExpiryValidationTest {
         assertThat(ConchValidator.validate(ConchParser.parse(conch("1.15.0", "",
                 "  - request: {method: POST, path: /a}\n"
                         + "  - assert: {status: 200, on_fail: business_error, "
-                        + "message: \"{{response.headers['x-login.error']}} {{detail.登录login.error}}\"}\n")),
+                        + "message: \"{{response.headers['x-login.error']}}\"}\n")),
                 ConchValidator.Context.of(v115)).errors()).isEmpty();
+
+        // 变量名带中文前缀的也不算（变量没声明是另一条错误）。
+        assertThat(ConchValidator.validate(ConchParser.parse(conch("1.15.0", "",
+                "  - request: {method: POST, path: /a}\n"
+                        + "  - assert: {status: 200, on_fail: business_error, "
+                        + "message: \"{{detail.登录login.error}}\"}\n")),
+                ConchValidator.Context.of(v115)).errors())
+                .noneMatch(issue -> issue.message().contains("不能引用"));
 
         for (String bad : List.of(
                 "  - request: {method: POST, path: /a}\n  - assert: {status: 200, message: \"失败\"}\n",

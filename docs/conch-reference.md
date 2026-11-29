@@ -114,7 +114,7 @@
 conch: demo_status
 version: 1.0.0
 driver: http
-min_crab_version: 1.1.0
+min_crab_version: 1.14.0
 base_url: http://127.0.0.1:8080
 title: 状态示例
 description: 不登录，返回固定状态，用来确认规则能通过校验。
@@ -145,7 +145,7 @@ actions:
 conch: sample_oa
 version: 1.0.0
 driver: http
-min_crab_version: 1.1.0
+min_crab_version: 1.14.0
 base_url: http://127.0.0.1:8080
 title: 待办示例
 description: 表单登录后查询待办。凭证只声明字段。
@@ -212,7 +212,69 @@ actions:
     related: []
 ```
 
-下面的字段说明和文首两个示例是同一份规则。完整可发布的例子就是上面的 `demo_status` 和 `sample_oa`。
+下面的字段说明和「能通过校验的最小示例」「带登录的完整示例」两节的示例是同一份规则。完整可发布的例子就是那两节里的 `demo_status` 和 `sample_oa`。
+
+### 登录取 CSRF token，写请求带进请求头
+
+常见于登录接口在 JSON 里返回 `csrfToken`（或页面里有隐藏字段、`meta` 标签），之后每个会修改数据的请求都要带 `X-CSRF-Token` 请求头。做法：登录步骤里用 `extract` 取出 token，它在登录成功后存进登录快照；能力步骤用 `{{login.csrf}}` 写进 `headers`。token 是服务器发回的值，不要让用户填，也不要声明成凭证。token 在 HTML 里时把 `jsonpath` 换成 `css`，例如 `{css: "meta[name=csrf-token]", attr: content}`。
+
+```yaml
+conch: sample_csrf
+version: 1.0.0
+driver: http
+min_crab_version: 1.14.0
+base_url: http://127.0.0.1:8080
+title: 待办示例（CSRF）
+description: JSON 登录后取 CSRF token，新增待办时放进请求头。
+credentials:
+  username:
+    type: text
+    label: 用户名
+    required: true
+    description: 登录账号
+  password:
+    type: secret
+    label: 密码
+    required: true
+    description: 填原始密码
+auth:
+  steps:
+    - request:
+        method: POST
+        path: /api/login
+        json:
+          username: "{{credential.username}}"
+          password: "{{credential.password}}"
+    - assert: {status: 200}
+    - extract:
+        csrf: {jsonpath: "$.csrfToken"}
+  alive_check:
+    request: {method: GET, path: /api/me}
+actions:
+  create_todo:
+    title: 新增待办
+    description: 给当前账号新增一条待办，返回新待办的编号。
+    mcp: {expose: true}
+    input:
+      title: {type: string, description: 待办标题}
+    steps:
+      - request:
+          method: POST
+          path: /api/todos
+          headers:
+            X-CSRF-Token: "{{login.csrf}}"
+          json: {title: "{{input.title}}"}
+      - assert: {status: 201}
+      - extract:
+          id: {jsonpath: "$.id"}
+    output:
+      id: {type: string, description: 新待办的编号}
+    examples:
+      - input: {title: 写周报}
+        output: {id: "T-1"}
+    notes: 每次调用都会新增一条，不要重复调用。
+    related: []
+```
 
 ## 最小规则
 
@@ -353,7 +415,7 @@ actions:
 conch: vendor_crm
 version: 1.0.0
 driver: mcp
-min_crab_version: 1.1.0
+min_crab_version: 1.14.0
 title: 客户系统
 description: 源站提供的 MCP 服务。
 credentials: {}
@@ -411,7 +473,7 @@ actions:
 - 权限中的只读仅由 `mcp.read_only` 决定，不能因为 GET 或 idempotent 就推断只读。
 - `idempotent` 决定能力步骤执行中检测到会话失效后，是否允许重新登录并重放一次，默认 false。会话失效包括重定向到 `alive_check.expect_not_redirect` 前缀或 `auth.origins` 认证地址、能力请求返回 HTTP 401/403、命中 `auth.expired_when` 规则（1.12.0 起），以及能力步骤里带 `on_fail: session_expired` 的 `assert` 未通过（1.12.0 起）。重放前清掉登录快照；重新登录成功后换成新快照，重放使用新值。第二次仍失效则 `SESSION_EXPIRED`，快照再次删掉，不再重放。执行前的首次登录或 alive_check 失效后登录不受此开关限制。
 - POST 的 `Idempotency-Key` 是网关独立缓存机制，不等于上述声明。同键换请求体返回 `IDEMPOTENCY_CONFLICT`。
-- `mcp.expose` 默认 true，read_only/destructive 默认 false。能力工具的 `destructiveHint` 用上一节的有效破坏性。能力按这两个字段分三类：`read_only: true` 是只读；两个都不写是普通写；`destructive: true` 是敏感（做了撤不回、涉及钱、影响别人或一次影响很多条，满足任意一条就标）。保存草稿、提交审查、打卡、标记已读这类后果小、能撤回的写操作不标。两个都写 true 按敏感处理，校验给不阻断的警告 `READ_ONLY_DESTRUCTIVE`。目录模式下三类分别经 `call_capability`（`readOnlyHint: true`）、`call_write_capability`、`call_sensitive_capability`（`destructiveHint: true`）调用；更严的工具可以调更松的能力，反过来不执行并在 `hint` 里指明该用的工具。敏感能力在 HTTP 上要同时带 `X-Hermit-Confirm: true` 和与当前规则包一致的 `X-Hermit-Confirm-Token`；在 MCP 上 Crab 不发起确认，由 AI 客户端的工具审批负责，敏感调用工具的说明要求 AI 先向用户说明操作和参数并取得同意。
+- `mcp.expose` 默认 true，read_only/destructive 默认 false。能力工具的 `destructiveHint` 用有效破坏性：HTTP 包就是 `mcp.destructive` 的值；MCP 包没写 `mcp.destructive` 时取上游的 `destructiveHint`，上游也没给时非只读的算 true（见「MCP 上游包」）。能力按这两个字段分三类：`read_only: true` 是只读；两个都不写是普通写；`destructive: true` 是敏感（做了撤不回、涉及钱、影响别人或一次影响很多条，满足任意一条就标）。保存草稿、提交审查、打卡、标记已读这类后果小、能撤回的写操作不标。两个都写 true 按敏感处理，校验给不阻断的警告 `READ_ONLY_DESTRUCTIVE`。目录模式下三类分别经 `call_capability`（`readOnlyHint: true`）、`call_write_capability`、`call_sensitive_capability`（`destructiveHint: true`）调用；更严的工具可以调更松的能力，反过来不执行并在 `hint` 里指明该用的工具。敏感能力在 HTTP 上要同时带 `X-Hermit-Confirm: true` 和与当前规则包一致的 `X-Hermit-Confirm-Token`；在 MCP 上 Crab 不发起确认，由 AI 客户端的工具审批负责，敏感调用工具的说明要求 AI 先向用户说明操作和参数并取得同意。
 
 ## 同一账号的只读能力并行
 
@@ -520,7 +582,7 @@ actions:
 
 | 方式 | 浏览器里看到的 | 登录步骤 |
 | --- | --- | --- |
-| 跳转地址带一次性票据（`ticket`、`code`、`token`） | 地址栏闪过带参数的地址 | 上面的例子：`follow_redirects: true` 一路跟到应用，应用验票后发自己的 Cookie |
+| 跳转地址带一次性票据（`ticket`、`code`、`token`） | 地址栏闪过带参数的地址 | 「门户和 SSO 登录」开头的例子：`follow_redirects: true` 一路跟到应用，应用验票后发自己的 Cookie |
 | 页面里自动提交的表单（SAML） | 一次 POST，带 `SAMLResponse` 隐藏字段 | 向认证地址提交凭证后，`extract` 取出隐藏字段，再 `request` 把它 POST 给应用的接收地址 |
 | 门户和应用共用上级域名的 Cookie | 地址里什么都不带 | 在门户登录，门户发的 Cookie 写了 `Domain` 就会带给应用；最后请求一次应用确认已登录 |
 | 门户接口返回令牌，应用认请求头 | 应用的请求带 `Authorization` 或自定义头 | 向认证地址请求令牌，`extract` 取出来，能力步骤写 `{{login.名字}}` |
@@ -989,7 +1051,7 @@ steps:
 ```
 
 - **脚本库与 `use`**：顶层 `scripts` 是脚本库（名字与模板标识符相同，单库 UTF-8 不超过 256 KiB，整份 YAML 受 1 MiB 和本地上传 1_000_000 字节限制，源码不是模板、不替换 `{{ }}`，每次执行重新解析不缓存）。script 步骤的 `use` 按顺序把库源码接在 `code` 前面（同一函数作用域，`code` 最多 64 KiB，`use` 名字必须存在且不可重复）。写了非空 `scripts` 或 `use` 时 `min_crab_version` 必须不低于 1.2.0（只写 `credential: true` 不抬高版本）。版本对比列出新增、删除和源码有改动的库名；能力步骤 `use` 用到被改或被删的库时算作步骤有变化。
-- **`vars` 与凭证访问**：脚本里的 `vars.response` 是上一次 `request` 留下的响应对象（`status`、`url`、小写头名 `headers` 如 `vars.response.headers['content-type']`、`body` 解码后正文、`redirect`），正文用 `vars.response.body`（`String(vars.response)` 是 `[object Object]`；脚本方括号取值不要求 1.6.0）。`input`、`config` 也是对象。写了 `credential: true`（登录和能力步骤均可写）时，`vars.credential` 是当前账号凭证副本，且自 1.14.0 起 `vars.login` 与 `vars.auth` 也是当前登录变量与授权器导出变量的只读快照副本（改副本不影响后续步骤，返回的长度至少 4 的字符串进入当次调用打码名单并阻断流入普通脚本；后续携带该派生签名或凭证的 `request` 在开发追踪里标记为 `credentialBearing: true`，其响应体和紧邻 `extract`/`script` 的变量摘要在追踪中显示为 `***`，不影响非敏感字段的正式返回结果）；不写或为 false 时脚本看不到 `vars.credential`、`vars.login` 与 `vars.auth`。
+- **`vars` 与凭证访问**：脚本里的 `vars.response` 是上一次 `request` 留下的响应对象（`status`、`url`、小写头名 `headers` 如 `vars.response.headers['content-type']`、`body` 解码后正文、`redirect`），正文用 `vars.response.body`（`String(vars.response)` 是 `[object Object]`；脚本方括号取值不要求 1.6.0）。`input`、`config` 也是对象。写了 `credential: true`（登录和能力步骤均可写）时，`vars.credential` 是当前账号凭证副本，且自 1.14.0 起 `vars.login` 与 `vars.auth` 也是当前登录变量与授权器导出变量的只读快照副本（改副本不影响后续步骤，返回的长度至少 4 的字符串进入当次调用打码名单并阻断流入普通脚本；后续携带该派生签名或凭证的 `request` 在开发追踪里标记为 `credentialBearing: true`，追踪里它的响应体不是 JSON 时整体隐藏，是 JSON 时保留结构、只把已知凭证、敏感字段名的值和形似令牌的长字符串换成 `***`，紧邻 `extract`/`script` 的变量摘要显示为 `***`，不影响非敏感字段的正式返回结果）；不写或为 false 时脚本看不到 `vars.credential`、`vars.login` 与 `vars.auth`。
 - **运行引擎与沙箱内置函数**：引擎是 Rhino 1.9.1 ES6 解释模式（`Context.VERSION_ES6`、`setOptimizationLevel(-1)`），受限全局对象不提供 Java 类、文件或网络入口，**不能写 `class` 或 `async`**，没有 BigInt（国密 SM2/SM3/SM4 等算法可用纯 JS 放进脚本库，须落在预算内）。已冻结的全局 `hermit` 提供：`utf8`/`fromUtf8`、`gbk`/`fromGbk`（1.14.0 起，`gbk(str)` 返回 `Uint8Array`，`fromGbk(bytes)` 返回字符串）、`hex`/`unhex`（小写十六进制）、`base64`/`unbase64`、`base64url`/`unbase64url`、`md5`/`sha1`/`sha256`/`sha512`（`sha256` 自 1.2.0 起可用，其余 1.14.0 起；单参数传入字符串或 `Uint8Array`，**统一返回 `Uint8Array` 摘要字节**，需配合 `hermit.hex(...)` 或 `hermit.base64(...)` 转为字符串）、`hmacSha1`/`hmacSha256`（1.14.0 起，`(key, data)`，密钥与消息均支持字符串或 `Uint8Array`，**返回 `Uint8Array`**，常写 `hermit.hex(hermit.hmacSha256(key, data))`）、`aesEncrypt`/`aesDecrypt`（1.14.0 起，固定 4 参数 `(mode, key, iv, data)`，支持 `CBC`/`ECB`/`GCM`；`ECB` 时 `iv` 传 `null` 或 `""`，`CBC` 需 16 字节 `iv`，`GCM` 需 12–16 字节 `iv`；`aesDecrypt` 第 4 参数密文须为 `Uint8Array`，**返回 `Uint8Array`**）、`rsaEncrypt`（1.14.0 起，`(publicKey, data[, padding])`，公钥支持 PEM、Base64 SPKI 或 `{modulus, exponent}` 十六进制对象，默认 `PKCS1`，可选 `OAEP-SHA1`/`OAEP-SHA256`/`NONE`，**返回 `Uint8Array`**）、`randomBytes(n)`（1–1024 字节）、`now()`（引擎时钟毫秒数）。返回值只能是字符串、数字、布尔或普通数组/对象（超出安全整数会丢精度）；不能直接返回 Uint8Array（「不能直接返回字节数组，请先 hermit.hex 或 base64」）或 Date（「不能返回 Date」）。
 - **预算与返回值**：默认超时 1000ms、最大 5000ms，`code` 最多 64 KiB，结果最多 1 MiB，调用栈 1000，单次累计分配超过 256 MiB 报 `RULE_MISMATCH`「脚本内存超限」（同一 JVM 内非进程级隔离）。`into` 保存返回值且不列入本步变量列表；省略 `into` 时必须返回对象，否则报「省略 into 时要返回对象」。
 - **脚本与步骤报错定位**：错误行号按拼接倒推，位置写成「本步脚本 第 N 行」或「脚本库「名字」 第 N 行」（语法错误另带 `第 C 列`，解释模式运行时 throw/ReferenceError/TypeError 列号为 null 不写「第 0 列」），`Error` 文本为「名字: 说明」。开发追踪里该步 `passed` 为 false 并带 `scriptError`（`source`、`line`、`column`、`message`），走现有脱敏、不写 Java 堆栈或源码行（试跑错误超 8 KiB 截到 4 KiB，追踪单步 256 KiB）。超时（「脚本超时」）、内存超限与返回值类型错误来源为 `code`、`line` 为 0。提取/set/启动前脚本失败在追踪里记 `passed: false` 与脱敏 `error`；图片验证码失败的 `ask` 记「验证码图片不是支持的格式」或「验证码图片超过 512 KiB」，等待输入的 `ask` 不标未通过。

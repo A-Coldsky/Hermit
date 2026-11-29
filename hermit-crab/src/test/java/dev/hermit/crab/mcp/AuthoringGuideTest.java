@@ -13,6 +13,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import dev.hermit.common.validate.ValidationIssue;
 import dev.hermit.crab.config.CrabConfig;
+import dev.hermit.crab.engine.CrabVersion;
 import dev.hermit.crab.runtime.CrabRuntime;
 import dev.hermit.crab.store.CrabPaths;
 import dev.hermit.crab.sync.LocalConches;
@@ -70,6 +71,7 @@ class AuthoringGuideTest {
         try {
             Matcher matcher = FENCE.matcher(guide);
             int packages = 0;
+            int starters = 0;
             while (matcher.find()) {
                 String yaml = matcher.group(1);
                 if (!yaml.lines().anyMatch(line -> line.startsWith("conch:"))) {
@@ -81,11 +83,19 @@ class AuthoringGuideTest {
                         .as(yaml.lines().filter(line -> line.startsWith("conch:")).findFirst().orElse(""))
                         .isEmpty();
                 assertThat(codes(checked.warnings())).doesNotContain("LITERAL_CREDENTIAL");
-                if (yaml.contains("conch: demo_status") || yaml.contains("conch: sample_oa")) {
+                if (yaml.contains("conch: demo_status") || yaml.contains("conch: sample_oa")
+                        || yaml.contains("conch: sample_csrf")) {
                     assertThat(checked.warnings()).isEmpty();
+                    // 给 AI 照抄的完整示例：版本要和避坑清单要求的一致，否则照抄后用新语法会报错
+                    assertThat(yaml).contains("min_crab_version: " + CrabVersion.CURRENT + "\n");
+                    starters++;
                 }
             }
             assertThat(packages).isGreaterThanOrEqualTo(4);
+            assertThat(starters).isEqualTo(3);
+            assertThat(AuthoringGuide.search("csrf").toString()).contains("X-CSRF-Token");
+            // 按章节取时看不到别的章节
+            assertThat(prose).doesNotContain("上一节").doesNotContain("上面的例子").doesNotContain("文首");
         } finally {
             runtime.close();
         }

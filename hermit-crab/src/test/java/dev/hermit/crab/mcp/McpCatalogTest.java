@@ -243,6 +243,8 @@ class McpCatalogTest {
         assertThat(AuthoringGuide.workflow().toString()).contains(
                 "hermit_dev__auth_list", "hermit_dev__capture_list", "hermit_dev__validate", "hermit_dev__save_local",
                 "hermit_dev__test_login", "hermit_dev__mcp_refresh", "hermit_dev__trial_run", "hermit_dev__debug_trace");
+        assertThat(AuthoringGuide.workflow().toString())
+                .contains("敏感能力（mcp.destructive: true）用 call_sensitive_capability");
         assertThat(allDev).hasSize(15).allSatisfy(row -> {
             String title = (String) row.get("title");
             assertThat(title).isNotBlank();

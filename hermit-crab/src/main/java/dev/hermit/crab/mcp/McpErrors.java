@@ -295,7 +295,7 @@ final class McpErrors {
             case "ACCOUNT_NOT_FOUND" -> "在 Crab 控制台或 CLI 为该规则包创建账号，或改用已有账号名。";
             case "NOT_CONFIGURED" -> "在 Crab 控制台补齐该规则包的配置和凭证。";
             case "AUTH_FAILED" -> "这是上游登录失败，不是 API Key 错误。请检查该账号的凭证，或在控制台执行测试登录。";
-            case "SESSION_EXPIRED" -> "上游会话已失效。请检查凭证后重试。";
+            case "SESSION_EXPIRED" -> "上游会话已失效，Crab 会在下一次调用时重新登录。只读能力可以原样重试一次；会修改数据的能力先用查询类能力确认上一次有没有生效，没有生效再重试，免得重复写入。仍然失败再到控制台检查该账号的凭证或执行测试登录，不要向用户索要口令。";
             case "TIMEOUT" -> "调用超时。请稍后重试。";
             case "UPSTREAM_ERROR" -> message != null && message.startsWith("上游状态码 4")
                     // 4xx 不是暂时故障，重试结果一样，要改请求。

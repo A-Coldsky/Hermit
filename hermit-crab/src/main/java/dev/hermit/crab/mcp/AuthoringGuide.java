@@ -242,7 +242,9 @@ final class AuthoringGuide {
             "8. HTTP 包和授权器用 hermit_dev__test_login 验证登录和导出变量；MCP 包用 hermit_dev__mcp_refresh 拉取上游工具，"
                     + "再用 hermit_dev__mcp_configure 整理分组、只读和敏感。",
             "9. 用 hermit_dev__trial_run 试跑每个能力；要测文件上传先用 hermit_dev__stage_text_file 生成 fileId。"
-                    + "试跑会真实调用上游：会修改数据的能力先告诉用户，敏感能力先取得用户同意。",
+                    + "试跑会真实调用上游：会修改数据的能力先告诉用户，敏感能力先取得用户同意。"
+                    + "目录模式下按被试跑能力的类别选调用工具：只读用 call_capability，普通写用 call_write_capability，"
+                    + "敏感能力（mcp.destructive: true）用 call_sensitive_capability，否则会先被拒绝一次。",
             "10. 失败时用 hermit_dev__debug_trace_list 找到追踪，再用 hermit_dev__debug_trace 看每一步的请求和响应，改完从第 5 步重来，只重新试跑失败的那个能力；已经成功的写能力不要重复试跑，免得重复写入。");
 
     private static final List<String> PITFALLS = List.of(

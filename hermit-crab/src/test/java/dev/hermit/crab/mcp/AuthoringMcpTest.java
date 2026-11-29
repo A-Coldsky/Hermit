@@ -3147,7 +3147,10 @@ class AuthoringMcpTest {
                     Map.of("traceId", trial.path("traceId").asText())));
             assertThat(trace.path("note").asText())
                     .contains("正文已脱敏")
-                    .contains("credentialBearing=true");
+                    .contains("credentialBearing=true")
+                    .contains("不是 JSON 时整体隐藏")
+                    .contains("保留结构")
+                    .doesNotContain("按防泄密策略显示为 ***");
         } finally {
             app.stop(0);
             mcpUp.stop(0);

@@ -25,12 +25,14 @@ class McpErrorsTest {
                 .doesNotContain("search_capabilities");
     }
 
-    /** 会话失效后 Crab 下一次调用会重新登录：先原样重试，不要一上来就找用户要凭证。 */
+    /** 会话失效后 Crab 下一次调用会重新登录：先重试，不要一上来就找用户要凭证。 */
     @Test
     void sessionExpiredHintSaysToRetryOnceBeforeCheckingCredentials() {
         assertThat(McpErrors.toolHint("SESSION_EXPIRED", "会话已失效"))
                 .contains("重新登录")
-                .contains("原样重试一次")
+                .contains("只读能力可以原样重试一次")
+                // 多步的写能力可能在失效前已经写入，不能叫调用方盲目重放
+                .contains("先用查询类能力确认上一次有没有生效")
                 .doesNotContain("请检查凭证后重试");
     }
 

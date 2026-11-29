@@ -8,7 +8,7 @@
 # request：发请求。path 和 url 二选一；body、form、json 三选一。
 - request: {method: POST, path: /api/search, json: {keyword: "{{input.keyword}}"}}
 
-# assert：检查最近一次响应（1.12.0 起也支持变量判断键和能力步骤的 on_fail: session_expired），不成立就失败。
+# assert：检查最近一次响应或变量，不成立就失败。能力步骤里可加 on_fail，见「上游响应怎么判」。
 - assert: {status: 200, not_contains: "登录超时"}
 
 # extract：从最近一次响应取值，键是变量名。css、xpath、jsonpath、regex 选一种。
@@ -47,8 +47,8 @@
 ```
 
 - 变量用 `{{名字}}` 引用：`{{input.x}}` 入参，`{{credential.x}}` 凭证，`{{config.x}}` 配置，`{{response.status}}` 最近一次响应。
-- 判断键（`if`、`until` 用；1.12.0 起 `assert` 也支持同一组变量键）：`status`、`contains`、`not_contains`、`cookie_exists`、`header_exists` 看最近一次响应；`equals: {变量名: 值}`、`not_equals`、`present: 变量名`、`not_present` 看变量。变量名直接写，不加 `{{ }}`。没有「或」。
-- 用了 `if`、`repeat`、`retry` 的包写 `min_crab_version: 1.9.0`；用了 `auth.expired_when`、`auth.alive_check.expect` 或 `assert` 的 `on_fail`/变量判断键写 `1.12.0`，`on_fail: business_error` 写 `1.15.0`。写 1.9.0 及以上的包，步骤里不认识的键是错误，报错会列出可用的键。
+- 判断键（`if`、`until`、`assert` 用）：`status`、`contains`、`not_contains`、`cookie_exists`、`header_exists` 看最近一次响应；`equals: {变量名: 值}`、`not_equals`、`present: 变量名`、`not_present` 看变量。变量名直接写，不加 `{{ }}`。没有「或」。
+- 新规则包的 `min_crab_version` 直接写当前版本 `1.15.0`，这样本文档里的写法都能用；改旧包时各特性的最低版本见「把 HAR 写成规则」里的清单。步骤里不认识的键是错误，报错会列出可用的键。
 - `ask`（等用户输入验证码）只能直接写在 `auth.steps` 下。
 - 写或改规则前可用 `hermit_dev__guide` 按章节/关键词查本文档；改已有包或基于 Reef 订阅包二次开发时先用 `hermit_dev__read_yaml` 读原文（Reef 订阅包只读不可直接改，需保存为本地包）；写完用 `hermit_dev__validate` 校验再试跑，以校验结果为准。
 
@@ -312,14 +312,14 @@ actions:
 | 字段 | 当前规则 |
 | --- | --- |
 | `conch`、action 名、分组名 | `^[a-z][a-z0-9_]{1,63}$` |
-| `version`、`min_crab_version` | SemVer。当前 Crab 兼容版本为 1.15.0。`driver: mcp` 还要求不低于 1.1.0。用了 `scripts` 或 script 的 `use` 时还要求不低于 1.2.0。用了 `login` 或非空 `auth.cookies` 时不低于 1.3.0。用了 `ask` 时不低于 1.4.0。需要 query 的 URL 编码时写 1.5.0；只写 `query_style` 不必抬高，旧 Crab 会忽略它。用了引号下标时不低于 1.6.0。用了 request 的 `body` 或 `xml_escape` 时不低于 1.7.0。headers 里声明 Content-Type 盖过 form/json 的默认值，不必因此抬高。`driver: http` 用了 `type: file` 入参、request 的 `multipart` 或 `download` 时不低于 1.8.0（`driver: mcp` 不能用）。用了 `if`、`repeat`、request 的 `retry` 或 `auth.concurrent_reads` 时不低于 1.9.0；不低于 1.9.0 的包里 request、extract、assert 的未知键是错误（更低的包仍是警告）。用了 `groups` 或能力的 `group` 时不低于 1.10.0。`driver: http` 用了 `auth.origins` 时不低于 1.11.0（`driver: mcp` 不能用）。`driver: http` 用了 `auth.expired_when`、`auth.alive_check.expect` 或 `assert` 的 `on_fail: session_expired` / 变量断言键（`equals`、`not_equals`、`present`、`not_present`）时不低于 1.12.0（`driver: mcp` 不能用）。用了 `driver: auth`、`auth.use`、`auth.min_version`、`auth.exchange`、`auth.exports` 或 `auth.allow_hosts` 时不低于 1.13.0。脚本用了 `gbk`/`fromGbk`/`md5`/`sha1`/`sha512`/`hmacSha1`/`hmacSha256`/`aesEncrypt`/`aesDecrypt`/`rsaEncrypt` 或在 `credential: true` 脚本里读 `vars.login`/`vars.auth` 时不低于 1.14.0 |
+| `version`、`min_crab_version` | SemVer。新规则包的 `min_crab_version` 写当前 Crab 兼容版本 1.15.0；各特性的最低版本只列在「把 HAR 写成规则」的清单里。需要 query 的 URL 编码时至少写 1.5.0；只写 `query_style` 不必抬高，旧 Crab 会忽略它。headers 里声明 Content-Type 盖过 form/json 的默认值，不必因此抬高 |
 | `driver` | `http`、`mcp` 或 `auth`。mcp 的字段见「MCP 上游包」；`auth` 为可复用授权器，见「授权器」。Crab 按 `headers` 转发，也做 `oauth` 的 PKCE 登录、令牌保存和刷新。开发者模式打开时，本地 MCP 包可以刷新 `tools/list` |
 | `title`、`description` | Conch/action 均需要；输入参数和输出说明也有描述要求。其它 AI 靠这些文字找到规则包和能力，写法见「让其他 AI 找得到」 |
 | `credentials` | 必须显式声明，无凭证时写 `{}`；遗漏会报错。写了 `auth.use` 的业务包不声明 `credentials`（凭证由绑定的授权器账号持有） |
 | `config` | 可选字段映射；字段支持默认值；不用于保存秘密 |
 | `auth.steps` | 登录步骤；`driver: auth` 必填，`driver: http` 可省略（写了 `auth.use` 时不能写） |
 | `auth.alive_check` | 请求及可选的 `expect_not_redirect`、`expect`（1.12.0 起），空闲超时（见「探活的时机」）或共享身份/授权器探活时检测会话；`driver: auth` 必填。`request` 可以引用 `{{login.名字}}` |
-| `auth.expired_when` | 可选规则列表（1.12.0 起，最多 16 条）。任意一条命中即按会话失效处理，用于识别 HTTP 200 业务错误码、JS/HTML 登录页、自定义响应头或 419/440/400 等非常规失效响应，见「非 401/403 的会话失效判定」。`min_crab_version` 不低于 1.12.0 |
+| `auth.expired_when` | 可选规则列表（1.12.0 起，最多 16 条）。任意一条命中即按会话失效处理，用于识别 HTTP 200 业务错误码、JS/HTML 登录页、自定义响应头或 419/440/400 等非常规失效响应，见「上游响应怎么判」 |
 | `auth.cookies` | 可选。模板标识符到 Cookie 名，例如 `xsrf: "XSRF-TOKEN"`，之后写 `{{login.xsrf}}`。空映射不要求 1.3.0。非空时 `min_crab_version` 不低于 1.3.0 |
 | `auth.concurrent_reads` | 可选布尔，默认 false。打开后，写了 `mcp.read_only: true` 的能力在同一账号下可以同时执行，见「同一账号的只读能力并行」。`min_crab_version` 不低于 1.9.0 |
 | `auth.origins` | 可选（`driver: auth` 必填）。登录步骤除了 `base_url` 还要访问的认证地址（门户、SSO），最多 4 个，见「门户和 SSO 登录」与「授权器」。声明时 `min_crab_version` 不低于 1.11.0（`driver: auth` 为 1.13.0） |
@@ -675,12 +675,55 @@ auth:
 - 密码错误的次数、自动登录暂停和验证码等待都记在授权器账号上，所有绑到它的包一起受影响。一个授权器账号同一时刻只有一个验证码等待，只能在控制台回答；等待期间别的包的调用直接返回 `LOGIN_INPUT_REQUIRED`，不会重发验证码。
 - 业务包和授权器都不能加入「身份」。
 
-## 非 401/403 的会话失效判定
+## 上游响应怎么判：状态码、会话失效与业务错误
 
-默认情况下，Crab 只把 HTTP 401/403、重定向到 `alive_check.expect_not_redirect` 前缀以及重定向到 `auth.origins` 认证地址视为会话失效。许多传统 OA、ERP 或前后端分离系统在会话过期时返回 **HTTP 200 加 JSON 业务错误码**、**HTTP 200 的 JS/HTML 跳转登录页**、**自定义响应头**，或 **419 / 440 / 400** 等状态码。从 1.12.0 起可用三项声明覆盖这些场景（任用其一时 `min_crab_version` 必须不低于 `1.12.0`，`driver: mcp` 不能用）：
+### 判定顺序
+
+能力步骤里每次 `request` 拿到响应后，Crab 从上到下判断，命中一行就停。状态码、会话失效、业务错误和 `if` 分支的规则只写在这张表里，其它章节不再重复。
+
+| 顺序 | 响应 | 结果 |
+| --- | --- | --- |
+| 1 | HTTP 5xx | `UPSTREAM_ERROR`，不看后面的步骤 |
+| 2 | HTTP 401/403、跳到登录页或 `auth.origins` 的认证地址、命中 `auth.expired_when` | 会话失效 |
+| 3 | HTTP 2xx，或非 GET 请求收到的 3xx | 交给后面的 `extract`、`assert` |
+| 4 | 其它非 2xx（含 400），到下一个 `request` 之前有步骤接手 | 交给后面的 `extract`、`assert` |
+| 5 | 其它非 2xx，没有步骤接手 | 400 是 `INVALID_INPUT`，其余是 `UPSTREAM_ERROR` |
+
+第 4 行的「接手」指这次 `request` 之后、下一个 `request` 之前有下面任意一种：
+
+- `assert` 的 `status` 包含这个状态码（数字或数字列表；写成模板时不预判，也算接手）。
+- `if` 或外层 `repeat.until` 写了 `status`。
+- 带 `on_fail` 的 `assert`。它写在 `if` 的分支里时，只有实际走到的分支里执行了带 `on_fail` 或 `status` 的 `assert` 才算；走了另一个分支，调用在下一个 `request` 之前（或步骤结束时）按第 5 行失败。
+
+交给 `assert` 之后，断言不成立时看它的 `on_fail`：
+
+| `on_fail` | 结果 |
+| --- | --- |
+| 没写 | `RULE_MISMATCH` |
+| `session_expired` | 会话失效 |
+| `business_error` | `INVALID_INPUT`，带上 `message` 渲染出的上游原因 |
+
+各结果之后 Crab 做什么：
+
+| 结果 | Crab 的处理 | 调用方看到 |
+| --- | --- | --- |
+| 会话失效 | 清会话。`idempotent: true` 的能力重新登录并重放一次；其余能力不重放，下一次调用时重新登录 | 幂等能力无感；其余能力得到 `SESSION_EXPIRED`，应先用查询类能力确认上一次有没有生效，再决定是否重试 |
+| `INVALID_INPUT` | 不重新登录，不重放，`idempotent: true` 也一样；不计入 Tide 告警 | 上游不接受这次参数，按原因修改参数 |
+| `RULE_MISMATCH` | 不重新登录 | 响应和规则预期不一致：可能是参数不被上游接受而规则没写 `on_fail: business_error`，也可能是上游改版 |
+| `UPSTREAM_ERROR` | 不重新登录 | 上游故障或拒绝 |
+
+补充：
+
+- 5xx 的 message 以「上游状态码 N」开头；有响应体时先整段脱敏再截到 4 KiB UTF-8 附在换行后。
+- GET 的 302、304、404、409 等没有步骤接手时直接失败，不会把错误页抽成空列表。`Location` 无法解析的 GET 报「重定向地址无法解析，未跟随」。
+- 规则自身写法错误（如 `status` 不是数字、前面没有 `request`）总是 `RULE_MISMATCH`，不受 `on_fail` 影响，不会引起反复重登。
+- 登录步骤（`auth.steps`）不走这张表：5xx 是 `UPSTREAM_ERROR`，其余都交给 `assert`，失败是 `AUTH_FAILED`；`on_fail` 不能写在登录步骤里。
+
+### 会话失效的声明
+
+默认情况下，Crab 只把 HTTP 401/403、重定向到 `alive_check.expect_not_redirect` 前缀以及重定向到 `auth.origins` 认证地址视为会话失效。许多传统 OA、ERP 或前后端分离系统在会话过期时返回 **HTTP 200 加 JSON 业务错误码**、**HTTP 200 的 JS/HTML 跳转登录页**、**自定义响应头**，或 **419 / 440 / 400** 等状态码。可用下面三项声明覆盖这些场景（`driver: mcp` 不能用）：
 
 ```yaml
-min_crab_version: 1.12.0
 auth:
   expired_when:
     # 列表中任一条命中即视为会话失效；单条内写了多个键时必须全部成立
@@ -706,11 +749,11 @@ auth:
 ### 1. 包级失效规则：`auth.expired_when`
 
 - **作用域**：自动作用于所有能力 `request` 步骤和 `alive_check`，**不作用于 `auth.steps`（登录步骤）**；不影响内置的 401/403 和登录重定向判定。
-- **执行时机**：在能力请求进入 `400 -> INVALID_INPUT`、`extract`、`assert` 以及 `download` 入暂存区**之前**检查；`5xx` 仍按 `UPSTREAM_ERROR` 处理，不能写入 `status`（`status` 只允许 `100` 到 `499` 的整数或其列表）。
+- **执行时机**：见「判定顺序」第 2 行，在 `extract`、`assert` 以及 `download` 入暂存区之前检查。`status` 只允许 `100` 到 `499` 的整数或其列表。
 - **防误杀约束**：最多 16 条规则。单条规则不能只写 `2xx` 的 `status`（必须同时搭配 `contains`、`regex`、`json_*` 或 `header_*`）；规则值均为字面量，不走模板渲染，JSON 花括号和正则量词无需转义。非 JSON 响应遇到 `json_*` 条件时直接判为不命中，不会报 `RULE_MISMATCH`。
 - **支持键**：`status`、`contains`、`not_contains`、`regex`（复用提取器的 ReDoS 与 deadline 保护）、`header_exists`（头名忽略大小写）、`header_contains`（映射 `{头名: 子串或子串列表}`，头名与值均忽略大小写）、`json_equals`（映射 `{"$.path": 标量或标量列表}`，数字按数值比较）、`json_not_equals`（仅当响应为 JSON 且路径存在、值不相等时为真）、`json_exists`（`$...` 路径或路径列表，路径存在且值非空）。
 - **`download` 请求**：不扫描流式下载的文件内容，仅检查 `status`、`header_exists` 和 `header_contains`（涉及正文的条件返回不命中）。命中失效时丢弃临时下载流，不写入文件暂存区。
-- **命中效果**：与 401/403 完全一致——清会话（绑了身份的账号按 API 文档「身份：共用登录会话」的规则，不一定清空）、记入交替登录监测、幂等能力自动重登并重放一次、非幂等能力返回 `SESSION_EXPIRED`、支持 `concurrent_reads` 升级独占锁重登；开发追踪会在对应步骤附加 `session_expired` 警告。
+- **命中效果**：与 401/403 完全一致，按「判定顺序」里的会话失效处理。另外：绑了身份的账号按 API 文档「身份：共用登录会话」的规则，不一定清空会话；记入交替登录监测；支持 `concurrent_reads` 升级独占锁重登；开发追踪会在对应步骤附加 `session_expired` 警告。
 
 ### 2. 探活正向预期：`auth.alive_check.expect`
 
@@ -719,7 +762,7 @@ auth:
 
 ### 3. 单接口兜底：`assert` 的 `on_fail: session_expired` 与变量断言
 
-个别接口格式特殊、不适合写进全站 `auth.expired_when` 时，可以在能力步骤的 `assert` 里加 `on_fail: session_expired`（不能写在 `auth.steps`，且同一步至少要写一个断言条件）。同时 1.12.0 为 `assert` 补齐了与 `if` / `repeat.until` 同名同义的变量断言键 `equals`、`not_equals`、`present`、`not_present`（纯变量断言不需要前面有 `request`）：
+个别接口格式特殊、不适合写进全站 `auth.expired_when` 时，可以在能力步骤的 `assert` 里加 `on_fail: session_expired`（同一步至少要写一个断言条件）。`assert` 可以用与 `if` / `repeat.until` 同名同义的变量断言键 `equals`、`not_equals`、`present`、`not_present`（纯变量断言不需要前面有 `request`）：
 
 ```yaml
 - request: {method: POST, path: /legacy/xml_rpc, body: "<req/>"}
@@ -731,7 +774,7 @@ auth:
     on_fail: session_expired
 ```
 
-- 断言条件本身未通过且声明了 `on_fail: session_expired` 时，引擎按会话失效处理（幂等重登重放，非幂等返回 `SESSION_EXPIRED` 且 `failedStepType` 为 `assert`）。规则自身写法错误（如 `status` 非数字或缺少前置 `request`）仍按 `RULE_MISMATCH` 报错，不会引发反复重登。
+- 断言不成立时按「判定顺序」里的会话失效处理，`failedStepType` 为 `assert`。
 
 #### 三处判断键对照
 
@@ -739,9 +782,9 @@ auth:
 | --- | --- | --- |
 | `auth.expired_when` | `status`、`contains`、`not_contains`、`regex`、`header_exists`、`header_contains`、`json_equals`、`json_not_equals`、`json_exists` | 字面量（不渲染模板）；命中即失效；不作用于 `auth.steps` |
 | `auth.alive_check.expect` | 上述 9 个键 + `cookie_exists` | 字面量（不渲染模板）；全部成立才算会话有效 |
-| `assert`（1.12.0 起） | `status`、`contains`、`not_contains`、`cookie_exists`、`header_exists`、`not_redirected_to`、`equals`、`not_equals`、`present`、`not_present`（+ 能力步骤的 `on_fail: session_expired`；1.15.0 起另有 `on_fail: business_error` 和 `message`） | 支持模板；要校验 JSON 字段可先 `extract` 再用 `equals`/`not_equals` |
+| `assert` | `status`、`contains`、`not_contains`、`cookie_exists`、`header_exists`、`not_redirected_to`、`equals`、`not_equals`、`present`、`not_present`（+ 能力步骤的 `on_fail` 和 `message`） | 支持模板；要校验 JSON 字段可先 `extract` 再用 `equals`/`not_equals` |
 
-### 4. 业务错误：`assert` 的 `on_fail: business_error` 与 `message`（1.15.0 起）
+### 4. 业务错误：`assert` 的 `on_fail: business_error` 与 `message`
 
 很多内部系统在登录有效时也用 HTTP 200 加业务码拒绝操作，例如 `{"code": "TITLE_EMPTY", "msg": "标题不能为空"}`。只写普通 `assert` 时，调用方得到的是 `RULE_MISMATCH`，看起来像规则包坏了，也拿不到上游的原因。在能力步骤的 `assert` 里写 `on_fail: business_error`，断言不成立时返回 `INVALID_INPUT`（HTTP 400，和上游直接返回 HTTP 400 时一样），`message` 渲染出的文字跟在「上游拒绝了这次操作：」后面交给调用方：
 
@@ -757,11 +800,8 @@ auth:
 ```
 
 - `message` 可以不写，只能和 `on_fail: business_error` 一起写，最多 200 个字符，不能引用 `login` 或 `credential`。它是模板，断言不成立时才渲染；变量取不到或渲染出空白时只返回「上游拒绝了这次操作」。渲染结果里的连续空白和换行压成一个空格，超过 300 个字符截断，已知凭证照常替换成 `***`。
-- 只能写在能力步骤里（不能写在 `auth.steps`），同一步至少要写一个断言条件。
-- 不重新登录，也不重放，`idempotent: true` 的能力也一样：同样的参数再发一次结果相同。
-- 这次 `request` 之后、下一个 `request` 之前有这样的 `assert` 时，401/403 以外的非 2xx 状态码也交给它判断，不再直接返回 `UPSTREAM_ERROR`。401/403、登录重定向和 `auth.expired_when` 仍然先按会话失效处理。这条 `assert` 写在 `if` 的分支里时，只有实际走到的分支里有带 `on_fail` 或 `status` 的 `assert` 执行了才算接住；走了另一个分支，调用在下一个 `request` 之前（或步骤结束时）仍按原来的状态码失败。
-- 会话失效的业务码写 `auth.expired_when` 或 `on_fail: session_expired`，其余的业务拒绝写 `on_fail: business_error`，两者不要混用。规则自身写法错误仍是 `RULE_MISMATCH`。
-- 返回 `INVALID_INPUT` 不计入 Tide 的「上游故障突增」和「规则失配突增」告警。
+- 同一步至少要写一个断言条件。
+- 表示会话失效的业务码写 `auth.expired_when` 或 `on_fail: session_expired`，其余的业务拒绝写 `on_fail: business_error`，两者不要混用。
 
 ### 5. 探活的时机
 
@@ -769,8 +809,7 @@ auth:
 
 站点的会话比这个阈值更短（比如空闲 1 分钟就掉线）时，空闲后的第一次调用不会先探活，会话失效要到能力请求发出后才被发现：
 
-- `idempotent: true` 的能力：Crab 重新登录并自动重放一次，调用方无感。
-- 其余能力：返回一次 `SESSION_EXPIRED`，不重放，避免重复提交。调用方先用查询类能力确认上一次有没有生效，没有生效再重试；下一次调用会重新登录。
+这时按「判定顺序」里的会话失效处理：`idempotent: true` 的能力调用方无感，其余能力会先返回一次 `SESSION_EXPIRED`。
 
 这是预期行为，不是规则写错。前提是规则能认出失效响应：上游不是 401/403 或登录重定向时，写好 `auth.expired_when`。
 
@@ -959,11 +998,7 @@ actions:
 - **超时与连接复用**：未写 `timeout_ms` 时，有 Content-Length 或分块编码的空闲读超时等于剩余的能力 deadline（`engine.capability_timeout_seconds`，默认 60 秒），到点是 `TIMEOUT`；写了 `timeout_ms` 时使用该毫秒数且不超过剩余 deadline，更短的空闲读到点是 `UPSTREAM_ERROR`「步骤超时」。没有 Content-Length、也不是分块编码、并且响应会保持连接（HTTP/1.1 且没有 `Connection: close`，或 HTTP/1.0 且有 `Connection: keep-alive`）时，正文改按相邻读取的空闲计时（`engine.body_idle_timeout_ms`，默认 5 秒），到点就把已读到的内容当作正文，开发追踪记一条 `body_ended_by_idle`（不把这次当成步骤超时；这段空闲比 `timeout_ms` 更长时仍以步骤超时为准）；`Connection: close` 和没有 keep-alive 的 HTTP/1.0 一直读到对端关闭。连接池里闲置超过 2 秒的连接借出前会先确认存活；GET、HEAD 和 OPTIONS 仅在复用已完成过请求的连接且遇到对端关闭或连接重置时换连接重试一次（新连接失败、POST/其他方法、503 和超时不自动重试）。响应头单行默认 64 KiB、最多 500 个（`engine.max_header_line_bytes` / `engine.max_header_count`），TCP 连接超时默认 15 秒（`engine.connect_timeout_ms`）。
 - **响应解码与重定向**：写了步骤 `encoding` 时响应用它解码（盖过 Content-Type charset 和 HTML meta），没写或空白则依次用 Content-Type、meta、UTF-8，并去掉开头的 U+FEFF；请求的 query、form 和 JSON 没写 `encoding` 时仍是 UTF-8。`follow_redirects` 默认 false；写成 true 时最多跟随 5 次，第 6 个响应仍是 3xx 则 `UPSTREAM_ERROR`「重定向过多」。同源跳转保留规则请求头；301、302、303 改成 GET 并去掉 `Content-Type`、`Content-Length` 和正文；307、308 保留方法、正文和这些头。同一主机、默认端口的 http 到 https（80 到 443，没写端口也算默认端口）可以跟随，这一跳不发送 `Authorization`、`Proxy-Authorization`、`Cookie` 及值里含凭证/登录变量/Cookie 值的头；其它跨源不跟随，把 3xx 交回规则并记追踪 `cross_origin`「跳转到不同源 scheme://host[:port]，未跟随」（不含路径和查询）。`Location` 无法按 URI 解析时不跟随并记追踪 `location_unresolved`「Location 无法解析，未跟随」；这种 GET 若后面没有覆盖该状态码的 `assert.status`，调用错误为 `UPSTREAM_ERROR`「重定向地址无法解析，未跟随」，非 GET 仅在开发追踪里警告。`Location` 里的裸 UTF-8 会按 UTF-8 收回并对空格等非法字符百分号编码，已有 `%HH` 不动。
 - **Cookie 管理与解析**：Cookie 由账号客户端管理，按 `(origin, conch, account)` 隔离，规则不能自行覆盖 Cookie 头。全名星期加两位年的 `Expires`（例如 `Wednesday, 09-Nov-99 23:12:40 GMT`）按 RFC 6265 解析（70–99 为 19xx、00–69 为 20xx），星期和日期对不上也不拒绝；`Path` 没有前导斜杠时不覆盖默认路径。明文连接上的 Secure cookie 会记下但不发回，追踪警告 `secure_cookie`「收到 Secure cookie 名字，明文连接不会发送」；解析不了的 `Set-Cookie` 记 `cookie_rejected`（不写值）。
-- **能力请求的 HTTP 状态码映射**：
-  - **HTTP 400**：未命中 `auth.expired_when`、后续也没有覆盖 400 的 `assert.status` / `if.status` 或带 `on_fail`（`session_expired` 或 `business_error`）的 `assert` 时，直接以 `INVALID_INPUT` 结束，不交给后续 extract/assert，也不切换已安装版本。
-  - **HTTP 401 / 403**：视为会话失效，处理方式与重定向到登录页相同，避免读操作在会话失效时返回成功的空列表。
-  - **HTTP 500+**：在提取之前结束，错误码 `UPSTREAM_ERROR`，message 以「上游状态码 N」开头；有响应体时先整段脱敏再截到 4 KiB UTF-8 附在换行后（无正文时仍只有该句），不看后面的 `status` 断言。登录步骤的 5xx 同样是 `UPSTREAM_ERROR`（不是 `AUTH_FAILED`）并带上脱敏正文。
-  - **其它非 2xx**：从这次 `request` 到下一个 `request` 之间，若有 `assert.status` 期望（数字或数字列表，含模板时不预拒）包含实际状态码、有按状态码分支的 `if`、或有带 `on_fail`（`session_expired` 或 `business_error`）的 `assert`，则放行交给 extract/assert；否则 GET 的 302、304、404、409 等直接 `UPSTREAM_ERROR`（不会把错误页抽成空列表）。非 GET 且不是登录重定向的 3xx（如 `follow_redirects: false` 的表单 POST 收到 302/303）不拒绝；若跳到登录页仍是会话失效。登录步骤不走上述映射，非 5xx 仍交给 assert，失败是 `AUTH_FAILED`。
+- **能力请求的 HTTP 状态码**：见「上游响应怎么判」的「判定顺序」。
 - **断言失败说明**：`cookie_exists` 在登录步骤失败时说明「登录未建立会话：上游没有发回会话 Cookie」并提示核对用户名和密码；在能力步骤失败时说明「没有找到规则要求的 Cookie。请核对前面的请求是否还在设置会话。」（不写 Cookie 名和值，也不提密码）。`contains`、`not_contains`、`header_exists`、`not_redirected_to` 和 `status` 失败时同样给出下一步说明，不以「assert 未通过」开头且不泄露断言原文、凭证或 Cookie。`status` 期望是数字或数字列表且未命中时，写出期望与实际状态码并提示核对上游是否改版；期望不是数字（如带引号的 `"200"` 或模板渲染成字符串）时，在断言执行时说明「status 的期望值不是数字」（带引号数字在提取前仍按该数字决定是否预拒；列表里夹着非数字但命中任一数字时仍通过）。2xx 上期望与实际不一致（如期望 201 实际 200）仍是 `RULE_MISMATCH`，失配不回滚旧版本；除 5xx 正文外，响应体不写入错误文案。
 
 #### XML 原始正文示例

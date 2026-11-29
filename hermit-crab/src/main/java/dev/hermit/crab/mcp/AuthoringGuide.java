@@ -1,5 +1,6 @@
 package dev.hermit.crab.mcp;
 
+import dev.hermit.crab.engine.CrabVersion;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -41,7 +42,7 @@ final class AuthoringGuide {
             Map.entry("同一账号的只读能力并行", "concurrent_reads"),
             Map.entry("门户和 SSO 登录", "sso_login"),
             Map.entry("授权器", "auth_component"),
-            Map.entry("非 401/403 的会话失效判定", "session_expiry"),
+            Map.entry("上游响应怎么判：状态码、会话失效与业务错误", "session_expiry"),
             Map.entry("步骤", "steps"),
             Map.entry("模板、输出与脚本", "templates_scripts"),
             Map.entry("发布包与验收", "publish"),
@@ -51,7 +52,7 @@ final class AuthoringGuide {
             conch: my_system
             version: 1.0.0
             driver: http
-            min_crab_version: 1.15.0
+            min_crab_version: %CRAB_VERSION%
             base_url: http://127.0.0.1:8080
             title: 示例系统（请替换为实际系统名）
             description: 登录后查询业务数据。凭证只声明字段，真实值由用户在 Crab 控制台填写。
@@ -104,13 +105,13 @@ final class AuthoringGuide {
                         - {id: "1", title: 示例条目}
                 notes: 只读接口，不会修改业务数据。
                 related: []
-            """;
+            """.replace("%CRAB_VERSION%", String.valueOf(CrabVersion.CURRENT));
 
     private static final String STARTER_AUTH_TEMPLATE = """
             conch: corp_sso
             version: 1.0.0
             driver: auth
-            min_crab_version: 1.15.0
+            min_crab_version: %CRAB_VERSION%
             title: 统一认证中心（请替换为实际 SSO 名称）
             description: 登录企业统一认证中心（SSO），为多个业务规则包提供共享会话 Cookie 与导出令牌。
             credentials:
@@ -149,13 +150,13 @@ final class AuthoringGuide {
               exports:
                 access_token:
                   description: 统一认证签发的访问令牌
-            """;
+            """.replace("%CRAB_VERSION%", String.valueOf(CrabVersion.CURRENT));
 
     private static final String STARTER_AUTH_USE_TEMPLATE = """
             conch: corp_portal_app
             version: 1.0.0
             driver: http
-            min_crab_version: 1.15.0
+            min_crab_version: %CRAB_VERSION%
             base_url: https://oa.example.internal
             title: 协同办公系统（请替换为实际业务系统名）
             description: 复用统一认证授权器登录，分页查询协同办公系统中的待办审批事项。
@@ -195,13 +196,13 @@ final class AuthoringGuide {
                         - {id: "101", title: 采购申请审批}
                 notes: 只读接口，不会修改业务数据；若无需换票可省略 auth.exchange，直接在业务请求头写 Bearer {{auth.access_token}}。
                 related: []
-            """;
+            """.replace("%CRAB_VERSION%", String.valueOf(CrabVersion.CURRENT));
 
     private static final String STARTER_MCP_TEMPLATE = """
             conch: vendor_mcp
             version: 1.0.0
             driver: mcp
-            min_crab_version: 1.15.0
+            min_crab_version: %CRAB_VERSION%
             title: 上游 MCP 服务（请替换为实际系统名）
             description: 连接上游 Streamable HTTP MCP 服务并按刷新后的工具快照对外暴露能力。
             credentials:
@@ -218,7 +219,7 @@ final class AuthoringGuide {
               headers:
                 Authorization: "Bearer {{credential.api_token}}"
             actions: {}
-            """;
+            """.replace("%CRAB_VERSION%", String.valueOf(CrabVersion.CURRENT));
 
     /**
      * 写规则的完整流程，只此一份：initialize、list_systems 和控制台复制的提示词都只说「先调用 hermit_dev__guide」。
@@ -248,7 +249,7 @@ final class AuthoringGuide {
             "10. 失败时用 hermit_dev__debug_trace_list 找到追踪，再用 hermit_dev__debug_trace 看每一步的请求和响应，改完从第 5 步重来，只重新试跑失败的那个能力；已经成功的写能力不要重复试跑，免得重复写入。");
 
     private static final List<String> PITFALLS = List.of(
-            "❌ 省略或写旧的 min_crab_version: 1.0.0（导致 if/repeat/retry/groups/origins/expired_when/授权器/加解密函数/business_error 报错） → ✅ 新规则包统一写 min_crab_version: 1.15.0。",
+            "❌ 省略 min_crab_version，或照旧例子写更低的版本（新语法会报错） → ✅ 新规则包统一写 min_crab_version: " + CrabVersion.CURRENT + "。",
             "❌ 省略 credentials、把密钥放进 config(type: secret) 或把抓包里的密码/Cookie/Bearer 原文写进 YAML → ✅ 无登录写 credentials: {}；有秘密放 credentials(type: secret)，步骤里写 {{credential.xxx}}，绝不把真值写进 YAML。",
             "❌ 在能力步骤里直接写 {{token}} 引用登录提取值，或手写 Cookie/Host/Content-Length 请求头 → ✅ 跨登录读取一律写 {{login.token}}（带连字符 Cookie 先在 auth.cookies 映射）；Cookie 由 Crab 自动管理，不要写 Cookie/Host/Content-Length 头。",
             "❌ 写成 assert: {status: \"200\"}（带引号）或 if: \"{{count}} > 0\" / while / elif → ✅ status 写数字（200 或 [200, 302]）；分支和循环用 if / repeat + until，比较大小先用 script 算成变量再用 equals 判断。",
@@ -257,8 +258,7 @@ final class AuthoringGuide {
             "❌ 同一 request 同时写 json 和 body/form/multipart，GBK 老系统错写 charset: GBK，或需 302 跳转时漏写 follow_redirects: true → ✅ body/form/json/multipart 互斥；字符集写 encoding: GBK；需跟随跳转写 follow_redirects: true。",
             "❌ HTTP 规则包漏写 actions.<name>.examples、output，省略 related 产生警告 → ✅ 每个 HTTP 能力必须写 title、description、output、examples 与 related: []；只读查询标 idempotent: true 与 mcp: {expose: true, read_only: true}，会修改数据但影响小、能撤回的（保存草稿、提交审查、打卡）标 mcp: {expose: true}（read_only 和 destructive 都不写），敏感操作（撤不回、涉及钱、影响别人或一次影响很多条）标 mcp: {expose: true, destructive: true}。能力上不能写 confirm。",
             "❌ 在 script 里不写 credential: true 就读 vars.credential/vars.login/vars.auth，手写百行 RSA/AES，或直接 return Uint8Array/Date → ✅ 读凭证/登录/授权器变量加 credential: true；md5/sha1/sha256/sha512/hmacSha1/hmacSha256/aesEncrypt/rsaEncrypt/gbk 均返回 Uint8Array，返回前必须包一层 hermit.hex(...) 或 hermit.base64(...)。",
-            "❌ 上游用 HTTP 200 加业务码拒绝操作（如「标题不能为空」「工单不存在」）时只写普通 assert，调用方只看到 RULE_MISMATCH → ✅ 先 extract 出业务码和错误文字，再写 assert: {equals: {code: \"0\"}, on_fail: business_error, message: \"{{msg}}\"}，调用方得到 INVALID_INPUT 和上游原因；会话失效的业务码仍写 auth.expired_when，不要混在一起。",
-            "❌ HTTP 200 业务错误码或登录页 HTML 只靠默认 401/403，或试图修改 Reef 正式包/换包名绕过确认 → ✅ 业务码/登录页失效写 auth.expired_when（如 json_equals: {\"$.code\": 40100}）；Reef 正式包只读，改规则用 hermit_dev__save_local 存本地包，改已有本地包保持同名。");
+            "❌ 上游用 HTTP 200 加业务码表示掉线或拒绝操作时，只靠默认的 401/403 和普通 assert（调用方只看到 RULE_MISMATCH） → ✅ 表示掉线的业务码或登录页写 auth.expired_when（如 json_equals: {\"$.code\": 40100}）；其余业务拒绝先 extract 再写 assert: {equals: {code: \"0\"}, on_fail: business_error, message: \"{{msg}}\"}。完整规则见 section=session_expiry 的「判定顺序」。");
 
     private static final String STARTER_SECTION_CONTENT = buildStarterSection();
     private static final String STARTER_AUTH_SECTION_CONTENT = buildStarterAuthSection();
@@ -670,7 +670,7 @@ final class AuthoringGuide {
         }
         sb.append("```\n\n");
         sb.append("## 授权器开发与验收要点\n\n");
-        sb.append("1. 授权器只负责登录：必须写 `min_crab_version: 1.13.0`、`auth.origins`、`auth.steps`、`auth.alive_check`（请求写完整 `url`），**不能**写 `base_url`、`actions`、`groups`、`auth.expired_when`。\n");
+        sb.append("1. 授权器只负责登录：必须写 `auth.origins`、`auth.steps`、`auth.alive_check`（请求写完整 `url`），**不能**写 `base_url`、`actions`、`groups`、`auth.expired_when`。\n");
         sb.append("2. 导出的令牌或票据在 `auth.exports` 声明，并且建议在 `auth.alive_check.request` 中引用至少一个 `{{login.导出名}}`，避免令牌早于会话过期时探活误判通过。\n");
         sb.append("3. 用 `hermit_dev__save_local` 保存后，让用户在 Crab 控制台「授权器」新建账号并填写凭证，随后调用 `hermit_dev__test_login`（或在控制台点「测试登录」）：Crab 会依次验证 `auth.steps`、`auth.alive_check` 和 `auth.exports` 全部非空。\n");
         sb.append("4. 编写和调试 `driver: auth` 需要勾选了「开发者工具」的全部权限 API Key。\n");

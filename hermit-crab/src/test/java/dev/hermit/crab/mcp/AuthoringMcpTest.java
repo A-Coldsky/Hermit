@@ -3019,7 +3019,7 @@ class AuthoringMcpTest {
             // 1. 指南正文无旧版本残留且精确说明 Uint8Array 返回值与 4 参数 AES
             JsonNode guideFields = structured(server.call(session, "hermit_dev__guide", Map.of("section", "fields")));
             assertThat(guideFields.path("content").asText())
-                    .contains("当前 Crab 兼容版本为 1.15.0")
+                    .contains("写当前 Crab 兼容版本 " + dev.hermit.crab.engine.CrabVersion.CURRENT)
                     .doesNotContain("当前 Crab 兼容版本为 1.14.0");
             JsonNode guideScripts = structured(server.call(session, "hermit_dev__guide", Map.of("section", "templates_scripts")));
             assertThat(guideScripts.path("content").asText())

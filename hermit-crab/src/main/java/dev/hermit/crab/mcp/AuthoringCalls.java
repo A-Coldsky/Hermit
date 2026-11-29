@@ -1764,7 +1764,7 @@ final class AuthoringCalls {
                     }
                 }
                 case ValidationCodes.MIN_CRAB_VERSION -> {
-                    hints.add("将顶层 min_crab_version 调整为 " + CrabVersion.CURRENT + "（当前 Crab 兼容版本），即可支持 1.1–1.14 全部规则特性。");
+                    hints.add("将顶层 min_crab_version 调整为 " + CrabVersion.CURRENT + "（当前 Crab 兼容版本），指南里的写法都能用。");
                     sections.add("fields");
                 }
                 case ValidationCodes.CONCH_NAME, ValidationCodes.ACTION_NAME -> {
@@ -1776,7 +1776,7 @@ final class AuthoringCalls {
                     sections.add("fields");
                 }
                 case ValidationCodes.AUTHENTICATOR -> {
-                    hints.add("检查可复用授权器写法：driver: auth 必须写 auth.origins 与 auth.alive_check（request 写完整 url），不能写 base_url/actions/groups；引用方业务包写 auth.use: <授权器名>，用 {{auth.xxx}} 读取导出值，不能写 credentials/auth.steps/auth.origins，且 min_crab_version 不低于 1.13.0。");
+                    hints.add("检查可复用授权器写法：driver: auth 必须写 auth.origins 与 auth.alive_check（request 写完整 url），不能写 base_url/actions/groups；引用方业务包写 auth.use: <授权器名>，用 {{auth.xxx}} 读取导出值，不能写 credentials/auth.steps/auth.origins。");
                     sections.add("auth_component");
                     sections.add(AuthoringGuide.STARTER_AUTH_SECTION);
                     sections.add(AuthoringGuide.STARTER_AUTH_USE_SECTION);
@@ -1869,19 +1869,19 @@ final class AuthoringCalls {
                     sections.add("steps");
                 }
                 case ValidationCodes.SCRIPT_STEP -> {
-                    hints.add("检查 script 步骤与顶层 scripts：库名不可重复，use 引用的库必须在顶层 scripts 声明，单段 code 不超过 64 KiB；读取 vars.login / vars.auth 必须声明 credential: true 且 min_crab_version >= 1.14.0。");
+                    hints.add("检查 script 步骤与顶层 scripts：库名不可重复，use 引用的库必须在顶层 scripts 声明，单段 code 不超过 64 KiB；读取 vars.login / vars.auth 必须声明 credential: true。");
                     sections.add("templates_scripts");
                 }
                 case ValidationCodes.SESSION_EXPIRY -> {
-                    hints.add("检查会话失效判定：auth.expired_when 使用字面量判断键（不可仅用 2xx 状态码，不可写 5xx）；assert 的 on_fail: session_expired 只能写在能力步骤且至少带一个判断条件，且 min_crab_version 不低于 1.12.0；on_fail: business_error 同样只能写在能力步骤，message 只能和它一起写（非空字符串，最多 200 个字符），min_crab_version 不低于 1.15.0。");
+                    hints.add("按 errors 里的 message 修正 auth.expired_when、alive_check.expect 或 assert 的 on_fail / message；它们的写法限制和上游响应的判定顺序都在指南的 session_expiry 一节。");
                     sections.add("session_expiry");
                 }
                 case ValidationCodes.AUTH_ORIGIN -> {
-                    hints.add("跨域名门户/SSO 登录地址须声明在 auth.origins（最多 4 个，仅登录步骤可用）；能力步骤和 alive_check 仍只能访问 base_url，且 min_crab_version 不低于 1.11.0。");
+                    hints.add("跨域名门户/SSO 登录地址须声明在 auth.origins（最多 4 个，仅登录步骤可用）；能力步骤和 alive_check 仍只能访问 base_url。");
                     sections.add("sso_login");
                 }
                 case ValidationCodes.GROUP_NAME, ValidationCodes.GROUP_DEPTH, ValidationCodes.UNKNOWN_GROUP -> {
-                    hints.add("能力分组最多两级（parent/child），分组名符合 ^[a-z][a-z0-9_]{1,63}$ 且 action.group 必须指向顶层 groups 已声明的分组，且 min_crab_version 不低于 1.10.0。");
+                    hints.add("能力分组最多两级（parent/child），分组名符合 ^[a-z][a-z0-9_]{1,63}$ 且 action.group 必须指向顶层 groups 已声明的分组。");
                     sections.add("groups");
                 }
                 case ValidationCodes.HOSTNAME -> {

@@ -244,7 +244,7 @@ class SessionExpiryValidationTest {
         assertThat(ConchValidator.validate(ConchParser.parse(conch("1.15.0", "",
                 "  - request: {method: POST, path: /a}\n"
                         + "  - assert: {status: 200, on_fail: business_error, "
-                        + "message: \"{{response.headers['x-login.error']}}\"}\n")),
+                        + "message: \"{{response.headers['x-login.error']}} {{detail.登录login.error}}\"}\n")),
                 ConchValidator.Context.of(v115)).errors()).isEmpty();
 
         for (String bad : List.of(

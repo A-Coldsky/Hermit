@@ -30,7 +30,7 @@ public final class SessionExpiryChecks {
     public static final SemVer BUSINESS_ERROR_VERSION = SemVer.parse("1.15.0");
     public static final int MAX_MESSAGE_LENGTH = 200;
     private static final java.util.regex.Pattern MESSAGE_SECRET_REF =
-            java.util.regex.Pattern.compile("\\{\\{[^}]*(?<![\\w.'\"-])(login|credential)\\s*[.\\[]");
+            java.util.regex.Pattern.compile("\\{\\{[^}]*(?<![\\p{L}\\p{N}_.'\"-])(login|credential)\\s*[.\\[]");
 
     /** {@code auth.expired_when} 单条规则支持的判断键。 */
     public static final List<String> EXPIRED_KEYS = List.of(

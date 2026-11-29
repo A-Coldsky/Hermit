@@ -2121,14 +2121,17 @@ public final class RuleEngine implements ConchExecutor {
                 request.traceId());
     }
 
-    /** 上游的业务错误文字在脱敏之后再截断：先截断会把秘密切成认不出的半截。 */
+    /** 上游的业务错误文字在脱敏之后再压空白、截断：先做会让带空白的秘密对不上，或把秘密切成认不出的半截。 */
     private static String clipBusiness(ErrorCode code, String text) {
-        int limit = BUSINESS_REJECTED.length() + 1 + BUSINESS_MESSAGE_LIMIT;
-        if (code != ErrorCode.INVALID_INPUT || text == null || !text.startsWith(BUSINESS_REJECTED + "：")
-                || text.codePointCount(0, text.length()) <= limit) {
+        if (code != ErrorCode.INVALID_INPUT || text == null || !text.startsWith(BUSINESS_REJECTED + "：")) {
             return text;
         }
-        return text.substring(0, text.offsetByCodePoints(0, limit)) + "…";
+        String flat = text.replaceAll("\\s+", " ").strip();
+        int limit = BUSINESS_REJECTED.length() + 1 + BUSINESS_MESSAGE_LIMIT;
+        if (flat.codePointCount(0, flat.length()) <= limit) {
+            return flat;
+        }
+        return flat.substring(0, flat.offsetByCodePoints(0, limit)) + "…";
     }
 
     private static Set<String> currentDownloadTokens() {

@@ -61,6 +61,8 @@ class BusinessErrorEngineTest {
             case "/api/no_msg" -> write(exchange, 200, "{\"code\":\"X\"}");
             case "/api/echo_secret" -> write(exchange, 200,
                     "{\"code\":\"BAD\",\"msg\":\"令牌 secret-login-tok-1 已被\\n  拒绝\"}");
+            case "/api/echo_spaced" -> write(exchange, 200,
+                    "{\"code\":\"BAD\",\"msg\":\"口令 pass  word 1 不对\"}");
             case "/api/long" -> write(exchange, 200, "{\"code\":\"BAD\",\"msg\":\"" + "长".repeat(1000) + "\"}");
             case "/api/straddle" -> write(exchange, 200,
                     "{\"code\":\"BAD\",\"msg\":\"" + "长".repeat(295) + "secret-login-tok-1 尾巴\"}");
@@ -125,6 +127,10 @@ class BusinessErrorEngineTest {
                     .doesNotContain("\n")
                     .isEqualTo("上游拒绝了这次操作：令牌 *** 已被 拒绝");
 
+            // 秘密自己带连续空白：先脱敏再压空白，否则对不上。
+            ExecutionResult spaced = run(engine, doc, "echo_spaced");
+            assertThat(spaced.error().message()).isEqualTo("上游拒绝了这次操作：口令 *** 不对");
+
             ExecutionResult longText = run(engine, doc, "long");
             assertThat(longText.error().message())
                     .isEqualTo("上游拒绝了这次操作：" + "长".repeat(300) + "…");
@@ -146,7 +152,8 @@ class BusinessErrorEngineTest {
                 base_url: %s
                 title: 业务错误
                 description: 上游用 HTTP 200 加业务码拒绝操作
-                credentials: {}
+                credentials:
+                  password: {type: secret, description: 口令, required: true}
                 auth:
                   steps:
                     - request: {method: POST, path: /login}
@@ -154,7 +161,7 @@ class BusinessErrorEngineTest {
                     - extract: {tok: {jsonpath: "$.token"}}
                 actions:
                 """.formatted(base));
-        for (String name : new String[] {"ok", "empty_title", "unprocessable", "no_msg", "echo_secret", "long", "straddle"}) {
+        for (String name : new String[] {"ok", "empty_title", "unprocessable", "no_msg", "echo_secret", "long", "straddle", "echo_spaced"}) {
             yaml.append(action(name, name, "message: \"{{msg}}\""));
         }
         yaml.append(action("no_message", "empty_title", ""));
@@ -214,7 +221,7 @@ class BusinessErrorEngineTest {
                 new AccountContext() {
                     @Override
                     public Map<String, String> credentials() {
-                        return Map.of();
+                        return Map.of("password", "pass  word 1");
                     }
 
                     @Override

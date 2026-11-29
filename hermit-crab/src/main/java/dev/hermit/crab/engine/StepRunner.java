@@ -213,7 +213,8 @@ final class StepRunner {
         } catch (RuntimeException ex) {
             return RuleEngine.BUSINESS_REJECTED;
         }
-        text = text == null ? "" : text.replaceAll("\\s+", " ").strip();
+        // 空白留到脱敏之后再压（RuleEngine.clipBusiness）：先压会让带空白的秘密对不上。
+        text = text == null ? "" : text.strip();
         if (text.isEmpty()) {
             return RuleEngine.BUSINESS_REJECTED;
         }

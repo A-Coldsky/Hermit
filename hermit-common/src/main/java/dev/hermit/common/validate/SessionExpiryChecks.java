@@ -29,6 +29,8 @@ public final class SessionExpiryChecks {
     public static final String ON_FAIL_BUSINESS_ERROR = "business_error";
     public static final SemVer BUSINESS_ERROR_VERSION = SemVer.parse("1.15.0");
     public static final int MAX_MESSAGE_LENGTH = 200;
+    private static final java.util.regex.Pattern MESSAGE_SECRET_REF =
+            java.util.regex.Pattern.compile("\\{\\{[^}]*\\b(login|credential)\\s*[.\\[]");
 
     /** {@code auth.expired_when} 单条规则支持的判断键。 */
     public static final List<String> EXPIRED_KEYS = List.of(
@@ -207,6 +209,8 @@ public final class SessionExpiryChecks {
                 errors.add(expiry(child, "message 必须是非空字符串，例如 \"{{msg}}\""));
             } else if (text.length() > MAX_MESSAGE_LENGTH) {
                 errors.add(expiry(child, "message 最多 " + MAX_MESSAGE_LENGTH + " 个字符"));
+            } else if (MESSAGE_SECRET_REF.matcher(text).find()) {
+                errors.add(expiry(child, "message 里不能引用 login 或 credential，只写上游返回的错误文字"));
             }
         }
         for (Map.Entry<String, Object> entry : spec.entrySet()) {

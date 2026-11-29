@@ -250,6 +250,10 @@ class SessionExpiryValidationTest {
                         + "  - assert: {status: 200, on_fail: business_error, message: 12}\n",
                 "  - request: {method: POST, path: /a}\n"
                         + "  - assert: {status: 200, on_fail: business_error, message: \"" + "长".repeat(201) + "\"}\n",
+                "  - request: {method: POST, path: /a}\n"
+                        + "  - assert: {status: 200, on_fail: business_error, message: \"{{login.tok}}\"}\n",
+                "  - request: {method: POST, path: /a}\n"
+                        + "  - assert: {status: 200, on_fail: business_error, message: \"{{msg | default(credential.pw)}}\"}\n",
                 "  - request: {method: POST, path: /a}\n  - assert: {on_fail: business_error}\n")) {
             assertThat(ConchValidator.validate(ConchParser.parse(conch("1.15.0", "", bad)),
                     ConchValidator.Context.of(v115)).errors())

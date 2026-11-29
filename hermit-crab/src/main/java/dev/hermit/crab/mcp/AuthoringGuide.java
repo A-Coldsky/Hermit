@@ -85,6 +85,7 @@ final class AuthoringGuide {
               list_items:
                 title: 查询列表
                 description: 分页查询当前账号的业务列表。
+                # 这个 method 是调用方调这个能力用的方法，只能写 GET 或 POST；上游接口用什么方法（含 DELETE、PUT）写在下面 request 里
                 method: GET
                 idempotent: true
                 mcp: {expose: true, read_only: true}
@@ -177,6 +178,7 @@ final class AuthoringGuide {
               list_todos:
                 title: 查询待办事项
                 description: 分页查询当前登录人在协同办公系统中的待办审批事项列表。
+                # 这个 method 是调用方调这个能力用的方法，只能写 GET 或 POST；上游接口用什么方法（含 DELETE、PUT）写在下面 request 里
                 method: GET
                 idempotent: true
                 mcp: {expose: true, read_only: true}

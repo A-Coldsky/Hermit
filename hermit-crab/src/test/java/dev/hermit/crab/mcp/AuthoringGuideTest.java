@@ -273,7 +273,7 @@ class AuthoringGuideTest {
         for (String id : List.of("starter", "starter_auth_use")) {
             assertThat(AuthoringGuide.findSection(id).orElseThrow().content())
                     .as(id)
-                    .contains("required: true, description:", "value: \"{{rows}}\"");
+                    .contains("required: true, description:", "value: \"{{rows}}\"", "只能写 GET 或 POST");
         }
     }
 

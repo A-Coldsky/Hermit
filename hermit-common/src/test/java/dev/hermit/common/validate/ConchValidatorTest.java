@@ -463,6 +463,58 @@ class ConchValidatorTest {
                 .isEqualTo(CapabilityKind.WRITE);
     }
 
+    /** HTTP 包不写 destructive 就是普通写：步骤里有 DELETE 时提醒作者表态，写了 true 或 false 都不再提示。 */
+    @Test
+    void deleteRequestWithoutDestructiveWarnsUntilTheAuthorDecides() {
+        String yaml = """
+                conch: sample_oa
+                version: 1.0.0
+                driver: http
+                min_crab_version: 1.9.0
+                base_url: http://127.0.0.1:8080
+                title: 集团 OA
+                description: 集团办公系统的待办管理
+                credentials: {}
+                actions:
+                  remove_todo:
+                    title: 删除待办
+                    description: 按编号删除一条待办
+                    %s
+                    input:
+                      id: { type: string, description: 待办编号 }
+                    steps:
+                      - request: { method: GET, path: "/todo/{{input.id}}" }
+                      - if:
+                          status: 200
+                          then:
+                            - request: { method: %s, path: "/todo/{{input.id}}" }
+                    output:
+                      ok: { type: string, description: 结果 }
+                    examples:
+                      - input: { id: "1" }
+                        output: { ok: ok }
+                    notes: 注意
+                    related: []
+                """;
+        for (String mcp : List.of("", "mcp: {expose: true}", "mcp: {read_only: false}")) {
+            for (String method : List.of("DELETE", "delete")) {
+                ValidationResult result = ConchValidator.validate(
+                        ConchParser.parse(yaml.formatted(mcp, method)), ConchValidator.Context.of(null));
+                assertThat(result.errors()).as(mcp).isEmpty();
+                assertThat(result.warnings()).as(mcp).extracting(ValidationIssue::code, ValidationIssue::path)
+                        .containsExactly(tuple(ValidationCodes.UNMARKED_DELETE, "actions.remove_todo.mcp"));
+                assertThat(result.warnings().get(0).message()).contains("mcp.destructive: true", "mcp.destructive: false");
+            }
+        }
+        for (String mcp : List.of("mcp: {destructive: true}", "mcp: {destructive: false}", "mcp: {read_only: true}")) {
+            assertThat(ConchValidator.validate(
+                    ConchParser.parse(yaml.formatted(mcp, "DELETE")), ConchValidator.Context.of(null)).warnings())
+                    .as(mcp).isEmpty();
+        }
+        assertThat(ConchValidator.validate(
+                ConchParser.parse(yaml.formatted("", "POST")), ConchValidator.Context.of(null)).warnings()).isEmpty();
+    }
+
     @Test
     void httpActionWithConfirmIsRejected() {
         assertThatThrownBy(() -> ConchParser.parse("""

@@ -50,6 +50,11 @@ public final class ValidationCodes {
     public static final String VAGUE_DESCRIPTION = "VAGUE_DESCRIPTION";
     /** 能力又是只读又是敏感，两个标记互相矛盾。按敏感处理。警告，不阻止保存。 */
     public static final String READ_ONLY_DESTRUCTIVE = "READ_ONLY_DESTRUCTIVE";
+    /**
+     * HTTP 能力的步骤里有 DELETE 请求，却没标只读也没写 {@code mcp.destructive}，会被当成普通写。
+     * 明确写 {@code mcp.destructive: true} 或 {@code false} 后不再提示。警告，不阻止保存。
+     */
+    public static final String UNMARKED_DELETE = "UNMARKED_DELETE";
     public static final String UNKNOWN_RELATED = "UNKNOWN_RELATED";
     public static final String SCRIPT_STEP = "SCRIPT_STEP";
     public static final String MCP_UPSTREAM = "MCP_UPSTREAM";

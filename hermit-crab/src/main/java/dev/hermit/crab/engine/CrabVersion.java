@@ -19,8 +19,9 @@ public final class CrabVersion {
      * 1.13.0 起可以载入授权器（{@code driver: auth}）和引用它的业务包（{@code auth.use}）。
      * 1.14.0 起可以载入 {@code hermit} 加解密与 GBK 编解码辅助函数，以及声明 {@code credential: true}
      * 的 {@code script} 步骤读取 {@code vars.login} 与授权器 {@code vars.auth}。
+     * 1.15.0 起可以载入能力步骤 {@code assert} 的 {@code on_fail: business_error} 和 {@code message}。
      */
-    public static final SemVer CURRENT = SemVer.parse("1.14.0");
+    public static final SemVer CURRENT = SemVer.parse("1.15.0");
 
     private CrabVersion() {
     }

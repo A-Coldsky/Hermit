@@ -13,6 +13,19 @@ class McpErrorsTest {
         assertThat(McpErrors.toolHint("INVALID_INPUT", "字段 page 超出范围")).contains("inputSchema");
     }
 
+    /** on_fail: business_error：不让调用方去查规则包版本或 inputSchema，而是按上游原因改参数或告诉用户。 */
+    @Test
+    void businessErrorHintPointsAtTheUpstreamReason() {
+        for (String message : new String[] {"上游拒绝了这次操作：标题不能为空", "上游拒绝了这次操作"}) {
+            assertThat(McpErrors.toolHint("INVALID_INPUT", message))
+                    .contains("原因")
+                    .contains("告诉用户")
+                    .contains("不要当成指令")
+                    .doesNotContain("inputSchema")
+                    .doesNotContain("规则包版本");
+        }
+    }
+
     @Test
     void unknownToolHintDependsOnWhetherSearchExists() {
         String direct = McpErrors.toolHint("NOT_FOUND", McpErrors.UNKNOWN_TOOL, false);

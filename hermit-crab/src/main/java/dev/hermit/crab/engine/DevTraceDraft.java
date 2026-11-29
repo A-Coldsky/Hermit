@@ -323,7 +323,7 @@ public final class DevTraceDraft {
         ArrayList<String> keys = new ArrayList<>();
         if (spec != null) {
             for (String key : spec.keySet()) {
-                if (!"on_fail".equals(key)) {
+                if (!"on_fail".equals(key) && !"message".equals(key)) {
                     keys.add(key);
                 }
             }

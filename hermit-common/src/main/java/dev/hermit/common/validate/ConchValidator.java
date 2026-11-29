@@ -87,7 +87,7 @@ public final class ConchValidator {
             "optional", "filter", "from", "group");
     private static final Set<String> ASSERT_KEYS = Set.of(
             "status", "contains", "not_contains", "cookie_exists", "header_exists", "not_redirected_to",
-            "on_fail", "equals", "not_equals", "present", "not_present");
+            "on_fail", "equals", "not_equals", "present", "not_present", "message");
     private static final Pattern PERCENT_BYTE = Pattern.compile("%[0-9A-Fa-f]{2}");
 
     private ConchValidator() {
@@ -153,6 +153,7 @@ public final class ConchValidator {
         checkFileFeatures(doc, errors);
         FlowChecks.version(doc, errors);
         SessionExpiryChecks.version(doc, errors);
+        SessionExpiryChecks.businessErrorVersion(doc, errors);
         AuthenticatorChecks.version(doc, errors);
         checkGroups(doc, errors, warnings);
         if (doc.auth() != null && doc.auth().concurrentReads()

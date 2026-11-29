@@ -171,7 +171,9 @@ final class StepRunner {
     ) {
         Object rendered = "script".equals(step.type())
                 ? renderScript(step.def(), vars)
-                : templates.render(step.def(), vars);
+                : "assert".equals(step.type()) && step.def().containsKey("message")
+                        ? renderAssert(step.def(), vars)
+                        : templates.render(step.def(), vars);
         Map<String, Object> spec = Values.map(rendered);
         if (spec == null) {
             throw new RuleProblem(ErrorCode.RULE_MISMATCH, "步骤定义无效", null, null, null);
@@ -187,6 +189,36 @@ final class StepRunner {
             default -> throw new RuleProblem(
                     ErrorCode.RULE_MISMATCH, "不支持的步骤类型 " + step.type(), null, null, null);
         };
+    }
+
+    /** message 留到断言不成立时再渲染：成功的响应里常常没有错误文字对应的变量。 */
+    private Map<String, Object> renderAssert(Map<String, Object> def, Map<String, Object> vars) {
+        LinkedHashMap<String, Object> copy = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : def.entrySet()) {
+            copy.put(entry.getKey(), "message".equals(entry.getKey())
+                    ? entry.getValue()
+                    : templates.render(entry.getValue(), vars));
+        }
+        return copy;
+    }
+
+    /** 上游的错误文字。变量取不到或渲染出空白时只给固定的开头，不把这次失败变成规则失配。 */
+    private String businessMessage(Object raw, Map<String, Object> vars) {
+        if (raw == null) {
+            return RuleEngine.BUSINESS_REJECTED;
+        }
+        String text;
+        try {
+            text = Values.text(templates.render(raw, vars));
+        } catch (RuntimeException ex) {
+            return RuleEngine.BUSINESS_REJECTED;
+        }
+        // 空白留到脱敏之后再压（RuleEngine.clipBusiness）：先压会让带空白的秘密对不上。
+        text = text == null ? "" : text.strip();
+        if (text.isEmpty()) {
+            return RuleEngine.BUSINESS_REJECTED;
+        }
+        return RuleEngine.BUSINESS_REJECTED + "：" + text;
     }
 
     /** code、use 和 credential 是字面量。into 和 timeout_ms 仍走模板。 */
@@ -590,12 +622,17 @@ final class StepRunner {
             boolean allowSessionExpired
     ) {
         boolean sessionExpiredOnFail = false;
+        boolean businessErrorOnFail = false;
         if (spec.containsKey("on_fail")) {
             Object mode = spec.get("on_fail");
-            if (!(mode instanceof String text) || !"session_expired".equals(text)) {
-                fail("on_fail 目前只支持 session_expired");
+            if ("session_expired".equals(mode)) {
+                sessionExpiredOnFail = allowSessionExpired;
+            } else if ("business_error".equals(mode)) {
+                // 和 session_expired 一样只在能力步骤里生效；登录步骤里仍按登录失败处理。
+                businessErrorOnFail = allowSessionExpired;
+            } else {
+                fail("on_fail 只支持 session_expired 或 business_error");
             }
-            sessionExpiredOnFail = allowSessionExpired;
         }
         boolean needsResponse = false;
         for (String key : spec.keySet()) {
@@ -619,7 +656,7 @@ final class StepRunner {
         try {
             for (Map.Entry<String, Object> entry : spec.entrySet()) {
                 switch (entry.getKey()) {
-                    case "on_fail" -> {
+                    case "on_fail", "message" -> {
                         // 修饰键已在上面校验。
                     }
                     case "status" -> checkStatus(entry.getValue(), status);
@@ -682,6 +719,10 @@ final class StepRunner {
                 Map<String, Object> piece = DevTraceDraft.assertPiece(spec, false);
                 HttpCalls.attachWarnings(piece, List.of(warning));
                 return new Outcome(null, null, null, null, true, piece, null, List.of(warning));
+            }
+            if (businessErrorOnFail) {
+                throw new RuleProblem(
+                        ErrorCode.INVALID_INPUT, businessMessage(spec.get("message"), vars), null, null, null);
             }
             fail(ex.summary);
         }

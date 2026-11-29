@@ -221,6 +221,44 @@ class SessionExpiryValidationTest {
     }
 
     @Test
+    void businessErrorNeeds115AndMessageOnlyGoesWithIt() {
+        String steps = """
+                  - request: {method: POST, path: /a}
+                  - extract:
+                      code: {jsonpath: "$.code"}
+                      msg: {jsonpath: "$.msg", optional: true}
+                  - assert:
+                      equals: {code: "0"}
+                      on_fail: business_error
+                      message: "{{msg}}"
+                """;
+        SemVer v115 = SemVer.parse("1.15.0");
+        assertThat(ConchValidator.validate(ConchParser.parse(conch("1.15.0", "", steps)),
+                ConchValidator.Context.of(v115)).errors()).isEmpty();
+        assertThat(ConchValidator.validate(ConchParser.parse(conch("1.14.0", "", steps)),
+                ConchValidator.Context.of(v115)).errors())
+                .anyMatch(i -> ValidationCodes.MIN_CRAB_VERSION.equals(i.code())
+                        && i.message().contains("1.15.0"));
+
+        for (String bad : List.of(
+                "  - request: {method: POST, path: /a}\n  - assert: {status: 200, message: \"失败\"}\n",
+                "  - request: {method: POST, path: /a}\n"
+                        + "  - assert: {status: 200, on_fail: session_expired, message: \"失败\"}\n",
+                "  - request: {method: POST, path: /a}\n"
+                        + "  - assert: {status: 200, on_fail: business_error, message: \"  \"}\n",
+                "  - request: {method: POST, path: /a}\n"
+                        + "  - assert: {status: 200, on_fail: business_error, message: 12}\n",
+                "  - request: {method: POST, path: /a}\n"
+                        + "  - assert: {status: 200, on_fail: business_error, message: \"" + "长".repeat(201) + "\"}\n",
+                "  - request: {method: POST, path: /a}\n  - assert: {on_fail: business_error}\n")) {
+            assertThat(ConchValidator.validate(ConchParser.parse(conch("1.15.0", "", bad)),
+                    ConchValidator.Context.of(v115)).errors())
+                    .as(bad)
+                    .anyMatch(i -> ValidationCodes.SESSION_EXPIRY.equals(i.code()));
+        }
+    }
+
+    @Test
     void canonicalJsonUnchangedWhenNewFieldsOmitted() throws Exception {
         ConchDoc plain = ConchParser.parse(conch("1.11.0",
                 "  alive_check:\n    request: {method: GET, path: /me}\n    expect_not_redirect: /login\n",

@@ -1873,7 +1873,7 @@ final class AuthoringCalls {
                     sections.add("templates_scripts");
                 }
                 case ValidationCodes.SESSION_EXPIRY -> {
-                    hints.add("检查会话失效判定：auth.expired_when 使用字面量判断键（不可仅用 2xx 状态码，不可写 5xx）；assert 的 on_fail: session_expired 只能写在能力步骤且至少带一个判断条件，且 min_crab_version 不低于 1.12.0。");
+                    hints.add("检查会话失效判定：auth.expired_when 使用字面量判断键（不可仅用 2xx 状态码，不可写 5xx）；assert 的 on_fail: session_expired 只能写在能力步骤且至少带一个判断条件，且 min_crab_version 不低于 1.12.0；on_fail: business_error 同样只能写在能力步骤，message 只能和它一起写（非空字符串，最多 200 个字符），min_crab_version 不低于 1.15.0。");
                     sections.add("session_expiry");
                 }
                 case ValidationCodes.AUTH_ORIGIN -> {

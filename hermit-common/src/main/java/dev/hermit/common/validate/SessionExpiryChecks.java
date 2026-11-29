@@ -25,6 +25,10 @@ public final class SessionExpiryChecks {
     public static final SemVer MIN_CRAB_VERSION = SemVer.parse("1.12.0");
     public static final int MAX_EXPIRED_RULES = 16;
     public static final String ON_FAIL_SESSION_EXPIRED = "session_expired";
+    /** 1.15.0 起：断言不成立按上游业务拒绝处理，返回 {@code INVALID_INPUT}，可带 {@code message}。 */
+    public static final String ON_FAIL_BUSINESS_ERROR = "business_error";
+    public static final SemVer BUSINESS_ERROR_VERSION = SemVer.parse("1.15.0");
+    public static final int MAX_MESSAGE_LENGTH = 200;
 
     /** {@code auth.expired_when} 单条规则支持的判断键。 */
     public static final List<String> EXPIRED_KEYS = List.of(
@@ -77,6 +81,29 @@ public final class SessionExpiryChecks {
                     ValidationCodes.MIN_CRAB_VERSION,
                     "min_crab_version",
                     "使用 " + String.join("、", used) + " 时 min_crab_version 必须不低于 1.12.0"));
+        }
+    }
+
+    /** 用了 {@code on_fail: business_error} 或 assert 的 {@code message} 时，{@code min_crab_version} 必须不低于 1.15.0。 */
+    static void businessErrorVersion(ConchDoc doc, List<ValidationIssue> errors) {
+        if (doc.minCrabVersion().compareTo(BUSINESS_ERROR_VERSION) >= 0) {
+            return;
+        }
+        for (Action action : doc.actions().values()) {
+            if (action == null) {
+                continue;
+            }
+            for (Step step : FlowSteps.flat(action.steps())) {
+                if ("assert".equals(step.type()) && step.def() != null
+                        && (ON_FAIL_BUSINESS_ERROR.equals(step.def().get("on_fail"))
+                                || step.def().containsKey("message"))) {
+                    errors.add(ConchValidator.issue(
+                            ValidationCodes.MIN_CRAB_VERSION,
+                            "min_crab_version",
+                            "使用 assert 的 on_fail: business_error 或 message 时 min_crab_version 必须不低于 1.15.0"));
+                    return;
+                }
+            }
         }
     }
 
@@ -156,8 +183,9 @@ public final class SessionExpiryChecks {
                 errors.add(expiry(child, "on_fail 只能写在能力步骤的 assert 里，不能写在 auth.steps"));
             }
             Object value = spec.get("on_fail");
-            if (!(value instanceof String text) || !ON_FAIL_SESSION_EXPIRED.equals(text)) {
-                errors.add(expiry(child, "on_fail 目前只支持 session_expired"));
+            if (!(value instanceof String text)
+                    || !(ON_FAIL_SESSION_EXPIRED.equals(text) || ON_FAIL_BUSINESS_ERROR.equals(text))) {
+                errors.add(expiry(child, "on_fail 只支持 session_expired 或 business_error"));
             }
             boolean hasCondition = false;
             for (String key : spec.keySet()) {
@@ -168,6 +196,17 @@ public final class SessionExpiryChecks {
             }
             if (!hasCondition) {
                 errors.add(expiry(path, "assert 写了 on_fail 时至少要写一个断言条件，例如 not_contains 或 not_equals"));
+            }
+        }
+        if (spec.containsKey("message")) {
+            String child = path + ".message";
+            Object value = spec.get("message");
+            if (!ON_FAIL_BUSINESS_ERROR.equals(spec.get("on_fail"))) {
+                errors.add(expiry(child, "message 只能和 on_fail: business_error 一起写"));
+            } else if (!(value instanceof String text) || text.isBlank()) {
+                errors.add(expiry(child, "message 必须是非空字符串，例如 \"{{msg}}\""));
+            } else if (text.length() > MAX_MESSAGE_LENGTH) {
+                errors.add(expiry(child, "message 最多 " + MAX_MESSAGE_LENGTH + " 个字符"));
             }
         }
         for (Map.Entry<String, Object> entry : spec.entrySet()) {

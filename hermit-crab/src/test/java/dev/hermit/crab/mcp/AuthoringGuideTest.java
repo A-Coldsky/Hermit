@@ -148,7 +148,7 @@ class AuthoringGuideTest {
 
         AuthoringGuide.SectionMatch starter = AuthoringGuide.findSection("starter").orElseThrow();
         assertThat(starter.id()).isEqualTo(AuthoringGuide.STARTER_SECTION);
-        assertThat(starter.content()).contains("conch: my_system").contains("min_crab_version: 1.14.0");
+        assertThat(starter.content()).contains("conch: my_system").contains("min_crab_version: 1.15.0");
         assertThat(AuthoringGuide.findSection("auth_component")).isPresent();
         assertThat(AuthoringGuide.findSection("授权器")).isPresent();
         assertThat(AuthoringGuide.findSection("starter_template")).isPresent();
@@ -187,7 +187,7 @@ class AuthoringGuideTest {
 
     @Test
     void starterTemplateValidatesCleanlyWithZeroWarningsAndAllRecoverySectionsExist() {
-        assertThat(AuthoringGuide.pitfalls()).hasSize(10);
+        assertThat(AuthoringGuide.pitfalls()).hasSize(11);
         assertThat(AuthoringGuide.pitfalls()).allSatisfy(item -> assertThat(item).contains("❌").contains("✅"));
 
         CrabRuntime runtime = CrabRuntime.open(new CrabPaths(temp.resolve("starter")), CrabConfig.defaults());

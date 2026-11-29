@@ -48,6 +48,9 @@ public final class RuleEngine implements ConchExecutor {
     private static final Logger LOG = Logger.getLogger(RuleEngine.class.getName());
 
     /** 能力请求被上游以 HTTP 400 拒绝。不是规则失配，不计入回滚。 */
+    /** {@code on_fail: business_error} 的断言不成立时，错误说明的固定开头。MCP 提示按它识别。 */
+    public static final String BUSINESS_REJECTED = "上游拒绝了这次操作";
+    private static final int BUSINESS_MESSAGE_LIMIT = 300;
     static final String UPSTREAM_INPUT_REJECTED = "上游拒绝了输入（HTTP 400）。请修改参数后重试。";
 
     /** 这次请求现取的入参、凭证、配置和时钟。待输入登录不保存，接着登录也不覆盖回去。 */
@@ -2096,10 +2099,12 @@ public final class RuleEngine implements ConchExecutor {
         if (!success) {
             error = new ExecutionError(
                     code,
-                    HttpCalls.clipPublic(HttpCalls.presentUpstream(scrubLogText(message, logRedactor))),
+                    clipBusiness(code, HttpCalls.clipPublic(
+                            HttpCalls.presentUpstream(scrubLogText(message, logRedactor)))),
                     index,
                     redactor.redact(type),
-                    HttpCalls.clipPublic(HttpCalls.presentUpstream(scrubLogText(summary, logRedactor))));
+                    clipBusiness(code, HttpCalls.clipPublic(
+                            HttpCalls.presentUpstream(scrubLogText(summary, logRedactor)))));
         }
         Object masked = success ? OutputMask.apply(data, redactor) : null;
         // 没有追踪要落库时不必再把所有秘密展开一遍。
@@ -2114,6 +2119,16 @@ public final class RuleEngine implements ConchExecutor {
                 scrubbedLogs,
                 version,
                 request.traceId());
+    }
+
+    /** 上游的业务错误文字在脱敏之后再截断：先截断会把秘密切成认不出的半截。 */
+    private static String clipBusiness(ErrorCode code, String text) {
+        int limit = BUSINESS_REJECTED.length() + 1 + BUSINESS_MESSAGE_LIMIT;
+        if (code != ErrorCode.INVALID_INPUT || text == null || !text.startsWith(BUSINESS_REJECTED + "：")
+                || text.codePointCount(0, text.length()) <= limit) {
+            return text;
+        }
+        return text.substring(0, text.offsetByCodePoints(0, limit)) + "…";
     }
 
     private static Set<String> currentDownloadTokens() {
@@ -2559,7 +2574,7 @@ public final class RuleEngine implements ConchExecutor {
             if (!"assert".equals(step.type())) {
                 continue;
             }
-            if ("session_expired".equals(step.def().get("on_fail"))) {
+            if (handlesFailure(step)) {
                 return true;
             }
             if (!step.def().containsKey("status")) {
@@ -2586,7 +2601,13 @@ public final class RuleEngine implements ConchExecutor {
                 continuation.steps(), continuation.from(), actual, continuation.parent());
     }
 
-    /** 在遇到下一次 request 或 repeat 之前，本分支（含嵌套 if）是否含 assert(on_fail: session_expired)。 */
+    /** 带 on_fail（session_expired 或 business_error）的断言自己决定这次响应算什么，非 2xx 也交给它。 */
+    private static boolean handlesFailure(Step step) {
+        Object mode = step.def().get("on_fail");
+        return "session_expired".equals(mode) || "business_error".equals(mode);
+    }
+
+    /** 在遇到下一次 request 或 repeat 之前，本分支（含嵌套 if）是否含带 on_fail 的 assert。 */
     private static boolean hasSessionExpiredAssertBeforeRequest(List<Step> steps) {
         for (Step step : steps) {
             if ("request".equals(step.type())) {
@@ -2607,7 +2628,7 @@ public final class RuleEngine implements ConchExecutor {
             if (FlowSteps.isFlow(step)) {
                 return false;
             }
-            if ("assert".equals(step.type()) && "session_expired".equals(step.def().get("on_fail"))) {
+            if ("assert".equals(step.type()) && handlesFailure(step)) {
                 return true;
             }
         }

@@ -2029,7 +2029,7 @@ class AuthoringMcpTest {
             assertThat(overData.path("quickReference").asText()).contains("- if:").contains("- repeat:");
             assertThat(overData.path("starterTemplate").asText())
                     .contains("conch: my_system")
-                    .contains("min_crab_version: 1.14.0")
+                    .contains("min_crab_version: 1.15.0")
                     .contains("related: []");
             assertThat(overData.path("pitfalls").isArray()).isTrue();
             assertThat(overData.path("workflow").isArray()).isTrue();
@@ -2113,7 +2113,7 @@ class AuthoringMcpTest {
                 assertThat(body.path("ok").asBoolean()).isFalse();
                 assertThat(body.path("fixHints").isArray()).isTrue();
                 assertThat(body.path("fixHints").toString())
-                        .contains("1.14.0")
+                        .contains("1.15.0")
                         .contains("credentials: {}")
                         .contains("examples")
                         .contains("{{login.xxx}}");
@@ -3019,8 +3019,8 @@ class AuthoringMcpTest {
             // 1. 指南正文无旧版本残留且精确说明 Uint8Array 返回值与 4 参数 AES
             JsonNode guideFields = structured(server.call(session, "hermit_dev__guide", Map.of("section", "fields")));
             assertThat(guideFields.path("content").asText())
-                    .contains("当前 Crab 兼容版本为 1.14.0")
-                    .doesNotContain("当前 Crab 兼容版本为 1.13.0");
+                    .contains("当前 Crab 兼容版本为 1.15.0")
+                    .doesNotContain("当前 Crab 兼容版本为 1.14.0");
             JsonNode guideScripts = structured(server.call(session, "hermit_dev__guide", Map.of("section", "templates_scripts")));
             assertThat(guideScripts.path("content").asText())
                     .contains("统一返回 `Uint8Array`")

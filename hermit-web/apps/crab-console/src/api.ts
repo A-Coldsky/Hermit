@@ -588,7 +588,7 @@ export interface DevTraceStep {
   extractCount?: number
   variables?: DevTraceVariable[]
   assertions?: string[]
-  /** `assert` 写了 `on_fail: session_expired` 时为 `'session_expired'`。 */
+  /** `assert` 写了 `on_fail` 时是它的值：`'session_expired'` 或 `'business_error'`。 */
   onFail?: string
   passed?: boolean
   /** `if`：用到的判断键、结果和走的分支（`then`、`else`，没有可走的分支时 `none`）。 */

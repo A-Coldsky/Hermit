@@ -47,7 +47,7 @@
 ```
 
 - 变量用 `{{名字}}` 引用：`{{input.x}}` 入参，`{{credential.x}}` 凭证，`{{config.x}}` 配置，`{{response.status}}` 最近一次响应。
-- 判断键（`if`、`until`、`assert` 用）：`status`、`contains`、`not_contains`、`cookie_exists`、`header_exists` 看最近一次响应；`equals: {变量名: 值}`、`not_equals`、`present: 变量名`、`not_present` 看变量。变量名直接写，不加 `{{ }}`。没有「或」。
+- 判断键（`if`、`until`、`assert` 用）：`status`、`contains`、`not_contains`、`cookie_exists`、`header_exists` 看最近一次响应；`equals: {变量名: 值}`、`not_equals`、`present: 变量名`、`not_present` 看变量。变量名直接写，不加 `{{ }}`；`equals` 把两边转成文本再比，数字 `0` 和 `"0"` 相等。没有「或」。
 - 新规则包的 `min_crab_version` 直接写当前版本 `1.15.0`，这样本文档里的写法都能用；改旧包时各特性的最低版本见「把 HAR 写成规则」里的清单。步骤里不认识的键是错误，报错会列出可用的键。
 - `ask`（等用户输入验证码）只能直接写在 `auth.steps` 下。
 - 写或改规则前可用 `hermit_dev__guide` 按章节/关键词查本文档；改已有包或基于 Reef 订阅包二次开发时先用 `hermit_dev__read_yaml` 读原文（Reef 订阅包只读不可直接改，需保存为本地包）；写完用 `hermit_dev__validate` 校验再试跑，以校验结果为准。
@@ -217,7 +217,7 @@ actions:
 
 ### 登录取 CSRF token，写请求带进请求头
 
-常见于登录接口在 JSON 里返回 `csrfToken`（或页面里有隐藏字段、`meta` 标签），之后每个会修改数据的请求都要带 `X-CSRF-Token` 请求头。做法：登录步骤里用 `extract` 取出 token，它在登录成功后存进登录快照；能力步骤用 `{{login.csrf}}` 写进 `headers`。token 是服务器发回的值，不要让用户填，也不要声明成凭证。token 在 HTML 里时把 `jsonpath` 换成 `css`，例如 `{css: "meta[name=csrf-token]", attr: content}`。
+常见于登录接口在 JSON 里返回 `csrfToken`（或页面里有隐藏字段、`meta` 标签），之后每个会修改数据的请求都要带 `X-CSRF-Token` 请求头（头名各站点不同，如 `X-XSRF-Token`，以抓包或页面脚本里的为准）。做法：登录步骤里用 `extract` 取出 token，它在登录成功后存进登录快照；能力步骤用 `{{login.csrf}}` 写进 `headers`。token 是服务器发回的值，不要让用户填，也不要声明成凭证。token 在 HTML 里时把 `jsonpath` 换成 `css`，例如 `{css: "meta[name=csrf-token]", attr: content}`。
 
 ```yaml
 conch: sample_csrf
@@ -714,6 +714,7 @@ auth:
 
 补充：
 
+- 上游用 403 表示没有权限或 CSRF 校验没过时，Crab 分不清，同样按第 2 行算会话失效。登录测试通过、某个能力却每次都返回 `SESSION_EXPIRED` 时，先检查这个请求的请求头（如 CSRF token 的头名）和账号权限。
 - 5xx 的 message 以「上游状态码 N」开头；有响应体时先整段脱敏再截到 4 KiB UTF-8 附在换行后。
 - GET 的 302、304、404、409 等没有步骤接手时直接失败，不会把错误页抽成空列表。`Location` 无法解析的 GET 报「重定向地址无法解析，未跟随」。
 - 规则自身写法错误（如 `status` 不是数字、前面没有 `request`）总是 `RULE_MISMATCH`，不受 `on_fail` 影响，不会引起反复重登。

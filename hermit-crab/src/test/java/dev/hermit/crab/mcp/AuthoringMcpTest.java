@@ -2065,6 +2065,14 @@ class AuthoringMcpTest {
             assertThat(structured(search).path("total").asInt()).isPositive();
             assertThat(structured(search).path("matches").get(0).path("id").asText()).isEqualTo("session_expiry");
 
+            JsonNode none = server.rpc(readOnly.plaintext(), session, 70, "tools/call",
+                    Map.of("name", "hermit_dev__guide", "arguments", Map.of("query", "不存在的词xyz 另一个不存在qwe")));
+            assertThat(structured(none).path("total").asInt()).isZero();
+            assertThat(structured(none).path("note").asText()).contains("1–3 个短关键词");
+            JsonNode many = server.rpc(readOnly.plaintext(), session, 71, "tools/call",
+                    Map.of("name", "hermit_dev__guide", "arguments", Map.of("query", "可选 入参 省略")));
+            assertThat(structured(many).path("total").asInt()).isPositive();
+
             JsonNode both = server.rpc(readOnly.plaintext(), session, 8, "tools/call",
                     Map.of("name", "hermit_dev__guide", "arguments", Map.of("section", "steps", "query", "repeat")));
             assertThat(toolError(both).path("code").asText()).isEqualTo("INVALID_INPUT");

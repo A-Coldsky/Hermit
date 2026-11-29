@@ -909,7 +909,7 @@ final class McpCatalog {
         tools.add(tool(GUIDE,
                 "写规则指南：按章节查询 Hermit 规则包（Conch）YAML 的编写流程与语法参考（与资源 hermit://conches/hermit_dev/guide 同源）。"
                         + "不传参数返回写规则的完整流程（workflow）、当前支持的 Crab 版本、步骤速查、可直接复制修改的 HTTP 起始模板（starterTemplate）、多驱动起始模板列表（starterSections）、高频避坑清单（pitfalls）和章节目录；"
-                        + "传 section 按 starter / starter_auth / starter_auth_use / starter_mcp、章节 id、标题或子标题读取（传 all 获取全文）；传 query 按关键词定位章节。"
+                        + "传 section 按 starter / starter_auth / starter_auth_use / starter_mcp、章节 id、标题或子标题读取（传 all 获取全文）；传 query 按关键词定位章节（1–3 个短关键词，空格分开，任意一个命中就返回）。"
                         + "写或改规则包 YAML 之前应先调用此工具。",
                 guideSchema(),
                 outputSchema ? guideOutputSchema() : null,

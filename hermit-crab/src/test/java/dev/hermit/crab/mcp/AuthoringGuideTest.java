@@ -257,6 +257,26 @@ class AuthoringGuideTest {
         }
     }
 
+    /** 盲测：多个关键词曾被当成一个词，必然 0 条；必填入参和输出改名只在 AI 不一定读的章节里。 */
+    @Test
+    void searchSplitsKeywordsAndStarterShowsRequiredInputAndRenamedOutput() {
+        assertThat(AuthoringGuide.search("可选 入参 省略 query")).isNotEmpty();
+        assertThat(AuthoringGuide.search("  csrf   不存在的词xyz ").toString()).contains("X-CSRF-Token");
+        assertThat(AuthoringGuide.search("不存在的词xyz 另一个不存在qwe")).isEmpty();
+        List<AuthoringGuide.SearchHit> both = AuthoringGuide.search("expired_when business_error");
+        assertThat(both.get(0).id()).isEqualTo("session_expiry");
+        assertThat(AuthoringGuide.search("expired_when").stream().map(AuthoringGuide.SearchHit::id))
+                .containsExactlyInAnyOrderElementsOf(AuthoringGuide.search("EXPIRED_WHEN 不存在的词xyz").stream()
+                        .map(AuthoringGuide.SearchHit::id)
+                        .toList());
+
+        for (String id : List.of("starter", "starter_auth_use")) {
+            assertThat(AuthoringGuide.findSection(id).orElseThrow().content())
+                    .as(id)
+                    .contains("required: true, description:", "value: \"{{rows}}\"");
+        }
+    }
+
     /** 同一条规则只写一处：给 AI 的文字不手写版本号，引用的章节要存在，响应判定只在「判定顺序」里讲。 */
     @Test
     void agentFacingTextKeepsOneSourceOfTruth() throws Exception {

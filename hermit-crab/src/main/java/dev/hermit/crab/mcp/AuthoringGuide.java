@@ -5,6 +5,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -87,19 +89,20 @@ final class AuthoringGuide {
                 idempotent: true
                 mcp: {expose: true, read_only: true}
                 input:
+                  category: {type: string, required: true, description: 分类编码，必填}
                   page: {type: integer, default: 1, minimum: 1, description: 页码，从 1 开始}
                 steps:
                   - request:
                       method: GET
                       path: /api/items
-                      query: {page: "{{input.page}}"}
+                      query: {category: "{{input.category}}", page: "{{input.page}}"}
                   - assert: {status: 200}
                   - extract:
-                      items: {jsonpath: "$.data.items"}
+                      rows: {jsonpath: "$.data.items"}
                 output:
-                  items: {type: array, description: 业务列表}
+                  items: {type: array, description: 业务列表, value: "{{rows}}"}
                 examples:
-                  - input: {page: 1}
+                  - input: {category: notice, page: 1}
                     output:
                       items:
                         - {id: "1", title: 示例条目}
@@ -178,19 +181,20 @@ final class AuthoringGuide {
                 idempotent: true
                 mcp: {expose: true, read_only: true}
                 input:
+                  category: {type: string, required: true, description: 待办分类编码，必填}
                   page: {type: integer, default: 1, minimum: 1, description: 页码，从 1 开始}
                 steps:
                   - request:
                       method: GET
                       path: /api/todos
-                      query: {page: "{{input.page}}"}
+                      query: {category: "{{input.category}}", page: "{{input.page}}"}
                   - assert: {status: 200}
                   - extract:
-                      items: {jsonpath: "$.data.items"}
+                      rows: {jsonpath: "$.data.items"}
                 output:
-                  items: {type: array, description: 待办事项列表}
+                  items: {type: array, description: 待办事项列表, value: "{{rows}}"}
                 examples:
-                  - input: {page: 1}
+                  - input: {category: approval, page: 1}
                     output:
                       items:
                         - {id: "101", title: 采购申请审批}
@@ -461,48 +465,56 @@ final class AuthoringGuide {
         return Optional.empty();
     }
 
+    /** 按空白拆成关键词，任意一个命中就返回；命中关键词多的排前，同样多时标题命中的排前。和 search_capabilities 的拆词一致。 */
     static List<SearchHit> search(String query) {
         if (query == null || query.isBlank()) {
             return List.of();
         }
-        String needle = query.trim().toLowerCase(Locale.ROOT);
-        ArrayList<SearchHit> headingHits = new ArrayList<>();
-        ArrayList<SearchHit> bodyHits = new ArrayList<>();
+        List<String> terms = Arrays.stream(query.toLowerCase(Locale.ROOT).split("[\\s\\p{Z}]+"))
+                .filter(term -> !term.isEmpty())
+                .distinct()
+                .toList();
+        record Ranked(SearchHit hit, int matched, boolean heading) {}
+        ArrayList<Ranked> ranked = new ArrayList<>();
         for (Section section : SECTIONS) {
-            boolean headingMatch = section.id().toLowerCase(Locale.ROOT).contains(needle)
-                    || section.title().toLowerCase(Locale.ROOT).contains(needle)
-                    || section.subsections().stream()
-                            .anyMatch(sub -> sub.title().toLowerCase(Locale.ROOT).contains(needle));
+            String headings = (section.id() + "\n" + section.title() + "\n" + String.join("\n", section.subsectionTitles()))
+                    .toLowerCase(Locale.ROOT);
+            String body = section.content().toLowerCase(Locale.ROOT);
+            boolean headingMatch = terms.stream().anyMatch(headings::contains);
+            int matched = (int) terms.stream()
+                    .filter(term -> headings.contains(term) || body.contains(term))
+                    .count();
+            if (matched == 0) {
+                continue;
+            }
             ArrayList<String> excerpts = new ArrayList<>();
             for (String line : section.content().split("\\R")) {
                 String trimmed = line.trim();
                 if (trimmed.isEmpty() || trimmed.startsWith("```")) {
                     continue;
                 }
-                if (trimmed.toLowerCase(Locale.ROOT).contains(needle)) {
+                String lower = trimmed.toLowerCase(Locale.ROOT);
+                if (terms.stream().anyMatch(lower::contains)) {
                     excerpts.add(truncate(trimmed));
                     if (excerpts.size() >= MAX_EXCERPTS_PER_SECTION) {
                         break;
                     }
                 }
             }
-            if (!headingMatch && excerpts.isEmpty()) {
-                continue;
-            }
-            SearchHit hit = new SearchHit(
-                    section.id(),
-                    section.title(),
-                    section.bytes(),
-                    section.subsectionTitles(),
-                    List.copyOf(excerpts));
-            if (headingMatch) {
-                headingHits.add(hit);
-            } else {
-                bodyHits.add(hit);
-            }
+            ranked.add(new Ranked(
+                    new SearchHit(
+                            section.id(),
+                            section.title(),
+                            section.bytes(),
+                            section.subsectionTitles(),
+                            List.copyOf(excerpts)),
+                    matched,
+                    headingMatch));
         }
-        headingHits.addAll(bodyHits);
-        return List.copyOf(headingHits);
+        ranked.sort(Comparator.comparingInt(Ranked::matched)
+                .reversed()
+                .thenComparing(item -> item.heading() ? 0 : 1));
+        return ranked.stream().map(Ranked::hit).toList();
     }
 
     static String stripDocLinks(String markdown) {

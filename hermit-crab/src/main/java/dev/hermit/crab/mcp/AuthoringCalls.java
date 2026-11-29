@@ -223,7 +223,11 @@ final class AuthoringCalls {
             body.put("query", query);
             body.put("matches", matches);
             body.put("total", matches.size());
-            body.put("note", GUIDE_OVERVIEW_NOTE);
+            body.put(
+                    "note",
+                    matches.isEmpty()
+                            ? "没有章节包含这些关键词。换成 1–3 个短关键词（用空格分开，任意一个命中就返回），或不带参数看章节目录。"
+                            : GUIDE_OVERVIEW_NOTE);
             return McpCalls.ok(body);
         }
         AuthoringGuide.Section quick = AuthoringGuide.quickReference();

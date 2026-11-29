@@ -116,7 +116,7 @@ class AuthoringGuideTest {
                 .noneMatch(title -> title.startsWith("request：") || title.startsWith("assert："));
 
         AuthoringGuide.SectionMatch byId = AuthoringGuide.findSection("session_expiry").orElseThrow();
-        assertThat(byId.title()).isEqualTo("上游响应怎么判：状态码、会话失效与业务错误");
+        assertThat(byId.title()).isEqualTo("上游响应怎么判");
         assertThat(byId.parentId()).isNull();
         assertThat(byId.content()).contains("expired_when").doesNotContain("](");
 
@@ -284,6 +284,10 @@ class AuthoringGuideTest {
         assertThat(referenced).isPositive();
 
         AuthoringGuide.SectionMatch responses = AuthoringGuide.findSection("session_expiry").orElseThrow();
+        // 正文里用「章节名」指路的，章节名要能直接传给 section
+        assertThat(AuthoringGuide.findSection("上游响应怎么判")).isPresent();
+        assertThat(AuthoringGuide.findSection("判定顺序")).isPresent();
+        assertThat(AuthoringGuide.findSection("把 HAR 写成规则")).isPresent();
         assertThat(responses.content()).contains("### 判定顺序", "实际走到的分支", "business_error", "SESSION_EXPIRED");
         String guide = AuthoringGuide.text();
         // 状态码怎么映射只在「判定顺序」里写一遍

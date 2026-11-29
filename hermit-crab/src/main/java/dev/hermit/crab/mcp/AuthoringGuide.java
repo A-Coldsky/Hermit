@@ -42,7 +42,7 @@ final class AuthoringGuide {
             Map.entry("同一账号的只读能力并行", "concurrent_reads"),
             Map.entry("门户和 SSO 登录", "sso_login"),
             Map.entry("授权器", "auth_component"),
-            Map.entry("上游响应怎么判：状态码、会话失效与业务错误", "session_expiry"),
+            Map.entry("上游响应怎么判", "session_expiry"),
             Map.entry("步骤", "steps"),
             Map.entry("模板、输出与脚本", "templates_scripts"),
             Map.entry("发布包与验收", "publish"),

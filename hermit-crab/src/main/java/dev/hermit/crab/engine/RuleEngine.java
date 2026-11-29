@@ -1591,6 +1591,17 @@ public final class RuleEngine implements ConchExecutor {
         int round;
         /** 能力步骤里从 login.* 派生出的变量名；禁止流入未声明 credential: true 的 script。 */
         final Set<String> taintedVars = new LinkedHashSet<>();
+        /**
+         * 非 2xx 响应只因为某个 if 分支里有带 on_fail 的断言才放行时记在这里：
+         * 到下一次 request 或步骤跑完还没有断言接手，就按原来的状态码报错。
+         */
+        PendingStatus pendingStatus;
+    }
+
+    private record PendingStatus(ErrorCode code, String summary, int index, String type) {
+        StepFailure failure(List<StepLog> logs) {
+            return new StepFailure(code, summary, index, type, logs);
+        }
     }
 
     /**
@@ -1685,6 +1696,9 @@ public final class RuleEngine implements ConchExecutor {
                     logs.add(new StepLog(at, step.type(), elapsed(started), null, null, null, null));
                     continue;
                 }
+                if ("request".equals(step.type()) && block.pendingStatus != null) {
+                    throw block.pendingStatus.failure(logs);
+                }
                 Outcome outcome = steps.run(
                         step,
                         vars,
@@ -1729,7 +1743,12 @@ public final class RuleEngine implements ConchExecutor {
                 block.previousRequest = "request".equals(step.type());
                 block.previousBytes = block.previousRequest ? outcome.bodyBytes() : null;
                 // 只打断能力请求，以及业务包 auth.exchange 里无断言兜底的 4xx/5xx。
-                rejectCapabilityStatus(auth, vars, outcome, i, at, step.type(), logs, definitions, continuation);
+                if ("assert".equals(step.type())
+                        && (handlesFailure(step) || step.def().containsKey("status"))) {
+                    block.pendingStatus = null;
+                }
+                rejectCapabilityStatus(
+                        auth, vars, outcome, i, at, step.type(), logs, definitions, continuation, block);
             } catch (StepFailure | SessionLost ex) {
                 // 子步骤已经记过日志和追踪。
                 throw ex;
@@ -1759,6 +1778,9 @@ public final class RuleEngine implements ConchExecutor {
                 // 子步骤超时的，类型已经是那个子步骤的。
                 throw new DeadlineExceeded(at, ex.index >= 0 ? ex.type : step.type(), logs);
             }
+        }
+        if (depth == 0 && block.pendingStatus != null) {
+            throw block.pendingStatus.failure(logs);
         }
         } finally {
             if (draft != null && fixedIndex < 0) {
@@ -2477,16 +2499,22 @@ public final class RuleEngine implements ConchExecutor {
             String type,
             List<StepLog> logs,
             List<Step> definitions,
-            Continuation continuation
+            Continuation continuation,
+            Block block
     ) {
         if (auth) {
             if (vars != null
                     && vars.get(ConchRegistry.AUTH_VAR) instanceof HttpCalls.SecretSource
                     && outcome != null
                     && outcome.status() != null
-                    && outcome.status() >= 400
-                    && !statusExpectationCovers(definitions, position, outcome.status(), continuation)) {
-                throw new StepFailure(ErrorCode.AUTH_FAILED, "登录失败", index, type, logs);
+                    && outcome.status() >= 400) {
+                PendingStatus failed = new PendingStatus(ErrorCode.AUTH_FAILED, "登录失败", index, type);
+                if (!statusExpectationCovers(definitions, position, outcome.status(), continuation, false)) {
+                    throw failed.failure(logs);
+                }
+                if (!statusExpectationCovers(definitions, position, outcome.status(), continuation, true)) {
+                    block.pendingStatus = failed;
+                }
             }
             return;
         }
@@ -2503,16 +2531,18 @@ public final class RuleEngine implements ConchExecutor {
         if (status >= 300 && status < 400 && !isGet(outcome.method())) {
             return;
         }
-        if (statusExpectationCovers(definitions, position, status, continuation)) {
-            return;
+        PendingStatus failed = status == 400
+                ? new PendingStatus(ErrorCode.INVALID_INPUT, UPSTREAM_INPUT_REJECTED, index, type)
+                : unresolvedLocation(outcome)
+                        ? new PendingStatus(ErrorCode.UPSTREAM_ERROR, HttpCalls.UNRESOLVED_LOCATION, index, type)
+                        : new PendingStatus(ErrorCode.UPSTREAM_ERROR, HttpCalls.upstreamStatus(status), index, type);
+        if (!statusExpectationCovers(definitions, position, status, continuation, false)) {
+            throw failed.failure(logs);
         }
-        if (status == 400) {
-            throw new StepFailure(ErrorCode.INVALID_INPUT, UPSTREAM_INPUT_REJECTED, index, type, logs);
+        // 只靠 if 分支里的 on_fail 断言放行的：实际走的分支没有断言接手时，稍后仍按这个状态码报错。
+        if (!statusExpectationCovers(definitions, position, status, continuation, true)) {
+            block.pendingStatus = failed;
         }
-        if (unresolvedLocation(outcome)) {
-            throw new StepFailure(ErrorCode.UPSTREAM_ERROR, HttpCalls.UNRESOLVED_LOCATION, index, type, logs);
-        }
-        throw new StepFailure(ErrorCode.UPSTREAM_ERROR, HttpCalls.upstreamStatus(status), index, type, logs);
     }
 
     /** 这次停住是因为 Location 无法解析，而不是普通的未跟随 3xx。 */
@@ -2539,16 +2569,18 @@ public final class RuleEngine implements ConchExecutor {
             List<Step> definitions,
             int requestIndex,
             int actual,
-            Continuation continuation
+            Continuation continuation,
+            boolean strict
     ) {
-        return statusExpectationCoversFrom(definitions, requestIndex + 1, actual, continuation);
+        return statusExpectationCoversFrom(definitions, requestIndex + 1, actual, continuation, strict);
     }
 
     private static boolean statusExpectationCoversFrom(
             List<Step> definitions,
             int startIndex,
             int actual,
-            Continuation continuation
+            Continuation continuation,
+            boolean strict
     ) {
         for (int j = startIndex; j < definitions.size(); j++) {
             Step step = definitions.get(j);
@@ -2562,8 +2594,9 @@ public final class RuleEngine implements ConchExecutor {
                 }
                 List<Step> thenBranch = FlowSteps.branch(step, "then");
                 List<Step> elseBranch = FlowSteps.branch(step, "else");
-                if (hasSessionExpiredAssertBeforeRequest(thenBranch)
-                        || hasSessionExpiredAssertBeforeRequest(elseBranch)) {
+                // strict：分支里的 on_fail 断言不一定会执行，不算已经接住。
+                if (!strict && (hasSessionExpiredAssertBeforeRequest(thenBranch)
+                        || hasSessionExpiredAssertBeforeRequest(elseBranch))) {
                     return true;
                 }
                 if (containsRequest(thenBranch) || containsRequest(elseBranch)) {
@@ -2601,7 +2634,7 @@ public final class RuleEngine implements ConchExecutor {
             return false;
         }
         return statusExpectationCoversFrom(
-                continuation.steps(), continuation.from(), actual, continuation.parent());
+                continuation.steps(), continuation.from(), actual, continuation.parent(), strict);
     }
 
     /** 带 on_fail（session_expired 或 business_error）的断言自己决定这次响应算什么，非 2xx 也交给它。 */

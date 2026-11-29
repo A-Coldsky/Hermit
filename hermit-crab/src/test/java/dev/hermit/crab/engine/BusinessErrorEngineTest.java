@@ -109,6 +109,39 @@ class BusinessErrorEngineTest {
     }
 
     @Test
+    void non2xxIsOnlyExcusedWhenTheBranchThatRanActuallyAsserts() {
+        ConchDoc doc = doc();
+        try (SessionManager sessions = new SessionManager()) {
+            RuleEngine engine = engine(sessions, doc);
+
+            // 走到带断言的分支：由断言判断。
+            ExecutionResult taken = run(engine, doc, "branch_taken");
+            assertThat(taken.error().code()).isEqualTo(ErrorCode.INVALID_INPUT);
+            assertThat(taken.error().message()).isEqualTo("上游拒绝了这次操作");
+
+            // 走了另一个分支：没有断言接手，422 不能当成成功。
+            ExecutionResult untaken = run(engine, doc, "branch_untaken");
+            assertThat(untaken.success()).isFalse();
+            assertThat(untaken.error().code()).isEqualTo(ErrorCode.UPSTREAM_ERROR);
+            assertThat(untaken.error().failedStepType()).isEqualTo("request");
+
+            // 后面还有请求时，在发出下一次请求之前就报错。
+            hits.set(0);
+            ExecutionResult next = run(engine, doc, "branch_untaken_then_request");
+            assertThat(next.error().code()).isEqualTo(ErrorCode.UPSTREAM_ERROR);
+            assertThat(hits.get()).isEqualTo(1);
+
+            // session_expired 的断言同样处理。
+            ExecutionResult expiry = run(engine, doc, "branch_untaken_expiry");
+            assertThat(expiry.error().code()).isEqualTo(ErrorCode.UPSTREAM_ERROR);
+
+            // 2xx 走了没有断言的分支仍然成功。
+            ExecutionResult fine = run(engine, doc, "branch_ok");
+            assertThat(fine.success()).as(String.valueOf(fine.error())).isTrue();
+        }
+    }
+
+    @Test
     void messageIsOptionalRedactedFlattenedAndClipped() {
         ConchDoc doc = doc();
         try (SessionManager sessions = new SessionManager()) {
@@ -170,6 +203,12 @@ class BusinessErrorEngineTest {
             yaml.append(action(name, name, "message: \"{{msg}}\""));
         }
         yaml.append(action("no_message", "empty_title", ""));
+        yaml.append(branch("branch_taken", "unprocessable", "NO_STOCK", "business_error", ""));
+        yaml.append(branch("branch_untaken", "unprocessable", "NEVER", "business_error", ""));
+        yaml.append(branch("branch_untaken_then_request", "unprocessable", "NEVER", "business_error",
+                "- request: {method: POST, path: /api/ok}\n"));
+        yaml.append(branch("branch_untaken_expiry", "unprocessable", "NEVER", "session_expired", ""));
+        yaml.append(branch("branch_ok", "ok", "NEVER", "business_error", ""));
         ConchDoc doc = ConchParser.parse(yaml.toString());
         assertThat(ConchValidator.validate(doc, ConchValidator.Context.of(CrabVersion.CURRENT)).errors()).isEmpty();
         return doc;
@@ -196,6 +235,34 @@ class BusinessErrorEngineTest {
                     notes: 测试
                     related: []
                 """.formatted(name, name, path, message);
+    }
+
+    private static String branch(String name, String path, String when, String onFail, String tail) {
+        return """
+                  %s:
+                    title: 分支 %s
+                    description: 提交一条记录，只有一个分支带断言
+                    mcp: {expose: true}
+                    steps:
+                      - request: {method: POST, path: /api/%s}
+                      - extract:
+                          code: {jsonpath: "$.code"}
+                      - if:
+                          equals: {code: "%s"}
+                          then:
+                            - assert:
+                                equals: {code: "0"}
+                                on_fail: %s
+                          else:
+                            - set: {seen: "yes"}
+                """.formatted(name, name, path, when, onFail)
+                + tail.indent(6)
+                + """
+                    output: {ok: {type: string, description: 结果, value: ok}}
+                    examples: [{input: {}, output: {ok: ok}}]
+                    notes: 测试
+                    related: []
+                """;
     }
 
     private RuleEngine engine(SessionManager sessions, ConchDoc doc) {

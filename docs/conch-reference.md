@@ -759,7 +759,7 @@ auth:
 - `message` 可以不写，只能和 `on_fail: business_error` 一起写，最多 200 个字符，不能引用 `login` 或 `credential`。它是模板，断言不成立时才渲染；变量取不到或渲染出空白时只返回「上游拒绝了这次操作」。渲染结果里的连续空白和换行压成一个空格，超过 300 个字符截断，已知凭证照常替换成 `***`。
 - 只能写在能力步骤里（不能写在 `auth.steps`），同一步至少要写一个断言条件。
 - 不重新登录，也不重放，`idempotent: true` 的能力也一样：同样的参数再发一次结果相同。
-- 这次 `request` 之后、下一个 `request` 之前有这样的 `assert` 时，401/403 以外的非 2xx 状态码也交给它判断，不再直接返回 `UPSTREAM_ERROR`。401/403、登录重定向和 `auth.expired_when` 仍然先按会话失效处理。
+- 这次 `request` 之后、下一个 `request` 之前有这样的 `assert` 时，401/403 以外的非 2xx 状态码也交给它判断，不再直接返回 `UPSTREAM_ERROR`。401/403、登录重定向和 `auth.expired_when` 仍然先按会话失效处理。这条 `assert` 写在 `if` 的分支里时，只有实际走到的分支里有带 `on_fail` 或 `status` 的 `assert` 执行了才算接住；走了另一个分支，调用在下一个 `request` 之前（或步骤结束时）仍按原来的状态码失败。
 - 会话失效的业务码写 `auth.expired_when` 或 `on_fail: session_expired`，其余的业务拒绝写 `on_fail: business_error`，两者不要混用。规则自身写法错误仍是 `RULE_MISMATCH`。
 - 返回 `INVALID_INPUT` 不计入 Tide 的「上游故障突增」和「规则失配突增」告警。
 

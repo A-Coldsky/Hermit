@@ -15,6 +15,7 @@ import {
   parseReefBootstrap,
   REEF_GUIDE_SNOOZE_DAYS,
   snoozeReefGuide,
+  updateReefStatus,
 } from '../reef-guide'
 import { refreshPending } from '../status'
 
@@ -56,6 +57,7 @@ async function submit() {
     text.value = ''
     snoozeThreeDays.value = false
     closedByConnect = true
+    updateReefStatus(connection)
     notifyReefConnected()
     void refreshPending()
     ElMessage.success('已连接 Reef，正在同步规则包目录')

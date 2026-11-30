@@ -86,6 +86,10 @@ export interface ConchSummary {
   /** 上一版的 package.zip 还在本机。没有这个字段时，页面按不能退回处理。 */
   previousPresent?: boolean
   fixHint?: string | null
+  /** 正式包所属 Reef 未连接或与当前 Reef 公钥不同：本机验签通过仍可离线调用，不同步也不上报。 */
+  officialOffline?: boolean
+  /** 离线正式包原来源 Reef 的可读标签（不含令牌明文）。 */
+  sourceReefLabel?: string | null
 }
 
 export interface CredentialField {
@@ -233,6 +237,10 @@ export interface ConchDetail {
   previousPresent?: boolean
   /** 下一步。正式包是更新、退回或等发布方出新版，本地规则包是到「规则包与账号」重新导入。 */
   fixHint?: string | null
+  /** 正式包所属 Reef 未连接或与当前 Reef 公钥不同：本机验签通过仍可离线调用，不同步也不上报。 */
+  officialOffline?: boolean
+  /** 离线正式包原来源 Reef 的可读标签（不含令牌明文）。 */
+  sourceReefLabel?: string | null
 }
 
 /** 身份里的一个成员：某个规则包（某个来源那一份）的一个账号。 */
@@ -333,6 +341,8 @@ export interface AuthenticatorView {
   reefVersion?: string | null
   reefDisabled?: boolean
   reefDisabledAt?: string | null
+  officialOffline?: boolean
+  sourceReefLabel?: string | null
   previousVersion?: string | null
   previousDisabled?: boolean
   previousPresent?: boolean
@@ -1037,6 +1047,8 @@ export interface CatalogConch {
   previousDisabled?: boolean
   /** 上一版的 package.zip 还在本机。没有这个字段时，页面按不能退回处理。 */
   previousPresent?: boolean
+  /** 本机已安装其他 Reef（签名公钥不同）的同名正式包，不能静默覆盖，需先取消订阅旧包。 */
+  otherReefConflict?: boolean
 }
 
 export interface Catalog {
@@ -1073,6 +1085,29 @@ export interface UnsubscribeResult {
   subscribed: false
 }
 
+export interface ReefProfile {
+  id: string
+  name: string
+  url: string
+  owner: string | null
+  tokenName: string | null
+  tokenPrefix: string | null
+  publicKeyFingerprint: string
+  active: boolean
+  /** 本机主密钥变化导致已存令牌密文无法解密时为 true；需重新导入初始化 JSON。 */
+  unreadable: boolean
+  createdAt: string | null
+  updatedAt: string | null
+  lastConnectedAt: string | null
+}
+
+export interface ReefConfigConnection {
+  url: string
+  tokenPrefix: string | null
+  publicKeyFingerprint: string | null
+  active: boolean
+}
+
 /** `source` 为 `BOOTSTRAP`、`CONFIG`，或尚未配置时的 null。响应不含令牌明文。 */
 export interface ReefConnection {
   configured: boolean
@@ -1084,6 +1119,12 @@ export interface ReefConnection {
   publicKeyFingerprint: string | null
   instanceId: string
   importedAt: string | null
+  activeProfileId?: string | null
+  activeProfileName?: string | null
+  explicitlyDisconnected?: boolean
+  hasConfigConnection?: boolean
+  configConnection?: ReefConfigConnection | null
+  profiles?: ReefProfile[]
 }
 
 /** 控制台保存的上报开关。`intervalSeconds` 至少为 60，并覆盖 config.yml。 */
@@ -1266,10 +1307,27 @@ export const api = {
   rollback: (conch: string) => http.post<UpdateResult>(`${conchPath(conch)}/rollback`),
   unsubscribe: (conch: string) => http.del<UnsubscribeResult>(`${conchPath(conch)}/subscription`),
 
-  /** 当前生效的 Reef 连接。令牌只返回前缀。 */
+  /** 当前生效的 Reef 连接及已保存连接列表。令牌只返回前缀。 */
   reef: () => http.get<ReefConnection>(`${base}/reef`),
   /** 导入引导 JSON。服务端会先连 Reef 校验令牌，再热更新本进程。 */
-  importReefBootstrap: (body: unknown) => http.post<ReefConnection>(`${base}/reef/bootstrap`, body),
+  importReefBootstrap: (body: unknown, options?: { mode?: 'replace' | 'add'; name?: string }) => {
+    const params = new URLSearchParams()
+    if (options?.mode === 'add') params.set('mode', 'add')
+    const trimmedName = options?.name?.trim()
+    if (trimmedName) params.set('name', trimmedName)
+    const qs = params.toString()
+    return http.post<ReefConnection>(`${base}/reef/bootstrap${qs ? `?${qs}` : ''}`, body)
+  },
+  /** 主动断开 Reef 连接。本机已安装正式规则包保持验签可离线调用，同步与上报暂停。 */
+  disconnectReef: () => http.post<ReefConnection>(`${base}/reef/disconnect`),
+  /** 切换回 config.yml / 环境变量配置的 Reef 连接（先探活）。 */
+  activateConfigReef: () => http.post<ReefConnection>(`${base}/reef/config/activate`),
+  /** 切换到指定已保存的 Reef 连接（先探活，失败时保持当前连接不变）。 */
+  activateReefProfile: (id: string) => http.post<ReefConnection>(`${base}/reef/profiles/${seg(id)}/activate`),
+  /** 重命名已保存的 Reef 连接。 */
+  renameReefProfile: (id: string, name: string) => http.put<ReefConnection>(`${base}/reef/profiles/${seg(id)}`, { name }),
+  /** 删除已保存的 Reef 连接；若为当前生效连接则同时断开。 */
+  deleteReefProfile: (id: string) => http.del<ReefConnection>(`${base}/reef/profiles/${seg(id)}`),
 
   authenticators: () => http.get<{ authenticators: AuthenticatorView[] }>(`${base}/authenticators`),
   checkAuthBinding: (conch: string, account: string, authAccount: string) =>

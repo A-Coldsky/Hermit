@@ -10,6 +10,7 @@ import java.security.PublicKey;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.stream.Stream;
@@ -50,6 +51,17 @@ public final class InstalledConches {
         if (paths == null || key == null || registry == null) {
             throw new IllegalArgumentException("paths, key, and registry are required");
         }
+        return loadAll(paths, conch -> key, registry);
+    }
+
+    /**
+     * 按规则包各自的来源 Reef 公钥逐一验签载入磁盘上的正式包；支持断开连接或切换至其他 Reef 后
+     * 仍继续安全载入旧来源的已安装正式包。
+     */
+    public static LoadReport loadAll(CrabPaths paths, Function<String, PublicKey> keyResolver, ConchRegistry registry) {
+        if (paths == null || keyResolver == null || registry == null) {
+            throw new IllegalArgumentException("paths, keyResolver, and registry are required");
+        }
         List<String> loaded = new ArrayList<>();
         List<ConchOutcome> failures = new ArrayList<>();
         try (Stream<Path> children = Files.list(paths.conches())) {
@@ -60,6 +72,7 @@ public final class InstalledConches {
                     continue;
                 }
                 synchronized (ConchFileLocks.of(conch)) {
+                    PublicKey key = keyResolver.apply(conch);
                     loadOne(paths, key, registry, conch, loaded, failures);
                 }
             }
@@ -90,6 +103,12 @@ public final class InstalledConches {
         }
         if (!ConchFiles.safeSegment(version)) {
             failures.add(failure(conch, version, SyncReasons.PATH_UNSAFE));
+            return;
+        }
+        if (key == null) {
+            failures.add(failure(conch, version, SyncReasons.NOT_LOADED));
+            LOG.log(Level.WARNING, "skip installed conch {0} version {1} because no trusted Reef public key matches",
+                    new Object[] {conch, version});
             return;
         }
         Path zip = ConchFiles.versionDir(paths, conch, version).resolve("package.zip");

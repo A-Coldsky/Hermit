@@ -69,6 +69,34 @@ final class SyncStore {
         });
     }
 
+    /** 切换不同公钥的 Reef 或断开连接时清理同步缓存，防止旧 Reef 的 ETag、目录与修复提示串入新连接。 */
+    public void clearForReefSwitch() {
+        Db.transaction(dataSource, connection -> {
+            try (PreparedStatement statement = connection.prepareStatement("""
+                    DELETE FROM sync_state
+                    WHERE name IN ('manifest_etag', 'manifest_snapshot', 'catalog_entries', 'catalog_synced_at', 'repair_notices', 'rejected_versions')
+                    """)) {
+                statement.executeUpdate();
+            }
+            return null;
+        });
+    }
+
+    /** 退订正式包时一并清掉版本成功记录，避免日后订阅另一台 Reef 的同名包复用旧版本记录。 */
+    void clearVersionSuccess(String conch) {
+        if (conch == null || conch.isBlank()) {
+            return;
+        }
+        Db.transaction(dataSource, connection -> {
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "DELETE FROM version_success WHERE conch = ?")) {
+                statement.setString(1, conch);
+                statement.executeUpdate();
+            }
+            return null;
+        });
+    }
+
     /**
      * Last HTTP 200 manifest. Empty means the list was saved and had no entries.
      * Malformed JSON is treated as absent.

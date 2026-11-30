@@ -11,7 +11,7 @@ import {
   WarningFilled,
 } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import PageHeader from '@shared/components/PageHeader.vue'
 import ConchAvatar from '@shared/components/ConchAvatar.vue'
@@ -35,6 +35,7 @@ import {
 import { notifySameSite, sameAuthText, sameSiteText } from '../same-site'
 import LocalHistoryList from '../components/LocalHistoryList.vue'
 import { formatImportIssue } from '../import-issue'
+import { reefConnectedSeq } from '../reef-guide'
 import { refreshPending } from '../status'
 import { canRollback, previousBlockedNote, type PreviousFields } from '../previous'
 import { disabledReasonOnly } from '../disabled'
@@ -538,7 +539,16 @@ async function updateListed(row: ConchSummary) {
   }
 }
 
+function offlineTooltip(row: { sourceReefLabel?: string | null }): string {
+  return row.sourceReefLabel
+    ? `来自其他或已断开的 Reef（${row.sourceReefLabel}）：本机验签通过仍可调用，暂不同步与上报`
+    : '当前未连接原 Reef：本机验签通过仍可调用，暂不同步与上报'
+}
+
 onMounted(load)
+watch(reefConnectedSeq, () => {
+  void load()
+})
 </script>
 
 <template>
@@ -693,6 +703,9 @@ onMounted(load)
             <el-tag type="info" effect="plain" size="small" class="local" data-test="same-auth-tag">共用认证 {{ row.sameAuth.length }} 个包</el-tag>
           </el-tooltip>
           <el-tag v-if="row.reefDisabled" type="warning" effect="plain" size="small" class="local reef-off">Reef 已停用</el-tag>
+          <el-tooltip v-if="row.officialOffline" :content="offlineTooltip(row)" placement="top">
+            <el-tag type="info" effect="plain" size="small" class="local" data-test="official-offline-tag">已离线（不上报）</el-tag>
+          </el-tooltip>
           <el-tag v-if="row.updateAvailable" type="warning" effect="plain" size="small" class="local mono">有新版本 v{{ row.latestVersion }}</el-tag>
         </div>
         <div class="hm-kind-body">
@@ -709,6 +722,9 @@ onMounted(load)
             <p v-if="row.ruleDisabled && disabledReasonOnly(row.message)" class="broken-reason" data-test="rule-message">{{ disabledReasonOnly(row.message) }}</p>
             <p v-if="row.fixHint" class="broken-reason" data-test="fix-hint">{{ row.fixHint }}</p>
             <p v-if="previousBlockedNote(row)" class="broken-reason" data-test="previous-note">{{ previousBlockedNote(row) }}</p>
+            <p v-if="row.officialOffline" class="offline-note" data-test="official-offline-note">
+              当前未连原 Reef<template v-if="row.sourceReefLabel">（{{ row.sourceReefLabel }}）</template>：本机版本仍可调用，暂不同步与上报
+            </p>
             <p v-if="row.reefDisabled" class="reef-off-note">Reef 已停用：本机版本仍可调用，但不会再更新</p>
             <p v-else-if="row.updateAvailable" class="update-note">
               可以更新到 v{{ row.latestVersion }}<template v-if="row.newRequiredCredentials.length">，新版本需要凭证 {{ row.newRequiredCredentials.join('、') }}</template>。进入详情更新
@@ -774,6 +790,9 @@ onMounted(load)
           <el-tag v-if="row.ruleDisabled" type="danger" effect="plain" size="small" class="local" data-test="rule-disabled-tag">已停用</el-tag>
           <el-tag v-if="row.switchedOff" type="danger" effect="plain" size="small" class="local" data-test="switched-off-tag">本机已停用</el-tag>
           <el-tag v-if="row.reefDisabled" type="warning" effect="plain" size="small" class="local reef-off">Reef 已停用</el-tag>
+          <el-tooltip v-if="row.officialOffline" :content="offlineTooltip(row)" placement="top">
+            <el-tag type="info" effect="plain" size="small" class="local" data-test="official-offline-tag">已离线（不上报）</el-tag>
+          </el-tooltip>
           <el-tag v-if="row.updateAvailable" type="warning" effect="plain" size="small" class="local mono">有新版本 v{{ row.latestVersion }}</el-tag>
         </div>
         <div class="hm-kind-body">
@@ -798,6 +817,9 @@ onMounted(load)
             <p v-if="row.ruleDisabled && disabledReasonOnly(row.message)" class="broken-reason" data-test="rule-message">{{ disabledReasonOnly(row.message) }}</p>
             <p v-if="row.fixHint" class="broken-reason" data-test="fix-hint">{{ row.fixHint }}</p>
             <p v-if="previousBlockedNote(row)" class="broken-reason" data-test="previous-note">{{ previousBlockedNote(row) }}</p>
+            <p v-if="row.officialOffline" class="offline-note" data-test="official-offline-note">
+              当前未连原 Reef<template v-if="row.sourceReefLabel">（{{ row.sourceReefLabel }}）</template>：本机版本仍可使用，暂不同步与上报
+            </p>
             <p v-if="row.reefDisabled" class="reef-off-note">Reef 已停用：本机版本仍可使用，但不会再更新</p>
             <p v-else-if="row.updateAvailable" class="update-note">
               可以更新到 v{{ row.latestVersion }}<template v-if="row.newRequiredCredentials?.length">，新版本需要凭证 {{ row.newRequiredCredentials.join('、') }}</template>。更新后绑到它的业务包都用新版本登录。
@@ -1267,6 +1289,12 @@ onMounted(load)
   margin: -4px 0 0;
   font-size: 12.5px;
   color: var(--hm-warning);
+}
+
+.offline-note {
+  margin: -4px 0 0;
+  font-size: 12.5px;
+  color: var(--hm-muted);
 }
 
 .summary {

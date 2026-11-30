@@ -200,6 +200,40 @@ public final class ReportQueue {
         }
     }
 
+    /** 断开 Reef 或切换至不同公钥的 Reef 时清空未发队列与内存计数，避免旧 Reef 指标串报到新 Reef。 */
+    public void clearAllPending() {
+        synchronized (lock) {
+            memoryFailures.clear();
+            memoryCounts.clear();
+            memoryDropped = 0;
+            Db.transaction(dataSource, connection -> {
+                clearPersistedPending(connection);
+                persistedQueued = 0;
+                return null;
+            });
+        }
+    }
+
+    /** 在尚无活跃 ReportQueue 实例时直接清空数据库内残留的待发送上报表。 */
+    public static void clearPersistedPending(DataSource dataSource) {
+        Db.transaction(dataSource, connection -> {
+            clearPersistedPending(connection);
+            return null;
+        });
+    }
+
+    private static void clearPersistedPending(Connection connection) throws SQLException {
+        try (PreparedStatement s1 = connection.prepareStatement("DELETE FROM report_queue");
+             PreparedStatement s2 = connection.prepareStatement("DELETE FROM rollback_queue");
+             PreparedStatement s3 = connection.prepareStatement("DELETE FROM hourly_counts");
+             PreparedStatement s4 = connection.prepareStatement("DELETE FROM report_meta")) {
+            s1.executeUpdate();
+            s2.executeUpdate();
+            s3.executeUpdate();
+            s4.executeUpdate();
+        }
+    }
+
     void ack(Pending pending) {
         synchronized (lock) {
             Db.transaction(dataSource, connection -> {

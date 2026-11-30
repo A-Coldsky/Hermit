@@ -100,6 +100,7 @@ public final class Invoker {
      */
     private final ConcurrentHashMap<String, CompletableFuture<Void>> idempotencyInFlight = new ConcurrentHashMap<>();
     private volatile ReportQueue reportQueue;
+    private volatile java.util.function.Predicate<String> officialReportFilter = conch -> true;
     private volatile KnownSecrets knownSecrets = KnownSecrets.empty();
     private volatile VersionSuccess versionSuccess;
     private volatile McpForwarder mcpForwarder;
@@ -152,6 +153,10 @@ public final class Invoker {
 
     public void bindHooks(ReportQueue reportQueue) {
         this.reportQueue = reportQueue;
+    }
+
+    public void bindOfficialReportFilter(java.util.function.Predicate<String> filter) {
+        this.officialReportFilter = filter == null ? conch -> true : filter;
     }
 
     public void bindKnownSecrets(KnownSecrets knownSecrets) {
@@ -825,7 +830,7 @@ public final class Invoker {
         }
         String version = result.conchVersion() == null ? "" : result.conchVersion();
         ReportQueue reports = reportQueue;
-        if (reports != null) {
+        if (reports != null && officialReportFilter.test(invocation.conch())) {
             try {
                 reports.record(invocation.conch(), version, invocation.action(), result);
             } catch (RuntimeException ex) {

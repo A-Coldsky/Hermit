@@ -16,6 +16,7 @@ import ConfigPanel from '../components/ConfigPanel.vue'
 import DeveloperPanel from '../components/DeveloperPanel.vue'
 import ShellSwapLoader from '../components/ShellSwapLoader.vue'
 import { refreshPending } from '../status'
+import { reefConnectedSeq } from '../reef-guide'
 import { unsubscribeAuthenticatorMessage, unsubscribeMessage } from '../copy'
 import { canRollback, previousBlockedNote } from '../previous'
 import { repairConch, updateConch } from '../update'
@@ -568,6 +569,12 @@ watch(
   },
   { immediate: true },
 )
+
+watch(reefConnectedSeq, () => {
+  if (!unmounted && !working.value) {
+    void load()
+  }
+})
 </script>
 
 <template>
@@ -584,6 +591,7 @@ watch(
         <KindBadge v-if="detail" :kind="detail.isAuthenticator ? 'auth' : detail.driver ?? 'http'" large />
         <el-tag v-if="detail?.version && !detail.repairRequired" type="info" effect="light" round class="mono">v{{ detail.version }}</el-tag>
         <el-tag v-if="local" type="info" effect="plain" round>本地</el-tag>
+        <el-tag v-if="detail?.officialOffline" type="info" effect="plain" round data-test="official-offline-tag">已离线（不上报）</el-tag>
         <el-tag v-if="detail?.ruleDisabled" type="danger" effect="plain" round>已停用</el-tag>
         <el-tag v-if="detail?.switchedOff" type="danger" effect="plain" round data-test="switched-off-tag">本机已停用</el-tag>
         <el-tag v-if="detail?.reefDisabled" type="warning" effect="plain" round>Reef 已停用</el-tag>
@@ -631,6 +639,19 @@ watch(
     </template>
 
     <template v-else-if="detail">
+      <el-alert
+        v-if="detail.officialOffline"
+        type="info"
+        show-icon
+        :closable="false"
+        title="该正式规则包当前处于离线模式"
+        data-test="official-offline-alert"
+      >
+        <template #default>
+          本机已安装版本已通过原 Reef 签名校验，仍可正常调用；因当前未连接原 Reef<template v-if="detail.sourceReefLabel">（{{ detail.sourceReefLabel }}）</template>，同步更新与 Tide 上报已暂停。
+          <router-link to="/reef">前往「连接 Reef」</router-link>
+        </template>
+      </el-alert>
       <el-alert
         v-if="detail.ruleDisabled"
         type="error"

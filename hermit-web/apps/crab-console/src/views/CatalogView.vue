@@ -322,12 +322,16 @@ watch(reefConnectedSeq, () => {
             <ShellSwapLoader v-if="installing === row.conch" compact label="正在换上新壳…" data-test="row-swap" />
             <div v-else class="tags">
               <el-tag v-if="row.localConflict" type="warning" effect="plain" size="small" data-test="local-active-tag">本机同名的本地包生效中</el-tag>
+              <el-tag v-if="row.otherReefConflict" type="warning" effect="plain" size="small" data-test="other-reef-conflict-tag">来自其他 Reef</el-tag>
               <el-tag v-if="row.subscribed" type="success" effect="plain" size="small">已订阅</el-tag>
-              <el-tag v-else-if="!row.localConflict" type="info" effect="plain" size="small">未订阅</el-tag>
+              <el-tag v-else-if="!row.localConflict && !row.otherReefConflict" type="info" effect="plain" size="small">未订阅</el-tag>
               <el-tag v-if="row.ruleDisabled" type="danger" effect="plain" size="small" data-test="rule-disabled-tag">已停用</el-tag>
-              <el-tag v-else-if="row.installed && !row.localConflict && !row.repairRequired" type="info" effect="plain" size="small" class="mono">
+              <el-tag v-else-if="row.installed && !row.localConflict && !row.repairRequired && !row.otherReefConflict" type="info" effect="plain" size="small" class="mono">
                 已安装 v{{ row.installedVersion }}
               </el-tag>
+              <span v-if="row.otherReefConflict" class="conflict-hint" data-test="other-reef-conflict-hint">
+                本机已安装其他 Reef 的同名包，请先在「规则包与账号」取消订阅后再订阅此包
+              </span>
               <span v-if="row.message" class="damage" data-test="repair-message">{{ row.message }}</span>
               <span v-if="row.fixHint" class="damage" data-test="fix-hint">{{ row.fixHint }}</span>
               <el-tag
@@ -351,7 +355,7 @@ watch(reefConnectedSeq, () => {
             <el-button v-if="needsRepair(row)" link type="warning" :loading="busy === row.conch" data-test="repair" @click="repair(row)">修复</el-button>
             <el-button v-else-if="row.updateAvailable" link type="primary" :loading="busy === row.conch" @click="update(row)">更新</el-button>
             <el-button v-if="row.subscribed" link type="danger" :loading="busy === row.conch" @click="unsubscribe(row)">取消订阅</el-button>
-            <el-button v-else link type="primary" :loading="busy === row.conch" @click="subscribe(row)">订阅</el-button>
+            <el-button v-else link type="primary" :disabled="Boolean(row.otherReefConflict)" :loading="busy === row.conch" data-test="catalog-subscribe" @click="subscribe(row)">订阅</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -427,6 +431,13 @@ watch(reefConnectedSeq, () => {
 .damage {
   flex-basis: 100%;
   color: var(--el-color-danger);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.conflict-hint {
+  flex-basis: 100%;
+  color: var(--el-color-warning-dark-2);
   font-size: 12px;
   line-height: 1.5;
 }

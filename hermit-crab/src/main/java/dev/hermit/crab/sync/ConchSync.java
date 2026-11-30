@@ -5,6 +5,7 @@ import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.PublicKey;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -82,7 +83,43 @@ public final class ConchSync {
      */
     private final ReentrantLock syncLock = new ReentrantLock();
     private volatile Consumer<SyncReport> reportListener;
+    private volatile OfficialSourceTracker sourceTracker = OfficialSourceTracker.SINGLE_REEF;
     private int credentialDeleteFailures;
+
+    /**
+     * 追踪已安装正式包来自哪把 Reef 公钥，用于多 Reef 切换与离线保留：
+     * 非当前活跃 Reef 的包不参与当前同步、停用判定或覆盖，但验签时仍使用其来源公钥。
+     */
+    public interface OfficialSourceTracker {
+        OfficialSourceTracker SINGLE_REEF = new OfficialSourceTracker() {
+            @Override
+            public boolean belongsToCurrentReef(String conch) {
+                return true;
+            }
+
+            @Override
+            public boolean isFromOtherReef(String conch) {
+                return false;
+            }
+
+            @Override
+            public void recordCurrentSource(String conch) {
+            }
+
+            @Override
+            public PublicKey keyForOfficial(String conch) {
+                return null;
+            }
+        };
+
+        boolean belongsToCurrentReef(String conch);
+
+        boolean isFromOtherReef(String conch);
+
+        void recordCurrentSource(String conch);
+
+        PublicKey keyForOfficial(String conch);
+    }
 
     public ConchSync(
             SyncSettings settings,
@@ -146,6 +183,18 @@ public final class ConchSync {
         this.reef = new ReefClient(this.settings, client);
     }
 
+    public void bindSourceTracker(OfficialSourceTracker tracker) {
+        this.sourceTracker = tracker == null ? OfficialSourceTracker.SINGLE_REEF : tracker;
+    }
+
+    public static void clearSyncCache(DataSource dataSource) {
+        new SyncStore(dataSource).clearForReefSwitch();
+    }
+
+    public static boolean hasCurrentPointer(CrabPaths paths, String conch) {
+        return ConchFiles.safeSegment(conch) && ConchFiles.readCurrent(paths, conch).isPresent();
+    }
+
     public DisabledConches disabledConches() {
         return disabledConches;
     }
@@ -159,9 +208,16 @@ public final class ConchSync {
      * so a download is not verified with a different key than the one that started the sync.
      */
     public void retarget(SyncSettings next) {
+        retarget(next, false);
+    }
+
+    public void retarget(SyncSettings next, boolean keyChanged) {
         syncLock.lock();
         try {
             settings.set(Objects.requireNonNull(next, "settings"));
+            if (keyChanged) {
+                store.clearForReefSwitch();
+            }
         } finally {
             syncLock.unlock();
         }
@@ -169,6 +225,11 @@ public final class ConchSync {
 
     private SyncSettings settings() {
         return settings.get();
+    }
+
+    private PublicKey verifyKeyFor(String conch) {
+        PublicKey resolved = sourceTracker.keyForOfficial(conch);
+        return resolved != null ? resolved : settings().reefKey();
     }
 
     /**
@@ -241,6 +302,10 @@ public final class ConchSync {
             }
             if (registry.origin(conch) == Origin.LOCAL) {
                 throw new SubscriptionException(409, ErrorCode.INVALID_INPUT, SubscriptionException.LOCAL_CONFLICT);
+            }
+            if (sourceTracker.isFromOtherReef(conch)) {
+                throw new SubscriptionException(409, ErrorCode.CONFLICT,
+                        "本机已安装另一台 Reef 的同名规则包，请先在「规则包与账号」退订旧包后再订阅。");
             }
             boolean already = subscriptions.contains(conch);
             refreshCatalog();
@@ -349,6 +414,9 @@ public final class ConchSync {
             if (!subscriptions.contains(conch)) {
                 throw new UpdateException(404, ErrorCode.NOT_FOUND, SubscriptionException.NOT_SUBSCRIBED);
             }
+            if (sourceTracker.isFromOtherReef(conch)) {
+                throw new UpdateException(409, ErrorCode.CONFLICT, "该规则包来自其他 Reef，请先切回来源 Reef 后再更新。");
+            }
             if (disabledConches.contains(conch)) {
                 // Tombstone means Reef stopped distributing. Do not download, whether or not
                 // the local files are still loaded.
@@ -410,7 +478,7 @@ public final class ConchSync {
             VerifiedConch verified;
             try {
                 Path zip = ConchFiles.versionDir(paths, conch, target).resolve("package.zip");
-                verified = ConchPackage.readVerified(ConchFiles.readZip(paths, zip), settings().reefKey());
+                verified = ConchPackage.readVerified(ConchFiles.readZip(paths, zip), verifyKeyFor(conch));
                 if (!conch.equals(verified.manifest().conch()) || !target.equals(verified.manifest().version())) {
                     throw new UpdateException(409, ErrorCode.CONFLICT, "上一版无法读取。当前版本没有改动。");
                 }
@@ -743,6 +811,10 @@ public final class ConchSync {
                     conches.add(outcome(entry, OutcomeKind.SKIPPED_LOCAL, SyncReasons.LOCAL_KEPT));
                     continue;
                 }
+                if (sourceTracker.isFromOtherReef(entry.conch())) {
+                    conches.add(new ConchOutcome(entry.conch(), entry.version(), OutcomeKind.NOT_SUBSCRIBED, null));
+                    continue;
+                }
                 if (subscriptions.contains(entry.conch())) {
                     // Reef listed it again. Drop the tombstone before any download so a later
                     // failure can retry as a normal update.
@@ -766,10 +838,11 @@ public final class ConchSync {
         List<String> removed = new ArrayList<>();
         // Withdraw only a subscribed official conch Reef dropped, including unloaded installs
         // (RULE_DISABLED / REPAIR_REQUIRED). Leave unsubscribed names, never-installed names,
-        // and Origin.LOCAL alone.
+        // packages belonging to another Reef, and Origin.LOCAL alone.
         LinkedHashSet<String> installedOfficial = new LinkedHashSet<>(registry.snapshot().keySet());
         for (String subscribed : subscriptions.names()) {
             if (subscribed != null && !present.contains(subscribed)
+                    && sourceTracker.belongsToCurrentReef(subscribed)
                     && !disabledConches.contains(subscribed)
                     && (previouslyInstalled(subscribed)
                             || (ConchFiles.safeSegment(subscribed)
@@ -781,7 +854,7 @@ public final class ConchSync {
             if (present.contains(conch)) {
                 continue;
             }
-            if (!subscriptions.contains(conch) || isLocal(conch)) {
+            if (!subscriptions.contains(conch) || isLocal(conch) || !sourceTracker.belongsToCurrentReef(conch)) {
                 continue;
             }
             deactivate(conch, conches);
@@ -856,7 +929,7 @@ public final class ConchSync {
         List<String> names = new ArrayList<>(disabledConches.names());
         names.sort(String::compareTo);
         for (String name : names) {
-            if (name == null || listed.contains(name) || isLocal(name)) {
+            if (name == null || listed.contains(name) || isLocal(name) || !sourceTracker.belongsToCurrentReef(name)) {
                 continue;
             }
             rows.add(absentDisabledRow(name));
@@ -905,16 +978,17 @@ public final class ConchSync {
         }
         String installedVersion = doc != null ? doc.version().toString() : pointer;
         boolean local = name != null && registry.origin(name) == Origin.LOCAL;
-        boolean disabled = name != null && disabledConches.contains(name);
-        boolean subscribed = name != null && subscriptions.contains(name);
-        boolean untrusted = doc == null && badSignatureUnloaded(name);
-        boolean installed = (doc != null || pointer != null) && !untrusted;
-        List<String> newly = local || doc == null ? List.of() : newlyRequired(doc, entry.requiredCredentials());
-        boolean updateAvailable = !local && !disabled && subscribed && installed
+        boolean otherReef = !local && name != null && sourceTracker.isFromOtherReef(name);
+        boolean disabled = !otherReef && name != null && disabledConches.contains(name);
+        boolean subscribed = !otherReef && name != null && subscriptions.contains(name);
+        boolean untrusted = !otherReef && doc == null && badSignatureUnloaded(name);
+        boolean installed = !otherReef && (doc != null || pointer != null) && !untrusted;
+        List<String> newly = local || otherReef || doc == null ? List.of() : newlyRequired(doc, entry.requiredCredentials());
+        boolean updateAvailable = !local && !otherReef && !disabled && subscribed && installed
                 && recommendUpdate(entry, installedVersion);
-        String latestVersion = local ? null : entry.version();
+        String latestVersion = local || otherReef ? null : entry.version();
         String ruleMessage = null;
-        if (!untrusted && !local && !disabled && subscribed && doc == null && pointer != null
+        if (!otherReef && !untrusted && !local && !disabled && subscribed && doc == null && pointer != null
                 && previouslyInstalled(name)) {
             ruleMessage = validationDisableMessage(name, pointer);
         }
@@ -927,18 +1001,19 @@ public final class ConchSync {
                 entry.capabilityCount(),
                 subscribed,
                 installed,
-                installedVersion,
+                otherReef ? null : installedVersion,
                 disabled,
                 local,
                 updateAvailable,
                 latestVersion,
-                local ? List.of() : newly,
+                local || otherReef ? List.of() : newly,
                 untrusted,
                 untrusted ? PackageReason.BAD_SIGNATURE.name() : null,
                 untrusted ? SignatureDamage.MESSAGE : ruleMessage,
                 ruleDisabled,
                 entry.driver(),
-                entry.authUse());
+                entry.authUse(),
+                otherReef);
     }
 
     /**
@@ -1335,6 +1410,7 @@ public final class ConchSync {
                 boolean loadedMatches = loaded != null && version.equals(loaded.version().toString());
                 if (loadedMatches || (loaded == null && loadInstalled(conch, version))) {
                     releaseReefDisable(conch);
+                    sourceTracker.recordCurrentSource(conch);
                     return InstallResult.of(outcome(entry, OutcomeKind.SKIPPED_SAME, SyncReasons.SAME_VERSION));
                 }
                 if (loaded == null && !replaceUnreadable) {
@@ -1380,6 +1456,7 @@ public final class ConchSync {
             }
             // 同版本重装没有换版本：上一版保持原样，不能把当前版记成上一版（否则会出现「退回到自己」）。
             store.recordInstalled(conch, version, clock.instant());
+            sourceTracker.recordCurrentSource(conch);
             try {
                 ConchFiles.prune(paths, conch, VersionRetention.keep(
                         version,
@@ -1536,7 +1613,7 @@ public final class ConchSync {
             if (!Files.isRegularFile(zip) || Files.isSymbolicLink(zip) || Files.size(zip) > ConchFiles.MAX_ZIP_BYTES) {
                 return Optional.empty();
             }
-            VerifiedConch verified = ConchPackage.readVerified(Files.readAllBytes(zip), settings().reefKey());
+            VerifiedConch verified = ConchPackage.readVerified(Files.readAllBytes(zip), verifyKeyFor(conch));
             ConchManifest manifest = verified.manifest();
             if (!conch.equals(manifest.conch())
                     || !latest.equals(manifest.version())
@@ -1618,7 +1695,7 @@ public final class ConchSync {
             if (Files.size(zip) > ConchFiles.MAX_ZIP_BYTES) {
                 return Optional.of(SyncReasons.ZIP_TOO_LARGE);
             }
-            VerifiedConch verified = ConchPackage.readVerified(Files.readAllBytes(zip), settings().reefKey());
+            VerifiedConch verified = ConchPackage.readVerified(Files.readAllBytes(zip), verifyKeyFor(conch));
             if (!conch.equals(verified.manifest().conch()) || !versionText.equals(verified.manifest().version())) {
                 return Optional.of(SyncReasons.MANIFEST_ENTRY_MISMATCH);
             }
@@ -1645,7 +1722,7 @@ public final class ConchSync {
             VerifiedConch verified;
             try {
                 java.nio.file.Path zip = ConchFiles.versionDir(paths, conch, versionText).resolve("package.zip");
-                verified = ConchPackage.readVerified(Files.readAllBytes(zip), settings().reefKey());
+                verified = ConchPackage.readVerified(Files.readAllBytes(zip), verifyKeyFor(conch));
             } catch (RuntimeException | IOException ex) {
                 if (!isLocal(conch)) {
                     registry.remove(conch);
@@ -1699,7 +1776,7 @@ public final class ConchSync {
             if (Files.isSymbolicLink(zip) || !Files.isRegularFile(zip) || Files.size(zip) > ConchFiles.MAX_ZIP_BYTES) {
                 return null;
             }
-            VerifiedConch verified = ConchPackage.readVerified(Files.readAllBytes(zip), settings().reefKey());
+            VerifiedConch verified = ConchPackage.readVerified(Files.readAllBytes(zip), verifyKeyFor(conch));
             if (!conch.equals(verified.manifest().conch()) || !version.equals(verified.manifest().version())) {
                 return null;
             }
@@ -1850,7 +1927,7 @@ public final class ConchSync {
             if (!Files.isRegularFile(zip) || Files.isSymbolicLink(zip) || Files.size(zip) > ConchFiles.MAX_ZIP_BYTES) {
                 return false;
             }
-            VerifiedConch verified = ConchPackage.readVerified(Files.readAllBytes(zip), settings().reefKey());
+            VerifiedConch verified = ConchPackage.readVerified(Files.readAllBytes(zip), verifyKeyFor(conch));
             if (!conch.equals(verified.manifest().conch()) || !version.equals(verified.manifest().version())) {
                 return false;
             }
@@ -1927,7 +2004,7 @@ public final class ConchSync {
         }
         try {
             Path zip = ConchFiles.versionDir(paths, conch, current.get()).resolve("package.zip");
-            VerifiedConch verified = ConchPackage.readVerified(ConchFiles.readZip(paths, zip), settings().reefKey());
+            VerifiedConch verified = ConchPackage.readVerified(ConchFiles.readZip(paths, zip), verifyKeyFor(conch));
             if (!conch.equals(verified.manifest().conch()) || !current.get().equals(verified.manifest().version())) {
                 return null;
             }

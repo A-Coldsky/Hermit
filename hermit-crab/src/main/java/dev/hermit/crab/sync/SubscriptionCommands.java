@@ -85,13 +85,27 @@ public final class SubscriptionCommands {
                 ConchFiles.clearCurrent(paths, conch);
                 // Drop the install record so a later subscribe installs the manifest again.
                 // A lost pointer while still subscribed leaves the record in place.
-                new SyncStore(dataSource).clearInstallHistory(conch);
+                SyncStore syncStore = new SyncStore(dataSource);
+                syncStore.clearInstallHistory(conch);
+                syncStore.clearVersionSuccess(conch);
             }
         }
         disabledConches.clear(conch);
+        deleteOfficialSource(dataSource, conch);
         if (!subscriptions.delete(conch)) {
             return;
         }
         AuditLog.record(dataSource, clock.instant(), actor, AuditKind.CONCH_UNSUBSCRIBED, "OFFICIAL/" + conch, conch);
+    }
+
+    private static void deleteOfficialSource(DataSource dataSource, String conch) {
+        dev.hermit.crab.store.Db.transaction(dataSource, connection -> {
+            try (java.sql.PreparedStatement statement = connection.prepareStatement(
+                    "DELETE FROM official_conch_sources WHERE conch = ?")) {
+                statement.setString(1, conch);
+                statement.executeUpdate();
+            }
+            return null;
+        });
     }
 }

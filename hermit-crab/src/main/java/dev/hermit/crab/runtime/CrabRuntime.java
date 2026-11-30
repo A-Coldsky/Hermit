@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.security.PublicKey;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -17,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -129,6 +131,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
     private static final Duration CONFIG_AUDIT_RETENTION = Duration.ofDays(180);
 
     private final CrabPaths paths;
+    private final CrabConfig rawConfig;
     private final CrabConfig config;
     private final Clock clock;
     private final CrabDatabase database;
@@ -174,7 +177,10 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
     private final AtomicBoolean serving = new AtomicBoolean();
     private final Object lifecycle = new Object();
     private final Object switchLock = new Object();
+    private final Object reefLock = new Object();
+    private final dev.hermit.crab.store.ReefProfileStore reefProfiles;
     private volatile PublicKey reefKey;
+    private volatile String activeReefFingerprint;
     private ConchSync conchSync;
     private LiveReportSettings liveReport;
     private ReportQueue reportQueue;
@@ -205,6 +211,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
     ) {
         this.outboundTls = outboundTls;
         this.previousTls = previousTls;
+        this.rawConfig = config;
         config = ReefBootstrap.overlay(paths, config);
         this.paths = paths;
         this.config = config;
@@ -224,6 +231,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         } finally {
             Arrays.fill(masterKey, (byte) 0);
         }
+        this.reefProfiles = new dev.hermit.crab.store.ReefProfileStore(database.dataSource(), cipher);
         this.accounts = new AccountStore(database.dataSource(), clock);
         this.vault = new CredentialVault(database.dataSource(), cipher, clock);
         if (this.vault.anyUnreadable()) {
@@ -299,6 +307,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         this.invoker.bindAuthenticatorCheck(this::isKnownAuthenticator);
         this.invoker.bindSwitchedOff(this::conchSwitchedOff);
         this.invoker.bindRivals(this::contendingWith);
+        this.invoker.bindOfficialReportFilter(this::isOfficialReportable);
         this.fileStage = new FileStage(
                 paths.data().resolve("files"),
                 clock,
@@ -900,39 +909,141 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         if (!prepared.compareAndSet(false, true)) {
             return;
         }
-        this.reefKey = ReefPublicKeys.read(config.reefPublicKey(), paths.root());
         ReportSettingsStore.Saved saved = new ReportSettingsStore(database.dataSource()).read().orElse(null);
         if (saved != null) {
             reportEnabled = saved.enabled();
             reportIntervalSeconds = saved.intervalSeconds();
         }
-        if (config.reefToken() != null && !config.reefToken().isBlank()) {
-            knownSecrets.add(config.reefToken());
+        if (rawConfig.reefToken() != null && !rawConfig.reefToken().isBlank()) {
+            knownSecrets.add(rawConfig.reefToken());
         }
-        if (config.reefUrl() == null) {
+        PublicKey configKey = ReefPublicKeys.read(rawConfig.reefPublicKey(), paths.root());
+        if (configKey != null) {
+            String configFp = ReefBootstrap.fingerprint(configKey);
+            String configPem = dev.hermit.common.pkg.Ed25519Keys.writePublicPem(configKey);
+            reefProfiles.upsertKey(configFp, configPem, rawConfig.reefUrl(), "配置文件（config.yml）", clock.instant());
+        }
+        dev.hermit.crab.store.ReefProfileStore.ConnectionState state = reefProfiles.readState().orElse(null);
+        if (state == null) {
+            ReefBootstrap.Document stored = ReefBootstrap.readStored(paths).orElse(null);
+            if (stored != null) {
+                seedInitialBootstrapProfile(stored);
+                return;
+            }
+            if (rawConfig.reefUrl() != null) {
+                if (configKey == null) {
+                    throw new IllegalStateException("reef.url is set but reef.public_key is missing");
+                }
+                reefProfiles.writeState(dev.hermit.crab.store.ReefProfileStore.Mode.CONFIG, null, clock.instant());
+                attachConfigReef(configKey);
+                return;
+            }
+            this.reefKey = configKey;
+            this.activeReefFingerprint = configKey == null ? null : ReefBootstrap.fingerprint(configKey);
             return;
         }
-        if (reefKey == null) {
-            throw new IllegalStateException("reef.url is set but reef.public_key is missing");
+        switch (state.mode()) {
+            case DISCONNECTED -> {
+                this.reefKey = null;
+                this.activeReefFingerprint = null;
+            }
+            case CONFIG -> {
+                if (rawConfig.reefUrl() == null) {
+                    this.reefKey = configKey;
+                    this.activeReefFingerprint = configKey == null ? null : ReefBootstrap.fingerprint(configKey);
+                    return;
+                }
+                if (configKey == null) {
+                    throw new IllegalStateException("reef.url is set but reef.public_key is missing");
+                }
+                attachConfigReef(configKey);
+            }
+            case PROFILE -> {
+                dev.hermit.crab.store.ReefProfileStore.Profile profile =
+                        reefProfiles.findProfile(state.activeProfileId()).orElse(null);
+                if (profile == null) {
+                    this.reefKey = null;
+                    this.activeReefFingerprint = null;
+                    return;
+                }
+                dev.hermit.crab.store.ReefProfileStore.KeyEntry keyEntry =
+                        reefProfiles.findKey(profile.publicKeyFingerprint()).orElse(null);
+                if (keyEntry == null || profile.unreadable()) {
+                    LOG.warning("active Reef profile cannot be decrypted or key is missing; staying disconnected");
+                    this.reefKey = null;
+                    this.activeReefFingerprint = null;
+                    return;
+                }
+                String token;
+                try {
+                    token = reefProfiles.decryptToken(profile.id()).orElse(null);
+                } catch (dev.hermit.crab.secure.CredentialDecryptException ex) {
+                    LOG.warning("active Reef profile token cannot be decrypted; staying disconnected");
+                    this.reefKey = null;
+                    this.activeReefFingerprint = null;
+                    return;
+                }
+                if (token == null || token.isBlank()) {
+                    this.reefKey = null;
+                    this.activeReefFingerprint = null;
+                    return;
+                }
+                knownSecrets.add(token);
+                attachReef(
+                        reefUri(profile.url()),
+                        Optional.of(token),
+                        keyEntry.publicKey(),
+                        Duration.ofSeconds(config.syncIntervalSeconds()),
+                        UUID.fromString(instanceId));
+            }
         }
-        URI reefUrl = reefUri(config.reefUrl());
+    }
+
+    private void seedInitialBootstrapProfile(ReefBootstrap.Document stored) {
+        Instant now = clock.instant();
+        Instant importedAt = parseInstantOr(stored.importedAt(), now);
+        String fp = ReefBootstrap.fingerprint(stored.publicKey());
+        String name = dev.hermit.crab.store.ReefProfileStore.defaultName(stored.url(), stored.owner(), stored.tokenName());
+        reefProfiles.upsertKey(fp, stored.publicKeyPem(), stored.url(), name, now);
+        dev.hermit.crab.store.ReefProfileStore.Profile profile = reefProfiles.createProfile(
+                name,
+                stored.url(),
+                stored.token(),
+                ReefBootstrap.tokenPrefix(stored.token()),
+                stored.owner(),
+                stored.tokenName(),
+                fp,
+                importedAt,
+                importedAt);
+        reefProfiles.writeState(dev.hermit.crab.store.ReefProfileStore.Mode.PROFILE, profile.id(), now);
+        knownSecrets.add(stored.token());
+        attachReef(
+                reefUri(stored.url()),
+                Optional.of(stored.token()),
+                stored.publicKey(),
+                Duration.ofSeconds(config.syncIntervalSeconds()),
+                UUID.fromString(instanceId));
+    }
+
+    private void attachConfigReef(PublicKey configKey) {
+        URI reefUrl = reefUri(rawConfig.reefUrl());
         UUID instance = UUID.fromString(instanceId);
-        Optional<String> token = Optional.ofNullable(config.reefToken()).filter(value -> !value.isBlank());
-        attachReef(reefUrl, token, reefKey, Duration.ofSeconds(config.syncIntervalSeconds()), instance);
+        Optional<String> token = Optional.ofNullable(rawConfig.reefToken()).filter(value -> !value.isBlank());
+        attachReef(reefUrl, token, configKey, Duration.ofSeconds(config.syncIntervalSeconds()), instance);
     }
 
     public LoadReport loadInstalledConches() {
         prepare();
-        if (reefKey == null) {
-            if (hasInstalledPointer()) {
-                throw new IllegalStateException("reef.public_key is required to verify installed conches");
-            }
-            localConches.loadStartup();
-            reconcileMissingLocalMembers();
-            return new LoadReport(List.of(), List.of());
+        if (reefKey != null) {
+            backfillMissingOfficialSources(reefKey);
+        }
+        if (hasInstalledPointer() && !hasAnyKeyForInstalledPointers()) {
+            throw new IllegalStateException("reef.public_key is required to verify installed conches");
         }
         paths.conches();
-        LoadReport official = InstalledConches.loadAll(paths, reefKey, registry.scoped(Origin.OFFICIAL));
+        LoadReport official = hasInstalledPointer()
+                ? InstalledConches.loadAll(paths, this::publicKeyForOfficial, registry.scoped(Origin.OFFICIAL))
+                : new LoadReport(List.of(), List.of());
         localConches.loadStartup();
         reconcileMissingLocalMembers();
         return official;
@@ -984,12 +1095,12 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         return registry.has(conch, Origin.OFFICIAL) || readOfficialYaml(conch).isPresent();
     }
 
-    /** 只读获取已安装的 Reef 正式规则包原始 YAML，经当前 Reef 公钥验签，绝不修改原包。 */
+    /** 只读获取已安装的 Reef 正式规则包原始 YAML，按其来源 Reef 公钥验签，绝不修改原包。 */
     public Optional<InstalledConches.VerifiedYaml> readOfficialYaml(String conch) {
         if (conch == null || conch.isBlank()) {
             return Optional.empty();
         }
-        PublicKey key = reefKey;
+        PublicKey key = publicKeyForOfficial(conch);
         if (key == null) {
             return Optional.empty();
         }
@@ -1108,7 +1219,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
 
     public Map<String, Object> reefStatus() {
         prepare();
-        return reefView(ReefBootstrap.readStored(paths).orElse(null));
+        return reefView();
     }
 
     /**
@@ -1117,6 +1228,14 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
      * not undo the import.
      */
     public Map<String, Object> importBootstrap(byte[] body, String actor) {
+        return importBootstrap(body, actor, false, null);
+    }
+
+    /**
+     * 导入初始化 JSON 并启用连接。{@code keepExisting=false} 时替换当前活跃档案（或更新同来源同令牌档案），
+     * {@code keepExisting=true} 时保留既有连接档案并新增一条档案（同公钥/用户/令牌名与地址一致时仍原地刷新）。
+     */
+    public Map<String, Object> importBootstrap(byte[] body, String actor, boolean keepExisting, String customName) {
         if (!Actors.CLI.equals(actor) && !Actors.CONSOLE.equals(actor)) {
             throw new IllegalArgumentException("actor must be cli or console");
         }
@@ -1127,28 +1246,105 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
             throw new ReefBootstrapException(400, ErrorCode.INVALID_INPUT, "bootstrap is larger than 64 KiB");
         }
         ReefBootstrap.Document document = ReefBootstrap.parseImport(body);
+        String resolvedName;
+        if (customName != null && !customName.isBlank()) {
+            try {
+                resolvedName = dev.hermit.crab.store.ReefProfileStore.normalizeName(customName);
+            } catch (IllegalArgumentException ex) {
+                throw new ReefBootstrapException(400, ErrorCode.INVALID_INPUT, ex.getMessage());
+            }
+        } else {
+            resolvedName = dev.hermit.crab.store.ReefProfileStore.defaultName(
+                    document.url(), document.owner(), document.tokenName());
+        }
         ReefBootstrap.probe(document, UUID.fromString(instanceId));
         prepare();
-        if (hasInstalledPointer() && !ReefBootstrap.sameKey(reefKey, document.publicKey())) {
-            throw new ReefBootstrapException(409, ErrorCode.CONFLICT, ReefBootstrap.KEY_CONFLICT);
+        synchronized (reefLock) {
+            Instant now = clock.instant();
+            PublicKey previousKey = reefKey;
+            if (previousKey != null) {
+                backfillMissingOfficialSources(previousKey);
+            }
+            String newFp = ReefBootstrap.fingerprint(document.publicKey());
+            reefProfiles.upsertKey(newFp, document.publicKeyPem(), document.url(), resolvedName, now);
+            String prefix = ReefBootstrap.tokenPrefix(document.token());
+            dev.hermit.crab.store.ReefProfileStore.ConnectionState currentState = reefProfiles.readState().orElse(null);
+            List<dev.hermit.crab.store.ReefProfileStore.Profile> existing = reefProfiles.listProfiles();
+            dev.hermit.crab.store.ReefProfileStore.Profile target = null;
+            if (!keepExisting) {
+                if (currentState != null
+                        && currentState.mode() == dev.hermit.crab.store.ReefProfileStore.Mode.PROFILE
+                        && currentState.activeProfileId() != null) {
+                    target = existing.stream()
+                            .filter(p -> currentState.activeProfileId().equals(p.id()))
+                            .findFirst()
+                            .orElse(null);
+                }
+                if (target == null) {
+                    target = findMatchingProfile(existing, newFp, document.url(), document.owner(), document.tokenName());
+                }
+            } else {
+                target = findMatchingProfile(existing, newFp, document.url(), document.owner(), document.tokenName());
+            }
+            dev.hermit.crab.store.ReefProfileStore.Profile saved;
+            try {
+                if (target != null) {
+                    String nameToUse = (customName != null && !customName.isBlank())
+                            ? resolvedName
+                            : (keepExisting ? target.name() : resolvedName);
+                    saved = reefProfiles.updateProfileCredentials(
+                            target.id(),
+                            nameToUse,
+                            document.url(),
+                            document.token(),
+                            prefix,
+                            document.owner(),
+                            document.tokenName(),
+                            newFp,
+                            now,
+                            now);
+                } else {
+                    saved = reefProfiles.createProfile(
+                            resolvedName,
+                            document.url(),
+                            document.token(),
+                            prefix,
+                            document.owner(),
+                            document.tokenName(),
+                            newFp,
+                            now,
+                            now);
+                }
+            } catch (IllegalStateException ex) {
+                throw new ReefBootstrapException(400, ErrorCode.INVALID_INPUT, ex.getMessage());
+            }
+            reefProfiles.writeState(dev.hermit.crab.store.ReefProfileStore.Mode.PROFILE, saved.id(), now);
+            ReefBootstrap.write(paths, document, now);
+            knownSecrets.add(document.token());
+            boolean keyChanged = previousKey != null && !ReefBootstrap.sameKey(previousKey, document.publicKey());
+            if (keyChanged) {
+                clearPendingReports();
+                lastSync = null;
+            }
+            applyReefConnection(document.url(), Optional.of(document.token()), document.publicKey(), keyChanged);
+            pruneOrphanReefKeys();
+
+            LinkedHashMap<String, Object> detail = new LinkedHashMap<>();
+            detail.put("profileId", saved.id());
+            detail.put("name", saved.name());
+            detail.put("url", document.url());
+            if (document.owner() != null) {
+                detail.put("owner", document.owner());
+            }
+            if (document.tokenName() != null) {
+                detail.put("tokenName", document.tokenName());
+            }
+            if (prefix != null) {
+                detail.put("tokenPrefix", prefix);
+            }
+            AuditLog.record(
+                    database.dataSource(), now, actor, AuditKind.REEF_BOOTSTRAPPED, "reef", ApiJson.write(detail));
         }
-        ReefBootstrap.write(paths, document, clock.instant());
-        knownSecrets.add(document.token());
-        applyImportedReef(document);
-        LinkedHashMap<String, Object> detail = new LinkedHashMap<>();
-        detail.put("url", document.url());
-        if (document.owner() != null) {
-            detail.put("owner", document.owner());
-        }
-        if (document.tokenName() != null) {
-            detail.put("tokenName", document.tokenName());
-        }
-        String prefix = ReefBootstrap.tokenPrefix(document.token());
-        if (prefix != null) {
-            detail.put("tokenPrefix", prefix);
-        }
-        AuditLog.record(
-                database.dataSource(), clock.instant(), actor, AuditKind.REEF_BOOTSTRAPPED, "reef", ApiJson.write(detail));
         try {
             syncOnce(null);
         } catch (RuntimeException ex) {
@@ -1161,6 +1357,236 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
             }
         }
         return reefStatus();
+    }
+
+    /** 断开当前 Reef 连接：停止同步和上报并清理未发队列，已安装的正式规则包仍按各自来源公钥离线保留可用。 */
+    public Map<String, Object> disconnectReef(String actor) {
+        if (!Actors.CLI.equals(actor) && !Actors.CONSOLE.equals(actor)) {
+            throw new IllegalArgumentException("actor must be cli or console");
+        }
+        prepare();
+        synchronized (reefLock) {
+            Instant now = clock.instant();
+            disconnectActiveLocked(now);
+            AuditLog.record(database.dataSource(), now, actor, AuditKind.REEF_DISCONNECTED, "reef", "{}");
+        }
+        return reefStatus();
+    }
+
+    /** 切换到一条已保存的 Reef 连接档案：先探活验证连通与令牌有效，失败时保持当前连接完全不变。 */
+    public Map<String, Object> activateReefProfile(String profileId, String actor) {
+        if (!Actors.CLI.equals(actor) && !Actors.CONSOLE.equals(actor)) {
+            throw new IllegalArgumentException("actor must be cli or console");
+        }
+        prepare();
+        dev.hermit.crab.store.ReefProfileStore.Profile profile = reefProfiles.findProfile(profileId)
+                .orElseThrow(() -> new ReefBootstrapException(404, ErrorCode.NOT_FOUND, "没有这个 Reef 连接"));
+        dev.hermit.crab.store.ReefProfileStore.KeyEntry keyEntry = reefProfiles.findKey(profile.publicKeyFingerprint())
+                .orElseThrow(() -> new ReefBootstrapException(409, ErrorCode.CONFLICT, "该连接缺少签名公钥，请删除后重新导入"));
+        String token;
+        try {
+            token = reefProfiles.decryptToken(profile.id())
+                    .orElseThrow(() -> new ReefBootstrapException(404, ErrorCode.NOT_FOUND, "没有这个 Reef 连接"));
+        } catch (dev.hermit.crab.secure.CredentialDecryptException ex) {
+            throw new ReefBootstrapException(400, ErrorCode.INVALID_INPUT, "该连接的令牌无法解密，请删除后重新导入初始化 JSON");
+        }
+        knownSecrets.add(token);
+        ReefBootstrap.Document doc = new ReefBootstrap.Document(
+                profile.url(),
+                token,
+                keyEntry.publicKeyPem(),
+                keyEntry.publicKey(),
+                profile.owner(),
+                profile.tokenName(),
+                profile.createdAt().toString(),
+                null);
+        ReefBootstrap.probe(doc, UUID.fromString(instanceId));
+        synchronized (reefLock) {
+            Instant now = clock.instant();
+            PublicKey previousKey = reefKey;
+            if (previousKey != null) {
+                backfillMissingOfficialSources(previousKey);
+            }
+            reefProfiles.writeState(dev.hermit.crab.store.ReefProfileStore.Mode.PROFILE, profile.id(), now);
+            reefProfiles.touchConnected(profile.id(), now);
+            ReefBootstrap.write(paths, doc, now);
+            boolean keyChanged = previousKey != null && !ReefBootstrap.sameKey(previousKey, keyEntry.publicKey());
+            if (keyChanged) {
+                clearPendingReports();
+                lastSync = null;
+            }
+            applyReefConnection(profile.url(), Optional.of(token), keyEntry.publicKey(), keyChanged);
+            LinkedHashMap<String, Object> detail = new LinkedHashMap<>();
+            detail.put("profileId", profile.id());
+            detail.put("name", profile.name());
+            detail.put("url", profile.url());
+            if (profile.owner() != null) {
+                detail.put("owner", profile.owner());
+            }
+            AuditLog.record(database.dataSource(), now, actor, AuditKind.REEF_SWITCHED, "reef", ApiJson.write(detail));
+        }
+        try {
+            syncOnce(null);
+        } catch (RuntimeException ex) {
+            LOG.warning("profile switch sync failed: " + ex.getClass().getName());
+        }
+        if (serving.get()) {
+            synchronized (lifecycle) {
+                ensureSyncLoop(false);
+                ensureReportLoops();
+            }
+        }
+        return reefStatus();
+    }
+
+    /** 切换回 config.yml / 环境变量托管的 Reef 连接（先探活，失败不影响当前连接）。 */
+    public Map<String, Object> activateConfigReef(String actor) {
+        if (!Actors.CLI.equals(actor) && !Actors.CONSOLE.equals(actor)) {
+            throw new IllegalArgumentException("actor must be cli or console");
+        }
+        prepare();
+        if (rawConfig.reefUrl() == null || rawConfig.reefUrl().isBlank()) {
+            throw new ReefBootstrapException(409, ErrorCode.NOT_CONFIGURED, "配置文件里没有配置 Reef 连接");
+        }
+        PublicKey configKey = ReefPublicKeys.read(rawConfig.reefPublicKey(), paths.root());
+        if (configKey == null) {
+            throw new ReefBootstrapException(409, ErrorCode.NOT_CONFIGURED, "配置文件里缺少 Reef 签名公钥");
+        }
+        String token = rawConfig.reefToken();
+        if (token != null && !token.isBlank()) {
+            knownSecrets.add(token);
+            ReefBootstrap.Document probeDoc = new ReefBootstrap.Document(
+                    rawConfig.reefUrl(),
+                    token,
+                    dev.hermit.common.pkg.Ed25519Keys.writePublicPem(configKey),
+                    configKey,
+                    null,
+                    null,
+                    null,
+                    null);
+            ReefBootstrap.probe(probeDoc, UUID.fromString(instanceId));
+        }
+        synchronized (reefLock) {
+            Instant now = clock.instant();
+            PublicKey previousKey = reefKey;
+            if (previousKey != null) {
+                backfillMissingOfficialSources(previousKey);
+            }
+            String configFp = ReefBootstrap.fingerprint(configKey);
+            reefProfiles.upsertKey(
+                    configFp,
+                    dev.hermit.common.pkg.Ed25519Keys.writePublicPem(configKey),
+                    rawConfig.reefUrl(),
+                    "配置文件（config.yml）",
+                    now);
+            reefProfiles.writeState(dev.hermit.crab.store.ReefProfileStore.Mode.CONFIG, null, now);
+            ReefBootstrap.delete(paths);
+            boolean keyChanged = previousKey != null && !ReefBootstrap.sameKey(previousKey, configKey);
+            if (keyChanged) {
+                clearPendingReports();
+                lastSync = null;
+            }
+            applyReefConnection(
+                    rawConfig.reefUrl(),
+                    Optional.ofNullable(token).filter(value -> !value.isBlank()),
+                    configKey,
+                    keyChanged);
+            LinkedHashMap<String, Object> detail = new LinkedHashMap<>();
+            detail.put("source", "CONFIG");
+            detail.put("url", rawConfig.reefUrl());
+            AuditLog.record(database.dataSource(), now, actor, AuditKind.REEF_SWITCHED, "reef", ApiJson.write(detail));
+        }
+        try {
+            syncOnce(null);
+        } catch (RuntimeException ex) {
+            LOG.warning("config reef switch sync failed: " + ex.getClass().getName());
+        }
+        if (serving.get()) {
+            synchronized (lifecycle) {
+                ensureSyncLoop(false);
+                ensureReportLoops();
+            }
+        }
+        return reefStatus();
+    }
+
+    public Map<String, Object> renameReefProfile(String profileId, String name, String actor) {
+        if (!Actors.CLI.equals(actor) && !Actors.CONSOLE.equals(actor)) {
+            throw new IllegalArgumentException("actor must be cli or console");
+        }
+        prepare();
+        synchronized (reefLock) {
+            Instant now = clock.instant();
+            dev.hermit.crab.store.ReefProfileStore.Profile renamed;
+            try {
+                renamed = reefProfiles.renameProfile(profileId, name, now);
+            } catch (IllegalArgumentException ex) {
+                int status = "没有这个 Reef 连接".equals(ex.getMessage()) ? 404 : 400;
+                ErrorCode code = status == 404 ? ErrorCode.NOT_FOUND : ErrorCode.INVALID_INPUT;
+                throw new ReefBootstrapException(status, code, ex.getMessage());
+            }
+            reefProfiles.findKey(renamed.publicKeyFingerprint()).ifPresent(key ->
+                    reefProfiles.upsertKey(key.fingerprint(), key.publicKeyPem(), renamed.url(), renamed.name(), now));
+            LinkedHashMap<String, Object> detail = new LinkedHashMap<>();
+            detail.put("profileId", renamed.id());
+            detail.put("name", renamed.name());
+            AuditLog.record(database.dataSource(), now, actor, AuditKind.REEF_PROFILE_RENAMED, "reef", ApiJson.write(detail));
+        }
+        return reefStatus();
+    }
+
+    public Map<String, Object> deleteReefProfile(String profileId, String actor) {
+        if (!Actors.CLI.equals(actor) && !Actors.CONSOLE.equals(actor)) {
+            throw new IllegalArgumentException("actor must be cli or console");
+        }
+        prepare();
+        synchronized (reefLock) {
+            Instant now = clock.instant();
+            dev.hermit.crab.store.ReefProfileStore.Profile existing = reefProfiles.findProfile(profileId)
+                    .orElseThrow(() -> new ReefBootstrapException(404, ErrorCode.NOT_FOUND, "没有这个 Reef 连接"));
+            dev.hermit.crab.store.ReefProfileStore.ConnectionState state = reefProfiles.readState().orElse(null);
+            boolean wasActive = state != null
+                    && state.mode() == dev.hermit.crab.store.ReefProfileStore.Mode.PROFILE
+                    && profileId.equals(state.activeProfileId());
+            if (wasActive) {
+                disconnectActiveLocked(now);
+            }
+            reefProfiles.deleteProfile(profileId);
+            pruneOrphanReefKeys();
+            LinkedHashMap<String, Object> detail = new LinkedHashMap<>();
+            detail.put("profileId", existing.id());
+            detail.put("name", existing.name());
+            detail.put("url", existing.url());
+            AuditLog.record(database.dataSource(), now, actor, AuditKind.REEF_PROFILE_DELETED, "reef", ApiJson.write(detail));
+        }
+        return reefStatus();
+    }
+
+    /** 正式包是否处于离线（未连接 Reef 或来源公钥与当前活跃 Reef 不一致）。单 Reef 正常连接时为 false。 */
+    public boolean isOfficialOffline(String conch) {
+        if (conch == null || conch.isBlank()) {
+            return false;
+        }
+        String activeFp = activeReefFingerprint;
+        if (conchSync == null || activeFp == null) {
+            return true;
+        }
+        String sourceFp = reefProfiles.sourceFingerprint(conch).orElse(null);
+        return sourceFp != null && !activeFp.equals(sourceFp);
+    }
+
+    /** 离线正式包的来源 Reef 可读标签（优先档案名/地址，退回公钥前 12 位）。 */
+    public String officialSourceLabel(String conch) {
+        if (conch == null || conch.isBlank()) {
+            return null;
+        }
+        String fp = reefProfiles.sourceFingerprint(conch).orElse(null);
+        if (fp == null) {
+            return null;
+        }
+        return reefProfiles.findKey(fp)
+                .map(dev.hermit.crab.store.ReefProfileStore.KeyEntry::displayLabel)
+                .orElse(fp.length() > 12 ? fp.substring(0, 12) + "…" : fp);
     }
 
     public FileStage fileStage() {
@@ -1333,6 +1759,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         }
         // 正式包不在了：它的账号离开身份，授权器绑定留着等重新订阅。同名的本地包不受影响。
         identities.packageUnsubscribed(conch, actor);
+        pruneOrphanReefKeys();
     }
 
     public Optional<SyncReport> syncOnce(String requestedBy) {
@@ -2010,6 +2437,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         ConchSync sync = new ConchSync(
                 syncSettings, paths, registry.scoped(Origin.OFFICIAL), vault, database.dataSource(), clock, disabledConches);
         sync.onReport(this::rememberCompletedSync);
+        sync.bindSourceTracker(officialSourceTracker());
         this.conchSync = sync;
         admin.bindStagedDeclarations(sync::stagedDeclaration);
         ReportSettings reportSettings = new ReportSettings(
@@ -2020,20 +2448,21 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         invoker.bindVersionSuccess(database.dataSource(), clock);
         this.reportSender = new ReportSender(liveReport, reportQueue, clock);
         this.reefKey = key;
+        this.activeReefFingerprint = ReefBootstrap.fingerprint(key);
     }
 
-    private void applyImportedReef(ReefBootstrap.Document document) {
-        URI reefUrl = reefUri(document.url());
+    private void applyReefConnection(String urlText, Optional<String> token, PublicKey key, boolean keyChanged) {
+        URI reefUrl = reefUri(urlText);
         UUID instance = UUID.fromString(instanceId);
-        Optional<String> token = Optional.of(document.token());
         if (conchSync == null) {
-            attachReef(reefUrl, token, document.publicKey(), Duration.ofSeconds(config.syncIntervalSeconds()), instance);
+            attachReef(reefUrl, token, key, Duration.ofSeconds(config.syncIntervalSeconds()), instance);
             return;
         }
         SyncSettings current = conchSync.currentSettings();
         conchSync.retarget(new SyncSettings(
-                reefUrl, token, document.publicKey(), current.interval(), current.instanceId()));
-        this.reefKey = document.publicKey();
+                reefUrl, token, key, current.interval(), current.instanceId()), keyChanged);
+        this.reefKey = key;
+        this.activeReefFingerprint = ReefBootstrap.fingerprint(key);
         ReportSettings next = new ReportSettings(
                 reportEnabled, reefUrl, token, instance, CrabVersion.CURRENT.toString());
         if (liveReport == null) {
@@ -2050,41 +2479,315 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         }
     }
 
-    private Map<String, Object> reefView(ReefBootstrap.Document stored) {
+    private void disconnectActiveLocked(Instant now) {
+        PublicKey previousKey = reefKey;
+        if (previousKey != null) {
+            backfillMissingOfficialSources(previousKey);
+        }
+        synchronized (lifecycle) {
+            stopScheduler(syncScheduler);
+            syncScheduler = null;
+            if (reportSendTask != null) {
+                reportSendTask.cancel(false);
+                reportSendTask = null;
+            }
+            stopScheduler(reportScheduler);
+            reportScheduler = null;
+            stopScheduler(memoryScheduler);
+            memoryScheduler = null;
+            clearPendingReports();
+            conchSync = null;
+            reportSender = null;
+            liveReport = null;
+            reportQueue = null;
+            invoker.bindHooks(null);
+            admin.bindStagedDeclarations(conch -> Optional.empty());
+            lastSync = null;
+            reefKey = null;
+            activeReefFingerprint = null;
+        }
+        ConchSync.clearSyncCache(database.dataSource());
+        reefProfiles.writeState(dev.hermit.crab.store.ReefProfileStore.Mode.DISCONNECTED, null, now);
+        ReefBootstrap.delete(paths);
+    }
+
+    private void clearPendingReports() {
+        ReportSender sender = reportSender;
+        if (sender != null) {
+            sender.clearPending();
+            return;
+        }
+        ReportQueue queue = reportQueue;
+        if (queue != null) {
+            queue.clearAllPending();
+            return;
+        }
+        if (database != null) {
+            ReportQueue.clearPersistedPending(database.dataSource());
+        }
+    }
+
+    private ConchSync.OfficialSourceTracker officialSourceTracker() {
+        return new ConchSync.OfficialSourceTracker() {
+            @Override
+            public boolean belongsToCurrentReef(String conch) {
+                return isOfficialMatchingActiveReef(conch);
+            }
+
+            @Override
+            public boolean isFromOtherReef(String conch) {
+                if (conch == null || conch.isBlank()) {
+                    return false;
+                }
+                String activeFp = activeReefFingerprint;
+                if (activeFp == null) {
+                    return false;
+                }
+                String sourceFp = reefProfiles.sourceFingerprint(conch).orElse(null);
+                if (sourceFp == null || activeFp.equals(sourceFp)) {
+                    return false;
+                }
+                return registry.has(conch, Origin.OFFICIAL)
+                        || subscriptions.contains(conch)
+                        || ConchSync.hasCurrentPointer(paths, conch);
+            }
+
+            @Override
+            public void recordCurrentSource(String conch) {
+                String activeFp = activeReefFingerprint;
+                if (activeFp != null && conch != null && !conch.isBlank()) {
+                    reefProfiles.recordOfficialSource(conch, activeFp, clock.instant());
+                }
+            }
+
+            @Override
+            public PublicKey keyForOfficial(String conch) {
+                return publicKeyForOfficial(conch);
+            }
+        };
+    }
+
+    private boolean isOfficialMatchingActiveReef(String conch) {
+        if (conch == null || conch.isBlank()) {
+            return false;
+        }
+        String activeFp = activeReefFingerprint;
+        if (conchSync == null || activeFp == null) {
+            return false;
+        }
+        String sourceFp = reefProfiles.sourceFingerprint(conch).orElse(null);
+        return sourceFp == null || activeFp.equals(sourceFp);
+    }
+
+    private boolean isOfficialReportable(String conch) {
+        if (conch == null || conch.isBlank()) {
+            return false;
+        }
+        String activeFp = activeReefFingerprint;
+        String sourceFp = reefProfiles.sourceFingerprint(conch).orElse(null);
+        if (sourceFp != null) {
+            return conchSync != null && activeFp != null && activeFp.equals(sourceFp);
+        }
+        return reefProfiles.readState()
+                .map(state -> state.mode() != dev.hermit.crab.store.ReefProfileStore.Mode.DISCONNECTED)
+                .orElse(true);
+    }
+
+    private PublicKey publicKeyForOfficial(String conch) {
+        if (conch != null && !conch.isBlank()) {
+            String fp = reefProfiles.sourceFingerprint(conch).orElse(null);
+            if (fp != null) {
+                PublicKey key = reefProfiles.findKey(fp)
+                        .map(dev.hermit.crab.store.ReefProfileStore.KeyEntry::publicKey)
+                        .orElse(null);
+                if (key != null) {
+                    return key;
+                }
+            }
+        }
+        return reefKey;
+    }
+
+    private boolean hasAnyKeyForInstalledPointers() {
+        Path root = paths.conches();
+        if (!Files.isDirectory(root)) {
+            return true;
+        }
+        try (Stream<Path> children = Files.list(root)) {
+            for (Path child : children.filter(Files::isDirectory).toList()) {
+                if (!Files.isRegularFile(child.resolve("current"))) {
+                    continue;
+                }
+                String conch = child.getFileName().toString();
+                if (publicKeyForOfficial(conch) == null) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (IOException ex) {
+            throw new UncheckedIOException("cannot list installed conches", ex);
+        }
+    }
+
+    private void backfillMissingOfficialSources(PublicKey key) {
+        String fp = ReefBootstrap.fingerprint(key);
+        if (fp == null) {
+            return;
+        }
+        Instant now = clock.instant();
+        String pem = dev.hermit.common.pkg.Ed25519Keys.writePublicPem(key);
+        reefProfiles.upsertKey(fp, pem, null, null, now);
+        Path root = paths.conches();
+        if (Files.isDirectory(root)) {
+            try (Stream<Path> children = Files.list(root)) {
+                for (Path child : children.filter(Files::isDirectory).toList()) {
+                    if (Files.isRegularFile(child.resolve("current"))) {
+                        reefProfiles.recordOfficialSourceIfAbsent(child.getFileName().toString(), fp, now);
+                    }
+                }
+            } catch (IOException ex) {
+                LOG.warning("failed to scan installed conches for source backfill: " + ex.getClass().getName());
+            }
+        }
+        for (String subscribed : subscriptions.names()) {
+            if (subscribed != null && !subscribed.isBlank()) {
+                reefProfiles.recordOfficialSourceIfAbsent(subscribed, fp, now);
+            }
+        }
+    }
+
+    private void pruneOrphanReefKeys() {
+        LinkedHashSet<String> keep = new LinkedHashSet<>();
+        String activeFp = activeReefFingerprint;
+        if (activeFp != null) {
+            keep.add(activeFp);
+        }
+        PublicKey configKey = ReefPublicKeys.read(rawConfig.reefPublicKey(), paths.root());
+        if (configKey != null) {
+            String configFp = ReefBootstrap.fingerprint(configKey);
+            if (configFp != null) {
+                keep.add(configFp);
+            }
+        }
+        reefProfiles.pruneOrphanKeys(keep);
+    }
+
+    private static dev.hermit.crab.store.ReefProfileStore.Profile findMatchingProfile(
+            List<dev.hermit.crab.store.ReefProfileStore.Profile> existing,
+            String fp,
+            String url,
+            String owner,
+            String tokenName
+    ) {
+        for (dev.hermit.crab.store.ReefProfileStore.Profile profile : existing) {
+            if (Objects.equals(fp, profile.publicKeyFingerprint())
+                    && Objects.equals(url, profile.url())
+                    && Objects.equals(owner, profile.owner())
+                    && Objects.equals(tokenName, profile.tokenName())) {
+                return profile;
+            }
+        }
+        return null;
+    }
+
+    private static Instant parseInstantOr(String text, Instant fallback) {
+        if (text == null || text.isBlank()) {
+            return fallback;
+        }
+        try {
+            return Instant.parse(text);
+        } catch (RuntimeException ex) {
+            return fallback;
+        }
+    }
+
+    private Map<String, Object> reefView() {
+        dev.hermit.crab.store.ReefProfileStore.ConnectionState state = reefProfiles.readState().orElse(null);
+        List<dev.hermit.crab.store.ReefProfileStore.Profile> savedProfiles = reefProfiles.listProfiles();
+        boolean explicitlyDisconnected = state != null
+                && state.mode() == dev.hermit.crab.store.ReefProfileStore.Mode.DISCONNECTED;
+        String activeProfileId = state != null
+                && state.mode() == dev.hermit.crab.store.ReefProfileStore.Mode.PROFILE
+                ? state.activeProfileId()
+                : null;
+        dev.hermit.crab.store.ReefProfileStore.Profile activeProfile = activeProfileId == null
+                ? null
+                : savedProfiles.stream().filter(p -> activeProfileId.equals(p.id())).findFirst().orElse(null);
+
         String url = null;
-        String token = null;
-        PublicKey key = reefKey;
         String source = null;
+        String owner = null;
+        String tokenName = null;
+        String tokenPrefix = null;
+        String fp = null;
+        String importedAt = null;
+        String activeProfileName = null;
+
         if (conchSync != null) {
             SyncSettings current = conchSync.currentSettings();
             url = current.reefUrl().toString();
-            token = current.token().orElse(null);
-            key = current.reefKey();
-            source = stored == null ? "CONFIG" : "BOOTSTRAP";
-        } else if (config.reefUrl() != null) {
-            url = config.reefUrl();
-            token = config.reefToken();
-            source = stored == null ? "CONFIG" : "BOOTSTRAP";
-        }
-        if (stored != null && "BOOTSTRAP".equals(source)) {
-            url = stored.url();
-            if (token == null) {
-                token = stored.token();
-            }
-            if (key == null) {
-                key = stored.publicKey();
+            fp = ReefBootstrap.fingerprint(current.reefKey());
+            if (activeProfile != null) {
+                source = "BOOTSTRAP";
+                owner = activeProfile.owner();
+                tokenName = activeProfile.tokenName();
+                tokenPrefix = activeProfile.tokenPrefix();
+                importedAt = activeProfile.updatedAt() == null ? null : activeProfile.updatedAt().toString();
+                activeProfileName = activeProfile.name();
+            } else {
+                source = "CONFIG";
+                tokenPrefix = ReefBootstrap.tokenPrefix(current.token().orElse(null));
+                activeProfileName = "配置文件（config.yml）";
             }
         }
+
+        boolean hasConfigConnection = rawConfig.reefUrl() != null && !rawConfig.reefUrl().isBlank()
+                && ReefPublicKeys.read(rawConfig.reefPublicKey(), paths.root()) != null;
+        Map<String, Object> configConnection = null;
+        if (hasConfigConnection) {
+            PublicKey cfgKey = ReefPublicKeys.read(rawConfig.reefPublicKey(), paths.root());
+            LinkedHashMap<String, Object> cfg = new LinkedHashMap<>();
+            cfg.put("url", rawConfig.reefUrl());
+            cfg.put("tokenPrefix", ReefBootstrap.tokenPrefix(rawConfig.reefToken()));
+            cfg.put("publicKeyFingerprint", ReefBootstrap.fingerprint(cfgKey));
+            cfg.put("active", "CONFIG".equals(source));
+            configConnection = cfg;
+        }
+
+        ArrayList<Map<String, Object>> profileRows = new ArrayList<>();
+        for (dev.hermit.crab.store.ReefProfileStore.Profile profile : savedProfiles) {
+            LinkedHashMap<String, Object> row = new LinkedHashMap<>();
+            row.put("id", profile.id());
+            row.put("name", profile.name());
+            row.put("url", profile.url());
+            row.put("owner", profile.owner());
+            row.put("tokenName", profile.tokenName());
+            row.put("tokenPrefix", profile.tokenPrefix());
+            row.put("publicKeyFingerprint", profile.publicKeyFingerprint());
+            row.put("active", conchSync != null && profile.id().equals(activeProfileId));
+            row.put("unreadable", profile.unreadable());
+            row.put("createdAt", profile.createdAt() == null ? null : profile.createdAt().toString());
+            row.put("updatedAt", profile.updatedAt() == null ? null : profile.updatedAt().toString());
+            row.put("lastConnectedAt", profile.lastConnectedAt() == null ? null : profile.lastConnectedAt().toString());
+            profileRows.add(row);
+        }
+
         LinkedHashMap<String, Object> body = new LinkedHashMap<>();
         body.put("configured", url != null);
         body.put("source", source);
         body.put("url", url);
-        body.put("owner", stored == null ? null : stored.owner());
-        body.put("tokenName", stored == null ? null : stored.tokenName());
-        body.put("tokenPrefix", ReefBootstrap.tokenPrefix(token));
-        body.put("publicKeyFingerprint", ReefBootstrap.fingerprint(key));
+        body.put("owner", owner);
+        body.put("tokenName", tokenName);
+        body.put("tokenPrefix", tokenPrefix);
+        body.put("publicKeyFingerprint", fp);
         body.put("instanceId", instanceId);
-        body.put("importedAt", stored == null ? null : stored.importedAt());
+        body.put("importedAt", importedAt);
+        body.put("activeProfileId", conchSync != null ? activeProfileId : null);
+        body.put("activeProfileName", activeProfileName);
+        body.put("explicitlyDisconnected", explicitlyDisconnected);
+        body.put("hasConfigConnection", hasConfigConnection);
+        body.put("configConnection", configConnection);
+        body.put("profiles", profileRows);
         return body;
     }
 

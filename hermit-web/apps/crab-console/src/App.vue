@@ -1,16 +1,48 @@
 <script setup lang="ts">
-import { Box, Connection, DataAnalysis, Document, FolderOpened, House, Key, List, Lock, Shop, Unlock, User, VideoCamera } from '@element-plus/icons-vue'
+import {
+  ArrowDown,
+  Box,
+  Check,
+  Connection,
+  DataAnalysis,
+  Document,
+  FolderOpened,
+  House,
+  Key,
+  List,
+  Lock,
+  Setting,
+  Shop,
+  SwitchButton,
+  Unlock,
+  User,
+  VideoCamera,
+} from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import AppLayout, { type NavItem } from '@shared/components/AppLayout.vue'
+import { notifyError } from '@shared/format'
+import { ApiError } from '@shared/http'
 import { api } from './api'
 import PasswordDialog from './components/PasswordDialog.vue'
 import ReefGuideDialog from './components/ReefGuideDialog.vue'
-import { isReefGuideDismissed, isReefGuideSnoozed } from './reef-guide'
+import { reefImportErrorText } from './labels'
+import {
+  isReefGuideDismissed,
+  isReefGuideSnoozed,
+  notifyReefChanged,
+  notifyReefConnected,
+  reefActiveLabel,
+  reefConnectionCount,
+  reefStatusState,
+  updateReefStatus,
+} from './reef-guide'
 import { consoleSession } from './session'
 import { pendingConches, refreshPending } from './status'
 
 const route = useRoute()
+const router = useRouter()
 
 const items = computed<NavItem[]>(() => [
   { to: '/', label: '概览', icon: House },
@@ -28,28 +60,124 @@ const items = computed<NavItem[]>(() => [
 ])
 const passwordOpen = ref(false)
 const reefGuideOpen = ref(false)
+const switchingReef = ref(false)
 let mounted = true
+
+const totalReefConnections = computed(() => reefConnectionCount(reefStatusState.value))
+/** 仅当配置了多个 Reef 连接时顶栏才开放点击切换；单 Reef 或未连接时只做静态展示。 */
+const showTopbarSwitcher = computed(() => totalReefConnections.value >= 2)
+const activeReefLabel = computed(() => reefActiveLabel(reefStatusState.value))
+const topbarReefTooltip = computed(() => {
+  const conn = reefStatusState.value
+  if (!conn) return ''
+  if (!conn.configured) {
+    return conn.explicitlyDisconnected ? '已断开 Reef 连接' : '尚未连接 Reef'
+  }
+  const bits = [activeReefLabel.value]
+  if (conn.url) bits.push(conn.url)
+  return bits.join(' · ')
+})
 
 function onReefPage(): boolean {
   return route.name === 'reef' || route.path === '/reef'
 }
 
-async function checkReefGuide() {
-  if (onReefPage() || isReefGuideDismissed() || isReefGuideSnoozed()) return
+async function checkReefStatus() {
+  if (onReefPage()) return
   if (typeof api.reef !== 'function') return
   try {
     const reef = await api.reef()
-    if (!mounted || reef?.configured) return
-    if (onReefPage() || isReefGuideDismissed() || isReefGuideSnoozed()) return
+    if (!mounted) return
+    updateReefStatus(reef)
+    const hasSaved = (reef?.profiles?.length ?? 0) > 0 || Boolean(reef?.hasConfigConnection)
+    if (
+      reef?.configured
+      || reef?.explicitlyDisconnected
+      || hasSaved
+      || onReefPage()
+      || isReefGuideDismissed()
+      || isReefGuideSnoozed()
+    ) {
+      return
+    }
     reefGuideOpen.value = true
   } catch {
     // 探测连接状态失败不打扰正常使用
   }
 }
 
+async function handleTopbarReefCommand(command: string) {
+  if (switchingReef.value) return
+  if (command === '__manage__') {
+    void router.push('/reef')
+    return
+  }
+  if (command === '__disconnect__') {
+    try {
+      await ElMessageBox.confirm(
+        '断开后，本机已安装的正式规则包仍可离线调用；同步更新与 Tide 上报将暂停，未发送的上报缓存会清空，后续随时可重新连接。',
+        '断开当前 Reef 连接',
+        { confirmButtonText: '断开连接', cancelButtonText: '取消', type: 'warning' },
+      )
+    } catch {
+      return
+    }
+    switchingReef.value = true
+    try {
+      const next = await api.disconnectReef()
+      updateReefStatus(next)
+      notifyReefChanged()
+      void refreshPending()
+      ElMessage.success('已断开 Reef 连接，已安装的正式规则包仍可离线调用')
+    } catch (error) {
+      notifyError(error)
+    } finally {
+      switchingReef.value = false
+    }
+    return
+  }
+  if (command === '__config__') {
+    if (reefStatusState.value?.configConnection?.active) return
+    switchingReef.value = true
+    try {
+      const next = await api.activateConfigReef()
+      updateReefStatus(next)
+      notifyReefConnected()
+      void refreshPending()
+      ElMessage.success('已切换到配置文件（config.yml）')
+    } catch (error) {
+      const friendly = error instanceof ApiError ? reefImportErrorText(error.message) : null
+      if (friendly) ElMessage.error({ message: friendly, duration: 8000 })
+      else notifyError(error)
+    } finally {
+      switchingReef.value = false
+    }
+    return
+  }
+  if (command.startsWith('profile:')) {
+    const id = command.slice('profile:'.length)
+    const target = reefStatusState.value?.profiles?.find((p) => p.id === id)
+    if (!target || target.active || target.unreadable) return
+    switchingReef.value = true
+    try {
+      const next = await api.activateReefProfile(id)
+      updateReefStatus(next)
+      notifyReefConnected()
+      void refreshPending()
+      ElMessage.success(`已切换到 ${next.activeProfileName || target.name}`)
+    } catch (error) {
+      const friendly = error instanceof ApiError ? reefImportErrorText(error.message) : null
+      if (friendly) ElMessage.error({ message: friendly, duration: 8000 })
+      else notifyError(error)
+    } finally {
+      switchingReef.value = false
+    }
+  }
+}
+
 onMounted(() => {
   void refreshPending()
-  void checkReefGuide()
+  void checkReefStatus()
 })
 
 onUnmounted(() => {
@@ -60,6 +188,84 @@ onUnmounted(() => {
 <template>
   <AppLayout product="Crab" mark="crab" subtitle="Hermit 本地控制台" :items="items">
     <template #topbar>
+      <el-dropdown
+        v-if="reefStatusState && showTopbarSwitcher"
+        trigger="click"
+        placement="bottom-end"
+        :disabled="switchingReef"
+        data-test="topbar-reef-switcher"
+        @command="handleTopbarReefCommand"
+      >
+        <button
+          type="button"
+          class="topbar-reef topbar-reef-btn"
+          :class="{ online: reefStatusState.configured }"
+          :title="topbarReefTooltip"
+          :disabled="switchingReef"
+          data-test="topbar-reef-trigger"
+        >
+          <span class="reef-dot" :class="{ online: reefStatusState.configured }" aria-hidden="true" />
+          <span class="reef-name">{{ activeReefLabel }}</span>
+          <el-icon class="reef-caret"><ArrowDown /></el-icon>
+        </button>
+        <template #dropdown>
+          <el-dropdown-menu class="reef-switcher-menu">
+            <el-dropdown-item
+              v-for="profile in reefStatusState.profiles ?? []"
+              :key="profile.id"
+              :command="`profile:${profile.id}`"
+              :disabled="profile.unreadable"
+              data-test="topbar-reef-option"
+            >
+              <div class="switcher-item">
+                <div class="switcher-item-main">
+                  <span class="switcher-item-name">{{ profile.name }}</span>
+                  <span class="switcher-item-sub mono">
+                    {{ profile.unreadable ? '密钥变化，需重新导入' : profile.url }}
+                  </span>
+                </div>
+                <el-icon v-if="profile.active" class="switcher-check"><Check /></el-icon>
+              </div>
+            </el-dropdown-item>
+            <el-dropdown-item
+              v-if="reefStatusState.hasConfigConnection && reefStatusState.configConnection"
+              command="__config__"
+              data-test="topbar-reef-config"
+            >
+              <div class="switcher-item">
+                <div class="switcher-item-main">
+                  <span class="switcher-item-name">配置文件（config.yml）</span>
+                  <span class="switcher-item-sub mono">{{ reefStatusState.configConnection.url }}</span>
+                </div>
+                <el-icon v-if="reefStatusState.configConnection.active" class="switcher-check"><Check /></el-icon>
+              </div>
+            </el-dropdown-item>
+            <el-dropdown-item
+              v-if="reefStatusState.configured"
+              divided
+              command="__disconnect__"
+              data-test="topbar-reef-disconnect"
+            >
+              <el-icon><SwitchButton /></el-icon>
+              <span>断开连接</span>
+            </el-dropdown-item>
+            <el-dropdown-item :divided="!reefStatusState.configured" command="__manage__" data-test="topbar-reef-manage">
+              <el-icon><Setting /></el-icon>
+              <span>管理 Reef 连接</span>
+            </el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
+      <span
+        v-else-if="reefStatusState"
+        class="topbar-reef topbar-reef-static"
+        :class="{ online: reefStatusState.configured }"
+        :title="topbarReefTooltip"
+        data-test="topbar-reef-static"
+      >
+        <span class="reef-dot" :class="{ online: reefStatusState.configured }" aria-hidden="true" />
+        <span class="reef-name">{{ activeReefLabel }}</span>
+      </span>
       <el-tag type="info" effect="plain" size="small">仅限本机访问</el-tag>
       <el-button
         v-if="consoleSession.required"
@@ -79,3 +285,106 @@ onUnmounted(() => {
   <PasswordDialog v-model="passwordOpen" />
   <ReefGuideDialog v-model="reefGuideOpen" />
 </template>
+
+<style scoped>
+.topbar-reef {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  max-width: 220px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--hm-muted);
+  background: var(--el-fill-color-light);
+  border: 1px solid var(--hm-border);
+  white-space: nowrap;
+}
+
+.topbar-reef.online {
+  color: var(--hm-text);
+}
+
+.topbar-reef-static {
+  cursor: default;
+  user-select: none;
+}
+
+.topbar-reef-btn {
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.topbar-reef-btn:hover:not(:disabled) {
+  border-color: var(--el-color-primary-light-5);
+  background: var(--el-fill-color);
+}
+
+.topbar-reef-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.reef-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--el-text-color-placeholder);
+}
+
+.reef-dot.online {
+  background: var(--el-color-success);
+}
+
+.reef-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.reef-caret {
+  font-size: 12px;
+  color: var(--hm-muted);
+  flex-shrink: 0;
+}
+
+.switcher-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 220px;
+  max-width: 300px;
+}
+
+.switcher-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.switcher-item-name {
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.switcher-item-sub {
+  font-size: 11px;
+  color: var(--el-text-color-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.switcher-check {
+  color: var(--el-color-primary);
+  flex-shrink: 0;
+}
+</style>

@@ -1,5 +1,6 @@
 package dev.hermit.reef.agent;
 
+import dev.hermit.reef.admin.SiteSettingsService;
 import dev.hermit.reef.config.ReefProperties;
 import dev.hermit.reef.web.ApiResponse;
 import dev.hermit.reef.web.TraceIds;
@@ -11,15 +12,17 @@ import org.springframework.web.bind.annotation.RestController;
 public class AgentVersionController {
 
     private final ReefProperties properties;
+    private final SiteSettingsService siteSettings;
 
-    public AgentVersionController(ReefProperties properties) {
+    public AgentVersionController(ReefProperties properties, SiteSettingsService siteSettings) {
         this.properties = properties;
+        this.siteSettings = siteSettings;
     }
 
     @GetMapping("/agent/version")
     public ApiResponse<VersionResponse> version(HttpServletRequest request) {
         return ApiResponse.ok(
-                new VersionResponse(properties.latestCrabVersionOrNull(), properties.crabDownloadUrlOrNull()),
+                new VersionResponse(siteSettings.currentLatestCrabVersion(), properties.crabDownloadUrlOrNull()),
                 TraceIds.current(request));
     }
 }

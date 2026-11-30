@@ -29,6 +29,7 @@ const actionTone: Record<string, 'success' | 'danger' | 'warning' | 'info' | 'pr
   CRAB_JAR_UPLOADED: 'primary',
   CRAB_JAR_ROLLED_BACK: 'warning',
   CRAB_JAR_RESET: 'info',
+  SITE_SETTINGS_UPDATED: 'info',
 }
 
 async function load() {

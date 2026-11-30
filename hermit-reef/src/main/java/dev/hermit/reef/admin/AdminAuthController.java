@@ -14,6 +14,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -24,10 +25,29 @@ public class AdminAuthController {
 
     private final LoginService loginService;
     private final AdminUsers users;
+    private final SiteSettingsService siteSettings;
 
-    public AdminAuthController(LoginService loginService, AdminUsers users) {
+    public AdminAuthController(LoginService loginService, AdminUsers users, SiteSettingsService siteSettings) {
         this.loginService = loginService;
         this.users = users;
+        this.siteSettings = siteSettings;
+    }
+
+    @GetMapping("/meta")
+    public ApiResponse<SiteMetaResponse> meta(HttpServletRequest request) {
+        return ApiResponse.ok(new SiteMetaResponse(siteSettings.currentAuthor()), TraceIds.current(request));
+    }
+
+    @GetMapping("/settings")
+    public ApiResponse<SiteSettingsResponse> settings(HttpServletRequest request) {
+        return ApiResponse.ok(siteSettings.currentSettings(), TraceIds.current(request));
+    }
+
+    @PutMapping("/settings")
+    public ApiResponse<SiteSettingsResponse> updateSettings(
+            @RequestBody SiteSettingsRequest body, Authentication authentication, HttpServletRequest request) {
+        SiteSettingsResponse saved = siteSettings.updateSettings(body, authentication.getName());
+        return ApiResponse.ok(saved, TraceIds.current(request));
     }
 
     @PostMapping("/login")

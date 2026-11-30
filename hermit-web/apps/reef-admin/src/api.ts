@@ -17,6 +17,18 @@ const http = createClient({
   },
 })
 
+// 匿名只读接口不附带 Authorization，也不触发登录失效跳转。
+const publicHttp = createClient()
+
+export interface SiteMeta {
+  author: string | null
+}
+
+export interface SiteSettings {
+  author: string | null
+  latestCrabVersion: string | null
+}
+
 export interface ValidationIssue {
   code: string
   path: string
@@ -457,6 +469,9 @@ function browserZone(): string | undefined {
 }
 
 export const api = {
+  meta: () => publicHttp.get<SiteMeta>('/api/admin/meta'),
+  siteSettings: () => http.get<SiteSettings>('/api/admin/settings'),
+  updateSiteSettings: (body: SiteSettings) => http.put<SiteSettings>('/api/admin/settings', body),
   login: (username: string, password: string) =>
     http.post<{ token: string; expiresAt: string }>('/api/admin/login', { username, password }),
   me: () => http.get<{ username: string; role: AdminRole }>('/api/admin/me'),

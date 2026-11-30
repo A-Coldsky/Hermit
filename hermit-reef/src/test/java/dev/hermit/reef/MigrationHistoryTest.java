@@ -41,6 +41,7 @@ class MigrationHistoryTest {
         MERGED.put("V8__admin_token_version.sql", "a0f5d080b22820c4b95a96d70de9c8dad1973c7d6bb132333b420b1dc4239149");
         MERGED.put("V9__notices_and_submissions.sql", "0d7e72925465a5cf9f868fad9dab4d470bee3360fbdb287845b0cd220776c2b9");
         MERGED.put("V10__conch_auth_use.sql", "0a583ea0735c131912edc1f4e4287b196e6e3726873497f18b73e4bd82509818");
+        MERGED.put("V11__site_settings.sql", "f9df1a8deb4c16f79fe39d77cd1b683dc4a71551bf91d1d0af2b094f4e0ed999");
     }
 
     @Test
@@ -56,7 +57,8 @@ class MigrationHistoryTest {
      * 生产库停在 V7、已有管理员和登录失败记录。升级只跑新增的迁移：已有管理员的 token_version 是 0，
      * 升级前签出的 JWT（没有 tv，按 0 处理）仍然有效，不会因为升级被统一踢下线；
      * V9 新增的公告表与规则审批表从空开始，不影响存量数据；
-     * V10 给规则包版本加的 auth_use 在已有的版本行上是 NULL（不引用授权器）。
+     * V10 给规则包版本加的 auth_use 在已有的版本行上是 NULL（不引用授权器）；
+     * V11 新增的站点设置表从空开始，不影响存量数据，未写入记录时回退到启动配置。
      */
     @Test
     void productionDatabaseWithRowsUpgrades() throws Exception {
@@ -102,6 +104,10 @@ class MigrationHistoryTest {
             try (ResultSet submissions = statement.executeQuery("SELECT COUNT(*) FROM hermit_conch_submissions")) {
                 submissions.next();
                 assertThat(submissions.getInt(1)).isZero();
+            }
+            try (ResultSet siteSettings = statement.executeQuery("SELECT COUNT(*) FROM hermit_site_settings")) {
+                siteSettings.next();
+                assertThat(siteSettings.getInt(1)).isZero();
             }
         }
         assertThat(flyway(url, null).validateWithResult().validationSuccessful).isTrue();

@@ -6,6 +6,7 @@
 
 | 接口 | 认证 |
 | --- | --- |
+| Reef `/api/admin/meta` | 公开只读（`GET`，无需认证）。返回 `{author}`（配置的作者署名；未配置或空白时为 `null`），不含密钥或运行状态 |
 | Reef `/api/admin/login` | username/password；成功返回 data.token、data.expiresAt。JWT 带 `role`（`ADMIN` 或 `USER`）和 `tv`（签发时该用户的 `token_version`）。每次请求按数据库里的当前角色授权，不看 JWT 里的 `role`；`tv` 和库里的版本号对不上是 401，没有 `tv` 的旧令牌按 0 处理 |
 | Reef 其他 `/api/admin/**` | `Authorization: Bearer <JWT>`。`USER` 可以读规则包、公告、Crab 下载、Tide、告警，提交/查看/撤回自己的规则审批单，并管理自己的口令和 Agent 令牌；其余管理写操作、规则审批批准/驳回、公告管理、审计、清理和用户管理是 403 `FORBIDDEN`。账号已禁用时已发出的 JWT 也是 401 |
 | Reef `/agent/**` | `X-Hermit-Instance: <UUID>` 和 `X-Hermit-Token`。令牌可以是配置里的 `HERMIT_REEF_AGENT_TOKEN`，或某个用户签发且未吊销、用户也未禁用的 Agent 令牌。禁用用户会把他名下未吊销的库内令牌写上 `revoked_at`，重新启用不清除，这些令牌与错误令牌一样 401。配置令牌归 id 最小的 `ADMIN`。这个管理员已禁用，或当前配置值的 SHA-256 在作废表里，配置令牌也 401；重新启用且配置值没改仍然 401。把配置改成另一个非空字符串后，新值可用（归属管理员须为启用），旧值仍 401。库里还没有任何 `ADMIN`、且当前值未作废时，配置令牌仍可通过，上报的 owner 为空，也不记 Crab 实例 |
@@ -38,6 +39,8 @@ Reef 的 4xx 与 5xx 会在服务端日志写一条含同一 `traceId` 的 `requ
 
 | 方法 | 路径 | 输入/用途 |
 | --- | --- | --- |
+| GET | `/meta` | 公开只读，无需认证。返回 `{author}`（优先读取管理端页面保存在 `hermit_site_settings` 的值，未配置过时回退到 `hermit.reef.author` / `HERMIT_REEF_AUTHOR`；留空或未设置时为 `null`），仅用于公开页署名展示，不暴露客户端版本等内部信息 |
+| GET / PUT | `/settings` | 仅 `ADMIN`（未登录 401，`USER` 403）。读写站点与升级设置 `{author, latestCrabVersion}`（均优先读取库内 `hermit_site_settings`，未写入时分别回退 `hermit.reef.author` 与 `hermit.reef.latest-crab-version`）。`PUT` 校验 `author`（去掉首尾空白后 ≤ 64 字符、无控制字符）与 `latestCrabVersion`（留空或合法 semver，如 `1.15.0` / `1.15.0-alpha.1`），非法返回 400 `INVALID_INPUT`；保存空白或 `null` 显式关闭对应展示/升级提示，立即生效无需重启。写审计 `SITE_SETTINGS_UPDATED` |
 | POST | `/login` | `{username,password}`；失败锁定窗口 15 分钟，阈值 10 次。前 4 次失败返回 `authentication failed`（`data` 为 null）；第 5–9 次失败提醒最后 5 次剩余机会（`data: {remainingAttempts: 5..1, locked: false}`）；满 10 次进入锁定并返回 `data: {remainingAttempts: 0, locked: true}`，锁定期间不再追加失败行。同一失败次数下，未知用户、密码错误与已禁用用户响应一致。登录成功后清除该用户历史失败记录。同一用户名的尝试在本进程内排队执行，并发的错误口令也只记到第 10 次 |
 | GET | `/me` | `{username, role}`。`role` 为 `ADMIN` 或 `USER` |
 | POST | `/me/password` | `{oldPassword, newPassword}`。旧口令不对是 400，message 为 `当前密码不正确`。`Cache-Control: no-store`。成功后该用户的 `token_version` 加一并清除其登录失败记录，之前签出的 JWT（包括这次请求用的）全部 401；管理端随即退出并回到登录页，提示用新密码重新登录 |
@@ -86,7 +89,7 @@ Tide 时间参数使用 ISO-8601 Instant，默认查询跨度 7 天，最大 400
 
 失败分组、分组里的样本，以及版本切换事件带 `owner`（用户名）。旧数据没有归属，`owner` 为 null。同一组的 `owner` 相同；不同用户的失败会拆成两组。小时汇总 `series` 不加 `owner`。`hermit_failure_reports`、`hermit_hourly_counts`、`hermit_rollback_events` 各有可空的 `owner_user_id`，不进主键。小时计数更新时用 `COALESCE`，后来的空归属不会清掉已经记下的用户。
 
-用户、令牌、公告与审批审计还有 `USER_CREATED`、`USER_UPDATED`、`USER_PASSWORD_RESET`、`PASSWORD_CHANGED`、`AGENT_TOKEN_CREATED`、`AGENT_TOKEN_REVOKED`、`ANNOUNCEMENT_CREATED`、`ANNOUNCEMENT_UPDATED`、`ANNOUNCEMENT_DELETED`、`SUBMISSION_CREATED`、`SUBMISSION_APPROVED`、`SUBMISSION_REJECTED`、`SUBMISSION_WITHDRAWN`。detail 是 JSON，不含口令、令牌明文或配置令牌摘要。禁用用户时，每个被吊销的库内令牌一条 `AGENT_TOKEN_REVOKED`；若同时作废配置令牌，再加一条，detail 含 `source` 为 `CONFIG`。`USER` 不能读 `GET /audit`。
+用户、令牌、公告、审批与站点设置审计还有 `USER_CREATED`、`USER_UPDATED`、`USER_PASSWORD_RESET`、`PASSWORD_CHANGED`、`AGENT_TOKEN_CREATED`、`AGENT_TOKEN_REVOKED`、`ANNOUNCEMENT_CREATED`、`ANNOUNCEMENT_UPDATED`、`ANNOUNCEMENT_DELETED`、`SUBMISSION_CREATED`、`SUBMISSION_APPROVED`、`SUBMISSION_REJECTED`、`SUBMISSION_WITHDRAWN`、`SITE_SETTINGS_UPDATED`。detail 是 JSON，不含口令、令牌明文或配置令牌摘要。禁用用户时，每个被吊销的库内令牌一条 `AGENT_TOKEN_REVOKED`；若同时作废配置令牌，再加一条，detail 含 `source` 为 `CONFIG`。`USER` 不能读 `GET /audit`。
 
 配置了 `hermit.reef.tide.webhook-url` 时，新建告警会 POST JSON：`id`、`kind`、`conch`、`version`、`detail`、`createdAt`、`adminUrl`。协议须为 `http` 或 `https`，空字符串不推送；其他协议或没有协议时进程拒绝启动。`adminUrl` 固定为相对路径 `/alerts`（Reef 没有管理端对外基址配置）。发送失败不影响告警落库。
 
@@ -98,7 +101,7 @@ Agent 路由：
 
 | 方法 | 路径 | 返回 |
 | --- | --- | --- |
-| GET | `/agent/version` | Crab 最新版本与下载地址提示。`latest-crab-version` 为空则版本字段为空，表示不提示升级；非空值在启动时必须是 semver |
+| GET | `/agent/version` | Crab 最新版本与下载地址提示。版本优先读取管理端「系统设置」保存在 `hermit_site_settings` 的值，未配置过时回退 `hermit.reef.latest-crab-version`；为空则版本字段为 null，表示不提示升级；非空值必须是 semver |
 | GET | `/agent/conches/manifest` | 当前可分发规则清单与 ETag，支持 If-None-Match/304。已停用的 Conch 不在清单里。每项含 `conch`、`version`、`sha256`、`minCrabVersion`、`title`，以及当前发布版本的 `description`（string 或 null）、`capabilityCount`（int，能力个数，与管理端 `capabilityCount` 一样按 actions 计数）和 `requiredCredentials`（字符串数组，当前发布版本里 `required: true` 的凭证名，按字典序）。每项另含 `driver` 和 `upstreamHost`。`upstreamHost` 是当前发布版本 `upstream.url` 的主机，小写、不含端口；HTTP 包，或地址解析不了时，为 null。ETag 覆盖上述字段（含 `driver` 和 `upstreamHost`），字段变化后旧 ETag 不再 304。清单请求和 304 不增加拉取次数。Reef 不为此连接上游。旧 Crab 按字段名读取，忽略不认识的字段（含 `driver`、`upstreamHost` 和嵌套对象），不会因此拒绝清单。本机目录缓存同样忽略这些字段，写回时不保存它们 业务包的项另带 `authUse`（引用的授权器名），其它包没有这个字段。 |
 | GET | `/agent/conches/{conch}/{version}` | 已发布 ZIP。Conch 已停用、版本未发布或不存在时 404，包文件仍留在 Reef。验签失败为 500。只有成功返回 ZIP 时，该版本 `pull_count` 加 1（单条 `UPDATE`，`pull_count = pull_count + 1`）。失败、404 和停用不计。次数是下载成功次数，不按 Crab 实例统计 |
 | POST | `/agent/reports` | ReportBatch；instanceId 须与请求头一致 |

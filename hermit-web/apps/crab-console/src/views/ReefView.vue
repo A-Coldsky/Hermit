@@ -9,6 +9,7 @@ import { ApiError } from '@shared/http'
 import { notifyError } from '@shared/format'
 import { api, type ReefConnection } from '../api'
 import { reefImportErrorText } from '../labels'
+import { BOOTSTRAP_MAX_BYTES, notifyReefConnected, parseReefBootstrap } from '../reef-guide'
 import { refreshPending } from '../status'
 
 const loading = ref(true)
@@ -24,24 +25,8 @@ const duetStatus = computed<'connected' | 'disconnected' | 'error'>(() => {
   return connection.value?.configured ? 'connected' : 'disconnected'
 })
 
-const parsed = computed<{ value: unknown; error: string | null }>(() => {
-  const raw = text.value.trim()
-  if (!raw) return { value: null, error: null }
-  try {
-    const value = JSON.parse(raw)
-    if (!value || typeof value !== 'object' || value.kind !== 'hermit-crab-bootstrap') {
-      return { value: null, error: '这不是 Reef「我的令牌」生成的初始化 JSON' }
-    }
-    return { value, error: null }
-  } catch {
-    return { value: null, error: '不是有效的 JSON，请整份粘贴，不要删改' }
-  }
-})
-
-const preview = computed(() => {
-  const value = parsed.value.value as { reef?: { url?: string }; owner?: string; tokenName?: string } | null
-  return value ? { url: value.reef?.url ?? '—', owner: value.owner ?? '—', tokenName: value.tokenName ?? '—' } : null
-})
+const parsed = computed(() => parseReefBootstrap(text.value))
+const preview = computed(() => parsed.value.preview)
 
 async function load() {
   loading.value = true
@@ -66,7 +51,7 @@ async function onFile(event: Event) {
   const file = input.files?.[0]
   input.value = ''
   if (!file) return
-  if (file.size > 64 * 1024) {
+  if (file.size > BOOTSTRAP_MAX_BYTES) {
     ElMessage.error('文件太大，初始化 JSON 不会超过 64 KB')
     return
   }
@@ -93,6 +78,7 @@ async function submit() {
     connection.value = await api.importReefBootstrap(parsed.value.value)
     tokenRejected.value = null
     text.value = ''
+    notifyReefConnected()
     ElMessage.success('已连接 Reef，正在同步规则包目录')
     void refreshPending()
   } catch (error) {
@@ -109,7 +95,7 @@ onMounted(load)
 
 <template>
   <div v-loading="loading">
-    <PageHeader title="连接 Reef" description="在 Reef 管理页「我的令牌」生成令牌并下载初始化 JSON，然后在这里整份导入">
+    <PageHeader title="连接 Reef" description="在 Reef 管理页「我的令牌」点击「生成令牌」，复制或下载初始化 JSON，然后在这里整份导入">
       <el-button :icon="Refresh" @click="load">刷新</el-button>
     </PageHeader>
 

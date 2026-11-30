@@ -13,6 +13,7 @@ const router = useRouter()
 const password = ref('')
 const loading = ref(false)
 const failure = ref('')
+const forgotOpen = ref(false)
 
 async function submit() {
   if (!password.value) {
@@ -61,10 +62,37 @@ async function submit() {
       </el-form-item>
       <el-alert v-if="failure" :title="failure" type="error" :closable="false" show-icon class="failure" data-test="failure" />
       <el-button type="primary" native-type="submit" :loading="loading" class="submit" data-test="submit">进入控制台</el-button>
-      <p class="hint hm-muted">
-        忘了口令：先停掉 Crab，在本机运行 <code>crab console password</code> 重新设置，再启动。
-      </p>
+      <div class="foot-row">
+        <button type="button" class="forgot-link" data-test="forgot-password" @click="forgotOpen = true">
+          忘了口令？
+        </button>
+      </div>
     </el-form>
+
+    <el-dialog v-model="forgotOpen" title="重新配置控制台口令" width="460px" append-to-body>
+      <div class="forgot-body" data-test="forgot-dialog">
+        <p class="forgot-lead">
+          控制台口令仅以不可逆哈希保存在本机数据目录中，无法直接找回；可按以下步骤在本机重设新口令（无需旧口令）：
+        </p>
+        <ol class="forgot-steps">
+          <li>先停止当前正在运行的 Crab 进程。</li>
+          <li>
+            在本机终端执行重设命令，按提示输入 8–256 位新口令覆盖原口令：
+            <pre class="cmd">crab console password</pre>
+            <div class="cmd-alt">
+              独立 JAR 运行时可执行：<code>java -jar hermit-crab-*-all.jar console password</code>；无交互终端或容器环境可加 <code>--from-env VAR</code> 从环境变量读入。
+            </div>
+          </li>
+          <li>重新启动 Crab，即可使用新口令进入控制台。</li>
+        </ol>
+        <p class="forgot-note">
+          提示：口令不会写入 <code>config.yml</code>；若库内已有口令，仅修改环境变量 <code>HERMIT_CONSOLE_PASSWORD</code> 不会覆盖，需使用上述命令重设。
+        </p>
+      </div>
+      <template #footer>
+        <el-button type="primary" @click="forgotOpen = false">知道了</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -86,7 +114,7 @@ async function submit() {
   background: var(--hm-surface);
   border: 1px solid var(--hm-border);
   border-radius: 18px;
-  padding: 36px 32px 28px;
+  padding: 36px 32px 26px;
   box-shadow: var(--hm-shadow-lg);
 }
 
@@ -115,9 +143,78 @@ async function submit() {
   margin-top: 4px;
 }
 
-.hint {
-  margin: 16px 0 0;
+.foot-row {
+  margin-top: 14px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.forgot-link {
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: #2563eb;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+
+.forgot-link:hover {
+  color: #1d4ed8;
+  text-decoration: underline;
+}
+
+:global(html.dark) .forgot-link {
+  color: #60a5fa;
+}
+
+:global(html.dark) .forgot-link:hover {
+  color: #93c5fd;
+}
+
+.forgot-body {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--hm-text);
+}
+
+.forgot-lead {
+  margin: 0 0 12px;
+  color: var(--hm-muted);
+}
+
+.forgot-steps {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cmd {
+  margin: 8px 0 6px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--hm-code-bg);
+  color: var(--hm-code-text);
+  font-family: var(--hm-mono);
+  font-size: 12.5px;
+  overflow-x: auto;
+}
+
+.cmd-alt {
   font-size: 12px;
+  color: var(--hm-muted);
   line-height: 1.6;
+}
+
+.forgot-note {
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--hm-surface-2);
+  border: 1px solid var(--hm-border);
+  font-size: 12px;
+  color: var(--hm-muted);
 }
 </style>

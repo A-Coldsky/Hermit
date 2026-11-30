@@ -63,13 +63,25 @@ afterEach(() => {
 })
 
 describe('Crab 开发者模式', () => {
-  it('打开开关前确认，确认后调用接口并显示到期时间', async () => {
-    vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
+  it('开发者模式位于概览页最底部，开启前须阅读免责声明并勾选同意后才可确认', async () => {
     crab.setDebug.mockResolvedValue({ enabled: true, expiresAt: '2026-11-06T08:00:00Z' })
-    const wrapper = await mountPage(OverviewView)
+    const wrapper = await mountPage(OverviewView, { attach: true })
     await flushPromises()
 
+    // 确认卡片排列顺序：同步状态、接入 Agent、最近失败在前，开发者模式在整页最底部
+    const html = wrapper.html()
+    const syncIdx = html.indexOf('data-test="sync-card"')
+    const connectIdx = html.indexOf('data-test="connect-card"')
+    const failuresIdx = html.indexOf('data-test="recent-failures-card"')
+    const devIdx = html.indexOf('data-test="dev-mode-card"')
+    expect(syncIdx).toBeGreaterThan(-1)
+    expect(connectIdx).toBeGreaterThan(syncIdx)
+    expect(failuresIdx).toBeGreaterThan(connectIdx)
+    expect(devIdx).toBeGreaterThan(failuresIdx)
+
     expect(wrapper.text()).not.toContain('暂未生效')
+    expect(wrapper.get('[data-test="dev-audience-tag"]').text()).toContain('仅限规则包开发者')
+    expect(wrapper.text()).toContain('普通日常使用者无需开启')
     expect(wrapper.get('[data-test="debug-switch"]').classes()).not.toContain('is-disabled')
     expect(wrapper.text()).toContain('只对本机本地规则包记录脱敏后的请求与响应')
     expect(wrapper.get('[data-test="authoring-hint"]').text()).toContain('打开开发者模式')
@@ -77,10 +89,32 @@ describe('Crab 开发者模式', () => {
     expect(wrapper.text()).not.toContain('打开调试')
     expect(wrapper.find('[data-test="authoring-prompt"]').exists()).toBe(false)
 
+    // 打开开关弹出免责声明，未勾选前确认按钮不可点，不会立即调用接口
     await wrapper.get('[data-test="debug-switch"] input').setValue(true)
     await flushPromises()
-    expect(ElMessageBox.confirm).toHaveBeenCalled()
-    expect(String(vi.mocked(ElMessageBox.confirm).mock.calls[0][0])).toContain('正式包不受影响')
+    expect(crab.setDebug).not.toHaveBeenCalled()
+
+    const dialog = document.body.querySelector('[data-test="dev-disclaimer-dialog"]')
+    expect(dialog).not.toBeNull()
+    const dialogText = dialog!.textContent ?? ''
+    expect(dialogText).toContain('合规与授权责任')
+    expect(dialogText).toContain('未签名本地规则与业务副作用')
+    expect(dialogText).toContain('脱敏边界与 AI 外发风险')
+    expect(dialogText).toContain('外部内容不可信与人工复核')
+    expect(dialogText).toContain('责任承担')
+    expect(dialogText).toContain('正式规则包不受影响')
+
+    const confirmBtn = document.body.querySelector('[data-test="dev-disclaimer-confirm"]') as HTMLButtonElement
+    expect(confirmBtn.disabled).toBe(true)
+
+    // 勾选免责声明后确认按钮启用，点击后开启开发者模式
+    const checkboxInput = document.body.querySelector('[data-test="dev-disclaimer-accept"] input') as HTMLInputElement
+    checkboxInput.click()
+    await flushPromises()
+    expect(confirmBtn.disabled).toBe(false)
+
+    confirmBtn.click()
+    await flushPromises()
     expect(crab.setDebug).toHaveBeenCalledWith(true)
     expect(wrapper.text()).toContain('自动关闭，并删除这些追踪')
     const prompt = wrapper.get('[data-test="authoring-prompt"]').text()
@@ -109,14 +143,57 @@ describe('Crab 开发者模式', () => {
     wrapper.unmount()
   })
 
-  it('取消确认时不改开关', async () => {
-    vi.spyOn(ElMessageBox, 'confirm').mockRejectedValue('cancel')
-    const wrapper = await mountPage(OverviewView)
+  it('取消免责声明时不改开关，关闭后再次打开仍需重新勾选', async () => {
+    const confirmSpy = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
+    crab.setDebug
+      .mockResolvedValueOnce({ enabled: true, expiresAt: '2026-11-06T08:00:00Z' })
+      .mockResolvedValueOnce({ enabled: false, expiresAt: null })
+    const wrapper = await mountPage(OverviewView, { attach: true })
     await flushPromises()
+
+    // 第一次点击开关后直接点取消，不调用接口
     await wrapper.get('[data-test="debug-switch"] input').setValue(true)
+    await flushPromises()
+    const cancelBtn = document.body.querySelector('[data-test="dev-disclaimer-cancel"]') as HTMLButtonElement
+    cancelBtn.click()
     await flushPromises()
     expect(crab.setDebug).not.toHaveBeenCalled()
     expect(wrapper.get('[data-test="debug-switch"]').classes()).not.toContain('is-checked')
+
+    // 再次打开并勾选开启，然后关闭，再打开时复选框必须恢复未勾选状态
+    await wrapper.get('[data-test="debug-switch"] input').setValue(true)
+    await flushPromises()
+    ;(document.body.querySelector('[data-test="dev-disclaimer-accept"] input') as HTMLInputElement).click()
+    await flushPromises()
+    ;(document.body.querySelector('[data-test="dev-disclaimer-confirm"]') as HTMLButtonElement).click()
+    await flushPromises()
+    expect(crab.setDebug).toHaveBeenCalledWith(true)
+
+    // 关闭走二次确认并调用 setDebug(false)
+    await wrapper.get('[data-test="debug-switch"] input').setValue(false)
+    await flushPromises()
+    expect(confirmSpy).toHaveBeenCalled()
+    expect(crab.setDebug).toHaveBeenCalledWith(false)
+
+    // 下一次重新打开，仍需重新勾选
+    await wrapper.get('[data-test="debug-switch"] input').setValue(true)
+    await flushPromises()
+    const confirmAgain = document.body.querySelector('[data-test="dev-disclaimer-confirm"]') as HTMLButtonElement
+    expect(confirmAgain.disabled).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('可随时点击「查看免责声明」以只读模式查阅，不展示勾选框', async () => {
+    const wrapper = await mountPage(OverviewView, { attach: true })
+    await flushPromises()
+
+    await wrapper.get('[data-test="view-dev-disclaimer"]').trigger('click')
+    await flushPromises()
+    const dialog = document.body.querySelector('[data-test="dev-disclaimer-dialog"]')
+    expect(dialog).not.toBeNull()
+    expect(dialog!.textContent).toContain('合规与授权责任')
+    expect(document.body.querySelector('[data-test="dev-disclaimer-accept"]')).toBeNull()
+    expect(document.body.querySelector('[data-test="dev-disclaimer-close"]')).not.toBeNull()
     wrapper.unmount()
   })
 

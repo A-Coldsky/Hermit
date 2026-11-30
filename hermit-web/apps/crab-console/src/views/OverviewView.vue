@@ -14,6 +14,7 @@ import { outcomeLabels, syncReasonLabels } from '../labels'
 import { reefConnectedSeq } from '../reef-guide'
 import { refreshPending } from '../status'
 import { repairConch } from '../update'
+import DevModeDisclaimerDialog from '../components/DevModeDisclaimerDialog.vue'
 import ShellPicker from '../components/ShellPicker.vue'
 import ShellSwapLoader from '../components/ShellSwapLoader.vue'
 
@@ -55,6 +56,8 @@ const failures = computed(() => calls.value.filter((c) => !c.success).length)
 const repairs = computed(() => report.value?.conches.filter((s) => s.kind === 'REPAIR_REQUIRED') ?? [])
 const repairing = ref<string | null>(null)
 const debugBusy = ref(false)
+const disclaimerOpen = ref(false)
+const disclaimerMode = ref<'confirm' | 'view'>('confirm')
 const mcpEndpoint = `${window.location.origin}/mcp`
 /** 没吊销的 Key 数。读不到时是 null，卡片不猜。 */
 const activeKeys = ref<number | null>(null)
@@ -183,32 +186,48 @@ async function syncNow() {
 
 async function toggleDebug(enabled: string | number | boolean) {
   const on = Boolean(enabled)
+  if (on) {
+    disclaimerMode.value = 'confirm'
+    disclaimerOpen.value = true
+    return
+  }
   try {
-    if (on) {
-      await ElMessageBox.confirm(
-        '打开后，本机本地规则包的调用和试跑会记录脱敏后的请求与响应。24 小时后自动关闭，并立刻删除这些追踪。正式包不受影响。',
-        '打开开发者模式',
-        { confirmButtonText: '打开', cancelButtonText: '取消', type: 'warning' },
-      )
-    } else {
-      await ElMessageBox.confirm(
-        '关闭后会立刻删除本机全部开发追踪，不能恢复。调用记录仍会保留。',
-        '关闭开发者模式',
-        { confirmButtonText: '关闭并删除追踪', cancelButtonText: '保持开启', type: 'warning', confirmButtonType: 'danger' },
-      )
-    }
+    await ElMessageBox.confirm(
+      '关闭后会立刻删除本机全部开发追踪，不能恢复。调用记录仍会保留。',
+      '关闭开发者模式',
+      { confirmButtonText: '关闭并删除追踪', cancelButtonText: '保持开启', type: 'warning', confirmButtonType: 'danger' },
+    )
   } catch {
     return
   }
   debugBusy.value = true
   try {
-    debug.value = await api.setDebug(on)
-    ElMessage.success(on ? '已打开开发者模式' : '已关闭开发者模式，追踪已删除')
+    debug.value = await api.setDebug(false)
+    ElMessage.success('已关闭开发者模式，追踪已删除')
   } catch (error) {
     notifyError(error)
   } finally {
     debugBusy.value = false
   }
+}
+
+async function confirmEnableDebug() {
+  if (debugBusy.value) return
+  debugBusy.value = true
+  try {
+    debug.value = await api.setDebug(true)
+    disclaimerOpen.value = false
+    ElMessage.success('已打开开发者模式')
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    debugBusy.value = false
+  }
+}
+
+function viewDisclaimer() {
+  disclaimerMode.value = 'view'
+  disclaimerOpen.value = true
 }
 
 async function repair(conch: string, reason: string | null) {
@@ -313,7 +332,7 @@ watch(reefConnectedSeq, () => {
     </div>
 
     <div class="hm-grid cols-2">
-      <div class="hm-card">
+      <div class="hm-card" data-test="sync-card">
         <div class="hm-card-title">
           <span>同步状态</span>
           <span v-if="syncedAt" class="hm-muted small">{{ relativeTime(syncedAt) }}同步</span>
@@ -412,78 +431,34 @@ watch(reefConnectedSeq, () => {
         </div>
       </div>
 
-      <div class="hm-card">
+      <div class="hm-card connect-card" data-test="connect-card">
         <div class="hm-card-title">
-          <span>开发者模式</span>
-          <span v-if="debug.enabled" class="debug-badge">
-            <ShellPicker />
-            <el-tag type="warning" effect="plain" size="small">开发者模式</el-tag>
-          </span>
+          <span>接入 Agent</span>
+          <router-link to="/apikeys" class="small" data-test="connect-keys">管理 API Key</router-link>
         </div>
-        <div class="debug">
-          <el-switch
-            :model-value="debug.enabled"
-            :loading="debugBusy"
-            active-text="开启"
-            data-test="debug-switch"
-            @change="toggleDebug"
-          />
-          <p class="hm-muted">
-            打开后，只对本机本地规则包记录脱敏后的请求与响应，并允许试跑、刷新工具列表，以及用 MCP 写本地规则包。正式包不受影响，调用记录照常。
-          </p>
-          <p v-if="!debug.enabled" class="hm-muted" data-test="authoring-hint">打开开发者模式后，这里会出现可以发给 AI 的写规则包说明。</p>
-          <div v-else class="authoring" data-test="authoring-prompt">
-            <div class="authoring-bar">
-              <el-button
-                type="primary"
-                size="small"
-                :icon="CopyDocument"
-                data-test="copy-authoring"
-                @click="copyText(authoringPrompt, '已复制写规则包提示词')"
-              >
-                复制给 AI 的写规则提示词
-              </el-button>
-              <router-link to="/recorder" class="recorder-link" data-test="open-recorder">前往浏览器录制（可选）</router-link>
+        <div class="connect">
+          <div class="connect-info">
+            <div>MCP 地址：<span class="mono" data-test="connect-endpoint">{{ mcpEndpoint }}</span></div>
+            <div v-if="loaded && !conches.length" class="hm-muted" data-test="connect-noconch">
+              第一步：本机还没有规则包。先<router-link to="/catalog">订阅规则包</router-link>（没连 Reef 时会带你去连接），或在<router-link to="/conches">规则包</router-link>页导入本地规则包；有了规则包再创建 API Key。
             </div>
-            <p class="hm-muted small">把提示词发给 AI 即可开始写规则，不含 API Key 明文；需使用勾选了「开发者工具」、全部权限且非只读的 Key。</p>
-            <details class="authoring-details" data-test="authoring-details">
-              <summary>查看提示词内容</summary>
-              <pre>{{ authoringPrompt }}</pre>
-            </details>
+            <div v-else-if="activeKeys === 0" class="hm-muted" data-test="connect-nokey">
+              还没有 API Key，Agent 接不进来。<router-link to="/apikeys">去创建</router-link>
+            </div>
+            <div v-else class="hm-muted" data-test="connect-hint">
+              <template v-if="activeKeys != null">有 {{ activeKeys }} 把可用的 API Key。</template>把接入提示词发给 AI，它会自己配置好 MCP，并告诉你 API Key 该填在哪里；里面不含 Key。
+            </div>
           </div>
-          <p v-if="debug.enabled && debug.expiresAt">
-            <el-icon><Warning /></el-icon>
-            将于 {{ formatTime(debug.expiresAt) }} 自动关闭，并删除这些追踪
-          </p>
+          <div class="connect-actions">
+            <el-button :icon="CopyDocument" data-test="copy-connect" @click="copyText(connectPrompt(mcpEndpoint), '已复制接入提示词')">
+              复制接入提示词
+            </el-button>
+          </div>
         </div>
       </div>
     </div>
 
-    <div class="hm-card" data-test="connect-card">
-      <div class="hm-card-title">
-        <span>接入 Agent</span>
-        <router-link to="/apikeys" class="small" data-test="connect-keys">管理 API Key</router-link>
-      </div>
-      <div class="connect">
-        <div class="connect-info">
-          <div>MCP 地址：<span class="mono" data-test="connect-endpoint">{{ mcpEndpoint }}</span></div>
-          <div v-if="loaded && !conches.length" class="hm-muted" data-test="connect-noconch">
-            第一步：本机还没有规则包。先<router-link to="/catalog">订阅规则包</router-link>（没连 Reef 时会带你去连接），或在<router-link to="/conches">规则包</router-link>页导入本地规则包；有了规则包再创建 API Key。
-          </div>
-          <div v-else-if="activeKeys === 0" class="hm-muted" data-test="connect-nokey">
-            还没有 API Key，Agent 接不进来。<router-link to="/apikeys">去创建</router-link>
-          </div>
-          <div v-else class="hm-muted" data-test="connect-hint">
-            <template v-if="activeKeys != null">有 {{ activeKeys }} 把可用的 API Key。</template>把接入提示词发给 AI，它会自己配置好 MCP，并告诉你 API Key 该填在哪里；里面不含 Key。
-          </div>
-        </div>
-        <el-button :icon="CopyDocument" data-test="copy-connect" @click="copyText(connectPrompt(mcpEndpoint), '已复制接入提示词')">
-          复制接入提示词
-        </el-button>
-      </div>
-    </div>
-
-    <div class="hm-card">
+    <div class="hm-card" data-test="recent-failures-card">
       <div class="hm-card-title">
         <span>最近失败</span>
         <router-link to="/calls" class="small">全部调用</router-link>
@@ -515,6 +490,65 @@ watch(reefConnectedSeq, () => {
         </el-table-column>
       </el-table>
     </div>
+
+    <div class="hm-card dev-card" :class="{ active: debug.enabled }" data-test="dev-mode-card">
+      <div class="hm-card-title">
+        <div class="dev-title-group">
+          <span>开发者模式</span>
+          <span v-if="debug.enabled" class="debug-badge">
+            <ShellPicker />
+            <el-tag type="warning" effect="plain" size="small">开发者模式</el-tag>
+          </span>
+          <el-tag v-else type="info" effect="plain" size="small" data-test="dev-audience-tag">高级 · 仅限规则包开发者</el-tag>
+        </div>
+        <div class="dev-title-actions">
+          <el-button link type="info" size="small" data-test="view-dev-disclaimer" @click="viewDisclaimer">查看免责声明</el-button>
+          <el-switch
+            :model-value="debug.enabled"
+            :loading="debugBusy"
+            active-text="开启"
+            data-test="debug-switch"
+            @change="toggleDebug"
+          />
+        </div>
+      </div>
+      <div class="debug">
+        <p class="hm-muted">
+          普通日常使用者无需开启（不影响已订阅正式规则包的正常使用）。打开后，只对本机本地规则包记录脱敏后的请求与响应，并允许试跑、刷新工具列表，以及用 MCP 写本地规则包。正式包不受影响，调用记录照常。
+        </p>
+        <p v-if="!debug.enabled" class="hm-muted small-hint" data-test="authoring-hint">打开开发者模式后，这里会出现可以发给 AI 的写规则包说明。</p>
+        <div v-else class="authoring" data-test="authoring-prompt">
+          <div class="authoring-bar">
+            <el-button
+              type="primary"
+              size="small"
+              :icon="CopyDocument"
+              data-test="copy-authoring"
+              @click="copyText(authoringPrompt, '已复制写规则包提示词')"
+            >
+              复制给 AI 的写规则提示词
+            </el-button>
+            <router-link to="/recorder" class="recorder-link" data-test="open-recorder">前往浏览器录制（可选）</router-link>
+          </div>
+          <p class="hm-muted small">把提示词发给 AI 即可开始写规则，不含 API Key 明文；需使用勾选了「开发者工具」、全部权限且非只读的 Key。</p>
+          <details class="authoring-details" data-test="authoring-details">
+            <summary>查看提示词内容</summary>
+            <pre>{{ authoringPrompt }}</pre>
+          </details>
+        </div>
+        <p v-if="debug.enabled && debug.expiresAt" class="dev-expires">
+          <el-icon><Warning /></el-icon>
+          将于 {{ formatTime(debug.expiresAt) }} 自动关闭，并删除这些追踪
+        </p>
+      </div>
+    </div>
+
+    <DevModeDisclaimerDialog
+      v-model="disclaimerOpen"
+      :mode="disclaimerMode"
+      :submitting="debugBusy"
+      @confirm="confirmEnableDebug"
+    />
   </div>
 </template>
 
@@ -624,6 +658,61 @@ watch(reefConnectedSeq, () => {
   margin-bottom: 12px;
 }
 
+.connect-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.connect {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.connect-info {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.connect-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dev-card {
+  margin-top: 8px;
+  border-style: dashed;
+  background: var(--hm-subtle);
+}
+
+.dev-card.active {
+  border-style: solid;
+  border-color: var(--el-color-warning-light-5);
+  background: var(--hm-surface);
+}
+
+.dev-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dev-title-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 .debug-badge {
   display: inline-flex;
   align-items: center;
@@ -631,26 +720,25 @@ watch(reefConnectedSeq, () => {
 }
 
 .debug p {
-  margin: 12px 0 0;
+  margin: 0;
   line-height: 1.6;
+  font-size: 13px;
+}
+
+.debug p + p {
+  margin-top: 8px;
+}
+
+.small-hint {
+  font-size: 12.5px;
+}
+
+.dev-expires {
+  margin-top: 12px !important;
   display: flex;
   align-items: center;
   gap: 6px;
-}
-
-.connect {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.connect-info {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-  overflow-wrap: anywhere;
+  color: var(--el-color-warning-dark-2);
 }
 
 .authoring {

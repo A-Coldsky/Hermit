@@ -353,9 +353,9 @@ AI 分两步找：
 | 步骤 | AI 看到什么 | 来自哪些字段 |
 | --- | --- | --- |
 | `list_systems` | 每个规则包一行 | 包的 `conch`、`title`、`description`，以及 `groups` 的 `title`、`description` |
-| `search_capabilities` | 命中关键词的能力，最多 20 条 | 包的 `conch`、`title`、`description`；能力的名字、`title`、`description`、`notes`、所属分组的名字、`title`、`description`、各入参的 `description` |
+| `search_capabilities` | 命中关键词的能力，最多 20 条（超过时附 `truncated`、`narrowBy` 与收窄提示；每条附短 `summary`） | 包的 `conch`、`title`、`description`；能力的名字（含 MCP 上游工具名）、`title`、`description`、`notes`、所属分组的名字、`title`、`description`、HTTP 入参的名字与 `description`、MCP `input_schema` 的属性名与 `description` |
 
-搜索是不区分大小写的字面匹配，不懂同义词：查询按空格拆成关键词，逐个看有没有出现在上面的文字里。全部关键词都命中的能力优先返回；没有时返回命中部分关键词的，命中多的在前。用户说「休假」而你只写了「请假」，就搜不到。`examples`、`output`、`tags` 不参与搜索。
+搜索采用纯 Java 的 BM25F 分字段加权与中英文混合分词（不区分大小写、自动拆分下划线/驼峰与中文 2-gram，支持整句与词序颠倒），按「能力名/标题 > 分组 > 说明 > 参数与备注 > 规则包信息」加权，并自动压低「查询」「获取」这类高频词权重；有能力完整命中全部关键词子句时优先返回这些，否则按 BM25F 相关度排序。但它仍是词法检索、不做语义同义词扩展：用户说「休假」而你只写了「请假」，依然搜不到。`examples`、`output`、`tags` 不参与搜索。
 
 写法：
 

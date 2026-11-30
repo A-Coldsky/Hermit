@@ -433,18 +433,41 @@ class McpHttpTest {
                     .isEqualTo("query");
             assertThat(toolError(missingQuery).path("message").asText()).contains("conch");
 
-            // 只传 conch 列出该包的全部能力（仍是 20 条窗口）。
+            // 只传 conch 列出该包的全部能力（仍是 20 条窗口，超过 20 条附带 truncated、narrowBy 与收窄 hint）。
             Reply browsed = call(server, scoped.plaintext(), session, "search_capabilities", Map.of("conch", "bulk_conch"));
             JsonNode browsedBody = browsed.json().path("result").path("structuredContent");
             assertThat(browsedBody.path("total").asInt()).isEqualTo(41);
             assertThat(browsedBody.path("matches")).hasSize(20);
-            assertThat(browsedBody.has("hint")).isFalse();
+            assertThat(browsedBody.path("truncated").asBoolean()).isTrue();
+            assertThat(browsedBody.path("narrowBy").path("kinds").path("read").asInt()).isEqualTo(40);
+            assertThat(browsedBody.path("narrowBy").path("kinds").path("sensitive").asInt()).isEqualTo(1);
+            assertThat(browsedBody.path("hint").asText()).contains("41").contains("narrowBy");
             assertThat(found.json().path("result").path("structuredContent").has("hint")).isFalse();
-            // 整句搜不到时给下一步；点名了看不到的包时说的是包。
+            assertThat(found.json().path("result").path("structuredContent").has("truncated")).isFalse();
+            assertThat(found.json().path("result").path("structuredContent").path("matches").get(0).path("summary").asText())
+                    .contains("写入一条测试记录");
+
+            // 可选 kind 筛选 + 非法值校验。
+            Reply bySensitive = call(server, scoped.plaintext(), session, "search_capabilities",
+                    Map.of("conch", "bulk_conch", "kind", "sensitive"));
+            assertThat(bySensitive.json().path("result").path("structuredContent").path("total").asInt()).isEqualTo(1);
+            assertThat(bySensitive.json().path("result").path("structuredContent").path("matches").get(0).path("name").asText())
+                    .isEqualTo("bulk_conch__act_w");
+            Reply badKind = call(server, scoped.plaintext(), session, "search_capabilities",
+                    Map.of("kind", "admin"));
+            assertThat(toolError(badKind).path("code").asText()).isEqualTo("INVALID_INPUT");
+            assertThat(toolError(badKind).path("field").asText()).isEqualTo("kind");
+
+            // 中文整句凭借 2-gram + BM25F 也能命中目标能力；真正搜不到时给下一步；点名看不到的包时说的是包。
             Reply sentence = call(server, scoped.plaintext(), session, "search_capabilities",
                     Map.of("query", "帮我查看一下全部的写入确认事项"));
-            assertThat(sentence.json().path("result").path("structuredContent").path("total").asInt()).isZero();
-            assertThat(sentence.json().path("result").path("structuredContent").path("hint").asText())
+            assertThat(sentence.json().path("result").path("structuredContent").path("total").asInt()).isPositive();
+            assertThat(sentence.json().path("result").path("structuredContent").path("matches").get(0).path("name").asText())
+                    .isEqualTo("bulk_conch__act_w");
+            Reply noMatch = call(server, scoped.plaintext(), session, "search_capabilities",
+                    Map.of("query", "帮我发射一枚火星火箭"));
+            assertThat(noMatch.json().path("result").path("structuredContent").path("total").asInt()).isZero();
+            assertThat(noMatch.json().path("result").path("structuredContent").path("hint").asText())
                     .isEqualTo(McpCatalog.SEARCH_EMPTY);
             Reply unseen = call(server, scoped.plaintext(), session, "search_capabilities", Map.of("conch", "secret_conch"));
             assertThat(unseen.json().path("result").path("structuredContent").path("hint").asText())

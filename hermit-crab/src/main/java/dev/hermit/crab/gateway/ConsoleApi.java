@@ -158,6 +158,11 @@ final class ConsoleApi {
         delete(app, "/console/api/conches/{conch}/subscription", ctx -> unsubscribe(runtime, ctx));
         get(app, "/console/api/reef", ctx -> reef(runtime, ctx));
         post(app, "/console/api/reef/bootstrap", ctx -> importReef(runtime, ctx));
+        post(app, "/console/api/reef/disconnect", ctx -> disconnectReef(runtime, ctx));
+        post(app, "/console/api/reef/config/activate", ctx -> activateConfigReef(runtime, ctx));
+        post(app, "/console/api/reef/profiles/{id}/activate", ctx -> activateReefProfile(runtime, ctx));
+        put(app, "/console/api/reef/profiles/{id}", ctx -> renameReefProfile(runtime, ctx));
+        delete(app, "/console/api/reef/profiles/{id}", ctx -> deleteReefProfile(runtime, ctx));
         get(app, "/console/api/files", ctx -> files(runtime, ctx));
         post(app, "/console/api/files", ctx -> uploadFile(runtime, ctx));
         put(app, "/console/api/files/settings", ctx -> updateFileSettings(runtime, ctx));
@@ -1790,6 +1795,7 @@ final class ConsoleApi {
             row.put("ruleDisabled", entry.ruleDisabled());
             row.put("driver", entry.driver());
             row.put("authUse", entry.authUse());
+            row.put("otherReefConflict", entry.otherReefConflict());
             if (entry.ruleDisabled()) {
                 putRuleHint(runtime, entry.conch(), row);
             }
@@ -1919,7 +1925,41 @@ final class ConsoleApi {
     }
 
     private static void importReef(CrabRuntime runtime, Context ctx) throws Exception {
-        GatewayResponses.writeData(ctx, runtime.importBootstrap(RequestBodies.read(ctx.req()), Actors.CONSOLE));
+        String mode = ctx.queryParam("mode");
+        boolean keepExisting;
+        if (mode == null || mode.isBlank() || "replace".equalsIgnoreCase(mode)) {
+            keepExisting = false;
+        } else if ("add".equalsIgnoreCase(mode)) {
+            keepExisting = true;
+        } else {
+            throw new IllegalArgumentException("mode 只能是 replace 或 add");
+        }
+        String customName = ctx.queryParam("name");
+        GatewayResponses.writeData(
+                ctx, runtime.importBootstrap(RequestBodies.read(ctx.req()), Actors.CONSOLE, keepExisting, customName));
+    }
+
+    private static void disconnectReef(CrabRuntime runtime, Context ctx) {
+        GatewayResponses.writeData(ctx, runtime.disconnectReef(Actors.CONSOLE));
+    }
+
+    private static void activateConfigReef(CrabRuntime runtime, Context ctx) {
+        GatewayResponses.writeData(ctx, runtime.activateConfigReef(Actors.CONSOLE));
+    }
+
+    private static void activateReefProfile(CrabRuntime runtime, Context ctx) {
+        GatewayResponses.writeData(ctx, runtime.activateReefProfile(ctx.pathParam("id"), Actors.CONSOLE));
+    }
+
+    private static void renameReefProfile(CrabRuntime runtime, Context ctx) throws Exception {
+        JsonNode body = object(ctx);
+        rejectUnknownFields(body, Set.of("name"));
+        String name = requiredText(body, "name");
+        GatewayResponses.writeData(ctx, runtime.renameReefProfile(ctx.pathParam("id"), name, Actors.CONSOLE));
+    }
+
+    private static void deleteReefProfile(CrabRuntime runtime, Context ctx) {
+        GatewayResponses.writeData(ctx, runtime.deleteReefProfile(ctx.pathParam("id"), Actors.CONSOLE));
     }
 
     private static Map<String, Object> fileSettingsView(dev.hermit.crab.files.FileStageSettings settings) {
@@ -2466,9 +2506,13 @@ final class ConsoleApi {
      * {@code reefDisabledAt} is the first time this Crab recorded the tombstone.
      */
     private static void putReefDisabled(CrabRuntime runtime, Origin source, String conch, Map<String, Object> row) {
-        boolean reefDisabled = source != Origin.LOCAL && runtime.disabledConches().contains(conch);
+        boolean official = source != Origin.LOCAL;
+        boolean officialOffline = official && runtime.isOfficialOffline(conch);
+        boolean reefDisabled = official && !officialOffline && runtime.disabledConches().contains(conch);
         row.put("reefDisabled", reefDisabled);
         row.put("reefDisabledAt", reefDisabled ? runtime.disabledConches().disabledAt(conch) : null);
+        row.put("officialOffline", officialOffline);
+        row.put("sourceReefLabel", officialOffline ? runtime.officialSourceLabel(conch) : null);
     }
 
     private static List<Map<String, Object>> issues(List<ValidationIssue> found) {

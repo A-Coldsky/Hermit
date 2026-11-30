@@ -189,6 +189,14 @@ public final class ReefBootstrap {
         }
     }
 
+    public static void delete(CrabPaths paths) {
+        try {
+            Files.deleteIfExists(file(paths));
+        } catch (IOException ex) {
+            throw new IllegalStateException("cannot remove reef-bootstrap.json");
+        }
+    }
+
     public static boolean sameKey(PublicKey left, PublicKey right) {
         if (left == null || right == null) {
             return false;

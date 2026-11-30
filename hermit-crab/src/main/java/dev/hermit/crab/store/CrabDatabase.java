@@ -91,6 +91,12 @@ import dev.hermit.common.validate.ConchValidator;
  * points at one account of a {@code driver: auth} package. The table starts empty and nothing is
  * backfilled; packages without {@code auth.use} are unaffected.
  * Later versions must not edit {@link #applyV23}.
+ * Version 24 adds {@code reef_keys}, {@code reef_profiles}, {@code reef_connection_state} and
+ * {@code official_conch_sources} so Crab can disconnect from Reef or switch across multiple Reef
+ * identities/environments while continuing to verify installed official packages offline with their
+ * originating Reef public key and restricting sync/reporting to the active Reef key. All four
+ * tables start empty and nothing is backfilled by DDL; runtime startup seeds them from any existing
+ * bootstrap/config connection. Later versions must not edit {@link #applyV24}.
  * Version 2 is applied when its own row is missing, not when {@code MAX(version)} is below 2:
  * a database that already recorded version 3 still receives version 2. Version 2 does not read
  * or create later tables. Crab has been released with versions 1–15. Version 16 is
@@ -271,6 +277,11 @@ public final class CrabDatabase implements AutoCloseable {
             if (!applied(connection, 23)) {
                 applyV23(connection);
                 insertVersion(connection, 23);
+            }
+            // Do not gate version 24 on MAX(version), and do not rewrite applyV23. No backfill.
+            if (!applied(connection, 24)) {
+                applyV24(connection);
+                insertVersion(connection, 24);
             }
             return null;
         });
@@ -810,6 +821,53 @@ public final class CrabDatabase implements AutoCloseable {
         execute(connection, """
                 CREATE INDEX IF NOT EXISTS auth_bindings_target
                 ON auth_bindings (auth_origin, auth_conch, auth_account)
+                """);
+    }
+
+    /**
+     * 多 Reef 连接档案、已信任公钥与正式包来源指纹：支持断开连接、在多个身份/Reef 之间切换，
+     * 同时让已安装的正式包在离线或切去其他 Reef 后仍按各自来源公钥验签运行，并严格按签名匹配同步与上报。
+     * 四张表在迁移时都从空开始，运行时启动阶段再按已有引导文件或配置自动登记。
+     */
+    private static void applyV24(Connection connection) throws SQLException {
+        execute(connection, """
+                CREATE TABLE IF NOT EXISTS reef_keys (
+                    fingerprint VARCHAR(64) PRIMARY KEY,
+                    public_key_pem CLOB NOT NULL,
+                    last_url VARCHAR(2048),
+                    last_label VARCHAR(128),
+                    updated_at TIMESTAMP WITH TIME ZONE NOT NULL
+                )
+                """);
+        execute(connection, """
+                CREATE TABLE IF NOT EXISTS reef_profiles (
+                    id VARCHAR(64) PRIMARY KEY,
+                    name VARCHAR(128) NOT NULL,
+                    url VARCHAR(2048) NOT NULL,
+                    token_ciphertext VARBINARY(4096) NOT NULL,
+                    token_prefix VARCHAR(32),
+                    owner VARCHAR(128),
+                    token_name VARCHAR(128),
+                    public_key_fp VARCHAR(64) NOT NULL,
+                    created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+                    updated_at TIMESTAMP WITH TIME ZONE NOT NULL,
+                    last_connected_at TIMESTAMP WITH TIME ZONE
+                )
+                """);
+        execute(connection, """
+                CREATE TABLE IF NOT EXISTS reef_connection_state (
+                    id INT PRIMARY KEY,
+                    mode VARCHAR(16) NOT NULL,
+                    active_profile_id VARCHAR(64),
+                    updated_at TIMESTAMP WITH TIME ZONE NOT NULL
+                )
+                """);
+        execute(connection, """
+                CREATE TABLE IF NOT EXISTS official_conch_sources (
+                    conch VARCHAR(256) PRIMARY KEY,
+                    public_key_fp VARCHAR(64) NOT NULL,
+                    updated_at TIMESTAMP WITH TIME ZONE NOT NULL
+                )
                 """);
     }
 

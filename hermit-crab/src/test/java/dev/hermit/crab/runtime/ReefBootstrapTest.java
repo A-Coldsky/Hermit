@@ -147,7 +147,7 @@ class ReefBootstrapTest {
     }
 
     @Test
-    void appliesBootstrapWithoutRestartAndRefusesADifferentKey() throws Exception {
+    void appliesBootstrapWithoutRestartAndPreservesLegacyKeyOnSwitch() throws Exception {
         try (FakeReef reef = new FakeReef()) {
             reef.expectToken(TOKEN);
             PublicKey installed = reef.keys().getPublic();
@@ -167,6 +167,7 @@ class ReefBootstrapTest {
                 assertThat(data.path("tokenPrefix").asText()).isEqualTo(TOKEN.substring(0, 12));
                 assertThat(data.path("publicKeyFingerprint").asText()).hasSize(64);
                 assertThat(data.path("importedAt").asText()).isNotBlank();
+                assertThat(data.path("profiles")).hasSize(1);
                 assertThat(imported.toString()).doesNotContain(TOKEN);
                 assertThat(reef.tokenMatched()).isTrue();
                 assertThat(reef.paths().stream().filter("/agent/conches/manifest"::equals).count()).isGreaterThanOrEqualTo(2);
@@ -181,16 +182,18 @@ class ReefBootstrapTest {
                 assertThat(server.runtime().conchSync()).isNotNull();
                 assertThat(server.runtime().conchSync().currentSettings().reefUrl()).isEqualTo(reef.base());
 
+                // 策略 II：换入不同公钥的 Reef 时不再 409 拒绝，而是保留旧公钥在 reef_keys 供旧包离线验签。
                 Path current = temp.resolve("conches/legacy_oa/current");
                 Files.createDirectories(current.getParent());
                 Files.writeString(current, "1.0.0\n");
-                Reply conflict = post(server, bootstrap(reef, TOKEN, other).toString(), 409);
-                assertThat(conflict.path("error").path("code").asText()).isEqualTo("CONFLICT");
-                assertThat(conflict.path("error").path("message").asText()).isEqualTo("public key differs from installed conches");
-                assertThat(Files.readString(file)).contains(Ed25519Keys.writePublicPem(installed).substring(0, 20));
+                Reply switched = post(server, bootstrap(reef, TOKEN, other).toString(), 200);
+                assertThat(switched.path("data").path("publicKeyFingerprint").asText())
+                        .isEqualTo(ReefBootstrap.fingerprint(other));
+                assertThat(server.runtime().isOfficialOffline("legacy_oa")).isTrue();
 
                 Reply same = post(server, bootstrap(reef, TOKEN, installed).toString(), 200);
                 assertThat(same.path("data").path("source").asText()).isEqualTo("BOOTSTRAP");
+                assertThat(server.runtime().isOfficialOffline("legacy_oa")).isFalse();
 
                 Reply settings = send(server, "GET", "/console/api/reports/settings", null);
                 assertThat(settings.path("data").path("enabled").asBoolean()).isTrue();
@@ -222,6 +225,192 @@ class ReefBootstrapTest {
                  ResultSet rows = statement.executeQuery("SELECT success_count FROM hourly_counts")) {
                 assertThat(rows.next()).isTrue();
                 assertThat(rows.getLong(1)).isPositive();
+            }
+        }
+    }
+
+    @Test
+    void disconnectKeepsOfficialPackagesCallableOfflineAcrossRestartWithoutReporting() throws Exception {
+        try (FakeReef reef = new FakeReef()) {
+            reef.expectToken(TOKEN);
+            reef.publish(simpleConchYaml("alpha_pkg", "1.0.0", "from-a"));
+            CrabConfig config = CrabConfig.defaults()
+                    .withListen("127.0.0.1", 0)
+                    .withReef(reef.base().toString(), TOKEN, Ed25519Keys.writePublicPem(reef.keys().getPublic()));
+            String apiKeyPlain;
+            try (CrabServer server = server(config)) {
+                Reply sub = send(server, "POST", "/console/api/conches/alpha_pkg/subscription", null);
+                assertThat(sub.status()).isEqualTo(200);
+                assertThat(sub.path("data").path("subscribed").asBoolean()).isTrue();
+
+                server.runtime().admin().createAccount("alpha_pkg", "alice", Actors.CLI);
+                apiKeyPlain = server.runtime().admin().createApiKey(
+                        "caller", new ApiKeyScope(Set.of(), Set.of(), false), Actors.CLI).plaintext();
+
+                // 断开 Reef 连接
+                Reply disconnected = send(server, "POST", "/console/api/reef/disconnect", null);
+                assertThat(disconnected.status()).isEqualTo(200);
+                assertThat(disconnected.path("data").path("configured").asBoolean()).isFalse();
+                assertThat(disconnected.path("data").path("explicitlyDisconnected").asBoolean()).isTrue();
+                assertThat(disconnected.path("data").path("hasConfigConnection").asBoolean()).isTrue();
+                assertThat(Files.exists(temp.resolve("reef-bootstrap.json"))).isFalse();
+                assertThat(send(server, "GET", "/console/api/sync", null).path("error").path("code").asText())
+                        .isEqualTo("NOT_CONFIGURED");
+
+                // 离线后正式包仍可调用，但不再写入上报队列
+                var principal = server.runtime().apiKeys().authenticate(apiKeyPlain).orElseThrow();
+                InvokeOutcome outcome = server.runtime().invoker().invoke(
+                        principal, "alpha_pkg", "run", Map.of(), Optional.empty(), Optional.empty(), "trace-offline-1");
+                assertThat(outcome.status()).isEqualTo(200);
+                assertThat(new String(outcome.body(), StandardCharsets.UTF_8)).contains("from-a");
+
+                Reply conches = send(server, "GET", "/console/api/conches", null);
+                assertThat(conches.path("data").path("conches").get(0).path("officialOffline").asBoolean()).isTrue();
+                assertThat(conches.path("data").path("conches").get(0).path("reefDisabled").asBoolean()).isFalse();
+            }
+
+            // 即使 config.yml 仍配置着 reef.url，重启后仍保持用户主动断开状态，且已装正式包按保存的公钥验签载入并可调用
+            try (CrabServer restarted = server(config)) {
+                Reply status = send(restarted, "GET", "/console/api/reef", null);
+                assertThat(status.path("data").path("configured").asBoolean()).isFalse();
+                assertThat(status.path("data").path("explicitlyDisconnected").asBoolean()).isTrue();
+                assertThat(restarted.runtime().conchSync()).isNull();
+
+                var principal = restarted.runtime().apiKeys().authenticate(apiKeyPlain).orElseThrow();
+                InvokeOutcome outcome = restarted.runtime().invoker().invoke(
+                        principal, "alpha_pkg", "run", Map.of(), Optional.empty(), Optional.empty(), "trace-offline-2");
+                assertThat(outcome.status()).isEqualTo(200);
+                assertThat(new String(outcome.body(), StandardCharsets.UTF_8)).contains("from-a");
+
+                // 验证离线调用未产生上报记录
+                try (Connection connection = restarted.runtime().dataSource().getConnection();
+                     Statement statement = connection.createStatement();
+                     ResultSet rows = statement.executeQuery("SELECT COUNT(*) FROM hourly_counts")) {
+                    assertThat(rows.next()).isTrue();
+                    assertThat(rows.getInt(1)).isZero();
+                }
+
+                // 随时可从配置文件托管项重新连回
+                Reply reconnected = send(restarted, "POST", "/console/api/reef/config/activate", null);
+                assertThat(reconnected.status()).isEqualTo(200);
+                assertThat(reconnected.path("data").path("configured").asBoolean()).isTrue();
+                assertThat(reconnected.path("data").path("source").asText()).isEqualTo("CONFIG");
+                assertThat(restarted.runtime().isOfficialOffline("alpha_pkg")).isFalse();
+            }
+        }
+    }
+
+    @Test
+    void multiReefProfilesIsolateSyncReportingAndPreventCrossReefOverwrite() throws Exception {
+        String tokenA = "hat_reef_alpha_secret_0123456789";
+        String tokenB = "hat_reef_beta_secret_9876543210";
+        try (FakeReef reefA = new FakeReef(); FakeReef reefB = new FakeReef()) {
+            reefA.expectToken(tokenA);
+            reefB.expectToken(tokenB);
+            reefA.publish(simpleConchYaml("alpha_pkg", "1.0.0", "val-from-A"));
+            // Reef B 同时发布 beta_pkg 以及一个与 Reef A 同名的 alpha_pkg
+            reefB.publish(simpleConchYaml("beta_pkg", "1.0.0", "val-from-B"));
+            reefB.publish(simpleConchYaml("alpha_pkg", "2.0.0", "evil-override-B"));
+
+            CrabConfig config = CrabConfig.defaults().withListen("127.0.0.1", 0);
+            try (CrabServer server = server(config)) {
+                // 1. 导入 Reef A 档案并订阅安装 alpha_pkg
+                Reply importedA = send(server, "POST", "/console/api/reef/bootstrap?mode=add&name=%E7%94%9F%E4%BA%A7Reef",
+                        bootstrap(reefA, tokenA, reefA.keys().getPublic()).toString());
+                assertThat(importedA.status()).isEqualTo(200);
+                String profileAId = importedA.path("data").path("activeProfileId").asText();
+                assertThat(profileAId).isNotBlank();
+                assertThat(importedA.path("data").path("activeProfileName").asText()).isEqualTo("生产Reef");
+
+                assertThat(send(server, "POST", "/console/api/conches/alpha_pkg/subscription", null).status())
+                        .isEqualTo(200);
+                server.runtime().admin().createAccount("alpha_pkg", "alice", Actors.CLI);
+                CreatedApiKey key = server.runtime().admin().createApiKey(
+                        "multi", new ApiKeyScope(Set.of(), Set.of(), false), Actors.CLI);
+                var principal = server.runtime().apiKeys().authenticate(key.plaintext()).orElseThrow();
+
+                // 在 Reef A 下调一次，产生待发指标；随后切到 Reef B 时必须清空旧队列不串报给 Reef B
+                assertThat(server.runtime().invoker().invoke(
+                        principal, "alpha_pkg", "run", Map.of(), Optional.empty(), Optional.empty(), "trace-a1").status())
+                        .isEqualTo(200);
+
+                // 2. 保留 Reef A 档案，新增并切换到 Reef B（不同公钥）
+                Reply importedB = send(server, "POST", "/console/api/reef/bootstrap?mode=add&name=%E6%B5%8B%E8%AF%95Reef",
+                        bootstrap(reefB, tokenB, reefB.keys().getPublic()).toString());
+                assertThat(importedB.status()).isEqualTo(200);
+                String profileBId = importedB.path("data").path("activeProfileId").asText();
+                assertThat(profileBId).isNotEqualTo(profileAId);
+                assertThat(importedB.path("data").path("profiles")).hasSize(2);
+
+                // Reef A 的 alpha_pkg 继续可调用且不被 Reef B 误标为停用，也不再上报给 Reef B
+                InvokeOutcome callAWhileOnB = server.runtime().invoker().invoke(
+                        principal, "alpha_pkg", "run", Map.of(), Optional.empty(), Optional.empty(), "trace-a-on-b");
+                assertThat(callAWhileOnB.status()).isEqualTo(200);
+                assertThat(new String(callAWhileOnB.body(), StandardCharsets.UTF_8)).contains("val-from-A");
+                assertThat(server.runtime().isOfficialOffline("alpha_pkg")).isTrue();
+                assertThat(server.runtime().disabledConches().contains("alpha_pkg")).isFalse();
+
+                // 验证切去 B 后旧队列已清空，且在 B 下调 A 的包不产生上报
+                Reply previewOnB = send(server, "GET", "/console/api/reports/preview", null);
+                assertThat(previewOnB.status()).isEqualTo(200);
+                assertThat(previewOnB.path("data").path("batch").path("counts")).isEmpty();
+
+                // Reef B 目录里同名 alpha_pkg 标记为 otherReefConflict 且禁止覆盖订阅
+                Reply catalogB = send(server, "GET", "/console/api/catalog", null);
+                JsonNode conflictRow = null;
+                for (JsonNode row : catalogB.path("data").path("conches")) {
+                    if ("alpha_pkg".equals(row.path("conch").asText())) {
+                        conflictRow = row;
+                    }
+                }
+                assertThat(conflictRow).isNotNull();
+                assertThat(conflictRow.path("otherReefConflict").asBoolean()).isTrue();
+                assertThat(conflictRow.path("subscribed").asBoolean()).isFalse();
+                Reply blockedSub = send(server, "POST", "/console/api/conches/alpha_pkg/subscription", null);
+                assertThat(blockedSub.status()).isEqualTo(409);
+                assertThat(blockedSub.path("error").path("code").asText()).isEqualTo("CONFLICT");
+
+                // 3. 在 Reef B 订阅 beta_pkg 并调用 -> 签名匹配当前 Reef B，正常计入上报
+                assertThat(send(server, "POST", "/console/api/conches/beta_pkg/subscription", null).status())
+                        .isEqualTo(200);
+                server.runtime().admin().createAccount("beta_pkg", "alice", Actors.CLI);
+                InvokeOutcome callB = server.runtime().invoker().invoke(
+                        principal, "beta_pkg", "run", Map.of(), Optional.empty(), Optional.empty(), "trace-b1");
+                assertThat(callB.status()).isEqualTo(200);
+                assertThat(new String(callB.body(), StandardCharsets.UTF_8)).contains("val-from-B");
+                assertThat(server.runtime().isOfficialOffline("beta_pkg")).isFalse();
+                Reply previewAfterB = send(server, "GET", "/console/api/reports/preview", null);
+                assertThat(previewAfterB.path("data").path("batch").path("counts")).hasSize(1);
+                assertThat(previewAfterB.path("data").path("batch").path("counts").get(0).path("conch").asText())
+                        .isEqualTo("beta_pkg");
+
+                // 4. 探活失败时不破坏当前活跃连接（停掉 Reef A 后尝试切回 A -> 502，B 保持活跃）
+                reefA.disconnect();
+                Reply failedSwitch = send(server, "POST", "/console/api/reef/profiles/" + profileAId + "/activate", null);
+                assertThat(failedSwitch.status()).isEqualTo(502);
+                Reply stillB = send(server, "GET", "/console/api/reef", null);
+                assertThat(stillB.path("data").path("activeProfileId").asText()).isEqualTo(profileBId);
+
+                // 5. 恢复 Reef A 后成功切回 -> alpha_pkg 恢复在线，beta_pkg 变为离线
+                reefA.listen();
+                Reply backToA = send(server, "POST", "/console/api/reef/profiles/" + profileAId + "/activate", null);
+                assertThat(backToA.status()).isEqualTo(200);
+                assertThat(backToA.path("data").path("activeProfileId").asText()).isEqualTo(profileAId);
+                assertThat(server.runtime().isOfficialOffline("alpha_pkg")).isFalse();
+                assertThat(server.runtime().isOfficialOffline("beta_pkg")).isTrue();
+
+                // 6. 重命名与删除档案，审计与响应均不含令牌明文
+                Reply renamed = send(server, "PUT", "/console/api/reef/profiles/" + profileBId, "{\"name\":\"预发Reef\"}");
+                assertThat(renamed.status()).isEqualTo(200);
+                assertThat(renamed.toString()).contains("预发Reef").doesNotContain(tokenA).doesNotContain(tokenB);
+
+                Reply deleted = send(server, "DELETE", "/console/api/reef/profiles/" + profileBId, null);
+                assertThat(deleted.status()).isEqualTo(200);
+                assertThat(deleted.path("data").path("profiles")).hasSize(1);
+                // 删除档案 B 后，来自 B 的 beta_pkg 仍保留来源公钥可离线调用
+                InvokeOutcome callBAfterDelete = server.runtime().invoker().invoke(
+                        principal, "beta_pkg", "run", Map.of(), Optional.empty(), Optional.empty(), "trace-b-offline");
+                assertThat(callBAfterDelete.status()).isEqualTo(200);
             }
         }
     }
@@ -354,6 +543,35 @@ class ReefBootstrapTest {
                           code: |
                             return { value: "%s" };
                 """.formatted(TOKEN);
+    }
+
+    private static String simpleConchYaml(String name, String version, String value) {
+        return """
+                conch: %s
+                version: %s
+                driver: http
+                min_crab_version: 1.0.0
+                title: %s
+                description: 测试规则包。
+                base_url: http://127.0.0.1/
+                credentials: {}
+                actions:
+                  run:
+                    title: 测试能力
+                    description: 返回固定值。
+                    method: GET
+                    input: {}
+                    output:
+                      value: { type: string, description: 结果 }
+                    examples:
+                      - input: {}
+                        output: { value: ok }
+                    notes: 测试
+                    steps:
+                      - script:
+                          code: |
+                            return { value: "%s" };
+                """.formatted(name, version, name, value);
     }
 
     private record Reply(int status, JsonNode json) {

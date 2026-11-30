@@ -68,10 +68,20 @@ public final class ReportSender {
         return new ReportPreview(pending.batch(), queue.dropped());
     }
 
+    /** 在发送互斥锁内清空待发上报并重置退避，保证正在进行的发送完成后再切走目标 Reef。 */
+    public void clearPending() {
+        synchronized (this) {
+            queue.clearAllPending();
+            backoff = ReportSettings.INITIAL_BACKOFF;
+            notBefore = Instant.EPOCH;
+        }
+    }
+
     private FlushResult send(boolean force) {
         synchronized (this) {
+            ReportSettings snap = settings();
             ReportQueue.Pending pending = queue.flushAndPeek();
-            if (!settings().enabled()) {
+            if (!snap.enabled()) {
                 return FlushResult.skipped();
             }
             if (!force && clock.instant().isBefore(notBefore)) {
@@ -81,9 +91,9 @@ public final class ReportSender {
                 return FlushResult.skipped();
             }
             int status;
-            URI uri = endpoint("agent/reports");
+            URI uri = endpoint(snap, "agent/reports");
             try {
-                status = post(uri, ReportJson.write(pending.batch()));
+                status = post(snap, uri, ReportJson.write(pending.batch()));
             } catch (IOException ex) {
                 scheduleBackoff();
                 TransportFailure.observe(ex, uri.getHost(), TransportFailure.portOf(uri));
@@ -106,13 +116,13 @@ public final class ReportSender {
         }
     }
 
-    private int post(URI uri, String json) throws IOException, InterruptedException {
+    private int post(ReportSettings snap, URI uri, String json) throws IOException, InterruptedException {
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
                 .timeout(REQUEST_TIMEOUT)
                 .header("Content-Type", "application/json")
-                .header("X-Hermit-Instance", settings().instanceId().toString())
+                .header("X-Hermit-Instance", snap.instanceId().toString())
                 .POST(HttpRequest.BodyPublishers.ofString(json));
-        settings().token().ifPresent(token -> builder.header("X-Hermit-Token", token));
+        snap.token().ifPresent(token -> builder.header("X-Hermit-Token", token));
         HttpResponse<Void> response = client.send(builder.build(), HttpResponse.BodyHandlers.discarding());
         return response.statusCode();
     }
@@ -124,17 +134,18 @@ public final class ReportSender {
     }
 
     private ReportBatch emptyBatch() {
+        ReportSettings snap = settings();
         return new ReportBatch(
-                settings().instanceId().toString(),
-                settings().crabVersion(),
+                snap.instanceId().toString(),
+                snap.crabVersion(),
                 clock.instant(),
                 List.of(),
                 List.of(),
                 List.of());
     }
 
-    private URI endpoint(String path) {
-        String text = settings().reefUrl().toString();
+    private static URI endpoint(ReportSettings snap, String path) {
+        String text = snap.reefUrl().toString();
         if (!text.endsWith("/")) {
             text = text + "/";
         }

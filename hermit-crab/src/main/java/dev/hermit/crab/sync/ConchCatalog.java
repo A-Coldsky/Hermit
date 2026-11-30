@@ -31,8 +31,35 @@ public record ConchCatalog(boolean configured, Instant syncedAt, List<Entry> con
             String message,
             boolean ruleDisabled,
             String driver,
-            String authUse
+            String authUse,
+            boolean otherReefConflict
     ) {
+        public Entry(
+                String conch,
+                String version,
+                String title,
+                String description,
+                int capabilityCount,
+                boolean subscribed,
+                boolean installed,
+                String installedVersion,
+                boolean disabled,
+                boolean localConflict,
+                boolean updateAvailable,
+                String latestVersion,
+                List<String> newRequiredCredentials,
+                boolean repairRequired,
+                String repairReason,
+                String message,
+                boolean ruleDisabled,
+                String driver,
+                String authUse
+        ) {
+            this(conch, version, title, description, capabilityCount, subscribed, installed, installedVersion,
+                    disabled, localConflict, updateAvailable, latestVersion, newRequiredCredentials,
+                    repairRequired, repairReason, message, ruleDisabled, driver, authUse, false);
+        }
+
         public Entry {
             newRequiredCredentials = newRequiredCredentials == null ? List.of() : List.copyOf(newRequiredCredentials);
         }

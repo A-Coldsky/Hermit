@@ -2,13 +2,14 @@
 import TimeText from '@shared/components/TimeText.vue'
 import { Clock, Delete, Promotion, Refresh, RefreshLeft, WarningFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import PageHeader from '@shared/components/PageHeader.vue'
 import StatCard from '@shared/components/StatCard.vue'
 import TraceId from '@shared/components/TraceId.vue'
 import { ApiError } from '@shared/http'
 import { errorCodeLabels, millis, notifyError } from '@shared/format'
 import { api, type ReportBatch, type ReportSettings } from '../api'
+import { reefConnectedSeq } from '../reef-guide'
 
 const loading = ref(true)
 const sending = ref(false)
@@ -101,6 +102,7 @@ function refresh() {
 }
 
 onMounted(refresh)
+watch(reefConnectedSeq, refresh)
 </script>
 
 <template>

@@ -53,6 +53,14 @@ public enum AuditKind {
     REEF_CONCH_ENABLED,
     /** A console or CLI import wrote {@code reef-bootstrap.json} and applied it. Detail has no token. */
     REEF_BOOTSTRAPPED,
+    /** Console disconnected from Reef while keeping installed official packages callable offline. */
+    REEF_DISCONNECTED,
+    /** Console switched the active Reef connection profile (or back to config.yml). Detail has no token. */
+    REEF_SWITCHED,
+    /** Console renamed a saved Reef connection profile. */
+    REEF_PROFILE_RENAMED,
+    /** Console deleted a saved Reef connection profile. */
+    REEF_PROFILE_DELETED,
     /** Console changed report enabled/interval. Detail is the new settings, with no secrets. */
     REPORT_SETTINGS_CHANGED,
     /** A PEM file was written into the CA directory. Detail names the file. */

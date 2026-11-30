@@ -11,6 +11,7 @@ import org.springframework.scheduling.support.CronExpression;
 public class ReefProperties {
 
     static final String BLANK_DATA_DIR_MESSAGE = "hermit.reef.data-dir must not be blank";
+    public static final int MAX_AUTHOR_LENGTH = 64;
 
     private String dataDir = "./reef-data";
     private String agentToken = "";
@@ -18,6 +19,7 @@ public class ReefProperties {
     private String latestCrabVersion = "";
     private String crabDownloadUrl = "";
     private String crabJarFile = "";
+    private String author = "";
     private int reportRetentionDays = 90;
     private String retentionCron = "0 0 3 * * *";
 
@@ -42,6 +44,14 @@ public class ReefProperties {
                 throw new IllegalStateException("hermit.reef.latest-crab-version must be a semver");
             }
         }
+        if (author != null && !author.isBlank()) {
+            String trimmed = author.trim();
+            if (trimmed.length() > MAX_AUTHOR_LENGTH || containsControlChar(trimmed)) {
+                throw new IllegalStateException(
+                        "hermit.reef.author must be at most " + MAX_AUTHOR_LENGTH
+                                + " characters and contain no control characters");
+            }
+        }
         // 空配置令牌不在这里警告。库准备好之后由 AgentTokenWarnings 判断还有没有可用令牌。
     }
 
@@ -59,6 +69,13 @@ public class ReefProperties {
 
     public String crabJarFileOrNull() {
         return blankToNull(crabJarFile);
+    }
+
+    public String authorOrNull() {
+        if (author == null || author.isBlank()) {
+            return null;
+        }
+        return author.trim();
     }
 
     public String crabDownloadUrlOrNull() {
@@ -118,6 +135,14 @@ public class ReefProperties {
         this.crabJarFile = crabJarFile;
     }
 
+    public String getAuthor() {
+        return author;
+    }
+
+    public void setAuthor(String author) {
+        this.author = author;
+    }
+
     public int getReportRetentionDays() {
         return reportRetentionDays;
     }
@@ -139,6 +164,15 @@ public class ReefProperties {
             return null;
         }
         return value;
+    }
+
+    public static boolean containsControlChar(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            if (Character.isISOControl(value.charAt(i))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 写成 scheme://，并且协议名是 http 或 https。 */

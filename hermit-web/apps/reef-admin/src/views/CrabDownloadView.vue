@@ -407,7 +407,7 @@ onMounted(load)
         </el-button>
       </div>
       <p class="hm-muted small-note">
-        请上传带 <code class="mono">-all</code> 后缀的独立可执行包（如 <code class="mono">hermit-crab-0.1.0-SNAPSHOT-all.jar</code>，上限 64 MB）。重复上传新版本时仅保留最新两版，更早的上传文件会自动清理。
+        请上传带 <code class="mono">-all</code> 后缀的独立可执行包（如 <code class="mono">hermit-crab-0.1.0-SNAPSHOT-all.jar</code>，上限 64 MB）。重复上传新版本时仅保留最新两版，更早的上传文件会自动清理。上传新版后，可前往 <router-link to="/settings">系统设置</router-link> 更新「客户端最新版本提示」。
       </p>
 
       <div v-if="info.previousUpload || info.bundledAvailable" class="version-slots">

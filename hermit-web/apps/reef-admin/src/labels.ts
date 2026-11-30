@@ -30,6 +30,7 @@ export const auditActionLabels: Record<string, string> = {
   CRAB_JAR_UPLOADED: '上传新版 Crab',
   CRAB_JAR_ROLLED_BACK: '回退 Crab 版本',
   CRAB_JAR_RESET: '恢复内置 Crab',
+  SITE_SETTINGS_UPDATED: '更新站点设置',
 }
 
 export const announcementLevelLabels: Record<string, string> = {

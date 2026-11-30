@@ -67,6 +67,7 @@ public class SecurityConfig {
                 .logout(AbstractHttpConfigurer::disable)
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(entryPoint).accessDeniedHandler(denied))
                 .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(HttpMethod.GET, "/api/admin/meta").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/admin/login").permitAll()
                         // USER 只能读目录、Tide、告警，以及改自己的口令和令牌。其余 /api/admin 要 ADMIN。
                         .requestMatchers(HttpMethod.GET, "/api/admin/me").hasAnyRole("ADMIN", "USER")

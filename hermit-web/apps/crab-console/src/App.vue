@@ -1,10 +1,16 @@
 <script setup lang="ts">
 import { Box, Connection, DataAnalysis, Document, FolderOpened, House, Key, List, Lock, Shop, Unlock, User, VideoCamera } from '@element-plus/icons-vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import AppLayout, { type NavItem } from '@shared/components/AppLayout.vue'
+import { api } from './api'
 import PasswordDialog from './components/PasswordDialog.vue'
+import ReefGuideDialog from './components/ReefGuideDialog.vue'
+import { isReefGuideDismissed, isReefGuideSnoozed } from './reef-guide'
 import { consoleSession } from './session'
 import { pendingConches, refreshPending } from './status'
+
+const route = useRoute()
 
 const items = computed<NavItem[]>(() => [
   { to: '/', label: '概览', icon: House },
@@ -21,8 +27,34 @@ const items = computed<NavItem[]>(() => [
   { to: '/trust', label: 'HTTPS 信任', icon: Unlock },
 ])
 const passwordOpen = ref(false)
+const reefGuideOpen = ref(false)
+let mounted = true
 
-onMounted(refreshPending)
+function onReefPage(): boolean {
+  return route.name === 'reef' || route.path === '/reef'
+}
+
+async function checkReefGuide() {
+  if (onReefPage() || isReefGuideDismissed() || isReefGuideSnoozed()) return
+  if (typeof api.reef !== 'function') return
+  try {
+    const reef = await api.reef()
+    if (!mounted || reef?.configured) return
+    if (onReefPage() || isReefGuideDismissed() || isReefGuideSnoozed()) return
+    reefGuideOpen.value = true
+  } catch {
+    // 探测连接状态失败不打扰正常使用
+  }
+}
+
+onMounted(() => {
+  void refreshPending()
+  void checkReefGuide()
+})
+
+onUnmounted(() => {
+  mounted = false
+})
 </script>
 
 <template>
@@ -45,4 +77,5 @@ onMounted(refreshPending)
     </template>
   </AppLayout>
   <PasswordDialog v-model="passwordOpen" />
+  <ReefGuideDialog v-model="reefGuideOpen" />
 </template>

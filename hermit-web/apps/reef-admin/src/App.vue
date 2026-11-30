@@ -10,17 +10,20 @@ import {
   House,
   Key,
   Reading,
+  Setting,
   Tickets,
   User,
 } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import AboutDialog from './components/AboutDialog.vue'
 import PasswordDialog from './components/PasswordDialog.vue'
 import { useRouter } from 'vue-router'
 import AppLayout, { type NavItem } from '@shared/components/AppLayout.vue'
 import { api } from './api'
 import { isAdmin, session, setRole, signedIn, signOut } from './auth'
 import { openAlerts, refreshOpenAlerts } from './alerts'
+import { loadSiteMeta, siteMeta } from './meta'
 import { pendingSubmissions, refreshPendingSubmissions } from './submissions'
 
 const router = useRouter()
@@ -28,6 +31,7 @@ const timer = ref<number>()
 let mounted = true
 
 const passwordOpen = ref(false)
+const aboutOpen = ref(false)
 
 const items = computed<NavItem[]>(() => [
   { to: '/', label: '概览', icon: House },
@@ -49,13 +53,14 @@ const items = computed<NavItem[]>(() => [
         { to: '/audit', label: '审计日志', icon: Document },
       ]
     : []),
-  { to: '/settings', label: '签名公钥', icon: Key },
+  { to: '/settings', label: isAdmin.value ? '系统设置' : '签名公钥', icon: isAdmin.value ? Setting : Key },
 ])
 
 const roleLabel = computed(() => (session.role === 'ADMIN' ? '管理员' : session.role === 'USER' ? '普通用户' : ''))
 
 function onCommand(command: string) {
   if (command === 'password') passwordOpen.value = true
+  else if (command === 'about') aboutOpen.value = true
   else if (command === 'logout') logout()
 }
 
@@ -65,6 +70,7 @@ function refreshBadges() {
 }
 
 onMounted(async () => {
+  void loadSiteMeta()
   try {
     const me = await api.me()
     session.user = me.username
@@ -109,14 +115,19 @@ function logout() {
         <template #dropdown>
           <el-dropdown-menu>
             <el-dropdown-item command="password">修改密码</el-dropdown-item>
+            <el-dropdown-item command="about" data-test="menu-about">关于 Hermit</el-dropdown-item>
             <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
           </el-dropdown-menu>
         </template>
       </el-dropdown>
       <PasswordDialog v-model="passwordOpen" />
+      <AboutDialog v-model="aboutOpen" />
     </template>
     <template #sidebar-foot>
-      <span>发布签名规则包 · 回收运行指标</span>
+      <div class="foot">
+        <span>签名发布 · 运行指标观测</span>
+        <span v-if="siteMeta.author" class="author" :title="siteMeta.author" data-test="sidebar-author">by {{ siteMeta.author }}</span>
+      </div>
     </template>
   </AppLayout>
 </template>
@@ -124,5 +135,19 @@ function logout() {
 <style scoped>
 .role {
   margin-left: 6px;
+}
+
+.foot {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.author {
+  font-size: 11px;
+  opacity: 0.85;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

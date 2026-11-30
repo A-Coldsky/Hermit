@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Box, CircleCheckFilled, Connection, CopyDocument, List, Refresh, Setting, Warning, WarningFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import PageHeader from '@shared/components/PageHeader.vue'
 import StatCard from '@shared/components/StatCard.vue'
@@ -11,6 +11,7 @@ import { copyText, errorCodeLabels, formatTime, notifyError, percent, relativeTi
 import { api, type CallSummary, type CrabRelease, type DebugState, type ConchSummary, type SessionContention, type SyncReport } from '../api'
 import { connectPrompt } from '../connect'
 import { outcomeLabels, syncReasonLabels } from '../labels'
+import { reefConnectedSeq } from '../reef-guide'
 import { refreshPending } from '../status'
 import { repairConch } from '../update'
 import ShellPicker from '../components/ShellPicker.vue'
@@ -223,6 +224,9 @@ async function repair(conch: string, reason: string | null) {
 }
 
 onMounted(load)
+watch(reefConnectedSeq, () => {
+  void load()
+})
 </script>
 
 <template>

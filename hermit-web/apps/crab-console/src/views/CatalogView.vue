@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import PageHeader from '@shared/components/PageHeader.vue'
 import ConchAvatar from '@shared/components/ConchAvatar.vue'
@@ -13,6 +13,7 @@ import { useNarrow } from '@shared/narrow'
 import { api, type Catalog, type CatalogConch } from '../api'
 import { notifySameSite } from '../same-site'
 import { outcomeLabels, syncReasonLabels } from '../labels'
+import { reefConnectedSeq } from '../reef-guide'
 import { refreshPending } from '../status'
 import ShellSwapLoader from '../components/ShellSwapLoader.vue'
 import { subscribeWithAuthenticatorMessage, unsubscribeAuthenticatorMessage, unsubscribeMessage } from '../copy'
@@ -228,6 +229,9 @@ function open(row: CatalogConch) {
 }
 
 onMounted(load)
+watch(reefConnectedSeq, () => {
+  void load()
+})
 </script>
 
 <template>

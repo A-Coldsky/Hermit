@@ -172,6 +172,63 @@ class ReefPropertiesTest {
                 });
     }
 
+    @Test
+    void authorDefaultsToNullTrimsValidValuesAndRejectsTooLongOrControlChars() {
+        ReefProperties defaults = new ReefProperties();
+        defaults.validate();
+        assertThat(defaults.authorOrNull()).isNull();
+
+        ReefProperties spaces = new ReefProperties();
+        spaces.setAuthor("   ");
+        spaces.validate();
+        assertThat(spaces.authorOrNull()).isNull();
+
+        ReefProperties trimmed = new ReefProperties();
+        trimmed.setAuthor("  A-Coldsky  ");
+        trimmed.validate();
+        assertThat(trimmed.authorOrNull()).isEqualTo("A-Coldsky");
+
+        String exactLimit = "a".repeat(ReefProperties.MAX_AUTHOR_LENGTH);
+        ReefProperties maxLen = new ReefProperties();
+        maxLen.setAuthor(exactLimit);
+        maxLen.validate();
+        assertThat(maxLen.authorOrNull()).isEqualTo(exactLimit);
+
+        assertThatThrownBy(() -> {
+            ReefProperties tooLong = new ReefProperties();
+            tooLong.setAuthor("a".repeat(ReefProperties.MAX_AUTHOR_LENGTH + 1));
+            tooLong.validate();
+        }).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("hermit.reef.author");
+
+        assertThatThrownBy(() -> {
+            ReefProperties withNewline = new ReefProperties();
+            withNewline.setAuthor("Alice\nBob");
+            withNewline.validate();
+        }).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("hermit.reef.author");
+
+        assertThatThrownBy(() -> {
+            ReefProperties withTab = new ReefProperties();
+            withTab.setAuthor("Alice\tBob");
+            withTab.validate();
+        }).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("hermit.reef.author");
+
+        runner.withPropertyValues("hermit.reef.author=  Hermit Author  ").run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context.getBean(ReefProperties.class).authorOrNull()).isEqualTo("Hermit Author");
+        });
+        runner.withPropertyValues("hermit.reef.author=" + "x".repeat(ReefProperties.MAX_AUTHOR_LENGTH + 1))
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .rootCause()
+                            .isInstanceOf(IllegalStateException.class)
+                            .hasMessageContaining("hermit.reef.author");
+                });
+    }
+
     private static List<String> warningTexts(String token) {
         return capture(token).stream()
                 .filter(event -> event.getLevel() == Level.WARN)

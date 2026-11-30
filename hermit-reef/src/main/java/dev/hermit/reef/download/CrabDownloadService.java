@@ -1,6 +1,7 @@
 package dev.hermit.reef.download;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.hermit.reef.admin.SiteSettingsService;
 import dev.hermit.reef.audit.AuditAction;
 import dev.hermit.reef.audit.AuditService;
 import dev.hermit.reef.config.ReefProperties;
@@ -78,6 +79,7 @@ public class CrabDownloadService {
     private static final long[] MOVE_RETRY_DELAYS_MS = {50L, 100L};
 
     private final ReefProperties properties;
+    private final SiteSettingsService siteSettings;
     private final AuditService audit;
     private final ObjectMapper objectMapper;
     private final Clock clock;
@@ -89,17 +91,19 @@ public class CrabDownloadService {
 
     public CrabDownloadService(
             ReefProperties properties,
+            SiteSettingsService siteSettings,
             AuditService audit,
             ObjectMapper objectMapper,
             Clock clock) {
         this.properties = properties;
+        this.siteSettings = siteSettings;
         this.audit = audit;
         this.objectMapper = objectMapper;
         this.clock = clock;
     }
 
     public CrabDownloadInfo info() {
-        String latestVersion = properties.latestCrabVersionOrNull();
+        String latestVersion = siteSettings.currentLatestCrabVersion();
         String externalUrl = properties.crabDownloadUrlOrNull();
         boolean pinnedByConfig = properties.crabJarFileOrNull() != null;
         Optional<BundledMeta> bundled = resolveBundled();

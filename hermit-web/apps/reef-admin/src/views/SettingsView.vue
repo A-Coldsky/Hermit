@@ -1,16 +1,51 @@
 <script setup lang="ts">
 import { CopyDocument, Download, Refresh } from '@element-plus/icons-vue'
-import { onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import PageHeader from '@shared/components/PageHeader.vue'
 import { copyText, notifyError } from '@shared/format'
 import { api } from '../api'
+import { isAdmin } from '../auth'
+import { setSiteMetaAuthor, siteMeta } from '../meta'
 
 const loading = ref(true)
 const loadFailed = ref(false)
 const publicKey = ref('')
 
+const settingsLoading = ref(false)
+const settingsLoadFailed = ref(false)
+const savingSettings = ref(false)
+const savedSettings = reactive({ author: siteMeta.author ?? '', latestCrabVersion: '' })
+const form = reactive({ author: siteMeta.author ?? '', latestCrabVersion: '' })
+
+const settingsDirty = computed(
+  () =>
+    form.author.trim() !== savedSettings.author ||
+    form.latestCrabVersion.trim() !== savedSettings.latestCrabVersion,
+)
+
+async function loadSettings() {
+  if (!isAdmin.value || typeof api.siteSettings !== 'function') return
+  settingsLoading.value = true
+  try {
+    const data = await api.siteSettings()
+    savedSettings.author = data.author ?? ''
+    savedSettings.latestCrabVersion = data.latestCrabVersion ?? ''
+    form.author = savedSettings.author
+    form.latestCrabVersion = savedSettings.latestCrabVersion
+    setSiteMetaAuthor(data.author)
+    settingsLoadFailed.value = false
+  } catch (error) {
+    settingsLoadFailed.value = true
+    notifyError(error)
+  } finally {
+    settingsLoading.value = false
+  }
+}
+
 async function load() {
   loading.value = true
+  const settingsTask = loadSettings()
   try {
     publicKey.value = (await api.signingKey()).publicKey
     loadFailed.value = false
@@ -18,7 +53,35 @@ async function load() {
     loadFailed.value = true
     notifyError(error)
   } finally {
+    await settingsTask
     loading.value = false
+  }
+}
+
+async function saveSettings() {
+  if (savingSettings.value || !settingsDirty.value) return
+  const trimmedAuthor = form.author.trim()
+  const trimmedVersion = form.latestCrabVersion.trim()
+  if (trimmedAuthor.length > 64) {
+    ElMessage.warning('作者署名最多 64 个字符')
+    return
+  }
+  savingSettings.value = true
+  try {
+    const saved = await api.updateSiteSettings({
+      author: trimmedAuthor || null,
+      latestCrabVersion: trimmedVersion || null,
+    })
+    savedSettings.author = saved.author ?? ''
+    savedSettings.latestCrabVersion = saved.latestCrabVersion ?? ''
+    form.author = savedSettings.author
+    form.latestCrabVersion = savedSettings.latestCrabVersion
+    setSiteMetaAuthor(saved.author)
+    ElMessage.success('设置已保存')
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    savingSettings.value = false
   }
 }
 
@@ -31,14 +94,86 @@ function download() {
   URL.revokeObjectURL(url)
 }
 
+watch(isAdmin, (admin) => {
+  if (admin) {
+    void loadSettings()
+  }
+})
+
 onMounted(load)
 </script>
 
 <template>
   <div>
-    <PageHeader title="签名公钥" description="Reef 用 Ed25519 私钥为每个发布的规则包签名，Crab 用这把公钥验签">
+    <PageHeader
+      :title="isAdmin ? '系统设置' : '签名公钥'"
+      :description="
+        isAdmin
+          ? '管理站点署名与客户端升级提示，查看用于规则包验签的 Ed25519 公钥'
+          : 'Reef 用 Ed25519 私钥为每个发布的规则包签名，Crab 用这把公钥验签'
+      "
+    >
       <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
     </PageHeader>
+
+    <div v-if="isAdmin" v-loading="settingsLoading" class="hm-card" data-test="site-settings-card">
+      <div class="hm-card-title">
+        <span>站点与升级设置</span>
+      </div>
+      <el-alert
+        v-if="settingsLoadFailed"
+        type="error"
+        show-icon
+        :closable="false"
+        class="load-failed"
+        title="站点设置读取失败"
+        data-test="site-settings-load-failed"
+      >
+        <el-button size="small" :loading="settingsLoading" @click="loadSettings">重试</el-button>
+      </el-alert>
+      <el-form class="settings-form" label-position="top" @submit.prevent="saveSettings">
+        <el-form-item label="作者署名">
+          <el-input
+            v-model="form.author"
+            maxlength="64"
+            show-word-limit
+            clearable
+            placeholder="例如：你的名字或团队名，留空则不展示"
+            class="setting-input"
+            data-test="author-input"
+          />
+          <div class="field-hint">
+            展示在登录页、侧边栏底部与右上角「关于 Hermit」弹窗中；留空并保存即隐藏，立即生效无需重启。
+          </div>
+        </el-form-item>
+
+        <el-form-item label="客户端最新版本提示">
+          <el-input
+            v-model="form.latestCrabVersion"
+            maxlength="64"
+            clearable
+            placeholder="例如：1.15.0，留空则不提示升级"
+            class="setting-input mono"
+            data-test="latest-version-input"
+          />
+          <div class="field-hint">
+            填写语义化版本号（如 <code class="mono">1.15.0</code> 或 <code class="mono">1.15.0-alpha.1</code>），客户端同步时会收到升级提醒，「下载 Crab」页也会显示推荐版本；留空并保存即关闭提示。
+          </div>
+        </el-form-item>
+
+        <div class="form-actions">
+          <el-button
+            type="primary"
+            native-type="submit"
+            :loading="savingSettings"
+            :disabled="!settingsDirty"
+            data-test="settings-save"
+          >
+            保存设置
+          </el-button>
+        </div>
+      </el-form>
+    </div>
 
     <el-alert
       v-if="loadFailed"
@@ -54,7 +189,7 @@ onMounted(load)
 
     <div v-loading="loading" class="hm-card">
       <div class="hm-card-title">
-        <span>公钥（PEM）</span>
+        <span>签名公钥（PEM）</span>
         <div>
           <el-button :icon="CopyDocument" :disabled="!publicKey" @click="copyText(publicKey, '公钥已复制')">复制</el-button>
           <el-button :icon="Download" :disabled="!publicKey" @click="download">下载</el-button>
@@ -77,6 +212,25 @@ onMounted(load)
 <style scoped>
 .load-failed {
   margin-bottom: 16px;
+}
+
+.settings-form {
+  max-width: 560px;
+}
+
+.setting-input {
+  max-width: 420px;
+}
+
+.field-hint {
+  margin-top: 6px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--hm-muted);
+}
+
+.form-actions {
+  margin-top: 4px;
 }
 
 .steps {

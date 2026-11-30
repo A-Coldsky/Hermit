@@ -103,10 +103,17 @@ describe('控制台口令：登录页', () => {
     expect(wrapper.vm.$router.currentRoute.value.fullPath).toBe('/apikeys')
   })
 
-  it('写明忘了口令怎么重设', async () => {
-    const wrapper = await mountPage(LoginView, { path: '/login' })
+  it('默认不在表单里堆砌重设说明，点击「忘了口令？」弹窗给出重设步骤', async () => {
+    const wrapper = await mountPage(LoginView, { path: '/login', attach: true })
 
-    expect(wrapper.text()).toContain('crab console password')
+    expect(wrapper.text()).not.toContain('crab console password')
+    await wrapper.get('[data-test="forgot-password"]').trigger('click')
+    await flushPromises()
+
+    const dialogText = field('forgot-dialog').text()
+    expect(dialogText).toContain('crab console password')
+    expect(dialogText).toContain('--from-env')
+    wrapper.unmount()
   })
 })
 

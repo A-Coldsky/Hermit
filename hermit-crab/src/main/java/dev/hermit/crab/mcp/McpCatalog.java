@@ -3,7 +3,6 @@ package dev.hermit.crab.mcp;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -113,6 +112,7 @@ final class McpCatalog {
     private final BiPredicate<String, String> disabled;
     private final BooleanSupplier devMode;
     private final int directLimit;
+    private final CapabilitySearch searchEngine = new CapabilitySearch();
 
     McpCatalog(ConchRegistry registry, BiPredicate<String, String> disabled, BooleanSupplier devMode, int directLimit) {
         this.registry = registry;
@@ -250,10 +250,14 @@ final class McpCatalog {
         row.put("name", tool.name());
         row.put("title", devTitle(tool));
         row.put("readOnly", devReadOnly(tool));
+        putKind(row, effectiveDevKind(tool, principal));
+        return row;
+    }
+
+    private static CapabilityKind effectiveDevKind(McpSchema.Tool tool, ApiKeyPrincipal principal) {
         // 只读 Key 只能试跑只读能力，也看不到两个写入口：给它指只读入口。
         boolean readOnlyTrial = TRIAL_RUN.equals(tool.name()) && principal != null && principal.scope().readOnlyOnly();
-        putKind(row, readOnlyTrial ? CapabilityKind.READ : devKind(tool.name()));
-        return row;
+        return readOnlyTrial ? CapabilityKind.READ : devKind(tool.name());
     }
 
     private static String devTitle(McpSchema.Tool tool) {
@@ -422,7 +426,7 @@ final class McpCatalog {
             String group,
             boolean ungrouped
     ) {
-        return search(principal, query, conch, group, ungrouped, false);
+        return search(principal, query, conch, group, ungrouped, null, false);
     }
 
     Map<String, Object> search(
@@ -433,119 +437,29 @@ final class McpCatalog {
             boolean ungrouped,
             boolean localCaller
     ) {
-        List<String> terms = terms(query);
-        String groupFilter = group == null ? "" : group.trim();
-        boolean hasQuery = !terms.isEmpty();
-        boolean hasGroup = !groupFilter.isEmpty();
-        boolean hasConch = conch != null && !conch.isBlank();
-        boolean conchVisible = false;
-        ArrayList<Hit> hits = new ArrayList<>();
-        // 只点名规则包、不带其它条件时列出它的全部能力。
-        if (hasQuery || hasGroup || ungrouped || hasConch) {
-            for (CapabilityRef ref : visible(principal)) {
-                if (hasConch && !ref.conch().conch().equals(conch)) {
-                    continue;
-                }
-                conchVisible = true;
-                if (ungrouped && ref.action().group() != null) {
-                    continue;
-                }
-                if (hasGroup && !CapabilityGroups.matches(ref.action().group(), groupFilter)) {
-                    continue;
-                }
-                Hit hit = Hit.of(
-                        terms,
-                        ref.toolName(),
-                        haystack(ref.conch(), ref.action()),
-                        conchHaystack(ref.conch()));
-                if (hasQuery && hit.matched() == 0) {
-                    continue;
-                }
-                LinkedHashMap<String, Object> row = new LinkedHashMap<>();
-                row.put("name", ref.toolName());
-                row.put("title", ref.action().title());
-                row.put("readOnly", CapabilityHttp.readOnly(ref.action()));
-                putKind(row, ref.action().kind());
-                if (ref.action().group() != null) {
-                    row.put("group", ref.action().group());
-                    row.put("groupTitle", CapabilityGroups.displayTitle(ref.conch(), ref.action().group()));
-                }
-                hits.add(hit.with(row));
-            }
-        }
-        boolean devConch = DEV_CONCH.equals(conch);
-        if (!hasGroup && (hasQuery || ungrouped || devConch) && (conch == null || conch.isBlank() || devConch)) {
-            String devConchText = (DEV_CONCH + " " + DEV_TITLE).toLowerCase(Locale.ROOT);
-            for (McpSchema.Tool tool : devTools(principal, false, localCaller)) {
-                conchVisible = true;
-                // 点名这个包后空查询列出全部；带查询词时同时支持按包名/包标题（如「开发工具」）和工具自身说明检索。
-                Hit hit = Hit.of(
-                        terms,
-                        tool.name(),
-                        (tool.name() + " " + devTitle(tool) + " " + tool.description()).toLowerCase(Locale.ROOT),
-                        devConchText);
-                if (hasQuery && hit.matched() == 0) {
-                    continue;
-                }
-                hits.add(hit.with(devSummary(tool, principal)));
-            }
-        }
-        if (hasQuery) {
-            // 有能力命中全部词时只给这些；否则退到命中部分词的，命中多的在前。同分保持原来的顺序。
-            int best = hits.stream().mapToInt(Hit::matched).max().orElse(0);
-            if (best == terms.size()) {
-                hits.removeIf(hit -> hit.matched() < best);
-            }
-            hits.sort(java.util.Comparator.comparingInt(Hit::matched).reversed()
-                    .thenComparing(java.util.Comparator.comparingInt(Hit::inCapability).reversed()));
-        }
-        ArrayList<Map<String, Object>> matches = new ArrayList<>();
-        // Result window, not an input pageSize. Callers cannot pass page or pageSize.
-        for (Hit hit : hits.subList(0, Math.min(20, hits.size()))) {
-            matches.add(hit.row());
-        }
-        LinkedHashMap<String, Object> result = new LinkedHashMap<>();
-        result.put("matches", matches);
-        result.put("total", hits.size());
-        if (hits.isEmpty()) {
-            result.put("hint", hasConch && !conchVisible ? SEARCH_NO_CONCH : SEARCH_EMPTY);
-        }
-        return result;
+        return search(principal, query, conch, group, ungrouped, null, localCaller);
     }
 
-    /** 查询按空白（含全角空格）拆成词，去重，最多取前 8 个。 */
-    private static List<String> terms(String query) {
-        if (query == null) {
-            return List.of();
+    Map<String, Object> search(
+            ApiKeyPrincipal principal,
+            String query,
+            String conch,
+            String group,
+            boolean ungrouped,
+            CapabilityKind kind,
+            boolean localCaller
+    ) {
+        List<CapabilityRef> visible = visible(principal);
+        List<McpSchema.Tool> dev = devTools(principal, false, localCaller);
+        ArrayList<SearchDocument> docs = new ArrayList<>(visible.size() + dev.size());
+        for (CapabilityRef ref : visible) {
+            docs.add(searchEngine.documentFor(ref.conch(), ref.action()));
         }
-        java.util.LinkedHashSet<String> terms = new java.util.LinkedHashSet<>();
-        for (String term : query.toLowerCase(Locale.ROOT).split("[\\s\\p{Z}]+")) {
-            if (!term.isEmpty() && terms.size() < 8) {
-                terms.add(term);
-            }
+        for (McpSchema.Tool tool : dev) {
+            docs.add(SearchDocument.ofDevTool(tool, devTitle(tool), devReadOnly(tool), effectiveDevKind(tool, principal)));
         }
-        return List.copyOf(terms);
-    }
-
-    /** matched：命中了几个词；inCapability：其中几个是能力自己的文字命中的（其余只命中规则包的名字或说明）。 */
-    private record Hit(int matched, int inCapability, Map<String, Object> row) {
-        static Hit of(List<String> terms, String toolName, String capabilityText, String conchText) {
-            int matched = 0;
-            int inCapability = 0;
-            for (String term : terms) {
-                if (capabilityText.contains(term) || toolName.toLowerCase(Locale.ROOT).equals(term)) {
-                    matched++;
-                    inCapability++;
-                } else if (conchText.contains(term)) {
-                    matched++;
-                }
-            }
-            return new Hit(matched, inCapability, null);
-        }
-
-        Hit with(Map<String, Object> row) {
-            return new Hit(matched, inCapability, row);
-        }
+        boolean readOnlyKey = principal != null && principal.scope().readOnlyOnly();
+        return searchEngine.search(docs, query, conch, group, ungrouped, kind, readOnlyKey);
     }
 
     Optional<Map<String, Object>> describe(ApiKeyPrincipal principal, String name) {
@@ -766,8 +680,9 @@ final class McpCatalog {
                 tool(LIST_SYSTEMS, "列出当前可以调用的系统（规则包 Conch）、能力数量，以及已声明的一/二级分组目录。"
                         + "用户要查询或操作某个内部系统时，先调用它确认有没有对应的系统，再用 search_capabilities 找能力。", objectSchema(Map.of()),
                         outputSchema ? systemsOutputSchema() : null, true, true),
-                tool(SEARCH, "按关键词或分组查找/浏览能力，最多返回 20 条。query 用 1–3 个短关键词（如「待办」「请假 审批」），不要写整句。"
-                        + "只传 conch 列出该规则包的全部能力；指定 group 或 ungrouped=true 时也可省略 query。", searchSchema(),
+                tool(SEARCH, "按关键词、分组或类别查找/浏览能力，最多返回 20 条（命中超过 20 条时附带 truncated、narrowBy 分布和收窄提示）。"
+                        + "query 支持中英文短词、驼峰/下划线标识和中文短语（多个关键词用空格分开更精准）；"
+                        + "也可省略 query，按 conch、group、ungrouped=true 或 kind 浏览。", searchSchema(),
                         outputSchema ? searchOutputSchema() : null, true, true),
                 tool(DESCRIBE, "查看一个能力的说明、参数、返回字段和示例，以及它属于哪一类（kind）、该用哪个工具调用（callWith）。"
                         + "name 形如 conch__action。", nameSchema(),
@@ -1445,13 +1360,39 @@ final class McpCatalog {
         LinkedHashMap<String, Object> item = new LinkedHashMap<>();
         item.put("name", Map.of("type", "string"));
         item.put("title", Map.of());
+        item.put("summary", Map.of("type", "string"));
         item.put("readOnly", Map.of("type", "boolean"));
         putKindSchema(item);
         item.put("group", Map.of("type", "string"));
         item.put("groupTitle", Map.of("type", "string"));
+
+        LinkedHashMap<String, Object> conchBucket = new LinkedHashMap<>();
+        conchBucket.put("conch", Map.of("type", "string"));
+        conchBucket.put("title", Map.of("type", "string"));
+        conchBucket.put("count", Map.of("type", "integer"));
+
+        LinkedHashMap<String, Object> groupBucket = new LinkedHashMap<>();
+        groupBucket.put("conch", Map.of("type", "string"));
+        groupBucket.put("group", Map.of("type", "string"));
+        groupBucket.put("title", Map.of("type", "string"));
+        groupBucket.put("count", Map.of("type", "integer"));
+
+        LinkedHashMap<String, Object> kindCounts = new LinkedHashMap<>();
+        kindCounts.put(CapabilityKind.READ.wire(), Map.of("type", "integer"));
+        kindCounts.put(CapabilityKind.WRITE.wire(), Map.of("type", "integer"));
+        kindCounts.put(CapabilityKind.SENSITIVE.wire(), Map.of("type", "integer"));
+
+        LinkedHashMap<String, Object> narrowBy = new LinkedHashMap<>();
+        narrowBy.put("conches", arraySchema(objectSchema(conchBucket)));
+        narrowBy.put("groups", arraySchema(objectSchema(groupBucket)));
+        narrowBy.put("ungroupedCount", Map.of("type", "integer"));
+        narrowBy.put("kinds", objectSchema(kindCounts));
+
         LinkedHashMap<String, Object> properties = new LinkedHashMap<>();
         properties.put("matches", arraySchema(objectSchema(item)));
         properties.put("total", Map.of("type", "integer"));
+        properties.put("truncated", Map.of("type", "boolean"));
+        properties.put("narrowBy", objectSchema(narrowBy));
         properties.put("hint", Map.of("type", "string"));
         return objectSchema(properties);
     }
@@ -1615,10 +1556,15 @@ final class McpCatalog {
 
     private static Map<String, Object> searchSchema() {
         LinkedHashMap<String, Object> properties = new LinkedHashMap<>();
-        properties.put("query", Map.of("type", "string", "description", "可选（未指定 conch/group/ungrouped 时必填）。用 1–3 个短关键词，用空格分开，不要写整句；按字面匹配，不做同义词扩展；匹配规则包的名字、标题、说明，以及能力的名字、标题、说明、分组、备注和参数说明。全部关键词都命中的能力优先，没有时返回命中部分关键词的"));
+        properties.put("query", Map.of("type", "string", "description", "可选（未指定 conch/group/ungrouped/kind 时必填）。支持中英文短词、驼峰/下划线标识和中文短语（多个关键词用空格分开更精准）；按 BM25F 分字段加权匹配能力名、标题、分组、说明、入参名与说明、备注及规则包信息，不做语义同义词扩展；全部关键词都命中的能力优先"));
         properties.put("conch", Map.of("type", "string", "description", "可选。只搜索或浏览这个规则包；只传它时列出该规则包的全部能力"));
         properties.put("group", Map.of("type", "string", "description", "可选。按分组筛选，形如 approval 或 approval/leave（一级分组包含其二级子分组）"));
         properties.put("ungrouped", Map.of("type", "boolean", "description", "可选。设为 true 时只列出顶层未分组能力，不能与 group 同时使用"));
+        LinkedHashMap<String, Object> kind = new LinkedHashMap<>();
+        kind.put("type", "string");
+        kind.put("enum", List.of(CapabilityKind.READ.wire(), CapabilityKind.WRITE.wire(), CapabilityKind.SENSITIVE.wire()));
+        kind.put("description", "可选。按能力类别筛选：read（只读）、write（普通写）或 sensitive（敏感）");
+        properties.put("kind", kind);
         LinkedHashMap<String, Object> schema = objectSchema(properties);
         // 和 McpCalls.unknownField 一致：多出的字段会被拒绝，schema 里也要写明。
         schema.put("additionalProperties", false);
@@ -1642,35 +1588,6 @@ final class McpCatalog {
         schema.put("required", List.of("name"));
         schema.put("additionalProperties", false);
         return schema;
-    }
-
-    private static String conchHaystack(ConchDoc conch) {
-        StringBuilder text = new StringBuilder();
-        append(text, conch.conch());
-        append(text, conch.title());
-        append(text, conch.description());
-        return text.toString().toLowerCase(Locale.ROOT);
-    }
-
-    private static String haystack(ConchDoc conch, Action action) {
-        StringBuilder text = new StringBuilder();
-        // 只放能力名：工具全名带规则包名，放进来会让包名的命中算成能力自己的命中。
-        append(text, action.name());
-        append(text, action.title());
-        append(text, action.description());
-        append(text, action.notes());
-        if (action.group() != null) {
-            append(text, action.group());
-            append(text, CapabilityGroups.displayTitle(conch, action.group()));
-            GroupDef def = CapabilityGroups.find(conch, action.group());
-            if (def != null) {
-                append(text, def.description());
-            }
-        }
-        for (ParamSpec spec : action.input().values()) {
-            append(text, spec.description());
-        }
-        return text.toString().toLowerCase(Locale.ROOT);
     }
 
     private static String markdown(ConchDoc conch, List<CapabilityRef> actions, boolean local) {

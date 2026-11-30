@@ -35,7 +35,7 @@ import io.modelcontextprotocol.spec.McpSchema;
 
 final class McpCalls {
     static final String DIRECT_MODE_HINT = "当前是直接模式，工具列表里的每个工具就是一个能力，直接调用。";
-    private static final List<String> SEARCH_FIELDS = List.of("query", "conch", "group", "ungrouped");
+    private static final List<String> SEARCH_FIELDS = List.of("query", "conch", "group", "ungrouped", "kind");
     private static final List<String> CALL_FIELDS = List.of("name", "arguments", "account");
     /** 只读 Key 调用两个写入口，或经它们调写能力。 */
     static final String READ_ONLY_KEY = "这把 API Key 只允许调用只读能力。";
@@ -327,7 +327,7 @@ final class McpCalls {
     private McpSchema.CallToolResult search(
             ApiKeyPrincipal principal, Map<String, Object> arguments, boolean localCaller, Attempt attempt) {
         McpSchema.CallToolResult unknown = unknownField(
-                arguments, SEARCH_FIELDS, "只接受 query、conch、group、ungrouped。", attempt);
+                arguments, SEARCH_FIELDS, "只接受 query、conch、group、ungrouped、kind。", attempt);
         if (unknown != null) {
             return unknown;
         }
@@ -359,13 +359,36 @@ final class McpCalls {
             }
             ungrouped = flag;
         }
+        Object rawKind = arguments.get("kind");
+        CapabilityKind kind = null;
+        if (rawKind != null) {
+            if (!(rawKind instanceof String text)) {
+                return fail(attempt, "INVALID_INPUT", "kind 必须是字符串（read、write 或 sensitive）。", "kind");
+            }
+            String trimmed = text.strip();
+            if (!trimmed.isEmpty()) {
+                kind = parseKind(trimmed);
+                if (kind == null) {
+                    return fail(attempt, "INVALID_INPUT", "kind 只能是 read、write 或 sensitive。", "kind");
+                }
+            }
+        }
         if (group != null && ungrouped) {
             return fail(attempt, "INVALID_INPUT", "group 和 ungrouped 不能同时使用。", "group");
         }
-        if (query == null && group == null && !ungrouped && conch == null) {
-            return fail(attempt, "INVALID_INPUT", "缺少 query。传 query 搜索，或传 conch 列出该规则包的能力。", "query");
+        if (query == null && group == null && !ungrouped && conch == null && kind == null) {
+            return fail(attempt, "INVALID_INPUT", "缺少 query。传 query 搜索，或传 conch、group、ungrouped、kind 浏览能力。", "query");
         }
-        return ok(catalog.search(principal, query, conch, group, ungrouped, localCaller));
+        return ok(catalog.search(principal, query, conch, group, ungrouped, kind, localCaller));
+    }
+
+    private static CapabilityKind parseKind(String value) {
+        return switch (value) {
+            case "read" -> CapabilityKind.READ;
+            case "write" -> CapabilityKind.WRITE;
+            case "sensitive" -> CapabilityKind.SENSITIVE;
+            default -> null;
+        };
     }
 
     private McpSchema.CallToolResult describe(

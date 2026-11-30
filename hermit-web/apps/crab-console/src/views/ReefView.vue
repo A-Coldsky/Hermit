@@ -497,7 +497,7 @@ watch(reefConnectedSeq, (seq) => {
       </dl>
       <div v-if="hasExistingConnection" class="keep-row">
         <el-checkbox v-model="keepExisting" data-test="reef-keep-existing">
-          保留当前连接，以便日后在多个连接间切换
+          {{ connection?.configured ? '保留当前连接，以便日后在多个连接间切换' : '保留已保存的连接，以便日后在多个连接间切换' }}
         </el-checkbox>
         <el-input
           v-if="keepExisting"
@@ -552,6 +552,24 @@ watch(reefConnectedSeq, (seq) => {
   gap: 10px;
   margin-bottom: 12px;
   flex-wrap: wrap;
+}
+
+.state.warn,
+.state.bad {
+  align-items: flex-start;
+  flex-wrap: nowrap;
+}
+
+.state.warn .el-icon,
+.state.bad .el-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.state.warn > div,
+.state.bad > div {
+  flex: 1;
+  min-width: 0;
 }
 
 .state.ok .el-icon {

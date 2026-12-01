@@ -1,5 +1,7 @@
 package dev.hermit.reef.conch;
 
+import dev.hermit.reef.security.AgentAccessFilter;
+import dev.hermit.reef.security.AgentPrincipal;
 import dev.hermit.reef.web.ApiResponse;
 import dev.hermit.reef.web.TraceIds;
 import jakarta.servlet.http.HttpServletRequest;
@@ -39,9 +41,15 @@ public class AgentConchController {
     }
 
     @GetMapping("/{conch}/{version:.+}")
-    public ResponseEntity<byte[]> download(@PathVariable("conch") String conch, @PathVariable("version") String version) {
+    public ResponseEntity<byte[]> download(
+            @PathVariable("conch") String conch,
+            @PathVariable("version") String version,
+            HttpServletRequest request) {
+        String instanceId = request.getHeader(AgentAccessFilter.INSTANCE_HEADER);
+        AgentPrincipal principal = AgentAccessFilter.principal(request);
+        Long ownerUserId = principal == null ? null : principal.userId();
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_TYPE, "application/zip")
-                .body(distribution.publishedZip(conch, version));
+                .body(distribution.publishedZip(conch, version, instanceId, ownerUserId));
     }
 }

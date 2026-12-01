@@ -19,7 +19,10 @@ defineProps<{ groups: FailureGroup[]; showConch?: boolean; loading?: boolean }>(
             <span v-if="item.owner" class="hm-muted">· {{ item.owner }}</span>
           </li>
         </ul>
-        <p class="hm-muted hint">在对应 Crab 的控制台「调用记录」里用 traceId 查看完整步骤。</p>
+        <p class="hm-muted hint">
+          在对应 Crab 的控制台「调用记录」里用 traceId 查看完整步骤；如需查看使用者主动提交的脱敏错误摘要与步骤轨迹，请查看
+          <router-link :to="`/conches/${encodeURIComponent(row.conch)}?tab=issues`">「故障反馈」页签</router-link>。
+        </p>
       </template>
     </el-table-column>
     <el-table-column v-if="showConch" label="规则包" min-width="140">

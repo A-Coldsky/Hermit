@@ -165,6 +165,101 @@ final class ReefClient {
         }
     }
 
+    SubmittedIssueReport submitIssueReport(ConchSync.IssueReportPayload report) {
+        byte[] payload;
+        try {
+            java.util.LinkedHashMap<String, Object> body = new java.util.LinkedHashMap<>();
+            body.put("traceId", report.traceId());
+            body.put("conch", report.conch());
+            body.put("conchVersion", report.conchVersion());
+            body.put("action", report.action());
+            body.put("crabVersion", report.crabVersion());
+            body.put("errorCode", report.errorCode());
+            if (report.errorMessage() != null) {
+                body.put("errorMessage", report.errorMessage());
+            }
+            if (report.stepIndex() != null) {
+                body.put("stepIndex", report.stepIndex());
+            }
+            if (report.stepType() != null) {
+                body.put("stepType", report.stepType());
+            }
+            List<java.util.Map<String, Object>> steps = new ArrayList<>();
+            if (report.steps() != null) {
+                for (ConchSync.IssueReportStep step : report.steps()) {
+                    java.util.LinkedHashMap<String, Object> row = new java.util.LinkedHashMap<>();
+                    row.put("index", step.index());
+                    row.put("type", step.type());
+                    row.put("durationMillis", step.durationMillis());
+                    if (step.method() != null) {
+                        row.put("method", step.method());
+                    }
+                    if (step.path() != null) {
+                        row.put("path", step.path());
+                    }
+                    if (step.status() != null) {
+                        row.put("status", step.status());
+                    }
+                    if (step.extractCount() != null) {
+                        row.put("extractCount", step.extractCount());
+                    }
+                    steps.add(row);
+                }
+            }
+            body.put("steps", steps);
+            if (report.userNote() != null && !report.userNote().isBlank()) {
+                body.put("userNote", report.userNote().trim());
+            }
+            body.put("occurredAt", report.occurredAt().toString());
+            payload = JSON.writeValueAsBytes(body);
+        } catch (IOException ex) {
+            throw new SyncException("issue report payload encoding failed");
+        }
+        HttpRequest.Builder builder = HttpRequest.newBuilder(endpoint("agent/issue-reports"))
+                .timeout(REQUEST_TIMEOUT)
+                .header("X-Hermit-Instance", settings().instanceId().toString())
+                .header("Content-Type", "application/json; charset=utf-8")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(payload));
+        settings().token().ifPresent(token -> builder.header("X-Hermit-Token", token));
+        HttpResponse<InputStream> response = send(builder);
+        try (InputStream in = response.body()) {
+            int status = response.statusCode();
+            byte[] bytes = readLimited(in, 256 * 1024);
+            if (bytes == null) {
+                throw new SyncException("Reef 响应过大");
+            }
+            JsonNode root = null;
+            try {
+                root = JSON.readTree(bytes);
+            } catch (IOException ignored) {
+                // 非 JSON 响应退回 HTTP 状态码提示
+            }
+            if (status == 200 && root != null && root.path("success").asBoolean(false) && root.path("data").isObject()) {
+                JsonNode data = root.get("data");
+                return new SubmittedIssueReport(
+                        data.path("id").asLong(0),
+                        textOrNull(data, "conch"),
+                        textOrNull(data, "conchVersion"),
+                        textOrNull(data, "action"),
+                        textOrNull(data, "traceId"),
+                        textOrNull(data, "status"),
+                        textOrNull(data, "createdAt"));
+            }
+            if (root != null && root.path("error").isObject()) {
+                JsonNode err = root.get("error");
+                String code = textOrNull(err, "code");
+                String message = textOrNull(err, "message");
+                throw new ConchSync.SubmissionRejectedException(
+                        status,
+                        code == null ? "UPSTREAM_ERROR" : code,
+                        message == null || message.isBlank() ? SyncReasons.http(status) : message);
+            }
+            throw new ConchSync.SubmissionRejectedException(status, "UPSTREAM_ERROR", "Reef 返回 HTTP " + status);
+        } catch (IOException ex) {
+            throw new SyncException("issue report response unreadable");
+        }
+    }
+
     private HttpRequest.Builder get(URI uri) {
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
                 .timeout(REQUEST_TIMEOUT)
@@ -342,6 +437,17 @@ final class ReefClient {
             String status,
             String submittedBy,
             List<String> warnings
+    ) {
+    }
+
+    record SubmittedIssueReport(
+            long id,
+            String conch,
+            String conchVersion,
+            String action,
+            String traceId,
+            String status,
+            String createdAt
     ) {
     }
 }

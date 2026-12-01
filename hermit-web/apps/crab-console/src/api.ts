@@ -1290,6 +1290,14 @@ export const api = {
   audit: (query: { conch?: string; account?: string; page?: number; limit?: number } = {}) =>
     http.get<ConfigAuditPage>(`${base}/audit`, query),
   call: (traceId: string) => http.get<CallDetail>(`${base}/calls/${seg(traceId)}`),
+  /** 构造「所见即所发」的脱敏故障报告预览，仅失败的官方规则包调用且已连接对应 Reef 时可上报。 */
+  callIssuePreview: (traceId: string) => http.get<IssueReportPreview>(`${base}/calls/${seg(traceId)}/issue-preview`),
+  /** 经控制台主动向 Reef 提交脱敏故障报告；重复提交返回 409 CONFLICT。 */
+  reportCallIssue: (traceId: string, userNote?: string) =>
+    http.post<SubmittedIssueReport>(
+      `${base}/calls/${seg(traceId)}/report-issue`,
+      userNote && userNote.trim() ? { userNote: userNote.trim() } : {},
+    ),
 
   debug: () => http.get<DebugState>(`${base}/debug`),
   setDebug: (enabled: boolean) => http.post<DebugState>(`${base}/debug`, { enabled }),
@@ -1588,3 +1596,44 @@ export interface RecorderCreateSnapshotRequest {
   extraSecrets?: string[]
 }
 
+export interface IssueReportStep {
+  index: number
+  type: string
+  durationMillis: number
+  method: string | null
+  path: string | null
+  status: number | null
+  extractCount: number | null
+}
+
+export interface IssueReportPayload {
+  traceId: string
+  conch: string
+  conchVersion: string
+  action: string
+  crabVersion: string
+  errorCode: string
+  errorMessage: string | null
+  stepIndex: number | null
+  stepType: string | null
+  steps: IssueReportStep[]
+  occurredAt: string
+}
+
+export interface IssueReportPreview {
+  canReport: boolean
+  reason: string | null
+  payload: IssueReportPayload | null
+  alreadyReported?: boolean
+  reportedIssueId?: number | null
+}
+
+export interface SubmittedIssueReport {
+  id: number
+  conch: string
+  conchVersion: string
+  action: string
+  traceId: string
+  status: string
+  createdAt: string
+}

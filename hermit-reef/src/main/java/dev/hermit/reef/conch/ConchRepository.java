@@ -2,8 +2,11 @@ package dev.hermit.reef.conch;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -11,6 +14,10 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 @Repository
 class ConchRepository {
+
+    record CallStats7d(long calls, long failures) {
+        static final CallStats7d ZERO = new CallStats7d(0, 0);
+    }
 
     private static final RowMapper<VersionRow> ROWS = (rs, rowNum) -> new VersionRow(
             rs.getLong("id"),
@@ -140,6 +147,124 @@ class ConchRepository {
                         + "WHERE conch = ? AND version = ? AND status = 'PUBLISHED'",
                 conch,
                 version);
+    }
+
+    /**
+     * 记录单个 Crab 客户端最近一次拉取该规则包的版本与时间（按 {@code (conch, instance_id)} 去重，不扣减退订）。
+     * H2 与 MySQL 8.4 通用：先 UPDATE，未命中则 INSERT，并发插入冲突后回退 UPDATE。
+     */
+    void recordPullInstance(String conch, String version, String instanceId, Long ownerUserId, Instant at) {
+        if (conch == null || version == null || instanceId == null || instanceId.isBlank()) {
+            return;
+        }
+        Timestamp ts = Timestamp.from(at);
+        int updated = jdbc.update(
+                "UPDATE hermit_conch_pull_instances SET last_version = ?, last_pulled_at = ?, "
+                        + "owner_user_id = COALESCE(?, owner_user_id) "
+                        + "WHERE conch = ? AND instance_id = ?",
+                version,
+                ts,
+                ownerUserId,
+                conch,
+                instanceId);
+        if (updated > 0) {
+            return;
+        }
+        try {
+            jdbc.update(
+                    "INSERT INTO hermit_conch_pull_instances "
+                            + "(conch, instance_id, owner_user_id, last_version, first_pulled_at, last_pulled_at) "
+                            + "VALUES (?, ?, ?, ?, ?, ?)",
+                    conch,
+                    instanceId,
+                    ownerUserId,
+                    version,
+                    ts,
+                    ts);
+        } catch (DuplicateKeyException ex) {
+            jdbc.update(
+                    "UPDATE hermit_conch_pull_instances SET last_version = ?, last_pulled_at = ?, "
+                            + "owner_user_id = COALESCE(?, owner_user_id) "
+                            + "WHERE conch = ? AND instance_id = ?",
+                    version,
+                    ts,
+                    ownerUserId,
+                    conch,
+                    instanceId);
+        }
+    }
+
+    Map<String, Long> pullInstanceCounts() {
+        Map<String, Long> counts = new HashMap<>();
+        jdbc.query(
+                "SELECT conch, COUNT(*) AS cnt FROM hermit_conch_pull_instances GROUP BY conch",
+                rs -> {
+                    counts.put(rs.getString("conch"), rs.getLong("cnt"));
+                });
+        return counts;
+    }
+
+    long pullInstanceCount(String conch) {
+        Long count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM hermit_conch_pull_instances WHERE conch = ?",
+                Long.class,
+                conch);
+        return count == null ? 0L : count;
+    }
+
+    Map<String, Long> pullInstanceCountsByVersion(String conch) {
+        Map<String, Long> counts = new HashMap<>();
+        jdbc.query(
+                "SELECT last_version, COUNT(*) AS cnt FROM hermit_conch_pull_instances WHERE conch = ? GROUP BY last_version",
+                rs -> {
+                    counts.put(rs.getString("last_version"), rs.getLong("cnt"));
+                },
+                conch);
+        return counts;
+    }
+
+    Map<String, CallStats7d> callStatsSince(Instant since) {
+        Map<String, CallStats7d> stats = new HashMap<>();
+        jdbc.query(
+                "SELECT conch, COALESCE(SUM(success + failure), 0) AS calls, COALESCE(SUM(failure), 0) AS failures "
+                        + "FROM hermit_hourly_counts WHERE hour_start >= ? GROUP BY conch",
+                rs -> {
+                    stats.put(rs.getString("conch"), new CallStats7d(rs.getLong("calls"), rs.getLong("failures")));
+                },
+                Timestamp.from(since));
+        return stats;
+    }
+
+    CallStats7d callStatsSince(String conch, Instant since) {
+        List<CallStats7d> rows = jdbc.query(
+                "SELECT COALESCE(SUM(success + failure), 0) AS calls, COALESCE(SUM(failure), 0) AS failures "
+                        + "FROM hermit_hourly_counts WHERE conch = ? AND hour_start >= ?",
+                (rs, rowNum) -> new CallStats7d(rs.getLong("calls"), rs.getLong("failures")),
+                conch,
+                Timestamp.from(since));
+        return rows.isEmpty() ? CallStats7d.ZERO : rows.get(0);
+    }
+
+    /**
+     * 判断该用户是否曾上传/发布过此规则包任一版本，或提交过该规则包并已批准上线。
+     * 按 Java 原文比较，避免 MySQL 大小写不敏感排序规则差异。
+     */
+    boolean isConchMaintainer(String conch, String username) {
+        if (conch == null || conch.isBlank() || username == null || username.isBlank()) {
+            return false;
+        }
+        for (VersionRow row : listByConch(conch)) {
+            if (username.equals(row.uploadedBy()) || username.equals(row.publishedBy())) {
+                return true;
+            }
+        }
+        List<Boolean> approved = jdbc.query(
+                "SELECT conch, submitted_by FROM hermit_conch_submissions "
+                        + "WHERE conch = ? AND submitted_by = ? AND status = 'APPROVED'",
+                (rs, rowNum) -> conch.equals(rs.getString("conch")) && username.equals(rs.getString("submitted_by")),
+                conch,
+                username);
+        return approved.stream().anyMatch(Boolean::booleanValue);
     }
 
     private static Instant instant(Timestamp timestamp) {

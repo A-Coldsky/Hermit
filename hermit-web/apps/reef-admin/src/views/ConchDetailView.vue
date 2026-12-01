@@ -14,8 +14,9 @@ import CapabilityList from '../components/CapabilityList.vue'
 import VersionPanel from '../components/VersionPanel.vue'
 import ConchStats from '../components/ConchStats.vue'
 import DriverBadge from '../components/DriverBadge.vue'
+import IssueReportsPanel from '../components/IssueReportsPanel.vue'
 import McpToolTable from '../components/McpToolTable.vue'
-import { authOriginLabel, isMcp, mcpAuthLabels, pullCountHint, transportLabels } from '../labels'
+import { authOriginLabel, conchHealth, isMcp, mcpAuthLabels, pullCountHint, pullInstanceCountHint, transportLabels } from '../labels'
 
 const props = defineProps<{ conch: string }>()
 const route = useRoute()
@@ -33,7 +34,11 @@ const credentialCount = computed(() => Object.keys(detail.value?.credentials ?? 
 const configCount = computed(() => Object.keys(detail.value?.config ?? {}).length)
 const capabilityCount = computed(() => Object.keys(detail.value?.actions ?? {}).length)
 const mcp = computed(() => (detail.value ? isMcp(detail.value) : false))
+const isAuth = computed(() => detail.value?.driver === 'auth')
 const toolCount = computed(() => detail.value?.tools?.length ?? 0)
+const health = computed(() => conchHealth(detail.value?.calls7d ?? 0, detail.value?.failures7d ?? 0))
+const openIssueCount = computed(() => detail.value?.openIssueCount ?? 0)
+const issuesTabLabel = computed(() => (openIssueCount.value > 0 ? `故障反馈（${openIssueCount.value}）` : '故障反馈'))
 const authLabel = computed(() => {
   const type = detail.value?.upstream?.auth?.type
   return type ? (mcpAuthLabels[type] ?? type) : '未声明'
@@ -344,16 +349,41 @@ watch(
               </dl>
             </div>
             <div class="hm-card">
-              <div class="hm-card-title"><span>更新说明</span></div>
+              <div class="hm-card-title"><span>更新说明与运行概览</span></div>
               <p v-if="detail.changelog" class="changelog">{{ detail.changelog }}</p>
               <p v-else class="hm-muted">这个版本没有写 changelog。</p>
               <div class="counts">
-                <div><strong>{{ capabilityCount }}</strong><span class="hm-muted">{{ mcp ? '工具' : '能力' }}</span></div>
-                <div><strong>{{ credentialCount }}</strong><span class="hm-muted">凭证字段</span></div>
-                <div><strong>{{ configCount }}</strong><span class="hm-muted">配置项</span></div>
-                <div :title="`${pullCountHint}，各版本合计`">
+                <div class="metric"><strong>{{ capabilityCount }}</strong><span class="hm-muted">{{ mcp ? '工具' : '能力' }}</span></div>
+                <div class="metric"><strong>{{ credentialCount }}</strong><span class="hm-muted">凭证字段</span></div>
+                <div class="metric"><strong>{{ configCount }}</strong><span class="hm-muted">配置项</span></div>
+                <div class="metric" :title="`${pullCountHint}，各版本合计`">
                   <strong>{{ detail.pullCount }}</strong><span class="hm-muted">拉取次数</span>
                 </div>
+                <div class="metric" :title="pullInstanceCountHint" data-test="detail-pull-instances">
+                  <strong>{{ detail.pullInstanceCount ?? 0 }}</strong><span class="hm-muted">独立客户端</span>
+                </div>
+                <template v-if="!isAuth">
+                  <button type="button" class="metric metric-btn" data-test="detail-calls-7d" @click="tab = 'stats'">
+                    <strong>{{ detail.calls7d ?? 0 }}</strong><span class="hm-muted">近 7 天调用</span>
+                  </button>
+                  <button type="button" class="metric metric-btn" data-test="detail-health" @click="tab = 'stats'">
+                    <div class="health-val">
+                      <strong>{{ health.rateText }}</strong>
+                      <el-tag :type="health.tone" size="small" effect="light" round>{{ health.label }}</el-tag>
+                    </div>
+                    <span class="hm-muted">近 7 天成功率</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="metric metric-btn"
+                    :class="{ 'metric-warn': openIssueCount > 0 }"
+                    :disabled="neverPublished"
+                    data-test="detail-open-issues"
+                    @click="tab = 'issues'"
+                  >
+                    <strong>{{ openIssueCount }}</strong><span class="hm-muted">待处理反馈</span>
+                  </button>
+                </template>
               </div>
             </div>
           </div>
@@ -386,6 +416,16 @@ watch(
 
         <el-tab-pane label="运行统计" name="stats" lazy>
           <ConchStats v-if="!loading && !missing && !loadFailed" :conch="conch" :versions="versions" />
+        </el-tab-pane>
+
+        <el-tab-pane
+          v-if="!isAuth"
+          :label="issuesTabLabel"
+          name="issues"
+          :disabled="!detail || neverPublished"
+          lazy
+        >
+          <IssueReportsPanel v-if="detail && !neverPublished" :conch="conch" :current-version="detail.version" @changed="load" />
         </el-tab-pane>
       </el-tabs>
     </template>
@@ -461,21 +501,58 @@ watch(
 }
 
 .counts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px 32px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 14px 16px;
   margin-top: 20px;
   padding-top: 16px;
   border-top: 1px solid var(--hm-border);
 }
 
-.counts div {
+.metric {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
 }
 
-.counts strong {
-  font-size: 24px;
+.metric strong {
+  font-size: 22px;
+  line-height: 1.25;
+}
+
+.metric-btn {
+  padding: 6px 8px;
+  margin: -6px -8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.metric-btn:hover:not(:disabled) {
+  background: var(--hm-subtle);
+  border-color: var(--hm-border);
+}
+
+.metric-btn:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.metric-warn strong {
+  color: var(--hm-warning);
+}
+
+.health-val {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .small {

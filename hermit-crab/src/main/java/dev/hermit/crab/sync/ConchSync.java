@@ -2089,6 +2089,18 @@ public final class ConchSync {
                 done.warnings());
     }
 
+    public SubmittedIssueReport submitIssueReport(IssueReportPayload payload) {
+        ReefClient.SubmittedIssueReport done = reef.submitIssueReport(payload);
+        return new SubmittedIssueReport(
+                done.id(),
+                done.conch(),
+                done.conchVersion(),
+                done.action(),
+                done.traceId(),
+                done.status(),
+                done.createdAt());
+    }
+
     public record SubmittedConch(
             long id,
             String conch,
@@ -2096,6 +2108,44 @@ public final class ConchSync {
             String status,
             String submittedBy,
             List<String> warnings
+    ) {
+    }
+
+    public record IssueReportStep(
+            int index,
+            String type,
+            long durationMillis,
+            String method,
+            String path,
+            Integer status,
+            Integer extractCount
+    ) {
+    }
+
+    public record IssueReportPayload(
+            String traceId,
+            String conch,
+            String conchVersion,
+            String action,
+            String crabVersion,
+            String errorCode,
+            String errorMessage,
+            Integer stepIndex,
+            String stepType,
+            List<IssueReportStep> steps,
+            String userNote,
+            java.time.Instant occurredAt
+    ) {
+    }
+
+    public record SubmittedIssueReport(
+            long id,
+            String conch,
+            String conchVersion,
+            String action,
+            String traceId,
+            String status,
+            String createdAt
     ) {
     }
 

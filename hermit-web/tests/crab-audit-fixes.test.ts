@@ -118,8 +118,8 @@ function sampleProbe(over: Partial<TlsProbeResult> = {}): TlsProbeResult {
       {
         subject: 'CN=oa.internal',
         issuer: 'CN=Internal CA',
-        notBefore: '2026-01-01T00:00:00Z',
-        notAfter: '2028-01-01T00:00:00Z',
+        notBefore: new Date(Date.now() - 400 * 24 * 60 * 60 * 1000).toISOString(),
+        notAfter: new Date(Date.now() + 180 * 24 * 60 * 60 * 1000).toISOString(),
         sha256: 'AA:BB:CC:DD',
         ca: false,
       },

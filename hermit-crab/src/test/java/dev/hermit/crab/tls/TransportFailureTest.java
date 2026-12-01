@@ -94,7 +94,7 @@ class TransportFailureTest {
         CertificateNotYetValidException pending = new CertificateNotYetValidException("NotBefore");
         HandshakeRecord.attach(pending, futureRecord);
         assertThat(TransportFailure.classify(pending, "127.0.0.1", 443).message())
-                .isEqualTo("上游证书尚未生效（2035-01-01）");
+                .isEqualTo("上游证书尚未生效（" + TrustCert.of(certs.notYetValid()).dayNotBefore() + "）");
 
         CertificateException pkix = new CertificateException(
                 "PKIX path building failed: sun.security.provider.certpath.SunCertPathBuilderException: "

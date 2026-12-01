@@ -47,21 +47,31 @@ import CallsView from '../apps/crab-console/src/views/CallsView.vue'
 import TrustView from '../apps/crab-console/src/views/TrustView.vue'
 
 const PEM = '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n'
-const SOON = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString()
+const DAY_MS = 24 * 60 * 60 * 1000
+/** 信任页和 expiryState 都读 Date.now()。把「现在」钉在这一刻，有效期按偏移计算。 */
+const NOW = new Date('2026-06-15T12:00:00Z')
+
+function daysFromNow(days: number): string {
+  return new Date(NOW.getTime() + days * DAY_MS).toISOString()
+}
+
+const SOON = daysFromNow(10)
+const NOT_YET_START = daysFromNow(400)
+const NOT_YET_END = daysFromNow(800)
 const LEAF = {
   subject: 'CN=newmail.dev.bos',
   issuer: 'CN=www.bosc.cn, O=BOS',
   sha256: 'ab12',
-  notBefore: '2024-01-01T00:00:00Z',
-  notAfter: '2026-12-01T00:00:00Z',
+  notBefore: daysFromNow(-400),
+  notAfter: daysFromNow(180),
   ca: false,
 }
 const ISSUER = {
   subject: 'CN=www.bosc.cn, O=BOS',
   issuer: 'CN=www.bosc.cn, O=BOS',
   sha256: 'cd34',
-  notBefore: '2020-01-01T00:00:00Z',
-  notAfter: '2030-01-01T00:00:00Z',
+  notBefore: daysFromNow(-2000),
+  notAfter: daysFromNow(1200),
   ca: true,
   pem: PEM,
 }
@@ -82,7 +92,7 @@ function trustView() {
             subject: 'CN=leaf.example',
             issuer: 'CN=Intranet',
             sha256: 'ee56',
-            notBefore: '2024-01-01T00:00:00Z',
+            notBefore: daysFromNow(-400),
             notAfter: SOON,
             ca: false,
           },
@@ -184,10 +194,13 @@ function account() {
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
   vi.clearAllMocks()
   document.body.innerHTML = ''
   crab.conches.mockResolvedValue({ conches: [] })
@@ -226,7 +239,7 @@ describe('TLS 文案', () => {
 
   it('30 天内到期、私钥和证书文件名', () => {
     expect(expiryState(SOON)).toBe('soon')
-    expect(expiryState(new Date(Date.now() + 31 * 24 * 60 * 60 * 1000).toISOString())).toBe('ok')
+    expect(expiryState(daysFromNow(31))).toBe('ok')
     expect(expiryState('2020-01-01T00:00:00Z')).toBe('expired')
     expect(hasPrivateKey('-----BEGIN RSA PRIVATE KEY-----\nabc')).toBe(true)
     expect(hasPrivateKey(PEM)).toBe(false)
@@ -238,7 +251,7 @@ describe('TLS 文案', () => {
     expect(pinRefusal({ notBefore: '2020-01-01T00:00:00Z', notAfter: '2020-06-01T00:00:00Z' })).toBe(
       '这张证书已经过期，不能登记。',
     )
-    expect(pinRefusal({ notBefore: '2027-01-01T00:00:00Z', notAfter: '2028-01-01T00:00:00Z' })).toBe(
+    expect(pinRefusal({ notBefore: NOT_YET_START, notAfter: NOT_YET_END })).toBe(
       '这张证书尚未生效，不能登记。',
     )
     expect(suggestCaName('bos-root.pem')).toBe('bos-root.pem')
@@ -284,7 +297,7 @@ describe('HTTPS 信任页', () => {
     const folded = dialog?.querySelector('[data-test="pin-detail"]') as HTMLDetailsElement
     expect(dialog?.textContent).toContain('newmail.dev.bos:443')
     expect(dialog?.textContent).toContain('CN=www.bosc.cn, O=BOS')
-    expect(dialog?.textContent).toContain(formatTime('2026-12-01T00:00:00Z'))
+    expect(dialog?.textContent).toContain(formatTime(LEAF.notAfter))
     expect(dialog?.textContent).toContain('需要重新确认')
     expect(folded.open).toBe(false)
     expect(folded.textContent).toContain('ab12')
@@ -314,8 +327,8 @@ describe('HTTPS 信任页', () => {
       port: 443,
       trusted: false,
       kind: 'TLS_OTHER',
-      message: '上游证书尚未生效（2027-01-01）',
-      chain: [{ ...LEAF, notBefore: '2027-01-01T00:00:00Z', notAfter: '2028-01-01T00:00:00Z' }],
+      message: `上游证书尚未生效（${NOT_YET_START.slice(0, 10)}）`,
+      chain: [{ ...LEAF, notBefore: NOT_YET_START, notAfter: NOT_YET_END }],
     })
     const wrapper = await mountPage(TrustView, { attach: true })
     await flushPromises()

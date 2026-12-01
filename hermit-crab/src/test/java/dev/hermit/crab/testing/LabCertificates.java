@@ -9,12 +9,20 @@ import java.security.PrivateKey;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.security.spec.PKCS8EncodedKeySpec;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 
 /**
  * 测试用证书，全部由本机 openssl 现生成。不读取任何真实证书。
  */
 public final class LabCertificates {
+
+    /** openssl {@code ca -startdate} 用 UTCTime（{@code YYMMDDHHMMSSZ}），00–49 表示 2000–2049。 */
+    private static final DateTimeFormatter UTC_TIME =
+            DateTimeFormatter.ofPattern("yyMMddHHmmss'Z'").withZone(ZoneOffset.UTC);
 
     public record Material(
             X509Certificate root,
@@ -92,7 +100,13 @@ public final class LabCertificates {
         write(directory.resolve("index.txt"), "");
         write(directory.resolve("serial.txt"), "1000\n");
         signDated(directory, "leaf.csr", "expired.crt", "leaf.ext", "200101000000Z", "200102000000Z");
-        signDated(directory, "leaf.csr", "future.crt", "leaf.ext", "350101000000Z", "360101000000Z");
+        // 尚未生效必须落在墙钟之后。按当前时间签发，避免写死的 2035 过了就变成已生效。
+        Instant futureStart = Instant.now().plus(400, ChronoUnit.DAYS).truncatedTo(ChronoUnit.SECONDS);
+        Instant futureEnd = futureStart.plus(400, ChronoUnit.DAYS);
+        if (futureEnd.atZone(ZoneOffset.UTC).getYear() > 2049) {
+            throw new IllegalStateException("not-yet-valid certificate would leave the UTCTime year window");
+        }
+        signDated(directory, "leaf.csr", "future.crt", "leaf.ext", utcTime(futureStart), utcTime(futureEnd));
         run(directory, "openssl", "req", "-newkey", "rsa:2048", "-nodes", "-sha256",
                 "-keyout", "wrong.key", "-out", "wrong.csr", "-subj", "/CN=wrong.example");
         run(directory, "openssl", "x509", "-req", "-in", "wrong.csr", "-sha256",
@@ -147,6 +161,10 @@ public final class LabCertificates {
                 .replaceAll("\\s", "");
         byte[] encoded = Base64.getDecoder().decode(base64);
         return KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(encoded));
+    }
+
+    private static String utcTime(Instant instant) {
+        return UTC_TIME.format(instant);
     }
 
     private static void signDated(

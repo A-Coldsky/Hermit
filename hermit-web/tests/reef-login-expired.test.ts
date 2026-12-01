@@ -14,7 +14,7 @@ import LoginView from '../apps/reef-admin/src/views/LoginView.vue'
 import { mountPage } from './helpers'
 
 const PAST = '2000-01-01T00:00:00.000Z'
-const FUTURE = '2099-01-01T00:00:00.000Z'
+const FUTURE = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString()
 const SIGNED_OUT = '请先登录。使用部署时配置的管理员账号'
 const EXPIRED = '会话已过期'
 

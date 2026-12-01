@@ -132,7 +132,9 @@ class OutboundTlsTest {
             assertThat(expired.message()).contains("2020-01-02");
 
             https.use(new X509Certificate[] {certs.notYetValid()}, certs.leafKey(), false);
-            assertThat(apacheFailure(apache).message()).contains("尚未生效").contains("2035-01-01");
+            assertThat(apacheFailure(apache).message())
+                    .contains("尚未生效")
+                    .contains(TrustCert.of(certs.notYetValid()).dayNotBefore());
         } finally {
             https.use(new X509Certificate[] {certs.leaf()}, certs.leafKey(), false);
         }

@@ -77,7 +77,7 @@ function finalizeDismiss() {
   handledClose = true
   if (snoozeThreeDays.value) {
     snoozeReefGuide()
-    ElMessage.info(`${REEF_GUIDE_SNOOZE_DAYS} 天内不再自动提示，随时可在左侧「连接 Reef」页手动连接`)
+    ElMessage.info(`${REEF_GUIDE_SNOOZE_DAYS} 天内不再自动提示，随时可在左侧「系统设置 → 连接 Reef」手动连接`)
   } else {
     dismissReefGuideForSession()
   }
@@ -91,7 +91,7 @@ function dismissLater() {
 function goToReefPage() {
   finalizeDismiss()
   open.value = false
-  void router.push('/reef')
+  void router.push('/settings/reef')
 }
 
 function onDialogOpen() {
@@ -185,7 +185,7 @@ function onDialogClose() {
         <el-icon class="reentry-icon" :size="16"><InfoFilled /></el-icon>
         <div class="reentry-copy">
           <span>
-            现在不连接也没关系，本机规则包仍可正常使用。之后想随时手动连接或更换 Reef，请点击左侧导航栏的<strong>「连接 Reef」</strong>页操作。
+            现在不连接也没关系，本机规则包仍可正常使用。之后想随时手动连接或更换 Reef，请点击左侧导航栏的<strong>「系统设置 → 连接 Reef」</strong>操作。
           </span>
           <el-button
             link

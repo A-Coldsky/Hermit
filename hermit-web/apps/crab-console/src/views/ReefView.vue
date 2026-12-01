@@ -30,6 +30,8 @@ import {
 } from '../reef-guide'
 import { refreshPending } from '../status'
 
+const props = defineProps<{ embedded?: boolean }>()
+
 const loading = ref(true)
 const importing = ref(false)
 const acting = ref<string | null>(null)
@@ -286,7 +288,13 @@ watch(reefConnectedSeq, (seq) => {
 
 <template>
   <div v-loading="loading">
-    <PageHeader title="连接 Reef" description="在 Reef 管理页「我的令牌」点击「生成令牌」，复制或下载初始化 JSON，然后在这里整份导入">
+    <div v-if="props.embedded" class="embedded-bar">
+      <p class="hm-muted">在 Reef 管理页「我的令牌」点击「生成令牌」，复制或下载初始化 JSON，然后在这里整份导入</p>
+      <div class="embedded-actions">
+        <el-button :icon="Refresh" @click="load">刷新</el-button>
+      </div>
+    </div>
+    <PageHeader v-else title="连接 Reef" description="在 Reef 管理页「我的令牌」点击「生成令牌」，复制或下载初始化 JSON，然后在这里整份导入">
       <el-button :icon="Refresh" @click="load">刷新</el-button>
     </PageHeader>
 

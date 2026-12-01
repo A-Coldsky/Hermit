@@ -231,7 +231,7 @@ describe('TLS 文案', () => {
     expect(isTlsFailure({ message: '上游返回 502' })).toBe(false)
     expect(isTlsFailure({ kind: 'TLS_HOSTNAME', message: '上游连接失败' })).toBe(true)
     expect(trustLocation({ kind: 'TLS_UNTRUSTED', host: 'newmail.dev.bos', port: 443 })).toEqual({
-      path: '/trust',
+      path: '/settings/trust',
       query: { host: 'newmail.dev.bos', port: '443' },
     })
     expect(trustLocation({ message: '上游状态码 404' })).toBeNull()
@@ -426,14 +426,20 @@ describe('HTTPS 信任页', () => {
 })
 
 describe('去信任入口', () => {
-  it('导航在连接 Reef 旁边', async () => {
-    const wrapper = await mountPage(App)
+  it('HTTPS 信任收敛在系统设置页签内，位于连接 Reef 旁边', async () => {
+    const app = await mountPage(App)
     await flushPromises()
-    const text = wrapper.text()
+    expect(app.get('a[href="/settings"]').text()).toContain('系统设置')
+    app.unmount()
+
+    const { default: SettingsView } = await import('../apps/crab-console/src/views/SettingsView.vue')
+    const settings = await mountPage(SettingsView, { path: '/settings/trust' })
+    await flushPromises()
+    const text = settings.text()
     expect(text.indexOf('连接 Reef')).toBeGreaterThan(-1)
     expect(text.indexOf('连接 Reef')).toBeLessThan(text.indexOf('HTTPS 信任'))
-    expect(wrapper.get('a[href="/trust"]').text()).toContain('HTTPS 信任')
-    wrapper.unmount()
+    expect(settings.get('a[href="/settings/trust"]').text()).toContain('HTTPS 信任')
+    settings.unmount()
   })
 
   it('开发追踪把 transport 的根因和指纹折在详情里', async () => {
@@ -473,7 +479,7 @@ describe('去信任入口', () => {
     expect(detail.textContent).toContain('ab12')
     await wrapper.get('[data-test="go-trust"]').trigger('click')
     await flushPromises()
-    expect(wrapper.router.currentRoute.value.fullPath).toContain('/trust')
+    expect(wrapper.router.currentRoute.value.fullPath).toContain('/settings/trust')
     expect(wrapper.router.currentRoute.value.query).toMatchObject({ host: 'newmail.dev.bos', port: '443' })
     wrapper.unmount()
   })
@@ -671,7 +677,7 @@ describe('去信任入口', () => {
     const jump = document.body.querySelector<HTMLButtonElement>('[data-test="go-trust"]')
     jump!.click()
     await flushPromises()
-    expect(trial.router.currentRoute.value.path).toBe('/trust')
+    expect(trial.router.currentRoute.value.path).toBe('/settings/trust')
     trial.unmount()
   })
 })

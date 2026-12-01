@@ -420,7 +420,7 @@ describe('M11: 枚举中文翻译与不可固定 TLS 错误限制', () => {
 
     expect(trustLocation({ kind: 'TLS_PROTOCOL', host: 'oa.internal', port: 443 })).toBeNull()
     expect(trustLocation({ kind: 'TLS_UNTRUSTED', host: 'oa.internal', port: 443 })).toEqual({
-      path: '/trust',
+      path: '/settings/trust',
       query: { host: 'oa.internal', port: '443' },
     })
 

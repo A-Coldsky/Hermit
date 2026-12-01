@@ -3,8 +3,6 @@ import {
   ArrowDown,
   Box,
   Check,
-  Connection,
-  DataAnalysis,
   Document,
   FolderOpened,
   House,
@@ -38,7 +36,7 @@ import {
   reefStatusState,
   updateReefStatus,
 } from './reef-guide'
-import { consoleSession } from './session'
+import { consoleSession, markSignedOut } from './session'
 import { pendingConches, refreshPending } from './status'
 
 const route = useRoute()
@@ -54,13 +52,12 @@ const items = computed<NavItem[]>(() => [
   { to: '/audit', label: '配置审计', icon: Document },
   { to: '/files', label: '文件暂存区', icon: FolderOpened },
   { to: '/recorder', label: '浏览器录制', icon: VideoCamera },
-  { to: '/reports', label: '上报', icon: DataAnalysis },
-  { to: '/reef', label: '连接 Reef', icon: Connection },
-  { to: '/trust', label: 'HTTPS 信任', icon: Unlock },
+  { to: '/settings', label: '系统设置', icon: Setting },
 ])
 const passwordOpen = ref(false)
 const reefGuideOpen = ref(false)
 const switchingReef = ref(false)
+const loggingOut = ref(false)
 let mounted = true
 
 const totalReefConnections = computed(() => reefConnectionCount(reefStatusState.value))
@@ -79,7 +76,27 @@ const topbarReefTooltip = computed(() => {
 })
 
 function onReefPage(): boolean {
-  return route.name === 'reef' || route.path === '/reef'
+  return (
+    route.name === 'reef'
+    || route.name === 'settings-reef'
+    || route.path === '/reef'
+    || route.path === '/settings/reef'
+  )
+}
+
+async function logoutConsole() {
+  if (loggingOut.value) return
+  loggingOut.value = true
+  try {
+    await api.logout()
+    markSignedOut()
+    ElMessage.success('已退出控制台登录')
+    await router.replace({ name: 'login' })
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    loggingOut.value = false
+  }
 }
 
 async function checkReefStatus() {
@@ -109,7 +126,7 @@ async function checkReefStatus() {
 async function handleTopbarReefCommand(command: string) {
   if (switchingReef.value) return
   if (command === '__manage__') {
-    void router.push('/reef')
+    void router.push('/settings/reef')
     return
   }
   if (command === '__disconnect__') {
@@ -266,23 +283,50 @@ onUnmounted(() => {
         <span class="reef-dot" :class="{ online: reefStatusState.configured }" aria-hidden="true" />
         <span class="reef-name">{{ activeReefLabel }}</span>
       </span>
-      <el-tag type="info" effect="plain" size="small">仅限本机访问</el-tag>
+      <el-tag type="info" effect="plain" size="small" class="topbar-loopback-tag">仅限本机访问</el-tag>
+      <template v-if="consoleSession.required">
+        <el-button
+          text
+          size="small"
+          :icon="Lock"
+          title="修改口令"
+          class="topbar-action-btn"
+          data-test="change-password"
+          @click="passwordOpen = true"
+        >
+          <span class="topbar-btn-label">修改口令</span>
+        </el-button>
+        <el-button
+          text
+          size="small"
+          :icon="SwitchButton"
+          :loading="loggingOut"
+          title="退出登录"
+          class="topbar-action-btn"
+          data-test="topbar-logout"
+          @click="logoutConsole"
+        >
+          <span class="topbar-btn-label">退出</span>
+        </el-button>
+      </template>
       <el-button
-        v-if="consoleSession.required"
+        v-else
         text
         size="small"
-        :icon="Lock"
-        data-test="change-password"
+        :icon="Unlock"
+        title="设置口令"
+        class="topbar-action-btn"
+        data-test="setup-password"
         @click="passwordOpen = true"
       >
-        修改口令
+        <span class="topbar-btn-label">设置口令</span>
       </el-button>
     </template>
     <template #sidebar-foot>
       <span>凭证只保存在本机，加密存储</span>
     </template>
   </AppLayout>
-  <PasswordDialog v-model="passwordOpen" />
+  <PasswordDialog v-model="passwordOpen" :mode="consoleSession.required ? 'change' : 'setup'" />
   <ReefGuideDialog v-model="reefGuideOpen" />
 </template>
 
@@ -386,5 +430,22 @@ onUnmounted(() => {
 .switcher-check {
   color: var(--el-color-primary);
   flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+  .topbar-loopback-tag,
+  .topbar-btn-label {
+    display: none;
+  }
+
+  .topbar-action-btn {
+    padding: 4px 6px;
+    margin-left: 0;
+  }
+
+  .topbar-reef {
+    max-width: 112px;
+    padding: 0 8px;
+  }
 }
 </style>

@@ -139,7 +139,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
       <main class="content">
         <RouterView v-slot="{ Component: view, route: current }">
           <Transition name="hm-page" mode="out-in">
-            <component :is="view" :key="current.path" />
+            <component :is="view" :key="(current.meta.layoutKey as string) || current.path" />
           </Transition>
         </RouterView>
       </main>

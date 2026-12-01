@@ -87,5 +87,13 @@ public enum AuditKind {
     /** 解除授权器绑定。不是使用者手动解除时 detail 有 reason。 */
     AUTH_UNBOUND,
     /** 控制台用户主动向 Reef 上报一条脱敏后的官方规则包故障报告。detail 仅含报告号、规则包、版本与 traceId。 */
-    ISSUE_REPORTED
+    ISSUE_REPORTED,
+    /** 控制台修改或恢复了引擎运行参数（如单个能力超时上限）。detail 不含秘密。 */
+    ENGINE_SETTINGS_CHANGED,
+    /** 控制台或 CLI 首次设置了控制台口令。detail 不含口令。 */
+    CONSOLE_PASSWORD_SET,
+    /** 控制台或 CLI 修改了控制台口令。detail 不含口令。 */
+    CONSOLE_PASSWORD_CHANGED,
+    /** 控制台取消了控制台口令保护。detail 不含口令。 */
+    CONSOLE_PASSWORD_CLEARED
 }

@@ -171,6 +171,73 @@ class ConsolePasswordHttpTest {
         }
     }
 
+    @Test
+    void onlineInitialSetupAndClearWorkEndToEndWithoutLeakingSecrets() throws Exception {
+        try (TestServer server = TestServer.open(temp.resolve("online-lifecycle"), ACCOUNT_PASSWORD, listen())) {
+            // 未设置口令时清除返回 409 NOT_CONFIGURED
+            TestServer.Reply clearUnset = server.console(
+                    "POST", "/console/api/session/password/clear", "{\"current\":\"anything\"}", true);
+            assertThat(clearUnset.status()).isEqualTo(409);
+            assertThat(clearUnset.json().path("error").path("code").asText()).isEqualTo("NOT_CONFIGURED");
+
+            // 未设置口令时直接在线首次设置：无需 current，立即签发会话 Cookie
+            TestServer.Reply initialSet = server.console(
+                    "POST", "/console/api/session/password", "{\"next\":\"" + PASSWORD + "\"}", true);
+            assertThat(initialSet.status()).isEqualTo(200);
+            assertThat(initialSet.json().path("data").path("ok").asBoolean()).isTrue();
+            assertThat(initialSet.json().path("data").path("mode").asText()).isEqualTo("set");
+            assertThat(initialSet.json().path("data").path("authenticated").asBoolean()).isTrue();
+            assertThat(initialSet.json().path("data").path("passwordUpdatedAt").asText()).isNotBlank();
+            assertThat(initialSet.json().path("data").path("envPasswordConfigured").asBoolean()).isFalse();
+            SecretChecks.absent(initialSet.body(), PASSWORD);
+
+            String setCookie = initialSet.header("Set-Cookie");
+            assertThat(setCookie).contains("hermit_console=", "HttpOnly", "SameSite=Strict");
+            SecretChecks.absent(setCookie, PASSWORD);
+            String token = setCookie.substring("hermit_console=".length(), setCookie.indexOf(';'));
+
+            // 当前浏览器持新 Cookie 可直接访问管理接口；无 Cookie 请求立刻被拦在登录前
+            assertThat(console(server, "GET", "/console/api/debug", null, token).status()).isEqualTo(200);
+            assertThat(server.console("GET", "/console/api/debug", null, true).status()).isEqualTo(401);
+
+            // 未登录探测 /session 不暴露额外元数据，已登录探测暴露更新时间和环境变量标记
+            TestServer.Reply unauthSession = server.console("GET", "/console/api/session", null, true);
+            assertThat(unauthSession.json().path("data").path("required").asBoolean()).isTrue();
+            assertThat(unauthSession.json().path("data").path("authenticated").asBoolean()).isFalse();
+            assertThat(unauthSession.json().path("data").has("passwordUpdatedAt")).isFalse();
+            assertThat(unauthSession.json().path("data").has("envPasswordConfigured")).isFalse();
+
+            TestServer.Reply authSession = console(server, "GET", "/console/api/session", null, token);
+            assertThat(authSession.json().path("data").path("authenticated").asBoolean()).isTrue();
+            assertThat(authSession.json().path("data").path("passwordUpdatedAt").asText()).isNotBlank();
+            assertThat(authSession.json().path("data").path("envPasswordConfigured").asBoolean()).isFalse();
+
+            // 错误当前口令不能清除
+            TestServer.Reply badClear = console(server, "POST", "/console/api/session/password/clear",
+                    "{\"current\":\"wrong-current-pass\"}", token);
+            assertThat(badClear.status()).isEqualTo(401);
+            assertThat(server.runtime.consolePassword().isSet()).isTrue();
+
+            // 正确当前口令可关闭口令保护并清 Cookie
+            TestServer.Reply cleared = console(server, "POST", "/console/api/session/password/clear",
+                    "{\"current\":\"" + PASSWORD + "\"}", token);
+            assertThat(cleared.status()).isEqualTo(200);
+            assertThat(cleared.json().path("data").path("ok").asBoolean()).isTrue();
+            assertThat(cleared.header("Set-Cookie")).contains("Max-Age=0");
+            SecretChecks.absent(cleared.body(), PASSWORD);
+            assertThat(server.runtime.consolePassword().isSet()).isFalse();
+
+            // 关闭后本机再次免密访问
+            assertThat(server.console("GET", "/console/api/debug", null, true).status()).isEqualTo(200);
+
+            AuditLog.Page audits = server.runtime.configAudit(null, null, 1, 50);
+            String auditJson = ApiJson.write(audits);
+            SecretChecks.absent(auditJson, PASSWORD);
+            assertThat(audits.entries().stream().map(AuditLog.Entry::action))
+                    .contains("CONSOLE_PASSWORD_SET", "CONSOLE_PASSWORD_CLEARED");
+        }
+    }
+
     private static TestServer.Reply console(TestServer server, String method, String path, String body, String token)
             throws Exception {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(server.base() + path))

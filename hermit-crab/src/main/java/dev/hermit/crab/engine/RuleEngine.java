@@ -3,6 +3,7 @@ package dev.hermit.crab.engine;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.net.URI;
+import java.time.Duration;
 import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -71,6 +72,7 @@ public final class RuleEngine implements ConchExecutor {
     private final ConchRegistry registry;
     private final SessionManager sessions;
     private final EngineSettings settings;
+    private volatile Duration capabilityTimeout;
     private final KnownSecrets knownSecrets;
     private final TemplateEngine templates;
     private final FilterRegistry filters;
@@ -102,10 +104,23 @@ public final class RuleEngine implements ConchExecutor {
         this.registry = registry;
         this.sessions = sessions;
         this.settings = settings;
+        this.capabilityTimeout = settings.capabilityTimeout();
         this.knownSecrets = knownSecrets == null ? KnownSecrets.empty() : knownSecrets;
         this.filters = FilterRegistry.defaults();
         this.templates = new TemplateEngine(filters);
         this.steps = new StepRunner(templates, filters, sessions.clock(), settings.bodyIdleTimeout());
+    }
+
+    /** 在线调整单个能力执行超时上限，仅作用于之后发起的新调用，不影响正在执行中的调用。 */
+    public void setCapabilityTimeout(Duration timeout) {
+        if (timeout == null || timeout.isZero() || timeout.isNegative()) {
+            throw new IllegalArgumentException("capabilityTimeout 必须为正");
+        }
+        this.capabilityTimeout = timeout;
+    }
+
+    public Duration capabilityTimeout() {
+        return capabilityTimeout;
     }
 
     /**
@@ -170,7 +185,7 @@ public final class RuleEngine implements ConchExecutor {
 
     private ExecutionResult executeCaptured(ExecutionRequest request, ConchDoc authorized) {
         long start = System.nanoTime();
-        long deadline = Math.addExact(start, settings.capabilityTimeout().toNanos());
+        long deadline = Math.addExact(start, capabilityTimeout.toNanos());
         Map<String, String> credentials = copyStrings(request.accountContext().credentials());
         Map<String, String> config = copyStrings(request.accountContext().config());
         String version = null;
@@ -297,7 +312,7 @@ public final class RuleEngine implements ConchExecutor {
 
     private ExecutionResult testLoginCaptured(ExecutionRequest request) {
         long start = System.nanoTime();
-        long deadline = Math.addExact(start, settings.capabilityTimeout().toNanos());
+        long deadline = Math.addExact(start, capabilityTimeout.toNanos());
         Map<String, String> credentials = copyStrings(request.accountContext().credentials());
         Map<String, String> config = copyStrings(request.accountContext().config());
         String version = null;
@@ -964,7 +979,7 @@ public final class RuleEngine implements ConchExecutor {
 
     private ExecutionResult continueCaptured(ExecutionRequest request, String value) {
         long start = System.nanoTime();
-        long deadline = Math.addExact(start, settings.capabilityTimeout().toNanos());
+        long deadline = Math.addExact(start, capabilityTimeout.toNanos());
         Map<String, String> credentials = copyStrings(request.accountContext().credentials());
         Map<String, String> config = copyStrings(request.accountContext().config());
         String rejected = LoginInputMessages.rejectValue(value);
@@ -1093,7 +1108,7 @@ public final class RuleEngine implements ConchExecutor {
 
     private ExecutionResult resendCaptured(ExecutionRequest request) {
         long start = System.nanoTime();
-        long deadline = Math.addExact(start, settings.capabilityTimeout().toNanos());
+        long deadline = Math.addExact(start, capabilityTimeout.toNanos());
         Map<String, String> credentials = copyStrings(request.accountContext().credentials());
         Map<String, String> config = copyStrings(request.accountContext().config());
         String version = null;

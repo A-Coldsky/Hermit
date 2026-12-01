@@ -36,6 +36,8 @@ import {
   transportKindLabels,
 } from '../tls'
 
+const props = defineProps<{ embedded?: boolean }>()
+
 const route = useRoute()
 const loading = ref(true)
 const reloading = ref(false)
@@ -324,7 +326,16 @@ watch(
 
 <template>
   <div v-loading="loading">
-    <PageHeader title="HTTPS 信任" description="公司内网的站点如果提示证书不受信任，可以在这里处理。电脑里已经有公司证书时，通常不用改任何东西。">
+    <div v-if="props.embedded" class="embedded-bar">
+      <p class="hm-muted">公司内网的站点如果提示证书不受信任，可以在这里处理。电脑里已经有公司证书时，通常不用改任何东西。</p>
+      <div class="embedded-actions">
+        <el-button :icon="Refresh" @click="load">刷新</el-button>
+        <el-button type="primary" plain :icon="RefreshRight" :loading="reloading" data-test="reload-trust" @click="reloadTrust">
+          重新加载
+        </el-button>
+      </div>
+    </div>
+    <PageHeader v-else title="HTTPS 信任" description="公司内网的站点如果提示证书不受信任，可以在这里处理。电脑里已经有公司证书时，通常不用改任何东西。">
       <el-button :icon="Refresh" @click="load">刷新</el-button>
       <el-button type="primary" plain :icon="RefreshRight" :loading="reloading" data-test="reload-trust" @click="reloadTrust">
         重新加载

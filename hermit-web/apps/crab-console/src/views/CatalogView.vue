@@ -249,7 +249,7 @@ watch(reefConnectedSeq, () => {
         <HermitDuet variant="scene" :size="96" status="disconnected" />
       </template>
       <template #extra>
-        <el-button type="primary" @click="router.push('/reef')">连接 Reef</el-button>
+        <el-button type="primary" @click="router.push('/settings/reef')">连接 Reef</el-button>
       </template>
     </el-result>
 

@@ -1521,6 +1521,8 @@ final class ConsoleApi {
         LinkedHashMap<String, Object> out = new LinkedHashMap<>();
         out.put("canReport", preview.canReport());
         out.put("reason", preview.reason());
+        out.put("alreadyReported", preview.alreadyReported());
+        out.put("reportedIssueId", preview.reportedIssueId());
         if (preview.payload() != null) {
             ConchSync.IssueReportPayload p = preview.payload();
             LinkedHashMap<String, Object> payload = new LinkedHashMap<>();

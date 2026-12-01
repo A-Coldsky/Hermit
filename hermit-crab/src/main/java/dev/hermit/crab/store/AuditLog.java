@@ -4,6 +4,7 @@ import javax.sql.DataSource;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Config audit. {@link #record} appends a row. {@link #page} reads it back as who/what/when:
@@ -57,6 +58,15 @@ public final class AuditLog {
                 return statement.executeUpdate();
             }
         });
+    }
+
+    /** 查询某次调用是否已从本机向 Reef 提交过故障反馈（复用 config_audit，不新增表结构）。 */
+    public static Optional<Long> findReportedIssueId(DataSource dataSource, String traceId) {
+        Objects.requireNonNull(dataSource, "dataSource");
+        if (traceId == null || traceId.isBlank()) {
+            return Optional.empty();
+        }
+        return Db.transaction(dataSource, connection -> ConfigAudit.findReportedIssueId(connection, traceId));
     }
 
     /**

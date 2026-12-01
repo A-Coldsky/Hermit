@@ -38,7 +38,7 @@ const isAuth = computed(() => detail.value?.driver === 'auth')
 const toolCount = computed(() => detail.value?.tools?.length ?? 0)
 const health = computed(() => conchHealth(detail.value?.calls7d ?? 0, detail.value?.failures7d ?? 0))
 const openIssueCount = computed(() => detail.value?.openIssueCount ?? 0)
-const issuesTabLabel = computed(() => (openIssueCount.value > 0 ? `故障报告（${openIssueCount.value}）` : '故障报告'))
+const issuesTabLabel = computed(() => (openIssueCount.value > 0 ? `故障反馈（${openIssueCount.value}）` : '故障反馈'))
 const authLabel = computed(() => {
   const type = detail.value?.upstream?.auth?.type
   return type ? (mcpAuthLabels[type] ?? type) : '未声明'
@@ -381,7 +381,7 @@ watch(
                     data-test="detail-open-issues"
                     @click="tab = 'issues'"
                   >
-                    <strong>{{ openIssueCount }}</strong><span class="hm-muted">待处理故障</span>
+                    <strong>{{ openIssueCount }}</strong><span class="hm-muted">待处理反馈</span>
                   </button>
                 </template>
               </div>

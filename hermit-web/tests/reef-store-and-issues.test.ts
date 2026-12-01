@@ -14,12 +14,16 @@ const reef = vi.hoisted(() => ({
   tideFailures: vi.fn(),
   tideCompare: vi.fn(),
   tideRollbacks: vi.fn(),
+  alerts: vi.fn(),
+  announcements: vi.fn(),
+  pendingSubmissionsCount: vi.fn(),
 }))
 
 vi.mock('../apps/reef-admin/src/api', () => ({ api: reef }))
 
 import ConchesView from '../apps/reef-admin/src/views/ConchesView.vue'
 import ConchDetailView from '../apps/reef-admin/src/views/ConchDetailView.vue'
+import DashboardView from '../apps/reef-admin/src/views/DashboardView.vue'
 import IssueReportsPanel from '../apps/reef-admin/src/components/IssueReportsPanel.vue'
 import VersionPanel from '../apps/reef-admin/src/components/VersionPanel.vue'
 
@@ -132,6 +136,9 @@ beforeEach(() => {
   vi.clearAllMocks()
   setRole('USER')
   localStorage.removeItem('hermit.reef.conchesView')
+  reef.alerts.mockResolvedValue({ alerts: [] })
+  reef.announcements.mockResolvedValue([])
+  reef.pendingSubmissionsCount.mockResolvedValue({ count: 0 })
 })
 
 afterEach(() => {
@@ -139,7 +146,7 @@ afterEach(() => {
 })
 
 describe('Reef 能力商店指标与排序', () => {
-  it('卡片展示拉取次数、去重客户端数与待处理故障徽标，并支持按拉取和客户端数排序', async () => {
+  it('卡片展示拉取次数、去重客户端数与待处理反馈徽标，并支持按拉取和客户端数排序', async () => {
     reef.conches.mockResolvedValue([
       makeSummary({ conch: 'alpha', title: 'Alpha', pullCount: 10, pullInstanceCount: 8, openIssueCount: 0 }),
       makeSummary({ conch: 'beta', title: 'Beta', pullCount: 50, pullInstanceCount: 4, openIssueCount: 3 }),
@@ -149,7 +156,7 @@ describe('Reef 能力商店指标与排序', () => {
 
     const names = () => wrapper.findAll('.conch .name .mono').map((el) => el.text())
     expect(names()).toEqual(['alpha', 'beta'])
-    expect(wrapper.find('[data-test="open-issues-badge"]').text()).toContain('3 条故障待处理')
+    expect(wrapper.find('[data-test="open-issues-badge"]').text()).toContain('3 条反馈待处理')
     expect(wrapper.findAll('[data-test="pull-instance-count"]').map((el) => el.text())).toEqual(['客户端 8', '客户端 4'])
 
     // 按最多拉取排序：beta(50) 在前
@@ -190,8 +197,26 @@ describe('Reef 能力商店指标与排序', () => {
   })
 })
 
-describe('Reef 规则包详情健康指标与故障报告面板', () => {
-  it('概况页展示独立客户端数、近 7 天调用、成功率健康标签与待处理故障数', async () => {
+describe('Reef 概览、规则包详情健康指标与故障反馈面板', () => {
+  it('概览页存在待处理故障反馈时展示聚合卡片并直达对应规则包反馈页签', async () => {
+    reef.conches.mockResolvedValue([makeSummary({ conch: 'legacy_oa', openIssueCount: 2 })])
+    reef.tideSummary.mockResolvedValue({ series: [], from: '2026-05-25T00:00:00Z', to: '2026-06-01T00:00:00Z' })
+    reef.tideRollbacks.mockResolvedValue({ events: [] })
+    reef.issueReports.mockResolvedValue({ items: [makeIssue()], total: 1, openCount: 2 })
+
+    const wrapper = await mountPage(DashboardView)
+    await flushPromises()
+
+    const card = wrapper.get('[data-test="dashboard-open-issues"]')
+    expect(card.text()).toContain('待处理故障反馈')
+    expect(card.text()).toContain('2 条待处理')
+    expect(card.text()).toContain('legacy_oa.list_todo')
+    expect(card.text()).toContain('OA 刚刚改版')
+    const link = card.get('a.issue-link')
+    expect(link.attributes('href')).toContain('/conches/legacy_oa?tab=issues')
+  })
+
+  it('概况页展示独立客户端数、近 7 天调用、成功率健康标签与待处理反馈数', async () => {
     reef.versions.mockResolvedValue([
       {
         version: '1.2.0',
@@ -218,15 +243,15 @@ describe('Reef 规则包详情健康指标与故障报告面板', () => {
     expect(wrapper.get('[data-test="detail-health"]').text()).toContain('95.0%')
     expect(wrapper.get('[data-test="detail-health"]').text()).toContain('健康')
     expect(wrapper.get('[data-test="detail-open-issues"]').text()).toContain('2')
-    expect(wrapper.text()).toContain('故障报告（2）')
+    expect(wrapper.text()).toContain('故障反馈（2）')
   })
 
-  it('故障报告面板支持一键复制给 AI 诊断并允许维护者/管理员标记已解决', async () => {
+  it('故障反馈面板支持一键复制给 AI 诊断、一键填入当前发布版本并标记已解决', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
 
     reef.issueReports.mockResolvedValue({ items: [makeIssue()], total: 1, openCount: 1 })
-    reef.updateIssueReportStatus.mockResolvedValue(makeIssue({ status: 'RESOLVED', fixedVersion: '1.2.1' }))
+    reef.updateIssueReportStatus.mockResolvedValue(makeIssue({ status: 'RESOLVED', fixedVersion: '1.2.0' }))
 
     const wrapper = await mountPage(IssueReportsPanel, {
       attach: true,
@@ -248,9 +273,15 @@ describe('Reef 规则包详情健康指标与故障报告面板', () => {
     expect(copied).toContain('/api/todo')
     expect(copied).toContain('hermit_dev__read_yaml')
 
-    // 打开处理弹窗并提交已解决
+    // 打开处理弹窗，点击「填入当前发布版 v1.2.0」并提交已解决
     await wrapper.get('[data-test="row-manage-btn"]').trigger('click')
     await flushPromises()
+    const fillBtn = document.body.querySelector('[data-test="fill-current-version"]') as HTMLElement
+    expect(fillBtn).not.toBeNull()
+    expect(fillBtn.textContent).toContain('v1.2.0')
+    fillBtn.click()
+    await flushPromises()
+
     const saveBtn = document.body.querySelector('[data-test="save-issue-status"]') as HTMLElement
     expect(saveBtn).not.toBeNull()
     saveBtn.click()
@@ -259,7 +290,7 @@ describe('Reef 规则包详情健康指标与故障报告面板', () => {
     expect(reef.updateIssueReportStatus).toHaveBeenCalledWith(101, {
       status: 'RESOLVED',
       resolutionNote: undefined,
-      fixedVersion: undefined,
+      fixedVersion: '1.2.0',
     })
     expect(wrapper.emitted('changed')).toBeTruthy()
     wrapper.unmount()

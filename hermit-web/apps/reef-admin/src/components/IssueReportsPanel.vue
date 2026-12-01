@@ -9,6 +9,7 @@ import { issueStatusLabels } from '../labels'
 const props = defineProps<{ conch: string; currentVersion?: string | null }>()
 const emit = defineEmits<{ changed: [] }>()
 
+const tableRef = ref<{ toggleRowExpansion?: (row: IssueReport, expanded?: boolean) => void } | null>(null)
 const loading = ref(false)
 const loadFailed = ref(false)
 const statusFilter = ref<'ALL' | IssueReportStatus>('ALL')
@@ -40,11 +41,11 @@ const stepTypeLabels: Record<string, string> = {
 }
 
 const emptyText = computed(() => {
-  if (loadFailed.value) return '故障报告读取失败'
-  if (statusFilter.value === 'OPEN') return '当前没有待处理的故障报告'
-  if (statusFilter.value === 'RESOLVED') return '还没有已解决的故障报告'
-  if (statusFilter.value === 'WONT_FIX') return '还没有已忽略的故障报告'
-  return '还没有用户上报过该规则包的故障报告'
+  if (loadFailed.value) return '故障反馈读取失败'
+  if (statusFilter.value === 'OPEN') return '当前没有待处理的故障反馈'
+  if (statusFilter.value === 'RESOLVED') return '还没有已解决的故障反馈'
+  if (statusFilter.value === 'WONT_FIX') return '还没有已忽略的故障反馈'
+  return '还没有用户主动提交过该规则包的故障反馈'
 })
 
 async function load() {
@@ -71,13 +72,17 @@ async function load() {
   }
 }
 
+function toggleExpand(row: IssueReport) {
+  tableRef.value?.toggleRowExpansion?.(row)
+}
+
 function buildAiDiagnosticPrompt(row: IssueReport): string {
   const lines: string[] = [
-    `# Hermit 规则包故障诊断报告（#${row.id}）`,
+    `# Hermit 规则包故障反馈诊断（#${row.id}）`,
     '',
-    '以下信息来自用户在 Crab 控制台主动上报的脱敏诊断摘要（不含账号、凭证、Cookie、查询串或业务正文）：',
+    '以下信息来自用户在 Crab 控制台主动提交的脱敏诊断摘要（不含账号、凭证、Cookie、查询串或业务正文）：',
     '',
-    `- 规则包：\`${row.conch}\`（上报时版本 \`v${row.conchVersion}\`${props.currentVersion && props.currentVersion !== row.conchVersion ? `，当前最新已发布 \`v${props.currentVersion}\`` : ''}）`,
+    `- 规则包：\`${row.conch}\`（反馈时版本 \`v${row.conchVersion}\`${props.currentVersion && props.currentVersion !== row.conchVersion ? `，当前最新已发布 \`v${props.currentVersion}\`` : ''}）`,
     `- 能力：\`${row.action}\``,
     `- Crab 版本：\`${row.crabVersion}\``,
     `- 错误码：\`${row.errorCode}\`（${errorCodeLabels[row.errorCode] ?? row.errorCode}）`,
@@ -107,7 +112,7 @@ function buildAiDiagnosticPrompt(row: IssueReport): string {
     '## 建议排查步骤',
     `1. 在本机 Crab 开发者模式下调用 \`hermit_dev__read_yaml\` 读取 \`${row.conch}\` 的规则定义，重点检查 \`actions.${row.action}\` 对应步骤与提取/断言规则。`,
     '2. 如有需要，在控制台录制一次最新上游响应并用 `hermit_dev__dry_run_response` 离线验证修正后的 `extract` / `assert` / `output`。',
-    '3. 修复并自测通过后，递增版本号提交至 Reef 审批发布，并回填本次故障报告的修复版本。',
+    '3. 修复并自测通过后，递增版本号提交至 Reef 审批发布，并回填本次故障反馈的修复版本。',
   )
   return lines.join('\n')
 }
@@ -124,6 +129,12 @@ function openStatusDialog(row: IssueReport) {
   statusDialog.open = true
 }
 
+function fillCurrentVersion() {
+  if (props.currentVersion) {
+    statusDialog.fixedVersion = props.currentVersion
+  }
+}
+
 async function saveStatus() {
   if (!statusDialog.row) return
   statusDialog.saving = true
@@ -133,7 +144,7 @@ async function saveStatus() {
       resolutionNote: statusDialog.resolutionNote.trim() || undefined,
       fixedVersion: statusDialog.status === 'RESOLVED' ? statusDialog.fixedVersion.trim() || undefined : undefined,
     })
-    ElMessage.success('故障报告状态已更新')
+    ElMessage.success('故障反馈状态已更新')
     statusDialog.open = false
     await load()
     emit('changed')
@@ -174,10 +185,10 @@ watch(
     </div>
 
     <p class="hm-muted privacy-hint">
-      以下报告由 Crab 使用者在控制台主动确认后上报，仅含调用元信息、已脱敏错误摘要、步骤轨迹（不含查询串与正文）及用户手填说明，不包含凭证、Cookie 或账号信息。
+      以下反馈由 Crab 使用者在控制台主动确认后提交（独立于后台自动统计），仅含调用元信息、已脱敏错误摘要、步骤轨迹（不含查询串与正文）及用户手填说明，不包含凭证、Cookie 或账号信息。点击任意行可展开诊断详情。
     </p>
 
-    <el-table v-loading="loading" :data="items" row-key="id">
+    <el-table ref="tableRef" v-loading="loading" :data="items" row-key="id" row-class-name="clickable" @row-click="toggleExpand">
       <template #empty>{{ loading ? '' : emptyText }}</template>
       <el-table-column type="expand">
         <template #default="{ row }">
@@ -292,7 +303,7 @@ watch(
         </template>
       </el-table-column>
 
-      <el-table-column label="上报来源" width="160">
+      <el-table-column label="反馈来源" width="160">
         <template #default="{ row }">
           <div>{{ row.reporterUsername ?? '匿名客户端' }}</div>
           <div class="hm-muted small">{{ formatTime(row.createdAt) }}</div>
@@ -301,8 +312,8 @@ watch(
 
       <el-table-column label="操作" width="168" align="right">
         <template #default="{ row }">
-          <el-button link type="primary" size="small" :icon="CopyDocument" @click="copyForAi(row)">复制给 AI</el-button>
-          <el-button v-if="row.canManage" link type="primary" size="small" data-test="row-manage-btn" @click="openStatusDialog(row)">
+          <el-button link type="primary" size="small" :icon="CopyDocument" @click.stop="copyForAi(row)">复制给 AI</el-button>
+          <el-button v-if="row.canManage" link type="primary" size="small" data-test="row-manage-btn" @click.stop="openStatusDialog(row)">
             处理
           </el-button>
         </template>
@@ -322,7 +333,7 @@ watch(
     </div>
   </div>
 
-  <el-dialog v-model="statusDialog.open" :title="`处理故障报告 #${statusDialog.row?.id ?? ''}`" width="480px" data-test="issue-status-dialog">
+  <el-dialog v-model="statusDialog.open" :title="`处理故障反馈 #${statusDialog.row?.id ?? ''}`" width="480px" data-test="issue-status-dialog">
     <el-form label-position="top">
       <el-form-item label="处理状态">
         <el-radio-group v-model="statusDialog.status">
@@ -332,7 +343,18 @@ watch(
         </el-radio-group>
       </el-form-item>
       <el-form-item v-if="statusDialog.status === 'RESOLVED'" label="修复版本号（选填）">
-        <el-input v-model="statusDialog.fixedVersion" placeholder="例如：1.0.2" class="mono" clearable />
+        <div class="version-input-row">
+          <el-input v-model="statusDialog.fixedVersion" placeholder="例如：1.0.2" class="mono" clearable data-test="fixed-version-input" />
+          <el-button
+            v-if="props.currentVersion && statusDialog.fixedVersion !== props.currentVersion"
+            size="small"
+            plain
+            data-test="fill-current-version"
+            @click="fillCurrentVersion"
+          >
+            填入当前发布版 v{{ props.currentVersion }}
+          </el-button>
+        </div>
       </el-form-item>
       <el-form-item label="处理备注（选填）">
         <el-input
@@ -465,5 +487,17 @@ watch(
   display: flex;
   justify-content: flex-end;
   margin-top: 14px;
+}
+
+:deep(.clickable) {
+  cursor: pointer;
+}
+
+.version-input-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
 }
 </style>

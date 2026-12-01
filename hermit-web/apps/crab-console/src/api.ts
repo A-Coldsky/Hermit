@@ -1624,6 +1624,8 @@ export interface IssueReportPreview {
   canReport: boolean
   reason: string | null
   payload: IssueReportPayload | null
+  alreadyReported?: boolean
+  reportedIssueId?: number | null
 }
 
 export interface SubmittedIssueReport {

@@ -17,13 +17,14 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import BarChart from '@shared/components/BarChart.vue'
 import PageHeader from '@shared/components/PageHeader.vue'
 import StatCard from '@shared/components/StatCard.vue'
-import { notifyError, percent, relativeTime } from '@shared/format'
+import { errorCodeLabels, notifyError, percent, relativeTime } from '@shared/format'
 import {
   api,
   type Alert,
   type Announcement,
   type AnnouncementLevel,
   type ConchSummary,
+  type IssueReport,
   type RollbackEvent,
   type TideSummary,
 } from '../api'
@@ -39,6 +40,8 @@ const tide = ref<TideSummary | null>(null)
 const alerts = ref<Alert[]>([])
 const rollbacks = ref<RollbackEvent[]>([])
 const announcements = ref<Announcement[]>([])
+const openIssues = ref<IssueReport[]>([])
+const openIssueTotal = ref(0)
 
 const noticeDialog = ref(false)
 const noticeSaving = ref(false)
@@ -71,18 +74,23 @@ async function load() {
   loading.value = true
   try {
     const from = isoDaysAgo(7)
-    const [s, t, a, r, n] = await Promise.all([
+    const [s, t, a, r, n, issues] = await Promise.all([
       api.conches(),
       api.tideSummary({ from, bucket: 'day' }),
       api.alerts('open'),
       api.tideRollbacks({ from }),
       typeof api.announcements === 'function' ? api.announcements().catch(() => [] as Announcement[]) : Promise.resolve([] as Announcement[]),
+      typeof api.issueReports === 'function'
+        ? api.issueReports({ status: 'OPEN', limit: 5 }).catch(() => ({ items: [] as IssueReport[], total: 0, openCount: 0 }))
+        : Promise.resolve({ items: [] as IssueReport[], total: 0, openCount: 0 }),
     ])
     conches.value = s
     tide.value = t
     alerts.value = a.alerts
     rollbacks.value = r.events
     announcements.value = n
+    openIssues.value = issues.items
+    openIssueTotal.value = issues.openCount ?? issues.total
     loadFailed.value = false
     void refreshOpenAlerts()
     void refreshPendingSubmissions()
@@ -313,6 +321,38 @@ onMounted(load)
       </div>
     </div>
 
+    <div v-if="openIssues.length" class="hm-card row" data-test="dashboard-open-issues">
+      <div class="hm-card-title">
+        <span class="issue-card-title">
+          待处理故障反馈
+          <el-tag type="warning" size="small" effect="light" round>{{ openIssueTotal }} 条待处理</el-tag>
+        </span>
+        <span class="hm-muted more">来自 Crab 控制台的主动脱敏反馈</span>
+      </div>
+      <ul class="issue-list">
+        <li v-for="issue in openIssues" :key="issue.id" data-test="dashboard-issue-item">
+          <router-link :to="`/conches/${encodeURIComponent(issue.conch)}?tab=issues`" class="issue-link">
+            <div class="issue-main">
+              <div class="issue-head">
+                <span class="mono strong">{{ issue.conch }}.{{ issue.action }}</span>
+                <span class="mono hm-muted small">v{{ issue.conchVersion }}</span>
+                <el-tag type="danger" size="small" effect="plain">
+                  {{ errorCodeLabels[issue.errorCode] ?? issue.errorCode }}
+                </el-tag>
+              </div>
+              <p class="issue-summary">
+                {{ issue.userNote || issue.errorMessage || '点击查看脱敏步骤轨迹' }}
+              </p>
+            </div>
+            <div class="issue-meta">
+              <span class="hm-muted small">{{ issue.reporterUsername ?? '匿名客户端' }} · {{ relativeTime(issue.createdAt) }}</span>
+              <span class="issue-go">查看处理 →</span>
+            </div>
+          </router-link>
+        </li>
+      </ul>
+    </div>
+
     <div class="hm-card row">
       <div class="hm-card-title"><span>最近的版本切换</span></div>
       <el-table :data="rollbacks.slice(0, 10)">
@@ -517,5 +557,82 @@ onMounted(load)
   color: var(--hm-success);
   margin-bottom: 4px;
   filter: drop-shadow(0 6px 12px rgba(22, 163, 74, 0.25));
+}
+
+.issue-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.issue-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.issue-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--hm-border);
+  background: var(--hm-subtle);
+  color: inherit;
+  text-decoration: none;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.issue-link:hover {
+  border-color: var(--el-color-primary);
+}
+
+.issue-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.issue-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.issue-head .strong {
+  font-weight: 600;
+  color: var(--hm-text);
+}
+
+.issue-summary {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--hm-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.issue-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.issue-go {
+  font-size: 12.5px;
+  color: var(--el-color-primary);
+  font-weight: 500;
+}
+
+.small {
+  font-size: 12px;
 }
 </style>

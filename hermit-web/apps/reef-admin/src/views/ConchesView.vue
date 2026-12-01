@@ -183,9 +183,9 @@ onMounted(load)
               effect="light"
               round
               data-test="open-issues-badge"
-              :title="`有 ${row.openIssueCount} 条待处理故障报告`"
+              :title="`有 ${row.openIssueCount} 条待处理故障反馈`"
             >
-              {{ row.openIssueCount }} 条故障待处理
+              {{ row.openIssueCount }} 条反馈待处理
             </el-tag>
             <span v-if="isMcp(row)" class="mono hm-muted host" data-test="upstream-host">{{ upstreamHost(row.upstream?.url) ?? '上游地址未填' }}</span>
             <span v-if="row.authUse" class="mono hm-muted host" data-test="auth-use">授权器：{{ row.authUse }}</span>
@@ -250,7 +250,7 @@ onMounted(load)
           <template #header><span :title="pullInstanceCountHint">客户端数</span></template>
           <template #default="{ row }">{{ row.pullInstanceCount ?? 0 }}</template>
         </el-table-column>
-        <el-table-column label="待处理故障" width="106" align="right">
+        <el-table-column label="待处理反馈" width="106" align="right">
           <template #default="{ row }">
             <el-tag v-if="(row.openIssueCount ?? 0) > 0" type="warning" size="small" effect="light" round>{{ row.openIssueCount }}</el-tag>
             <span v-else class="hm-muted">0</span>

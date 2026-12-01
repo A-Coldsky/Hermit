@@ -9,6 +9,7 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -82,6 +83,41 @@ final class ConfigAudit {
 
     static String target(Origin origin, String conch) {
         return origin.name() + "/" + conch;
+    }
+
+    /** 查询指定 traceId 是否已通过本机控制台向 Reef 提交过故障反馈，返回 Reef 分配的反馈编号。 */
+    static Optional<Long> findReportedIssueId(Connection connection, String traceId) throws SQLException {
+        if (traceId == null || traceId.isBlank()) {
+            return Optional.empty();
+        }
+        try (PreparedStatement statement = connection.prepareStatement("""
+                SELECT detail
+                FROM config_audit
+                WHERE kind = ?
+                  AND POSITION(? IN detail) > 0
+                ORDER BY id DESC
+                LIMIT 20
+                """)) {
+            statement.setString(1, AuditKind.ISSUE_REPORTED.name());
+            statement.setString(2, traceId);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                while (resultSet.next()) {
+                    JsonNode obj = Json.object(resultSet.getString("detail"));
+                    if (obj == null) {
+                        continue;
+                    }
+                    JsonNode traceNode = obj.get("traceId");
+                    if (traceNode == null || !traceNode.isTextual() || !traceId.equals(traceNode.textValue())) {
+                        continue;
+                    }
+                    JsonNode idNode = obj.get("id");
+                    if (idNode != null && idNode.canConvertToLong()) {
+                        return Optional.of(idNode.asLong());
+                    }
+                }
+            }
+        }
+        return Optional.empty();
     }
 
     static AuditLog.Page page(Connection connection, String conch, String account, int page, int limit, int offset)

@@ -145,6 +145,8 @@ class IssueReportConsoleTest {
                 assertThat(preview.status()).as(preview.body()).isEqualTo(200);
                 JsonNode pData = preview.json().path("data");
                 assertThat(pData.path("canReport").asBoolean()).as(preview.body()).isTrue();
+                assertThat(pData.path("alreadyReported").asBoolean()).isFalse();
+                assertThat(pData.path("reportedIssueId").isNull()).isTrue();
                 assertThat(pData.path("payload").path("conch").asText()).isEqualTo("legacy_oa");
                 assertThat(pData.path("payload").path("errorCode").asText()).isEqualTo("RULE_MISMATCH");
                 assertThat(pData.path("payload").path("steps").get(0).path("path").asText()).isEqualTo("/api/todo");
@@ -185,19 +187,28 @@ class IssueReportConsoleTest {
                         .doesNotContain("secret_account_alice")
                         .doesNotContain("secret_api_key_id");
 
-                // Audit entry recorded without userNote text.
+                // Audit entry recorded without userNote text and filterable by conch in /console/api/audit.
                 try (Connection conn = server.runtime.dataSource().getConnection();
                      PreparedStatement ps = conn.prepareStatement(
                              "SELECT target, detail FROM config_audit WHERE kind = ?")) {
                     ps.setString(1, AuditKind.ISSUE_REPORTED.name());
                     try (ResultSet rs = ps.executeQuery()) {
                         assertThat(rs.next()).isTrue();
-                        assertThat(rs.getString("target")).isEqualTo("official/legacy_oa");
+                        assertThat(rs.getString("target")).isEqualTo("OFFICIAL/legacy_oa");
                         assertThat(rs.getString("detail"))
                                 .contains("trace-fail-001")
                                 .doesNotContain("今天 OA 改版了");
                     }
                 }
+                TestServer.Reply auditReply = server.console("GET", "/console/api/audit?conch=legacy_oa", null, true);
+                assertThat(auditReply.status()).isEqualTo(200);
+                assertThat(auditReply.body()).contains("ISSUE_REPORTED").contains("legacy_oa");
+
+                // 6b. Re-fetching preview after submit persists alreadyReported + reportedIssueId across reloads.
+                TestServer.Reply afterPreview = server.console("GET", "/console/api/calls/trace-fail-001/issue-preview", null, true);
+                assertThat(afterPreview.status()).isEqualTo(200);
+                assertThat(afterPreview.json().path("data").path("alreadyReported").asBoolean()).isTrue();
+                assertThat(afterPreview.json().path("data").path("reportedIssueId").asLong()).isEqualTo(901L);
 
                 // 7. Duplicate submit propagates Reef 409 CONFLICT message.
                 TestServer.Reply duplicate = server.console("POST", "/console/api/calls/trace-fail-001/report-issue", "{}", true);

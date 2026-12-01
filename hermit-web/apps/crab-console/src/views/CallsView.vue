@@ -61,6 +61,105 @@ const summary = computed(() => {
 
 const slowest = computed(() => Math.max(1, ...visible.value.map((c) => c.durationMs)))
 
+const currentReportedId = computed<number | null>(() => {
+  const traceId = drawer.call?.traceId
+  if (!traceId) return null
+  if (reportedIds[traceId]) return reportedIds[traceId]
+  if (issuePreview.data?.alreadyReported && issuePreview.data.reportedIssueId) {
+    return issuePreview.data.reportedIssueId
+  }
+  return null
+})
+
+function stripStepPath(rawPath: string | null | undefined): string {
+  if (!rawPath) return ''
+  let value = rawPath.trim()
+  const q = value.indexOf('?')
+  if (q >= 0) value = value.slice(0, q)
+  const f = value.indexOf('#')
+  if (f >= 0) value = value.slice(0, f)
+  return value
+}
+
+function buildLocalDiagnosticMarkdown(note?: string): string {
+  const call = drawer.call
+  if (!call) return ''
+  const payload = issuePreview.data?.payload
+  const conch = payload?.conch ?? call.conch
+  const version = payload?.conchVersion ?? call.conchVersion ?? '未知'
+  const action = payload?.action ?? call.action
+  const errorCode = payload?.errorCode ?? call.errorCode ?? 'UNKNOWN'
+  const errorMessage = payload?.errorMessage ?? call.errorMessage
+  const traceId = payload?.traceId ?? call.traceId
+  const occurredAt = payload?.occurredAt ?? call.at
+  const sourceText = call.source === 'REEF' ? 'Reef 官方规则包' : '本地规则包'
+  const steps = payload
+    ? payload.steps.map((s) => ({
+        index: s.index,
+        type: s.type,
+        method: s.method,
+        path: stripStepPath(s.path),
+        status: s.status,
+        extractCount: s.extractCount,
+        durationMs: s.durationMillis,
+      }))
+    : call.steps.map((s) => ({
+        index: s.index,
+        type: s.type,
+        method: s.method,
+        path: stripStepPath(s.path),
+        status: s.status,
+        extractCount: s.extractCount,
+        durationMs: s.durationMs,
+      }))
+
+  const lines: string[] = [
+    '# Hermit 调用故障脱敏诊断',
+    '',
+    '以下为脱敏诊断摘要（不含账号名、API Key、凭证、Cookie、请求头、查询参数或业务正文）：',
+    '',
+    `- 规则包：\`${conch}\`（\`v${version}\`，${sourceText}）`,
+    `- 能力：\`${action}\``,
+    `- 调用渠道：${channelLabels[call.channel] ?? call.channel ?? '—'}`,
+  ]
+  if (payload?.crabVersion) {
+    lines.push(`- Crab 版本：\`v${payload.crabVersion}\``)
+  }
+  lines.push(
+    `- 错误码：\`${errorCode}\`（${errorCodeLabels[errorCode] ?? errorCode}）`,
+    `- 追踪编号：\`${traceId}\``,
+    `- 发生时间：${occurredAt}`,
+  )
+  if (errorMessage) {
+    lines.push('', '## 脱敏错误摘要', '```text', errorMessage, '```')
+  }
+  const trimmedNote = note?.trim()
+  if (trimmedNote) {
+    lines.push('', '## 补充说明', trimmedNote)
+  }
+  if (steps.length) {
+    lines.push(
+      '',
+      '## 执行步骤轨迹（不含查询串与响应体）',
+      '| # | 步骤类型 | 请求 | HTTP 状态 | 提取数 | 耗时 |',
+      '| --- | --- | --- | --- | --- | --- |',
+    )
+    for (const s of steps) {
+      const req = s.method ? `${s.method} ${s.path}`.trim() : '—'
+      const st = s.status !== null ? String(s.status) : '—'
+      const ext = s.extractCount !== null ? String(s.extractCount) : '—'
+      lines.push(`| ${s.index} | ${s.type} | ${req} | ${st} | ${ext} | ${s.durationMs}ms |`)
+    }
+  }
+  return lines.join('\n')
+}
+
+async function copyLocalDiagnostic(includeNote = false) {
+  const md = buildLocalDiagnosticMarkdown(includeNote ? reportDialog.userNote : undefined)
+  if (!md) return
+  await copyText(md, '已复制脱敏诊断（不含账号与敏感信息）')
+}
+
 const previewJson = computed(() => {
   const payload = issuePreview.data?.payload
   if (!payload) return ''
@@ -143,8 +242,15 @@ async function submitIssueReport() {
   try {
     const submitted = await api.reportCallIssue(traceId, reportDialog.userNote)
     reportedIds[traceId] = submitted.id
+    if (issuePreview.data) {
+      issuePreview.data = {
+        ...issuePreview.data,
+        alreadyReported: true,
+        reportedIssueId: submitted.id,
+      }
+    }
     reportDialog.open = false
-    ElMessage.success(`故障报告已提交至 Reef（#${submitted.id}），感谢反馈`)
+    ElMessage.success(`已提交故障反馈给规则作者（#${submitted.id}），感谢反馈`)
   } catch (error) {
     notifyError(error)
   } finally {
@@ -344,31 +450,51 @@ onMounted(async () => {
             class="notice"
           />
           <div
-            v-if="!drawer.call.success && drawer.call.source === 'REEF' && (issuePreview.data || reportedIds[drawer.call.traceId])"
+            v-if="!drawer.call.success"
             class="issue-bar"
             data-test="issue-report-bar"
           >
-            <template v-if="reportedIds[drawer.call.traceId]">
-              <el-tag type="success" effect="light" round data-test="issue-reported-tag">
-                已上报故障报告 #{{ reportedIds[drawer.call.traceId] }}
-              </el-tag>
-              <span class="hm-muted issue-hint">规则维护者可在 Reef 规则包详情的「故障报告」页签查看诊断信息。</span>
-            </template>
-            <template v-else-if="issuePreview.data?.canReport">
+            <div class="issue-actions">
+              <template v-if="drawer.call.source === 'REEF'">
+                <el-tag v-if="currentReportedId" type="success" effect="light" round data-test="issue-reported-tag">
+                  已反馈给规则作者 #{{ currentReportedId }}
+                </el-tag>
+                <el-button
+                  v-else-if="issuePreview.data?.canReport"
+                  type="warning"
+                  plain
+                  size="small"
+                  :icon="Warning"
+                  data-test="open-report-issue"
+                  @click="openReportDialog"
+                >
+                  向规则作者反馈
+                </el-button>
+              </template>
               <el-button
-                type="warning"
-                plain
                 size="small"
-                :icon="Warning"
-                data-test="open-report-issue"
-                @click="openReportDialog"
+                :icon="CopyDocument"
+                data-test="copy-local-diagnostic"
+                @click="copyLocalDiagnostic(false)"
               >
-                向 Reef 上报此故障
+                复制脱敏诊断
               </el-button>
-              <span class="hm-muted issue-hint">仅发送脱敏摘要与步骤轨迹，供规则开发者排查修复</span>
-            </template>
-            <span v-else-if="issuePreview.data?.reason" class="hm-muted issue-hint" data-test="issue-report-ineligible">
-              无法上报故障：{{ issuePreview.data.reason }}
+            </div>
+            <span v-if="drawer.call.source === 'REEF' && currentReportedId" class="hm-muted issue-hint">
+              规则维护者可在 Reef 规则包详情的「故障反馈」页签查看脱敏诊断。
+            </span>
+            <span v-else-if="drawer.call.source === 'REEF' && issuePreview.data?.canReport" class="hm-muted issue-hint">
+              系统自动上报不含错误详情与步骤；此处可主动发送脱敏诊断，供规则作者排查修复。
+            </span>
+            <span
+              v-else-if="drawer.call.source === 'REEF' && issuePreview.data?.reason"
+              class="hm-muted issue-hint"
+              data-test="issue-report-ineligible"
+            >
+              无法提交至 Reef：{{ issuePreview.data.reason }}（仍可点击上方按钮复制脱敏诊断）
+            </span>
+            <span v-else-if="drawer.call.source !== 'REEF'" class="hm-muted issue-hint" data-test="local-diagnostic-hint">
+              本地规则包不会发送到 Reef；可复制脱敏诊断发给 AI 或开发者排查。
             </span>
           </div>
           <TrustJump v-bind="tlsJump(drawer.call)" />
@@ -427,14 +553,14 @@ onMounted(async () => {
 
     <el-dialog
       v-model="reportDialog.open"
-      title="向 Reef 上报故障报告（所见即所发）"
+      title="向规则作者反馈此故障（所见即所发）"
       width="620px"
       top="6vh"
       data-test="report-issue-dialog"
     >
       <template v-if="issuePreview.data?.payload">
-        <el-alert type="info" show-icon :closable="false" class="notice" title="隐私边界说明">
-          以下预览即是将发送到 Reef 的全部数据：仅含规则包版本、能力名、错误码、已脱敏错误摘要、不含查询串的步骤轨迹以及你下方填写的补充说明。绝不发送账号名、API Key、凭证、Cookie、请求头、查询参数或业务正文。
+        <el-alert type="info" show-icon :closable="false" class="notice" title="隐私边界说明（与系统自动上报相互独立）">
+          系统自动上报不含错误详情与步骤。以下预览即是你主动发给规则作者的全部数据：仅含规则包版本、能力名、错误码、已脱敏错误摘要、不含查询串的步骤轨迹及你填写的补充说明，绝不发送账号名、API Key、凭证、Cookie、请求头、查询参数或业务正文。
         </el-alert>
 
         <div class="report-field">
@@ -495,15 +621,21 @@ onMounted(async () => {
         </div>
       </template>
       <template #footer>
-        <el-button @click="reportDialog.open = false">取消</el-button>
-        <el-button
-          type="primary"
-          :loading="reportDialog.submitting"
-          data-test="confirm-report-issue"
-          @click="submitIssueReport"
-        >
-          确认并上报至 Reef
-        </el-button>
+        <div class="dialog-footer">
+          <el-button :icon="CopyDocument" data-test="dialog-copy-diagnostic" @click="copyLocalDiagnostic(true)">
+            复制脱敏诊断
+          </el-button>
+          <span class="dialog-spacer" />
+          <el-button @click="reportDialog.open = false">取消</el-button>
+          <el-button
+            type="primary"
+            :loading="reportDialog.submitting"
+            data-test="confirm-report-issue"
+            @click="submitIssueReport"
+          >
+            确认并提交反馈
+          </el-button>
+        </div>
       </template>
     </el-dialog>
   </div>
@@ -548,9 +680,9 @@ onMounted(async () => {
 
 .issue-bar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
   padding: 10px 12px;
   margin-bottom: 16px;
   border-radius: 8px;
@@ -558,9 +690,27 @@ onMounted(async () => {
   border: 1px solid var(--hm-border);
 }
 
+.issue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .issue-hint {
   font-size: 12.5px;
   line-height: 1.5;
+}
+
+.dialog-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.dialog-spacer {
+  flex: 1;
 }
 
 .report-field {

@@ -31,7 +31,7 @@ export const auditActionLabels: Record<string, string> = {
   CRAB_JAR_ROLLED_BACK: '回退 Crab 版本',
   CRAB_JAR_RESET: '恢复内置 Crab',
   SITE_SETTINGS_UPDATED: '更新站点设置',
-  ISSUE_REPORT_STATUS_UPDATED: '更新故障报告状态',
+  ISSUE_REPORT_STATUS_UPDATED: '更新故障反馈状态',
 }
 
 export const announcementLevelLabels: Record<string, string> = {

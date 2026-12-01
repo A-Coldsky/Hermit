@@ -2103,6 +2103,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
     }
 
     public ConchSync.SubmittedConch submitLocalConchToReef(String conch, String note, String actor) {
+        prepare();
         ConchSync sync = conchSync;
         if (sync == null) {
             throw new dev.hermit.crab.sync.SyncException("尚未连接 Reef 服务，请先在「Reef 连接」配置连接后再提交审批");
@@ -2123,12 +2124,14 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
     public record IssueReportPreview(
             boolean canReport,
             String reason,
-            ConchSync.IssueReportPayload payload
+            ConchSync.IssueReportPayload payload,
+            boolean alreadyReported,
+            Long reportedIssueId
     ) {
     }
 
     /**
-     * 为一次已落库的失败官方规则调用构造「所见即所发」的脱敏故障报告预览。
+     * 为一次已落库的失败官方规则调用构造「所见即所发」的脱敏故障反馈预览。
      * 绝不携带 account、apiKeyId、凭证、Cookie、请求头、查询串、请求/响应体或 devTrace 详情。
      */
     public Optional<IssueReportPreview> previewIssueReport(String traceId) {
@@ -2139,32 +2142,38 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         }
         CallLogStore.CallSummary call = detail.call();
         if (call.success()) {
-            return Optional.of(new IssueReportPreview(false, "成功的调用无需上报故障报告", null));
+            return Optional.of(new IssueReportPreview(false, "成功的调用无需提交故障反馈", null, false, null));
         }
         if (!Origin.OFFICIAL.name().equals(call.origin())) {
             return Optional.of(new IssueReportPreview(
                     false,
-                    "仅支持上报来自 Reef 的官方规则包调用故障（本地规则包请直接在本机修改）",
+                    "仅支持向 Reef 反馈官方规则包调用故障（本地规则包请直接在本机修改或复制脱敏诊断）",
+                    null,
+                    false,
                     null));
         }
+        Long reportedId = AuditLog.findReportedIssueId(database.dataSource(), traceId).orElse(null);
+        boolean alreadyReported = reportedId != null;
         if (conchSync == null) {
             return Optional.of(new IssueReportPreview(
                     false,
-                    "当前未连接 Reef 服务，请先在「Reef 连接」配置连接后再上报",
-                    null));
+                    "当前未连接 Reef 服务，请先在「Reef 连接」配置连接后再提交",
+                    null,
+                    alreadyReported,
+                    reportedId));
         }
         if (isOfficialOffline(call.conch())) {
             String label = officialSourceLabel(call.conch());
             String reason = label == null
-                    ? "该规则包来自其他 Reef（与当前活跃 Reef 公钥不一致），请切换到对应 Reef 后再上报"
-                    : "该规则包来自其他 Reef（" + label + "），请先切换到对应 Reef 后再上报";
-            return Optional.of(new IssueReportPreview(false, reason, null));
+                    ? "该规则包来自其他 Reef（与当前活跃 Reef 公钥不一致），请切换到对应 Reef 后再提交"
+                    : "该规则包来自其他 Reef（" + label + "），请先切换到对应 Reef 后再提交";
+            return Optional.of(new IssueReportPreview(false, reason, null, alreadyReported, reportedId));
         }
         if (call.conchVersion() == null || call.conchVersion().isBlank()) {
-            return Optional.of(new IssueReportPreview(false, "该条调用记录缺少规则包版本号，无法上报", null));
+            return Optional.of(new IssueReportPreview(false, "该条调用记录缺少规则包版本号，无法提交", null, alreadyReported, reportedId));
         }
         if (call.errorCode() == null || call.errorCode().isBlank()) {
-            return Optional.of(new IssueReportPreview(false, "该条调用记录缺少错误码，无法上报", null));
+            return Optional.of(new IssueReportPreview(false, "该条调用记录缺少错误码，无法提交", null, alreadyReported, reportedId));
         }
 
         List<ConchSync.IssueReportStep> steps = new ArrayList<>(detail.steps().size());
@@ -2194,7 +2203,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
                 List.copyOf(steps),
                 null,
                 call.at());
-        return Optional.of(new IssueReportPreview(true, null, payload));
+        return Optional.of(new IssueReportPreview(true, null, payload, alreadyReported, reportedId));
     }
 
     public ConchSync.SubmittedIssueReport submitIssueReportToReef(String traceId, String userNote, String actor) {
@@ -2219,7 +2228,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         }
         ConchSync sync = conchSync;
         if (sync == null) {
-            throw new dev.hermit.crab.sync.SyncException("当前未连接 Reef 服务，请先在「Reef 连接」配置连接后再上报");
+            throw new dev.hermit.crab.sync.SyncException("当前未连接 Reef 服务，请先在「Reef 连接」配置连接后再提交");
         }
         ConchSync.IssueReportPayload base = preview.payload();
         ConchSync.IssueReportPayload finalPayload = new ConchSync.IssueReportPayload(
@@ -2247,7 +2256,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
                 clock.instant(),
                 actor,
                 AuditKind.ISSUE_REPORTED,
-                "official/" + submitted.conch(),
+                Origin.OFFICIAL.name() + "/" + submitted.conch(),
                 ApiJson.write(auditDetail));
         return submitted;
     }

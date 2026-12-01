@@ -24,8 +24,11 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-describe('Crab 控制台主动上报官方规则故障', () => {
-  it('官方规则失败调用可预览脱敏内容、填写说明并提交至 Reef', async () => {
+describe('Crab 控制台主动向规则作者反馈与脱敏诊断复制', () => {
+  it('官方规则失败调用可预览脱敏内容、填写说明、复制诊断并提交至 Reef', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+
     crab.call.mockResolvedValue({
       traceId: 'trace-fail-99',
       at: '2026-06-01T01:00:00Z',
@@ -47,6 +50,8 @@ describe('Crab 控制台主动上报官方规则故障', () => {
     crab.callIssuePreview.mockResolvedValue({
       canReport: true,
       reason: null,
+      alreadyReported: false,
+      reportedIssueId: null,
       payload: {
         traceId: 'trace-fail-99',
         conch: 'legacy_oa',
@@ -76,6 +81,7 @@ describe('Crab 控制台主动上报官方规则故障', () => {
 
     const openBtn = document.body.querySelector('[data-test="open-report-issue"]') as HTMLElement
     expect(openBtn).not.toBeNull()
+    expect(openBtn.textContent).toContain('向规则作者反馈')
     openBtn.click()
     await flushPromises()
 
@@ -93,19 +99,30 @@ describe('Crab 控制台主动上报官方规则故障', () => {
     textarea.dispatchEvent(new Event('input'))
     await flushPromises()
 
+    // 弹窗内支持一键复制脱敏诊断（带补充说明，不含敏感字段）
+    const dialogCopyBtn = document.body.querySelector('[data-test="dialog-copy-diagnostic"]') as HTMLElement
+    dialogCopyBtn.click()
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledTimes(1)
+    const copied = writeText.mock.calls[0][0] as string
+    expect(copied).toContain('legacy_oa')
+    expect(copied).toContain('今天 OA 接口字段改了')
+    expect(copied).not.toContain('alice_secret_account')
+    expect(copied).not.toContain('key_secret_99')
+
     const confirmBtn = document.body.querySelector('[data-test="confirm-report-issue"]') as HTMLElement
     confirmBtn.click()
     await flushPromises()
 
     expect(crab.reportCallIssue).toHaveBeenCalledWith('trace-fail-99', '今天 OA 接口字段改了')
     const reportedTag = document.body.querySelector('[data-test="issue-reported-tag"]') as HTMLElement
-    expect(reportedTag?.textContent).toContain('#707')
+    expect(reportedTag?.textContent).toContain('已反馈给规则作者 #707')
     wrapper.unmount()
   })
 
-  it('未连接或离线官方包显示不可上报原因，本地规则包不显示上报条', async () => {
+  it('刷新后仍通过 alreadyReported 持久显示已反馈编号，不重复展示提交按钮', async () => {
     crab.call.mockResolvedValue({
-      traceId: 'trace-offline-1',
+      traceId: 'trace-done-1',
       at: '2026-06-01T01:00:00Z',
       origin: 'OFFICIAL',
       conch: 'legacy_oa',
@@ -115,7 +132,7 @@ describe('Crab 控制台主动上报官方规则故障', () => {
       success: false,
       errorCode: 'RULE_MISMATCH',
       errorMessage: 'boom',
-      durationMs: 100,
+      durationMs: 120,
       apiKeyId: null,
       source: 'REEF',
       channel: 'HTTP',
@@ -123,8 +140,50 @@ describe('Crab 控制台主动上报官方规则故障', () => {
       devTrace: null,
     })
     crab.callIssuePreview.mockResolvedValue({
+      canReport: true,
+      reason: null,
+      alreadyReported: true,
+      reportedIssueId: 888,
+      payload: null,
+    })
+
+    const wrapper = await mountPage(CallsView, { attach: true, path: '/calls?trace=trace-done-1' })
+    await flushPromises()
+
+    const reportedTag = document.body.querySelector('[data-test="issue-reported-tag"]') as HTMLElement
+    expect(reportedTag?.textContent).toContain('已反馈给规则作者 #888')
+    expect(document.body.querySelector('[data-test="open-report-issue"]')).toBeNull()
+    expect(document.body.querySelector('[data-test="copy-local-diagnostic"]')).not.toBeNull()
+    wrapper.unmount()
+  })
+
+  it('未连接 Reef 时显示不可提交原因，但仍可复制去查询串的脱敏诊断；本地规则包同样支持本地复制', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+
+    crab.call.mockResolvedValue({
+      traceId: 'trace-offline-1',
+      at: '2026-06-01T01:00:00Z',
+      origin: 'OFFICIAL',
+      conch: 'legacy_oa',
+      action: 'list_todo',
+      account: 'secret_alice',
+      conchVersion: '1.2.0',
+      success: false,
+      errorCode: 'RULE_MISMATCH',
+      errorMessage: 'boom',
+      durationMs: 100,
+      apiKeyId: 'secret_key',
+      source: 'REEF',
+      channel: 'HTTP',
+      steps: [{ index: 0, type: 'request', durationMs: 80, method: 'GET', path: '/api/todo?token=supersecret', status: 200, extractCount: 0 }],
+      devTrace: null,
+    })
+    crab.callIssuePreview.mockResolvedValue({
       canReport: false,
-      reason: '当前未连接 Reef 服务，请先在「Reef 连接」配置连接后再上报',
+      reason: '当前未连接 Reef 服务，请先在「Reef 连接」配置连接后再提交',
+      alreadyReported: false,
+      reportedIssueId: null,
       payload: null,
     })
 
@@ -134,6 +193,52 @@ describe('Crab 控制台主动上报官方规则故障', () => {
     const ineligible = document.body.querySelector('[data-test="issue-report-ineligible"]') as HTMLElement
     expect(ineligible?.textContent).toContain('未连接 Reef')
     expect(document.body.querySelector('[data-test="open-report-issue"]')).toBeNull()
+
+    const copyBtn = document.body.querySelector('[data-test="copy-local-diagnostic"]') as HTMLElement
+    copyBtn.click()
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledTimes(1)
+    const offlineMd = writeText.mock.calls[0][0] as string
+    expect(offlineMd).toContain('/api/todo')
+    expect(offlineMd).not.toContain('supersecret')
+    expect(offlineMd).not.toContain('secret_alice')
+    expect(offlineMd).not.toContain('secret_key')
     wrapper.unmount()
+
+    // 本地规则包失败调用：不显示提交至 Reef 按钮，但提供脱敏诊断复制
+    writeText.mockClear()
+    crab.call.mockResolvedValue({
+      traceId: 'trace-local-1',
+      at: '2026-06-01T01:10:00Z',
+      origin: 'LOCAL',
+      conch: 'my_local_oa',
+      action: 'submit_form',
+      account: 'local_secret_user',
+      conchVersion: '0.1.0',
+      success: false,
+      errorCode: 'UPSTREAM_ERROR',
+      errorMessage: '500 internal error',
+      durationMs: 90,
+      apiKeyId: 'local_key',
+      source: 'LOCAL',
+      channel: 'CONSOLE',
+      steps: [],
+      devTrace: null,
+    })
+    const localWrapper = await mountPage(CallsView, { attach: true, path: '/calls?trace=trace-local-1' })
+    await flushPromises()
+
+    expect(document.body.querySelector('[data-test="open-report-issue"]')).toBeNull()
+    expect(document.body.querySelector('[data-test="local-diagnostic-hint"]')?.textContent).toContain('本地规则包不会发送到 Reef')
+    const localCopyBtn = document.body.querySelector('[data-test="copy-local-diagnostic"]') as HTMLElement
+    localCopyBtn.click()
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledTimes(1)
+    const localMd = writeText.mock.calls[0][0] as string
+    expect(localMd).toContain('my_local_oa')
+    expect(localMd).toContain('本地规则包')
+    expect(localMd).not.toContain('local_secret_user')
+    expect(localMd).not.toContain('local_key')
+    localWrapper.unmount()
   })
 })

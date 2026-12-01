@@ -2,6 +2,7 @@ package dev.hermit.common.validate;
 
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -45,6 +46,15 @@ public final class ConchDestinations {
      * {@code addedDestinations} 已按展示文本排序。
      */
     public static Boundary between(ConchDoc before, ConchDoc after) {
+        return between(before, after, Set.of());
+    }
+
+    /**
+     * 与 {@link #between(ConchDoc, ConchDoc)} 相同，但当新旧版本引用同一个授权器（{@code auth.use} 不变）时，
+     * 把当前已绑定授权器的生效 {@code auth.origins} 计入旧版本的已授权同源集合：
+     * 业务包在 {@code auth.exchange} 里访问这些同源认证地址不视为新增陌生目标。
+     */
+    public static Boundary between(ConchDoc before, ConchDoc after, Collection<String> authorizedOrigins) {
         if (after == null) {
             throw new IllegalArgumentException("after");
         }
@@ -53,6 +63,23 @@ public final class ConchDestinations {
             return new Boundary(false, texts(next.destinations), true, false);
         }
         Analysis previous = analyze(before);
+        if (previous.authUse != null
+                && previous.authUse.equals(next.authUse)
+                && authorizedOrigins != null
+                && !authorizedOrigins.isEmpty()) {
+            for (String origin : authorizedOrigins) {
+                if (origin == null || origin.isBlank()) {
+                    continue;
+                }
+                McpAddresses.ParseResult parsed = McpAddresses.parse(origin.trim());
+                if (parsed.ok()) {
+                    McpAddresses.Parsed url = parsed.url();
+                    Destination dest = new Destination(url.scheme(), url.host(), url.port());
+                    previous.destinations.add(dest);
+                    previous.reachable.add(dest);
+                }
+            }
+        }
         boolean newAllowConfig = "auth".equals(previous.driver)
                 && "auth".equals(next.driver)
                 && previous.allowHostsRestricted
@@ -62,7 +89,8 @@ public final class ConchDestinations {
                 || !Objects.equals(previous.authUse, next.authUse)
                 || allowHostsWidened(previous, next);
         // 新引用的配置项：地址是这台 Crab 上填的值，静态看不出来。
-        boolean newAuthConfig = !previous.authConfig.containsAll(next.authConfig) || newAllowConfig;
+        boolean newBaseUrlConfig = next.hasBaseUrlConfig && !previous.hasBaseUrlConfig;
+        boolean newAuthConfig = !previous.authConfig.containsAll(next.authConfig) || newAllowConfig || newBaseUrlConfig;
         boolean undetermined = previous.undetermined || next.undetermined || newAuthConfig;
         boolean same = !authChanged
                 && !undetermined
@@ -74,6 +102,78 @@ public final class ConchDestinations {
         promoted.removeAll(previous.reachable);
         added.addAll(promoted);
         return new Boundary(same, texts(added), undetermined, authChanged);
+    }
+
+    /**
+     * 本地授权器（{@code driver: auth}）覆盖时，其 {@code auth.origins} 是否扩大到了旧版未包含的新认证主机或新配置项。
+     * 仅修改登录步骤、脚本或探活而未扩大 {@code auth.origins} 时返回 false。
+     */
+    public static boolean authOriginsWidened(ConchDoc before, ConchDoc after) {
+        if (!AuthenticatorChecks.isAuthenticator(after)) {
+            return false;
+        }
+        if (!AuthenticatorChecks.isAuthenticator(before)) {
+            return true;
+        }
+        OriginSet prev = declaredAuthOrigins(before);
+        OriginSet next = declaredAuthOrigins(after);
+        if (next.undetermined) {
+            return true;
+        }
+        if (!prev.literals.containsAll(next.literals)) {
+            return true;
+        }
+        for (Map.Entry<String, String> entry : next.configs.entrySet()) {
+            if (!prev.configs.containsKey(entry.getKey())) {
+                return true;
+            }
+            String prevDef = prev.configs.get(entry.getKey());
+            String nextDef = entry.getValue();
+            if (!nextDef.isEmpty() && !nextDef.equals(prevDef)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static OriginSet declaredAuthOrigins(ConchDoc doc) {
+        OriginSet set = new OriginSet();
+        if (doc == null || doc.auth() == null) {
+            return set;
+        }
+        for (String raw : doc.auth().origins()) {
+            String origin = raw == null ? "" : raw.trim();
+            String name = AuthOrigins.configName(origin);
+            if (name != null) {
+                ConfigField field = doc.config().get(name);
+                String def = field != null && field.defaultValue() instanceof String text
+                        ? SiteAddress.of(text)
+                        : null;
+                set.configs.put(name, def == null ? "" : def);
+                if (def != null) {
+                    McpAddresses.ParseResult parsed = McpAddresses.parse(def);
+                    if (parsed.ok()) {
+                        McpAddresses.Parsed url = parsed.url();
+                        set.literals.add(new Destination(url.scheme(), url.host(), url.port()));
+                    }
+                }
+                continue;
+            }
+            McpAddresses.ParseResult parsed = McpAddresses.parse(origin);
+            if (parsed.ok()) {
+                McpAddresses.Parsed url = parsed.url();
+                set.literals.add(new Destination(url.scheme(), url.host(), url.port()));
+            } else {
+                set.undetermined = true;
+            }
+        }
+        return set;
+    }
+
+    private static final class OriginSet {
+        private final TreeSet<Destination> literals = new TreeSet<>();
+        private final Map<String, String> configs = new LinkedHashMap<>();
+        private boolean undetermined;
     }
 
     private static boolean allowHostsWidened(Analysis previous, Analysis next) {
@@ -115,8 +215,9 @@ public final class ConchDestinations {
     private static Analysis analyze(ConchDoc doc) {
         Analysis analysis = new Analysis();
         analysis.driver = doc.driver();
-        analysis.reach(doc.baseUrl());
         ConfigField configured = doc.config().get("base_url");
+        analysis.hasBaseUrlConfig = configured != null;
+        analysis.reach(doc.baseUrl());
         if (configured != null && configured.defaultValue() instanceof String text) {
             analysis.reach(text);
         }
@@ -252,6 +353,7 @@ public final class ConchDestinations {
         private String authType;
         private String authUse;
         private boolean allowHostsRestricted;
+        private boolean hasBaseUrlConfig;
         private final TreeSet<String> allowHostLiterals = new TreeSet<>();
         private final Map<String, String> allowHostConfigs = new LinkedHashMap<>();
         /** auth.origins 引用的配置项。以它开头的地址已经算在认证地址里，不算无法静态确定。 */
@@ -316,7 +418,8 @@ public final class ConchDestinations {
 
         private void considerWhole(String value) {
             String configured = AuthOrigins.leadingConfigName(value);
-            if (configured != null && authConfig.contains(configured)) {
+            if (configured != null && (authConfig.contains(configured)
+                    || (hasBaseUrlConfig && "base_url".equals(configured)))) {
                 return;
             }
             if (templatedOrigin(value)) {
@@ -342,15 +445,37 @@ public final class ConchDestinations {
                 int end = at;
                 while (end < text.length()) {
                     char c = text.charAt(end);
-                    if (Character.isWhitespace(c) || c == '"' || c == '\'' || c == '<' || c == '>'
+                    if (Character.isWhitespace(c) || c == '"' || c == '\'' || c == '`' || c == '<' || c == '>'
                             || c == ')' || c == ']' || c == ',') {
                         break;
                     }
                     end++;
                 }
-                considerWhole(text.substring(at, end));
+                String candidate = text.substring(at, end);
+                if (!isBareSchemePrefix(candidate)) {
+                    considerWhole(candidate);
+                }
                 from = Math.max(at + 1, end);
             }
+        }
+
+        /** 孤立协议前缀（如脚本里的 {@code "https://"} / {@code 'http://'}）不含主机，不算无法确定的目标地址。 */
+        private static boolean isBareSchemePrefix(String value) {
+            int schemeEnd = value.indexOf("://");
+            if (schemeEnd < 0) {
+                return false;
+            }
+            String rest = value.substring(schemeEnd + 3);
+            if (rest.isEmpty()) {
+                return true;
+            }
+            for (int i = 0; i < rest.length(); i++) {
+                char c = rest.charAt(i);
+                if (c != '/' && c != '\\') {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private void addLiteral(String value) {

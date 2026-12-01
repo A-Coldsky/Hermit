@@ -386,7 +386,8 @@ async function confirmPending(row: PendingLocalOverwrite) {
   acting.value = key
   pendingConflicts[conch] = ''
   try {
-    const done = await api.confirmPendingOverwrite(conch, row.sha256, rememberChoice[conch] === true)
+    const remember = !row.boundIdentity && rememberChoice[conch] === true
+    const done = await api.confirmPendingOverwrite(conch, row.sha256, remember)
     ElMessage.success(`已确认覆盖 ${conch} ${versionLabel(row.toVersion)}`)
     notifySameSite(conch, done)
     await load()
@@ -615,6 +616,20 @@ watch(reefConnectedSeq, () => {
           <p v-else class="hm-muted address-empty">没有新增地址</p>
           <p v-if="row.undetermined" class="pending-note" data-test="pending-undetermined">还有无法事先确定的地址。</p>
         </div>
+        <div v-if="row.authChanged || row.boundIdentity || row.willUnbindAuth || row.boundOfficialAuth" class="pending-callouts">
+          <p v-if="row.authChanged" class="pending-callout warn" data-test="pending-auth-changed">
+            认证方式或授权器配置有变化（新增、更换或放宽授权器配置时均需重新确认）。
+          </p>
+          <p v-if="row.boundIdentity" class="pending-callout bad" data-test="pending-identity-unbind">
+            该包已绑定共享身份，确认覆盖后会自动将其移出共享身份。
+          </p>
+          <p v-else-if="row.willUnbindAuth" class="pending-callout bad" data-test="pending-auth-unbind">
+            本次修改会使现有授权器绑定失效，确认覆盖后会自动解除授权器绑定，需重新绑定后才可调用。
+          </p>
+          <p v-else-if="row.boundOfficialAuth" class="pending-callout ok" data-test="pending-auth-keep">
+            该包绑定了正式授权器账号；本次同源同授权器修改确认覆盖后会保留现有授权器绑定，无需重新绑定。
+          </p>
+        </div>
         <p class="pending-meta">
           提交的 Key <b data-test="pending-key">{{ row.keyName || '—' }}</b>
           <span class="dot">·</span>
@@ -624,11 +639,16 @@ watch(reefConnectedSeq, () => {
         <p v-if="pendingConflicts[row.conch]" class="pending-conflict" data-test="pending-conflict" role="alert">
           {{ pendingConflicts[row.conch] }}
         </p>
-        <el-checkbox
-          v-model="rememberChoice[row.conch]"
-          class="remember"
-          data-test="pending-remember"
-        >本次开发者模式内不再询问</el-checkbox>
+        <div v-if="!row.boundIdentity" class="remember-wrap">
+          <el-checkbox
+            v-model="rememberChoice[row.conch]"
+            class="remember"
+            data-test="pending-remember"
+          >本次开发者模式内不再询问</el-checkbox>
+          <p v-if="row.boundOfficialAuth || row.authChanged" class="pending-note remember-hint">
+            勾选后后续同源、同授权器迭代免重复确认；若新增或更换授权器、扩大目标地址仍会重新确认。
+          </p>
+        </div>
         <div class="pending-actions">
           <el-button
             type="primary"
@@ -1261,6 +1281,50 @@ watch(reefConnectedSeq, () => {
   font-size: 12.5px;
   line-height: 1.6;
   color: var(--hm-muted);
+}
+
+.pending-callouts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pending-callout {
+  margin: 0;
+  padding: 8px 11px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  border-left: 3px solid transparent;
+}
+
+.pending-callout.ok {
+  background: var(--el-color-success-light-9);
+  color: var(--el-color-success-dark-2);
+  border-left-color: var(--el-color-success);
+}
+
+.pending-callout.warn {
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning-dark-2);
+  border-left-color: var(--el-color-warning);
+}
+
+.pending-callout.bad {
+  background: var(--el-color-danger-light-9);
+  color: var(--el-color-danger-dark-2);
+  border-left-color: var(--el-color-danger);
+}
+
+.remember-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.remember-hint {
+  padding-left: 22px;
+  font-size: 12px;
 }
 
 .pending-conflict {

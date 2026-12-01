@@ -946,6 +946,14 @@ export interface PendingLocalOverwrite {
   expiresAt: string
   /** 有无法静态确定的地址时为 true。 */
   undetermined: boolean
+  /** 驱动、认证方式、授权器引用或本地授权器 auth.origins / allow_hosts 发生变化时为 true。 */
+  authChanged?: boolean
+  /** 该本地包有账号绑定到共享身份时为 true（确认覆盖后会自动移出共享身份）。 */
+  boundIdentity?: boolean
+  /** 该本地包有账号绑定到正式授权器时为 true。 */
+  boundOfficialAuth?: boolean
+  /** 本次覆盖会导致现有授权器绑定失效并自动解绑时为 true。 */
+  willUnbindAuth?: boolean
   /** 待写入的 YAML 原文。 */
   yaml: string
 }

@@ -269,6 +269,47 @@ class LocalConchGrantTest {
         }
     }
 
+    @Test
+    void authChangeBlocksGrantAndConfirmWithoutRememberClearsStaleGrant() throws Exception {
+        AtomicBoolean debug = new AtomicBoolean(true);
+        try (OpenCrab crab = OpenCrab.open(temp.resolve("auth-reconfirm"))) {
+            LocalConches local = new LocalConches(crab.paths, new ConchRegistry(), crab.dataSource, debug::get);
+            remember(local, "kept_ping", "1.1.0", "10");
+            assertThat(local.grants()).hasSize(1);
+
+            byte[] withAuthUse = """
+                    conch: kept_ping
+                    version: 1.2.0
+                    driver: http
+                    min_crab_version: 1.13.0
+                    base_url: http://127.0.0.1:10/
+                    title: 本地探测
+                    description: 改为使用授权器。
+                    auth:
+                      use: corp_sso
+                    actions:
+                      ping:
+                        title: 探测
+                        description: 返回标记。
+                        steps:
+                          - set:
+                              marker: ok
+                        output:
+                          marker: { type: string, description: 标记, value: ok }
+                        examples:
+                          - input: {}
+                            output: { marker: ok }
+                    """.getBytes(StandardCharsets.UTF_8);
+
+            assertThat(local.applyIfGranted(withAuthUse, Actors.MCP, "agent-key")).isEmpty();
+            LocalConches.PendingOverwrite staged = local.stagePending(withAuthUse, Actors.MCP, "agent-key").orElseThrow();
+            assertThat(staged.authChanged()).isTrue();
+
+            local.confirmPending("kept_ping", staged.sha256(), Actors.CONSOLE, false);
+            assertThat(local.grants()).isEmpty();
+        }
+    }
+
     private static void remember(LocalConches local, String name, String version, String port) {
         boolean exists = local.packages().stream().anyMatch(pkg -> name.equals(pkg.conch()));
         if (!exists) {

@@ -347,6 +347,11 @@ public final class Identities {
         if (bindings != null) {
             bindings.widened(conch);
         }
+        widenedIdentityOnly(conch);
+    }
+
+    /** 本地包覆盖时仅移出共享身份；授权器绑定由 {@link Authenticators#unbindForOverwrite} 独立按失效条件判定。 */
+    void widenedIdentityOnly(String conch) {
         for (SessionKey key : store.boundAccounts(Origin.LOCAL, conch)) {
             leave(key, REASON_WIDENED, Actors.SYNC);
         }

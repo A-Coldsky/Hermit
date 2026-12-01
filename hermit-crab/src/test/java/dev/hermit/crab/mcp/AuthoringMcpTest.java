@@ -3165,6 +3165,361 @@ class AuthoringMcpTest {
         }
     }
 
+    @org.junit.jupiter.api.Test
+    void sameOriginAuthOverwritePreservesBindingAndAuthChangeForcesReconfirm() throws Exception {
+        com.sun.net.httpserver.HttpServer sso = com.sun.net.httpserver.HttpServer.create(
+                new InetSocketAddress("127.0.0.1", 0), 0);
+        sso.createContext("/login", exchange -> {
+            byte[] resp = "{\"token\":\"SSO-TOK-7777\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, resp.length);
+            exchange.getResponseBody().write(resp);
+            exchange.close();
+        });
+        sso.createContext("/me", exchange -> {
+            byte[] resp = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, resp.length);
+            exchange.getResponseBody().write(resp);
+            exchange.close();
+        });
+        sso.createContext("/cas/ticket", exchange -> {
+            byte[] resp = "{\"ticket\":\"ST-8888\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, resp.length);
+            exchange.getResponseBody().write(resp);
+            exchange.close();
+        });
+        sso.start();
+
+        com.sun.net.httpserver.HttpServer app = com.sun.net.httpserver.HttpServer.create(
+                new InetSocketAddress("127.0.0.1", 0), 0);
+        app.createContext("/api/ping", exchange -> {
+            byte[] resp = "{\"status\":\"ok\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, resp.length);
+            exchange.getResponseBody().write(resp);
+            exchange.close();
+        });
+        app.start();
+
+        String ssoUrl = "http://127.0.0.1:" + sso.getAddress().getPort();
+        String appUrl = "http://127.0.0.1:" + app.getAddress().getPort();
+        try (Harness server = Harness.open(temp.resolve("auth-overwrite-tier1"))) {
+            server.runtime.debug().setEnabled(true, Actors.CONSOLE);
+            String plainSession = server.initialize(false);
+            String elicitSession = server.initialize(true);
+
+            // 安装正式授权器 official_sso（以及备选 official_sso_b 用于测试切换 auth.use）
+            String officialAuth = """
+                    conch: %s
+                    version: 1.0.0
+                    driver: auth
+                    min_crab_version: 1.14.0
+                    title: 正式统一认证
+                    description: 统一认证授权器。
+                    credentials:
+                      password: { type: secret, label: 口令, required: true }
+                    auth:
+                      origins: ["%s"]
+                      steps:
+                        - request:
+                            method: POST
+                            url: %s/login
+                            json: { password: "{{credential.password}}" }
+                        - extract:
+                            access_token: { jsonpath: "$.token" }
+                      alive_check:
+                        request:
+                          method: GET
+                          url: %s/me
+                          headers: { Authorization: "Bearer {{login.access_token}}" }
+                      exports:
+                        access_token: { description: 访问令牌 }
+                    """;
+            server.runtime.registry().put(
+                    ConchParser.parse(officialAuth.formatted("official_sso", ssoUrl, ssoUrl, ssoUrl)),
+                    dev.hermit.crab.store.Origin.OFFICIAL);
+            server.runtime.registry().put(
+                    ConchParser.parse(officialAuth.formatted("official_sso_b", ssoUrl, ssoUrl, ssoUrl)),
+                    dev.hermit.crab.store.Origin.OFFICIAL);
+            server.runtime.admin().createAccount(dev.hermit.crab.store.Origin.OFFICIAL, "official_sso", "corp", Actors.CONSOLE);
+            server.runtime.admin().writeCredentials(
+                    dev.hermit.crab.store.Origin.OFFICIAL,
+                    server.runtime.registry().authenticator("official_sso").orElseThrow().doc(),
+                    "corp",
+                    Map.of("password", "OfficialPass#9"),
+                    Actors.CONSOLE);
+
+            String consumerBase = """
+                    conch: oa_consumer
+                    version: 1.0.0
+                    driver: http
+                    min_crab_version: 1.14.0
+                    base_url: %s
+                    title: 办公系统
+                    description: 复用正式授权器。
+                    auth:
+                      use: official_sso
+                      alive_check:
+                        request: { method: GET, path: /api/ping }
+                    actions:
+                      ping:
+                        title: 探测
+                        description: 探测接口。
+                        mcp: { expose: true, read_only: true, destructive: false }
+                        steps:
+                          - request:
+                              method: GET
+                              path: /api/ping
+                              headers: { Authorization: "Bearer {{auth.access_token}}" }
+                          - extract:
+                              status: { jsonpath: "$.status" }
+                        output:
+                          status: { type: string, description: 状态 }
+                        examples:
+                          - input: {}
+                            output: { status: ok }
+                    """.formatted(appUrl);
+            assertThat(structured(server.call(plainSession, "hermit_dev__save_local", Map.of("yaml", consumerBase)))
+                    .path("ok").asBoolean()).isTrue();
+            server.runtime.admin().createAccount(dev.hermit.crab.store.Origin.LOCAL, "oa_consumer", "alice", Actors.CONSOLE);
+            HttpResponse<String> bindResp = server.http.send(HttpRequest.newBuilder(
+                            URI.create(server.base + "/console/api/conches/oa_consumer/accounts/alice/authenticator"))
+                    .header("X-Hermit-Console", "1")
+                    .header("Content-Type", "application/json")
+                    .PUT(HttpRequest.BodyPublishers.ofString(
+                            "{\"authAccount\":\"corp\",\"baseUrl\":\"" + appUrl + "\",\"confirm\":true}"))
+                    .build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            assertThat(bindResp.statusCode()).as(bindResp.body()).isEqualTo(200);
+
+            // 1. 无 elicitation 首次同边界升级：待确认卡片带 boundOfficialAuth=true, willUnbindAuth=false, authChanged=false
+            String consumerV101 = consumerBase.replace("version: 1.0.0", "version: 1.0.1");
+            JsonNode firstPending = server.call(plainSession, "hermit_dev__save_local", Map.of("yaml", consumerV101));
+            assertThat(toolError(firstPending).path("code").asText()).isEqualTo("CONFIRM_REQUIRED");
+            HttpResponse<String> pendingList = server.http.send(HttpRequest.newBuilder(
+                            URI.create(server.base + "/console/api/local-conches/pending"))
+                    .header("X-Hermit-Console", "1")
+                    .GET()
+                    .build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            JsonNode pendingItem = ApiJson.tree(pendingList.body()).path("data").path("pending").get(0);
+            assertThat(pendingItem.path("boundOfficialAuth").asBoolean()).isTrue();
+            assertThat(pendingItem.path("willUnbindAuth").asBoolean()).isFalse();
+            assertThat(pendingItem.path("authChanged").asBoolean()).isFalse();
+            assertThat(pendingItem.path("boundIdentity").asBoolean()).isFalse();
+
+            // 2. 通过 MCP elicitation 首次确认并勾选 remember=true：保留 auth_bindings，记下 grant
+            try (Sse sse = Sse.open(server, elicitSession)) {
+                sse.awaitPrefix(": open");
+                AtomicReference<JsonNode> firstAccepted = new AtomicReference<>();
+                Thread t1 = new Thread(() -> firstAccepted.set(
+                        server.callUnchecked(elicitSession, "hermit_dev__save_local", Map.of("yaml", consumerV101))));
+                t1.start();
+                JsonNode q1 = sse.awaitMethod("elicitation/create");
+                assertThat(q1.path("params").path("message").asText()).contains("保留现有授权器绑定");
+                assertThat(q1.path("params").path("requestedSchema").path("properties").has("remember")).isTrue();
+                server.answer(elicitSession, q1, "accept", true, true);
+                t1.join(15_000);
+                assertThat(structured(firstAccepted.get()).path("ok").asBoolean()).as(String.valueOf(firstAccepted.get())).isTrue();
+                assertThat(server.runtime.authenticators().hasBoundToOfficial("oa_consumer")).isTrue();
+                assertThat(server.runtime.localConches().grants())
+                        .extracting(dev.hermit.crab.sync.LocalConches.OverrideGrant::conch)
+                        .containsExactly("oa_consumer");
+
+                // 3. 后续同源同授权器迭代（含访问已绑定授权器 auth.origins 的 exchange、脚本 "https://" 与动态 redirect_url）：
+                // 免询问直接覆盖且全程保留 auth_bindings，无需重新绑定即可试跑
+                String consumerV102 = """
+                        conch: oa_consumer
+                        version: 1.0.2
+                        driver: http
+                        min_crab_version: 1.14.0
+                        base_url: %s
+                        title: 办公系统
+                        description: 复用正式授权器并换票。
+                        auth:
+                          use: official_sso
+                          exchange:
+                            - request:
+                                method: GET
+                                url: %s/cas/ticket
+                            - extract:
+                                ticket: { jsonpath: "$.ticket" }
+                            - set:
+                                next_url: "%s/api/ping"
+                            - request:
+                                method: GET
+                                url: "{{next_url}}"
+                          alive_check:
+                            request: { method: GET, path: /api/ping }
+                        actions:
+                          ping:
+                            title: 探测
+                            description: 探测接口。
+                            mcp: { expose: true, read_only: true, destructive: false }
+                            steps:
+                              - script:
+                                  into: scheme
+                                  code: 'return "https://";'
+                              - request:
+                                  method: GET
+                                  path: /api/ping
+                                  headers: { Authorization: "Bearer {{auth.access_token}}" }
+                              - extract:
+                                  status: { jsonpath: "$.status" }
+                            output:
+                              status: { type: string, description: 状态 }
+                            examples:
+                              - input: {}
+                                output: { status: ok }
+                        """.formatted(appUrl, ssoUrl, appUrl);
+                JsonNode autoSaved = structured(server.call(elicitSession, "hermit_dev__save_local", Map.of("yaml", consumerV102)));
+                assertThat(autoSaved.path("ok").asBoolean()).as(autoSaved.toString()).isTrue();
+                assertThat(autoSaved.path("version").asText()).isEqualTo("1.0.2");
+                assertThat(server.runtime.authenticators().hasBoundToOfficial("oa_consumer")).isTrue();
+                JsonNode trialAfterUpgrade = structured(server.call(plainSession, "hermit_dev__trial_run",
+                        Map.of("conch", "oa_consumer", "action", "ping")));
+                assertThat(trialAfterUpgrade.path("ok").asBoolean()).as(trialAfterUpgrade.toString()).isTrue();
+
+                // 4. 更换 auth.use（official_sso -> official_sso_b）：即使已有 grant 也必须重新确认，
+                // 明确告知会解除绑定；不勾选 remember 确认后，旧 grant 清除且 auth_bindings 解除
+                String switchedAuth = consumerBase
+                        .replace("version: 1.0.0", "version: 1.0.3")
+                        .replace("use: official_sso", "use: official_sso_b");
+                AtomicReference<JsonNode> switchResult = new AtomicReference<>();
+                Thread t2 = new Thread(() -> switchResult.set(
+                        server.callUnchecked(elicitSession, "hermit_dev__save_local", Map.of("yaml", switchedAuth))));
+                t2.start();
+                JsonNode q2 = sse.awaitMethod("elicitation/create");
+                assertThat(q2.path("params").path("message").asText()).contains("自动解除现有授权器绑定");
+                server.answer(elicitSession, q2, "accept", true, false);
+                t2.join(15_000);
+                assertThat(structured(switchResult.get()).path("ok").asBoolean()).as(String.valueOf(switchResult.get())).isTrue();
+                assertThat(server.runtime.authenticators().hasBoundLocal("oa_consumer")).isFalse();
+                assertThat(server.runtime.localConches().grants()).isEmpty();
+            }
+
+            // 5. 未绑定授权器但已授予免询问的本地包，新增 auth.use 时必须重新确认（authChanged=true）
+            String plainV1 = LocalConchBehaviorTest.ping("plain_to_auth", "1.0.0")
+                    .replace("min_crab_version: 1.0.0", "min_crab_version: 1.14.0")
+                    .replace("base_url: http://127.0.0.1:9/", "base_url: " + appUrl);
+            assertThat(structured(server.call(plainSession, "hermit_dev__save_local", Map.of("yaml", plainV1)))
+                    .path("ok").asBoolean()).isTrue();
+            String plainV2 = plainV1.replace("version: 1.0.0", "version: 1.0.1")
+                    .replace(appUrl, "http://127.0.0.1:10");
+            assertThat(toolError(server.call(plainSession, "hermit_dev__save_local", Map.of("yaml", plainV2)))
+                    .path("code").asText()).isEqualTo("CONFIRM_REQUIRED");
+            var plainPending = server.runtime.localConches().pending().stream()
+                    .filter(p -> "plain_to_auth".equals(p.conch())).findFirst().orElseThrow();
+            server.runtime.localConches().confirmPending("plain_to_auth", plainPending.sha256(), Actors.CONSOLE, true);
+            String plainAddsAuth = consumerBase
+                    .replace("conch: oa_consumer", "conch: plain_to_auth")
+                    .replace("version: 1.0.0", "version: 1.0.2")
+                    .replace(appUrl, "http://127.0.0.1:10");
+            JsonNode addAuthBlocked = server.call(plainSession, "hermit_dev__save_local", Map.of("yaml", plainAddsAuth));
+            assertThat(toolError(addAuthBlocked).path("code").asText()).isEqualTo("CONFIRM_REQUIRED");
+            var addAuthPending = server.runtime.localConches().pending().stream()
+                    .filter(p -> "plain_to_auth".equals(p.conch())).findFirst().orElseThrow();
+            assertThat(addAuthPending.authChanged()).isTrue();
+
+            // 6. 本地授权器 + 本地业务包：
+            // (a) 业务包同源新增访问本地授权器 auth.origins 的 exchange + 脚本 "https://" -> 直接免确认保存并保留绑定
+            // (b) 本地授权器仅改登录步骤（未扩大 auth.origins）-> 直接保存并保留下游绑定
+            // (c) 本地授权器扩大 auth.origins -> 需要确认（authChanged=true, willUnbindAuth=true），确认后解绑下游
+            String localAuthYaml = officialAuth.formatted("local_sso_dev", ssoUrl, ssoUrl, ssoUrl);
+            assertThat(structured(server.call(plainSession, "hermit_dev__save_local", Map.of("yaml", localAuthYaml)))
+                    .path("ok").asBoolean()).isTrue();
+            server.runtime.admin().createAccount(dev.hermit.crab.store.Origin.LOCAL, "local_sso_dev", "admin", Actors.CONSOLE);
+            server.runtime.admin().writeCredentials(
+                    dev.hermit.crab.store.Origin.LOCAL,
+                    server.runtime.registry().authenticator("local_sso_dev").orElseThrow().doc(),
+                    "admin",
+                    Map.of("password", "LocalPass#9"),
+                    Actors.CONSOLE);
+
+            String localConsumerV1 = consumerBase
+                    .replace("conch: oa_consumer", "conch: local_oa_dev")
+                    .replace("use: official_sso", "use: local_sso_dev");
+            assertThat(structured(server.call(plainSession, "hermit_dev__save_local", Map.of("yaml", localConsumerV1)))
+                    .path("ok").asBoolean()).isTrue();
+            server.runtime.admin().createAccount(dev.hermit.crab.store.Origin.LOCAL, "local_oa_dev", "bob", Actors.CONSOLE);
+            HttpResponse<String> bindLocal = server.http.send(HttpRequest.newBuilder(
+                            URI.create(server.base + "/console/api/conches/local_oa_dev/accounts/bob/authenticator"))
+                    .header("X-Hermit-Console", "1")
+                    .header("Content-Type", "application/json")
+                    .PUT(HttpRequest.BodyPublishers.ofString(
+                            "{\"authAccount\":\"admin\",\"baseUrl\":\"" + appUrl + "\",\"confirm\":true}"))
+                    .build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            assertThat(bindLocal.statusCode()).as(bindLocal.body()).isEqualTo(200);
+
+            String localConsumerV2 = """
+                    conch: local_oa_dev
+                    version: 1.0.1
+                    driver: http
+                    min_crab_version: 1.14.0
+                    base_url: %s
+                    title: 办公系统
+                    description: 复用本地授权器并换票。
+                    auth:
+                      use: local_sso_dev
+                      exchange:
+                        - request:
+                            method: GET
+                            url: %s/cas/ticket
+                        - extract:
+                            ticket: { jsonpath: "$.ticket" }
+                      alive_check:
+                        request: { method: GET, path: /api/ping }
+                    actions:
+                      ping:
+                        title: 探测
+                        description: 探测接口。
+                        mcp: { expose: true, read_only: true, destructive: false }
+                        steps:
+                          - script:
+                              into: scheme
+                              code: 'return "https://";'
+                          - request:
+                              method: GET
+                              path: /api/ping
+                              headers: { Authorization: "Bearer {{auth.access_token}}" }
+                          - extract:
+                              status: { jsonpath: "$.status" }
+                        output:
+                          status: { type: string, description: 状态 }
+                        examples:
+                          - input: {}
+                            output: { status: ok }
+                    """.formatted(appUrl, ssoUrl);
+            JsonNode localSameOrigin = structured(server.call(plainSession, "hermit_dev__save_local", Map.of("yaml", localConsumerV2)));
+            assertThat(localSameOrigin.path("ok").asBoolean()).as(localSameOrigin.toString()).isTrue();
+            assertThat(server.runtime.authenticators().hasBoundLocal("local_oa_dev")).isTrue();
+
+            // 本地授权器仅调整登录步骤（同 auth.origins）-> 直接覆盖且保留下游 local_oa_dev 的绑定
+            String localAuthV2 = localAuthYaml
+                    .replace("version: 1.0.0", "version: 1.0.1")
+                    .replace("统一认证授权器。", "统一认证授权器 v2。");
+            JsonNode authSameOrigin = structured(server.call(plainSession, "hermit_dev__save_local", Map.of("yaml", localAuthV2)));
+            assertThat(authSameOrigin.path("ok").asBoolean()).as(authSameOrigin.toString()).isTrue();
+            assertThat(server.runtime.authenticators().hasBoundLocal("local_oa_dev")).isTrue();
+
+            // 本地授权器扩大 auth.origins -> 拒绝免确认、标记 willUnbindAuth=true & authChanged=true，确认后解绑下游
+            String localAuthWidened = localAuthYaml
+                    .replace("version: 1.0.0", "version: 1.0.2")
+                    .replace("origins: [\"" + ssoUrl + "\"]", "origins: [\"" + ssoUrl + "\", \"https://extra-idp.example\"]");
+            JsonNode authWidenedRefused = server.call(plainSession, "hermit_dev__save_local", Map.of("yaml", localAuthWidened));
+            assertThat(toolError(authWidenedRefused).path("code").asText()).isEqualTo("CONFIRM_REQUIRED");
+            var authWidenedPending = server.runtime.localConches().pending().stream()
+                    .filter(p -> "local_sso_dev".equals(p.conch())).findFirst().orElseThrow();
+            assertThat(authWidenedPending.authChanged()).isTrue();
+            assertThat(authWidenedPending.willUnbindAuth()).isTrue();
+            server.runtime.localConches().confirmPending("local_sso_dev", authWidenedPending.sha256(), Actors.CONSOLE, false);
+            assertThat(server.runtime.authenticators().hasBoundLocal("local_oa_dev")).isFalse();
+        } finally {
+            sso.stop(0);
+            app.stop(0);
+        }
+    }
+
     private static String writable(String name, String version) {
         return """
                 conch: %s
@@ -3288,7 +3643,24 @@ class AuthoringMcpTest {
         }
 
         void answer(String session, JsonNode question, String action, Boolean confirm) throws Exception {
-            String content = confirm == null ? "" : ",\"content\":{\"confirm\":" + confirm + "}";
+            answer(session, question, action, confirm, null);
+        }
+
+        void answer(String session, JsonNode question, String action, Boolean confirm, Boolean remember) throws Exception {
+            String content = "";
+            if (confirm != null || remember != null) {
+                StringBuilder fields = new StringBuilder();
+                if (confirm != null) {
+                    fields.append("\"confirm\":").append(confirm);
+                }
+                if (remember != null) {
+                    if (fields.length() > 0) {
+                        fields.append(',');
+                    }
+                    fields.append("\"remember\":").append(remember);
+                }
+                content = ",\"content\":{" + fields + "}";
+            }
             HttpResponse<String> response = postRaw(key.plaintext(), session, """
                     {"jsonrpc":"2.0","id":"%s","result":{"action":"%s"%s}}
                     """.formatted(question.get("id").asText(), action, content), Map.of());

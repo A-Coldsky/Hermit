@@ -328,6 +328,8 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         this.localConches.onDeleted((name, actor) -> identities.packageRemoved(Origin.LOCAL, name, actor));
         this.localConches.onBoundCheck(identities::hasSharedIdentityLocal);
         this.localConches.onBoundAuthChecks(authenticators::hasBoundToOfficial, authenticators::hasBoundLocal);
+        this.localConches.onAuthorizedOrigins(authenticators::authorizedOriginsForLocal);
+        this.localConches.onAuthOverwrite(authenticators::wouldUnbindOnOverwrite, authenticators::unbindForOverwrite);
         this.admin.bindOriginFallback(name -> localConches.occupies(name) ? Origin.LOCAL : null);
         this.admin.bindAccountRemoved(mcpForwarder::forgetAccount);
         this.admin.bindIdentities(identities);
@@ -479,11 +481,11 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         targets.add(value.toLowerCase(Locale.ROOT) + ":" + upstreamPort);
     }
 
-    /** 地址范围扩大的本地覆盖：先丢掉待输入登录，再清每个账号的会话和登录快照。 */
+    /** 地址范围扩大的本地覆盖：先丢掉待输入登录，移出共享身份，再清每个账号的会话和登录快照（授权器绑定由 onAuthOverwrite 独立判定）。 */
     private void clearWidenedSessions(String conch) {
         sessions.pending().discardConch(Origin.LOCAL, conch);
         // 先离开身份：新地址不该拿到别的包登录出来的 Cookie，也不该因为它清掉别的成员的会话。
-        identities.widened(conch);
+        identities.widenedIdentityOnly(conch);
         for (Account account : accounts.list(Origin.LOCAL, conch)) {
             sessions.invalidate(new SessionKey(Origin.LOCAL, conch, account.account()));
         }

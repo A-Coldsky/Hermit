@@ -254,7 +254,11 @@ final class ConfigAudit {
                 || AuditKind.API_KEY_REVOKED.name().equals(kind)
                 || AuditKind.DEBUG_CHANGED.name().equals(kind)
                 || AuditKind.SYNC_REQUESTED.name().equals(kind)
-                || AuditKind.CONSOLE_LOGIN.name().equals(kind)) {
+                || AuditKind.CONSOLE_LOGIN.name().equals(kind)
+                || AuditKind.CONSOLE_PASSWORD_SET.name().equals(kind)
+                || AuditKind.CONSOLE_PASSWORD_CHANGED.name().equals(kind)
+                || AuditKind.CONSOLE_PASSWORD_CLEARED.name().equals(kind)
+                || AuditKind.ENGINE_SETTINGS_CHANGED.name().equals(kind)) {
             return EMPTY;
         }
         int first = target.indexOf('/');

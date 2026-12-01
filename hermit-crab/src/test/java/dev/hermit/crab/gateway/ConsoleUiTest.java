@@ -27,7 +27,9 @@ class ConsoleUiTest {
             "/console/conches/legacy_oa",
             "/console/apikeys",
             "/console/calls",
-            "/console/reports"
+            "/console/reports",
+            "/console/settings",
+            "/console/settings/general"
     };
 
     @TempDir

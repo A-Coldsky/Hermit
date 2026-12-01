@@ -143,7 +143,8 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
     private final SessionContention contention;
     private final ApiKeyService apiKeys;
     private final ConchRegistry registry = new ConchRegistry();
-    private final EngineSettings settings;
+    private volatile EngineSettings settings;
+    private final dev.hermit.crab.store.EngineSettingsStore engineSettingsStore;
     private final SessionManager sessions;
     private final Identities identities;
     private final Authenticators authenticators;
@@ -157,6 +158,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
     private final DebugStateStore debug;
     private final DevTraceStore devTraces;
     private final ConsolePassword consolePassword;
+    private final boolean consolePasswordEnvPresent;
     private final ConsoleSessions consoleSessions;
     private final Set<String> configDisabled;
     private final Set<String> switchDisabled;
@@ -178,6 +180,8 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
     private final Object lifecycle = new Object();
     private final Object switchLock = new Object();
     private final Object reefLock = new Object();
+    private final Object engineSettingsLock = new Object();
+    private final Object passwordLock = new Object();
     private final dev.hermit.crab.store.ReefProfileStore reefProfiles;
     private volatile PublicKey reefKey;
     private volatile String activeReefFingerprint;
@@ -239,7 +243,12 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         }
         this.conchConfig = new ConchConfigStore(database.dataSource(), clock);
         this.apiKeys = new ApiKeyService(database.dataSource(), clock);
-        this.settings = config.engineSettings();
+        this.engineSettingsStore = new dev.hermit.crab.store.EngineSettingsStore(database.dataSource());
+        EngineSettings baseSettings = config.engineSettings();
+        dev.hermit.crab.store.EngineSettingsStore.Saved savedEngine = this.engineSettingsStore.read().orElse(null);
+        this.settings = savedEngine != null && savedEngine.capabilityTimeoutSeconds() != null
+                ? withCapabilityTimeout(baseSettings, Duration.ofSeconds(savedEngine.capabilityTimeoutSeconds()))
+                : baseSettings;
         IdentityStore identityStore = new IdentityStore(database.dataSource(), cipher, clock);
         AuthBindingStore authBindings = new AuthBindingStore(database.dataSource(), clock);
         EncryptedSessionPersistence sessionPersistence = new EncryptedSessionPersistence(database.dataSource(), cipher);
@@ -348,8 +357,9 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
                 caDir,
                 this.config.tlsSystemTrust(),
                 this::probeAllowed);
+        String initialPassword = environment == null ? null : environment.apply(ConsolePassword.ENV);
+        this.consolePasswordEnvPresent = initialPassword != null && !initialPassword.isEmpty();
         try {
-            String initialPassword = environment == null ? null : environment.apply(ConsolePassword.ENV);
             this.consolePassword.applyInitial(initialPassword);
             this.outboundTls.setPins(tlsHosts);
         } catch (RuntimeException ex) {
@@ -879,14 +889,104 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         return consolePassword;
     }
 
+    public boolean consolePasswordEnvPresent() {
+        return consolePasswordEnvPresent;
+    }
+
     public ConsoleSessions consoleSessions() {
         return consoleSessions;
     }
 
+    public enum PasswordSaveStatus {
+        SET,
+        CHANGED,
+        WRONG_CURRENT
+    }
+
+    public record PasswordSaveOutcome(PasswordSaveStatus status, String sessionToken) {
+    }
+
+    public enum PasswordClearStatus {
+        CLEARED,
+        UNSET,
+        WRONG_CURRENT
+    }
+
+    /**
+     * 控制台在线设置或修改口令。
+     * 未设置口令时无需旧口令，保存后清空旧会话并为当前调用方签发新会话令牌；
+     * 已设置口令时必须先核对当前口令，修改成功后清空所有会话并要求重新登录。
+     */
+    public PasswordSaveOutcome saveConsolePassword(String current, String next, String actor) {
+        if (next == null || next.length() < ConsolePassword.MIN_LENGTH || next.length() > ConsolePassword.MAX_LENGTH) {
+            throw new IllegalArgumentException(ConsolePassword.LENGTH_MESSAGE);
+        }
+        synchronized (passwordLock) {
+            if (!consolePassword.isSet()) {
+                consolePassword.set(next);
+                consoleSessions.clear();
+                String token = consoleSessions.issue();
+                AuditLog.record(
+                        database.dataSource(),
+                        clock.instant(),
+                        actor,
+                        AuditKind.CONSOLE_PASSWORD_SET,
+                        "console",
+                        "{}");
+                return new PasswordSaveOutcome(PasswordSaveStatus.SET, token);
+            }
+            if (consolePassword.verify(current) != ConsolePassword.Result.ACCEPTED) {
+                return new PasswordSaveOutcome(PasswordSaveStatus.WRONG_CURRENT, null);
+            }
+            consolePassword.set(next);
+            consoleSessions.clear();
+            AuditLog.record(
+                    database.dataSource(),
+                    clock.instant(),
+                    actor,
+                    AuditKind.CONSOLE_PASSWORD_CHANGED,
+                    "console",
+                    "{}");
+            return new PasswordSaveOutcome(PasswordSaveStatus.CHANGED, null);
+        }
+    }
+
+    /** 核对当前口令后关闭控制台口令保护并清空全部会话。 */
+    public PasswordClearStatus clearConsolePassword(String current, String actor) {
+        synchronized (passwordLock) {
+            if (!consolePassword.isSet()) {
+                return PasswordClearStatus.UNSET;
+            }
+            if (consolePassword.verify(current) != ConsolePassword.Result.ACCEPTED) {
+                return PasswordClearStatus.WRONG_CURRENT;
+            }
+            consolePassword.clear();
+            consoleSessions.clear();
+            AuditLog.record(
+                    database.dataSource(),
+                    clock.instant(),
+                    actor,
+                    AuditKind.CONSOLE_PASSWORD_CLEARED,
+                    "console",
+                    "{}");
+            return PasswordClearStatus.CLEARED;
+        }
+    }
+
     /** Replaces the hash and drops every in-memory console session in this process. */
     public void replaceConsolePassword(String next) {
-        consolePassword.set(next);
-        consoleSessions.clear();
+        synchronized (passwordLock) {
+            boolean wasSet = consolePassword.isSet();
+            consolePassword.set(next);
+            consoleSessions.clear();
+            AuditLog.record(
+                    database.dataSource(),
+                    clock.instant(),
+                    Actors.CLI,
+                    wasSet ? AuditKind.CONSOLE_PASSWORD_CHANGED : AuditKind.CONSOLE_PASSWORD_SET,
+                    "console",
+                    "{}");
+        }
     }
 
     public void recordConsoleLogin(boolean accepted) {
@@ -901,6 +1001,103 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
 
     public EngineSettings settings() {
         return settings;
+    }
+
+    public record EngineSettingsView(
+            int capabilityTimeoutSeconds,
+            int configDefaultSeconds,
+            boolean overridden,
+            int minSeconds,
+            int maxSeconds,
+            Instant updatedAt
+    ) {
+    }
+
+    public EngineSettingsView engineSettings() {
+        synchronized (engineSettingsLock) {
+            dev.hermit.crab.store.EngineSettingsStore.Saved saved = engineSettingsStore.read().orElse(null);
+            int configDefault = config.capabilityTimeoutSeconds();
+            if (saved != null && saved.capabilityTimeoutSeconds() != null) {
+                return new EngineSettingsView(
+                        saved.capabilityTimeoutSeconds(),
+                        configDefault,
+                        true,
+                        dev.hermit.crab.store.EngineSettingsStore.MIN_CAPABILITY_TIMEOUT_SECONDS,
+                        dev.hermit.crab.store.EngineSettingsStore.MAX_CAPABILITY_TIMEOUT_SECONDS,
+                        saved.updatedAt());
+            }
+            return new EngineSettingsView(
+                    configDefault,
+                    configDefault,
+                    false,
+                    dev.hermit.crab.store.EngineSettingsStore.MIN_CAPABILITY_TIMEOUT_SECONDS,
+                    dev.hermit.crab.store.EngineSettingsStore.MAX_CAPABILITY_TIMEOUT_SECONDS,
+                    null);
+        }
+    }
+
+    /**
+     * 在线更新或恢复引擎运行参数（目前支持单个能力执行超时上限）。
+     * 传 {@code null} 表示清除数据库覆盖、恢复使用 {@code config.yml} 中的配置值。
+     * 修改立即作用于之后新发起的 HTTP 与 MCP 能力调用，不影响正在执行中的调用。
+     */
+    public EngineSettingsView updateEngineSettings(Integer capabilityTimeoutSeconds, String actor) {
+        if (!Actors.CLI.equals(actor) && !Actors.CONSOLE.equals(actor)) {
+            throw new IllegalArgumentException("actor must be cli or console");
+        }
+        synchronized (engineSettingsLock) {
+            int configDefault = config.capabilityTimeoutSeconds();
+            int effective;
+            boolean overridden;
+            Instant updatedAt;
+            if (capabilityTimeoutSeconds == null) {
+                engineSettingsStore.clearCapabilityTimeout();
+                effective = configDefault;
+                overridden = false;
+                updatedAt = null;
+            } else {
+                effective = dev.hermit.crab.store.EngineSettingsStore
+                        .requireCapabilityTimeoutSeconds(capabilityTimeoutSeconds);
+                updatedAt = clock.instant();
+                engineSettingsStore.writeCapabilityTimeout(effective, updatedAt);
+                overridden = true;
+            }
+            applyCapabilityTimeout(Duration.ofSeconds(effective));
+            LinkedHashMap<String, Object> detail = new LinkedHashMap<>();
+            detail.put("fields", List.of("capabilityTimeoutSeconds"));
+            detail.put("capabilityTimeoutSeconds", effective);
+            detail.put("source", overridden ? "override" : "config");
+            AuditLog.record(
+                    database.dataSource(),
+                    clock.instant(),
+                    actor,
+                    AuditKind.ENGINE_SETTINGS_CHANGED,
+                    "engine",
+                    ApiJson.write(detail));
+            return new EngineSettingsView(
+                    effective,
+                    configDefault,
+                    overridden,
+                    dev.hermit.crab.store.EngineSettingsStore.MIN_CAPABILITY_TIMEOUT_SECONDS,
+                    dev.hermit.crab.store.EngineSettingsStore.MAX_CAPABILITY_TIMEOUT_SECONDS,
+                    updatedAt);
+        }
+    }
+
+    private void applyCapabilityTimeout(Duration timeout) {
+        this.settings = withCapabilityTimeout(this.settings, timeout);
+        this.engine.setCapabilityTimeout(timeout);
+        this.mcpForwarder.setCapabilityTimeout(timeout);
+    }
+
+    private static EngineSettings withCapabilityTimeout(EngineSettings base, Duration timeout) {
+        return new EngineSettings(
+                timeout,
+                base.sessionIdleLimit(),
+                base.maxLoginFailures(),
+                base.connectTimeout(),
+                base.bodyIdleTimeout(),
+                base.headers());
     }
 
     /**

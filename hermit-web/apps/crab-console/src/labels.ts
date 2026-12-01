@@ -86,6 +86,10 @@ export const configAuditLabels: Record<string, { text: string; tone: 'success' |
   TLS_HOST_TRUSTED: { text: '信任站点', tone: 'success' },
   TLS_HOST_REMOVED: { text: '取消信任站点', tone: 'warning' },
   ISSUE_REPORTED: { text: '反馈规则故障', tone: 'info' },
+  ENGINE_SETTINGS_CHANGED: { text: '修改运行参数', tone: 'info' },
+  CONSOLE_PASSWORD_SET: { text: '启用控制台口令', tone: 'success' },
+  CONSOLE_PASSWORD_CHANGED: { text: '修改控制台口令', tone: 'warning' },
+  CONSOLE_PASSWORD_CLEARED: { text: '关闭控制台口令', tone: 'danger' },
 }
 
 export const syncReasonLabels: Record<string, string> = {
@@ -159,7 +163,17 @@ const IDENTITY_REASONS: Record<string, string> = {
   package_removed: '规则包已退订或删除',
 }
 
-/** 配置审计里一项的显示文字：认识的原因码换成中文，其余原样。 */
+const ENGINE_SETTING_FIELDS: Record<string, string> = {
+  capabilityTimeoutSeconds: '单个能力超时上限',
+}
+
+/** 配置审计里一项的显示文字：认识的原因码或参数名换成中文，其余原样。 */
 export function auditFieldText(action: string, field: string): string {
-  return action === 'IDENTITY_UNBOUND' ? IDENTITY_REASONS[field] ?? field : field
+  if (action === 'IDENTITY_UNBOUND') {
+    return IDENTITY_REASONS[field] ?? field
+  }
+  if (action === 'ENGINE_SETTINGS_CHANGED') {
+    return ENGINE_SETTING_FIELDS[field] ?? field
+  }
+  return field
 }

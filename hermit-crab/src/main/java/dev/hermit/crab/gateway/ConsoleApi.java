@@ -2,6 +2,7 @@ package dev.hermit.crab.gateway;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -101,6 +102,9 @@ final class ConsoleApi {
         post(app, "/console/api/session", ctx -> login(runtime, ctx));
         delete(app, "/console/api/session", ctx -> logout(runtime, ctx));
         post(app, "/console/api/session/password", ctx -> changePassword(runtime, ctx));
+        post(app, "/console/api/session/password/clear", ctx -> clearPassword(runtime, ctx));
+        get(app, "/console/api/engine/settings", ctx -> engineSettings(runtime, ctx));
+        put(app, "/console/api/engine/settings", ctx -> updateEngineSettings(runtime, ctx));
         get(app, "/console/api/conches", ctx -> conches(runtime, ctx));
         get(app, "/console/api/conches/{conch}", ctx -> conch(runtime, ctx));
         get(app, "/console/api/conches/{conch}/accounts", ctx -> accounts(runtime, ctx));
@@ -1796,6 +1800,10 @@ final class ConsoleApi {
         LinkedHashMap<String, Object> body = new LinkedHashMap<>();
         body.put("required", required);
         body.put("authenticated", authenticated);
+        if (authenticated) {
+            body.put("passwordUpdatedAt", runtime.consolePassword().updatedAt().map(Instant::toString).orElse(null));
+            body.put("envPasswordConfigured", runtime.consolePasswordEnvPresent());
+        }
         GatewayResponses.writeData(ctx, body);
     }
 
@@ -1827,21 +1835,93 @@ final class ConsoleApi {
     private static void changePassword(CrabRuntime runtime, Context ctx) throws Exception {
         JsonNode body = object(ctx);
         rejectUnknownFields(body, Set.of("current", "next"));
-        if (!runtime.consolePassword().isSet()) {
-            GatewayResponses.writeError(ctx, 409, ErrorCode.NOT_CONFIGURED, ConsolePassword.UNSET_MESSAGE);
-            return;
-        }
         String next = textual(body, "next");
         if (next.length() < ConsolePassword.MIN_LENGTH || next.length() > ConsolePassword.MAX_LENGTH) {
             throw new IllegalArgumentException(ConsolePassword.LENGTH_MESSAGE);
         }
-        String current = textual(body, "current");
-        if (runtime.consolePassword().verify(current) != ConsolePassword.Result.ACCEPTED) {
-            GatewayResponses.writeError(ctx, 401, ErrorCode.AUTH_FAILED, ConsolePassword.FAILURE_MESSAGE);
-            return;
+        JsonNode currentNode = body.get("current");
+        String current;
+        if (currentNode == null || currentNode.isNull()) {
+            current = null;
+        } else if (currentNode.isTextual()) {
+            current = currentNode.textValue();
+        } else {
+            throw new IllegalArgumentException("current must be a string");
         }
-        runtime.replaceConsolePassword(next);
-        GatewayResponses.writeData(ctx, Map.of("ok", true));
+        CrabRuntime.PasswordSaveOutcome outcome = runtime.saveConsolePassword(current, next, Actors.CONSOLE);
+        switch (outcome.status()) {
+            case WRONG_CURRENT ->
+                    GatewayResponses.writeError(ctx, 401, ErrorCode.AUTH_FAILED, ConsolePassword.FAILURE_MESSAGE);
+            case SET -> {
+                ctx.header("Set-Cookie", ConsoleSessions.setCookie(outcome.sessionToken()));
+                LinkedHashMap<String, Object> data = new LinkedHashMap<>();
+                data.put("ok", true);
+                data.put("mode", "set");
+                data.put("authenticated", true);
+                data.put("passwordUpdatedAt", runtime.consolePassword().updatedAt().map(Instant::toString).orElse(null));
+                data.put("envPasswordConfigured", runtime.consolePasswordEnvPresent());
+                GatewayResponses.writeData(ctx, data);
+            }
+            case CHANGED -> {
+                LinkedHashMap<String, Object> data = new LinkedHashMap<>();
+                data.put("ok", true);
+                data.put("mode", "changed");
+                data.put("authenticated", false);
+                GatewayResponses.writeData(ctx, data);
+            }
+        }
+    }
+
+    private static void clearPassword(CrabRuntime runtime, Context ctx) throws Exception {
+        JsonNode body = object(ctx);
+        rejectUnknownFields(body, Set.of("current"));
+        String current = textual(body, "current");
+        switch (runtime.clearConsolePassword(current, Actors.CONSOLE)) {
+            case UNSET -> GatewayResponses.writeError(ctx, 409, ErrorCode.NOT_CONFIGURED, ConsolePassword.UNSET_MESSAGE);
+            case WRONG_CURRENT ->
+                    GatewayResponses.writeError(ctx, 401, ErrorCode.AUTH_FAILED, ConsolePassword.FAILURE_MESSAGE);
+            case CLEARED -> {
+                ctx.header("Set-Cookie", ConsoleSessions.COOKIE
+                        + "=; Max-Age=0; Path=/console; HttpOnly; SameSite=Strict");
+                LinkedHashMap<String, Object> data = new LinkedHashMap<>();
+                data.put("ok", true);
+                data.put("envPasswordConfigured", runtime.consolePasswordEnvPresent());
+                GatewayResponses.writeData(ctx, data);
+            }
+        }
+    }
+
+    private static void engineSettings(CrabRuntime runtime, Context ctx) {
+        GatewayResponses.writeData(ctx, engineSettingsView(runtime.engineSettings()));
+    }
+
+    private static void updateEngineSettings(CrabRuntime runtime, Context ctx) throws Exception {
+        JsonNode body = object(ctx);
+        rejectUnknownFields(body, Set.of("capabilityTimeoutSeconds"));
+        if (!body.has("capabilityTimeoutSeconds")) {
+            throw new IllegalArgumentException("capabilityTimeoutSeconds is required");
+        }
+        JsonNode node = body.get("capabilityTimeoutSeconds");
+        Integer next;
+        if (node == null || node.isNull()) {
+            next = null;
+        } else if (node.isIntegralNumber() && node.canConvertToInt()) {
+            next = node.intValue();
+        } else {
+            throw new IllegalArgumentException("capabilityTimeoutSeconds 必须是整数或 null");
+        }
+        GatewayResponses.writeData(ctx, engineSettingsView(runtime.updateEngineSettings(next, Actors.CONSOLE)));
+    }
+
+    private static Map<String, Object> engineSettingsView(CrabRuntime.EngineSettingsView view) {
+        LinkedHashMap<String, Object> body = new LinkedHashMap<>();
+        body.put("capabilityTimeoutSeconds", view.capabilityTimeoutSeconds());
+        body.put("configDefaultSeconds", view.configDefaultSeconds());
+        body.put("overridden", view.overridden());
+        body.put("minSeconds", view.minSeconds());
+        body.put("maxSeconds", view.maxSeconds());
+        body.put("updatedAt", view.updatedAt() == null ? null : view.updatedAt().toString());
+        return body;
     }
 
     private static void debug(CrabRuntime runtime, Context ctx) {

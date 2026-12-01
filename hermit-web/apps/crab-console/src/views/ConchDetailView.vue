@@ -649,7 +649,7 @@ watch(reefConnectedSeq, () => {
       >
         <template #default>
           本机已安装版本已通过原 Reef 签名校验，仍可正常调用；因当前未连接原 Reef<template v-if="detail.sourceReefLabel">（{{ detail.sourceReefLabel }}）</template>，同步更新与 Tide 上报已暂停。
-          <router-link to="/reef">前往「连接 Reef」</router-link>
+          <router-link to="/settings/reef">前往「连接 Reef」</router-link>
         </template>
       </el-alert>
       <el-alert

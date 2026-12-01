@@ -69,7 +69,7 @@ public final class McpForwarder implements ConchExecutor, AutoCloseable {
     private final McpUpstreamSessions sessions;
     private final McpOAuth oauth;
     private final KnownSecrets knownSecrets;
-    private final Duration capabilityTimeout;
+    private volatile Duration capabilityTimeout;
     private final TemplateEngine templates;
     private final InputPreparer inputs = new InputPreparer();
     private volatile DevTraceStore traces;
@@ -123,6 +123,18 @@ public final class McpForwarder implements ConchExecutor, AutoCloseable {
         this.oauth = new McpOAuth(
                 vault, accounts, sessions::discard, this.knownSecrets, clock, new McpOAuthClient(limits),
                 sessions::nextGeneration);
+    }
+
+    /** 在线调整单个能力执行超时上限，仅作用于之后发起的新调用与 tools/list。 */
+    public void setCapabilityTimeout(Duration timeout) {
+        if (timeout == null || timeout.isZero() || timeout.isNegative()) {
+            throw new IllegalArgumentException("capabilityTimeout 必须为正");
+        }
+        this.capabilityTimeout = timeout;
+    }
+
+    public Duration capabilityTimeout() {
+        return capabilityTimeout;
     }
 
     /** 账号已删除：丢掉上游会话、并发通道和 OAuth 刷新锁。 */

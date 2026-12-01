@@ -92,7 +92,7 @@ export function trustLocation(input: {
   kind?: string | null
   host?: string | null
   port?: number | null
-}): { path: '/trust'; query: Record<string, string> } | null {
+}): { path: '/settings/trust'; query: Record<string, string> } | null {
   if (input.kind) {
     if (!isPinnableTlsKind(input.kind)) return null
   } else if (!isTlsFailure(input)) {
@@ -104,7 +104,7 @@ export function trustLocation(input: {
   const query: Record<string, string> = {}
   if (host) query.host = host
   if (port && port > 0) query.port = String(port)
-  return { path: '/trust', query }
+  return { path: '/settings/trust', query }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

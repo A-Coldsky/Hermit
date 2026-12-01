@@ -20,6 +20,32 @@ const base = '/console/api'
 export interface ConsoleSession {
   required: boolean
   authenticated: boolean
+  /** 已登录且已设置口令时的最近更新时间（未登录探测不包含此字段）。 */
+  passwordUpdatedAt?: string | null
+  /** 当前进程是否设置了 HERMIT_CONSOLE_PASSWORD 环境变量（仅已登录时返回）。 */
+  envPasswordConfigured?: boolean
+}
+
+export interface PasswordSaveResult {
+  ok: true
+  mode: 'set' | 'changed'
+  authenticated: boolean
+  passwordUpdatedAt?: string | null
+  envPasswordConfigured?: boolean
+}
+
+export interface PasswordClearResult {
+  ok: true
+  envPasswordConfigured: boolean
+}
+
+export interface EngineSettings {
+  capabilityTimeoutSeconds: number
+  configDefaultSeconds: number
+  overridden: boolean
+  minSeconds: number
+  maxSeconds: number
+  updatedAt: string | null
 }
 
 export interface ConchSummary {
@@ -1212,9 +1238,21 @@ export const api = {
    * 口令错误或已锁定都是 401「口令错误」；未设置口令是 409 `NOT_CONFIGURED`。
    */
   login: (password: string) => http.post<{ ok: true }>(`${base}/session`, { password }),
-  /** 成功后服务端清掉所有会话，包括当前这个，需要重新登录。 */
+  /** 退出控制台登录并清除当前进程内全部控制台会话。 */
+  logout: () => http.del<{ ok: true }>(`${base}/session`),
+  /** 尚未设置口令时在线首次启用；成功后服务端立即签发当前浏览器的会话 Cookie。 */
+  setPassword: (next: string) => http.post<PasswordSaveResult>(`${base}/session/password`, { next }),
+  /** 已设置口令时修改口令；成功后服务端清掉所有会话，包括当前这个，需要重新登录。 */
   changePassword: (current: string, next: string) =>
-    http.post<{ ok: true }>(`${base}/session/password`, { current, next }),
+    http.post<PasswordSaveResult>(`${base}/session/password`, { current, next }),
+  /** 核对当前口令后关闭控制台口令保护并清空全部会话。 */
+  clearPassword: (current: string) =>
+    http.post<PasswordClearResult>(`${base}/session/password/clear`, { current }),
+
+  engineSettings: () => http.get<EngineSettings>(`${base}/engine/settings`),
+  /** 传 null 表示恢复为 config.yml 默认值。 */
+  updateEngineSettings: (capabilityTimeoutSeconds: number | null) =>
+    http.put<EngineSettings>(`${base}/engine/settings`, { capabilityTimeoutSeconds }),
 
   conches: () => http.get<{ conches: ConchSummary[]; contention?: SessionContention[] }>(`${base}/conches`),
   conch: (conch: string) => http.get<ConchDetail>(conchPath(conch)),

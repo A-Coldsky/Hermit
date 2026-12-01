@@ -5,18 +5,46 @@ import { api } from './api'
 /** 后端对「没带或带了过期 Cookie」和「口令错误」都回 401 `AUTH_FAILED`，只能靠文案区分。 */
 export const LOGIN_REQUIRED = '需要控制台登录。'
 
-export const consoleSession = reactive({ checked: false, required: false, authenticated: false })
+export const consoleSession = reactive({
+  checked: false,
+  required: false,
+  authenticated: false,
+  passwordUpdatedAt: null as string | null,
+  envPasswordConfigured: false,
+})
 
 export async function refreshSession(): Promise<void> {
   const state = await api.session()
   consoleSession.required = state.required
   consoleSession.authenticated = state.authenticated
+  consoleSession.passwordUpdatedAt = state.passwordUpdatedAt ?? null
+  consoleSession.envPasswordConfigured = Boolean(state.envPasswordConfigured)
   consoleSession.checked = true
 }
 
 export function markSignedIn(): void {
   consoleSession.required = true
   consoleSession.authenticated = true
+  consoleSession.checked = true
+}
+
+export function markPasswordEnabled(updatedAt?: string | null, envConfigured?: boolean): void {
+  consoleSession.required = true
+  consoleSession.authenticated = true
+  consoleSession.passwordUpdatedAt = updatedAt ?? null
+  if (envConfigured !== undefined) {
+    consoleSession.envPasswordConfigured = envConfigured
+  }
+  consoleSession.checked = true
+}
+
+export function markPasswordCleared(envConfigured?: boolean): void {
+  consoleSession.required = false
+  consoleSession.authenticated = true
+  consoleSession.passwordUpdatedAt = null
+  if (envConfigured !== undefined) {
+    consoleSession.envPasswordConfigured = envConfigured
+  }
   consoleSession.checked = true
 }
 

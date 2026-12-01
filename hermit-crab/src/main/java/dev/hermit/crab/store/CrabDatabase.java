@@ -97,6 +97,10 @@ import dev.hermit.common.validate.ConchValidator;
  * originating Reef public key and restricting sync/reporting to the active Reef key. All four
  * tables start empty and nothing is backfilled by DDL; runtime startup seeds them from any existing
  * bootstrap/config connection. Later versions must not edit {@link #applyV24}.
+ * Version 25 adds {@code engine_settings} (single row overriding runtime engine settings such as
+ * {@code capability_timeout_seconds}). It runs when its own row is missing and starts empty with no
+ * backfill; an empty table means {@code config.yml} values continue to apply. Later versions must
+ * not edit {@link #applyV25}.
  * Version 2 is applied when its own row is missing, not when {@code MAX(version)} is below 2:
  * a database that already recorded version 3 still receives version 2. Version 2 does not read
  * or create later tables. Crab has been released with versions 1–15. Version 16 is
@@ -282,6 +286,11 @@ public final class CrabDatabase implements AutoCloseable {
             if (!applied(connection, 24)) {
                 applyV24(connection);
                 insertVersion(connection, 24);
+            }
+            // Do not gate version 25 on MAX(version), and do not rewrite applyV24. No backfill.
+            if (!applied(connection, 25)) {
+                applyV25(connection);
+                insertVersion(connection, 25);
             }
             return null;
         });
@@ -866,6 +875,20 @@ public final class CrabDatabase implements AutoCloseable {
                 CREATE TABLE IF NOT EXISTS official_conch_sources (
                     conch VARCHAR(256) PRIMARY KEY,
                     public_key_fp VARCHAR(64) NOT NULL,
+                    updated_at TIMESTAMP WITH TIME ZONE NOT NULL
+                )
+                """);
+    }
+
+    /**
+     * 运行时引擎参数覆盖（单行，目前保存 {@code capability_timeout_seconds}）。
+     * 迁移时不回填任何记录；表为空或列为 NULL 时继续沿用 {@code config.yml} 中的默认值。
+     */
+    private static void applyV25(Connection connection) throws SQLException {
+        execute(connection, """
+                CREATE TABLE IF NOT EXISTS engine_settings (
+                    id INT PRIMARY KEY,
+                    capability_timeout_seconds INT,
                     updated_at TIMESTAMP WITH TIME ZONE NOT NULL
                 )
                 """);

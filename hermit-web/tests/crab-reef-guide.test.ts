@@ -248,7 +248,7 @@ describe('未连接 Reef 引导弹窗', () => {
     wrapper.unmount()
   })
 
-  it('点击「前往「连接 Reef」页」关闭弹窗并跳转到 /reef', async () => {
+  it('点击「前往「连接 Reef」页」关闭弹窗并跳转到 /settings/reef', async () => {
     const wrapper = await mountPage(App, { attach: true, path: '/' })
     await flushPromises()
     expect(isGuideVisible()).toBe(true)
@@ -258,7 +258,7 @@ describe('未连接 Reef 引导弹窗', () => {
     await flushPromises()
 
     expect(isGuideVisible()).toBe(false)
-    expect(wrapper.router.currentRoute.value.path).toBe('/reef')
+    expect(wrapper.router.currentRoute.value.path).toBe('/settings/reef')
     wrapper.unmount()
   })
 })

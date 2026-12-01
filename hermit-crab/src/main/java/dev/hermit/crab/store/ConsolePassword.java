@@ -62,6 +62,21 @@ public final class ConsolePassword {
         return Db.transaction(dataSource, connection -> select(connection) != null);
     }
 
+    public java.util.Optional<Instant> updatedAt() {
+        return Db.transaction(dataSource, connection -> {
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "SELECT updated_at FROM console_password WHERE id = ?")) {
+                statement.setInt(1, ROW_ID);
+                try (ResultSet resultSet = statement.executeQuery()) {
+                    if (!resultSet.next()) {
+                        return java.util.Optional.empty();
+                    }
+                    return java.util.Optional.ofNullable(Db.instant(resultSet, "updated_at"));
+                }
+            }
+        });
+    }
+
     /**
      * Hashes {@code HERMIT_CONSOLE_PASSWORD} once when the database has no row.
      * Null and empty are unset. A value that is too short or too long refuses startup
@@ -102,6 +117,21 @@ public final class ConsolePassword {
         }
         Arrays.fill(hash, (byte) 0);
         Arrays.fill(salt, (byte) 0);
+    }
+
+    /** Removes the stored password hash and any login failure records. */
+    public void clear() {
+        synchronized (verifyLock) {
+            Db.transaction(dataSource, connection -> {
+                try (PreparedStatement statement = connection.prepareStatement(
+                        "DELETE FROM console_password WHERE id = ?")) {
+                    statement.setInt(1, ROW_ID);
+                    statement.executeUpdate();
+                }
+                deleteFailures(connection);
+                return null;
+            });
+        }
     }
 
     /**

@@ -233,12 +233,13 @@ final class AuthoringGuide {
      */
     private static final List<String> WORKFLOW = List.of(
             "1. 先和用户确认要做哪些功能，只为确认过的功能写能力。用户在 Crab 控制台录制或导入过抓包时，用 hermit_dev__capture_list 看快照目录，"
-                    + "按方法、路径和用途向用户列出像业务接口的请求，再用 hermit_dev__capture_get 按序号读登录链和确认过的接口。",
+                    + "按方法、路径和用途向用户列出候选业务请求（同一操作链的多条请求可归组说明），再用 hermit_dev__capture_get 按序号读登录链及确认功能涉及的全部请求。",
             "2. 涉及单点登录或多个系统共用登录时，先用 hermit_dev__auth_list 看本机有没有可复用的授权器（driver: auth）；有就在业务包里写 auth.use 引用它。",
             "3. 修改已有规则包前先用 hermit_dev__read_yaml 读原文。Reef 订阅的正式包只读，要改就另存为本地规则包。"
                     + "MCP 多工具包可传 omitSchemas=true 只看结构；省略了 schema 的这份不能拿去校验和保存，"
                     + "改它的分组、标题和类别用 hermit_dev__mcp_configure 在原地改。",
-            "4. 复制本次返回的 starterTemplate（授权器、引用授权器、MCP 包按 section 取 starter_auth / starter_auth_use / starter_mcp）按接口修改，对照 pitfalls；"
+            "4. 复制本次返回的 starterTemplate（授权器、引用授权器、MCP 包按 section 取 starter_auth / starter_auth_use / starter_mcp）按确认过的业务功能编写能力"
+                    + "（不必严格一接口一能力：同一 base_url 下的固定多步联动用 steps 串联，需中途人工选择、读写安全级别不同或跨站点时拆成多个能力/包并用 related 与 notes 衔接，详见 section=from_har），对照 pitfalls；"
                     + "拿不准的语法用 section 或 query 查对应章节。每个能力写清 title 和 description，并标类别："
                     + "不改数据写 mcp.read_only: true；撤不回、涉及钱、影响别人或一次影响很多条的写 mcp.destructive: true；其余写操作 driver: http 的包两个都不写，"
                     + "driver: mcp 的包要明确写 mcp.destructive: false（刷新出的工具默认是敏感）。",

@@ -99,11 +99,11 @@ final class AuthoringCalls {
     static final String NEXT_CAPTURE_LIST_EMPTY =
             "当前还没有已确认的抓包快照。请让用户在 Crab 控制台「浏览器录制」完成录制或导入本地 .har 文件并生成快照后再调用 hermit_dev__capture_list；若无需抓包，请先调用 hermit_dev__guide 获取 starterTemplate 与 pitfalls 开始编写。";
     static final String NEXT_CAPTURE_LIST =
-            "第 1 步：只按方法、路径和用途向用户列出看起来像业务接口的请求，先和用户确认要做哪些功能（不要自己猜或全部做成能力）；"
-                    + "第 2 步：用 hermit_dev__capture_get 读取登录链及用户确认过的接口详情；"
-                    + "第 3 步：调用 hermit_dev__guide 获取 starterTemplate 与 pitfalls，按抓包编写 YAML（绝不写密码/Cookie/Bearer 原文），用 hermit_dev__validate 校验至 ok=true 后再用 hermit_dev__save_local 保存。";
+            "第 1 步：只按方法、路径和用途向用户列出候选业务请求（同一操作链的多条请求可归组说明），先和用户确认要做哪些业务功能（不要自己猜或全部做成能力）；"
+                    + "第 2 步：用 hermit_dev__capture_get 读取登录链及用户确认功能涉及的全部请求详情（含同一功能内的前置查询、取令牌、轮询等联动步骤）；"
+                    + "第 3 步：调用 hermit_dev__guide 获取 starterTemplate 与 pitfalls，按业务功能编写 YAML（同一 base_url 下的固定多步联动写进同一能力的 steps，绝不写密码/Cookie/Bearer 原文），用 hermit_dev__validate 校验至 ok=true 后再用 hermit_dev__save_local 保存。";
     static final String NEXT_CAPTURE_GET =
-            "结合这些脱敏请求编写或修改规则包：1) 先调用 hermit_dev__guide 获取 starterTemplate 与 pitfalls（涉及登录/SSO/会话失效/文件上传下载时按 section 查阅对应章节）；"
+            "结合这些脱敏请求按业务功能编写或修改规则包：1) 先调用 hermit_dev__guide 获取 starterTemplate 与 pitfalls（涉及多接口合并/拆分、登录/SSO、会话失效或文件上传下载时按 section 查阅对应章节）；"
                     + "2) 凭证只在 credentials 声明字段，Cookie 由 Crab 自动管理不要写 Cookie 请求头；"
                     + "3) 写完先调用 hermit_dev__validate 校验至 ok=true，再调用 hermit_dev__save_local 保存。";
     static final String NEXT_CAPTURE_MULTI_ORIGIN =

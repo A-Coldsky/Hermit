@@ -308,8 +308,15 @@ class AuthoringGuideTest {
         assertThat(AuthoringGuide.findSection("上游响应怎么判")).isPresent();
         assertThat(AuthoringGuide.findSection("判定顺序")).isPresent();
         assertThat(AuthoringGuide.findSection("把 HAR 写成规则")).isPresent();
+        assertThat(AuthoringGuide.findSection("能力怎么划分：多接口合并还是拆开")).isPresent();
+        assertThat(AuthoringGuide.search("多接口 合并 拆开").stream().map(AuthoringGuide.SearchHit::id))
+                .contains("from_har");
+        assertThat(AuthoringGuide.workflow().toString())
+                .contains("不必严格一接口一能力")
+                .contains("section=from_har");
         assertThat(responses.content()).contains("### 判定顺序", "实际走到的分支", "business_error", "SESSION_EXPIRED");
         String guide = AuthoringGuide.text();
+        assertThat(guide).doesNotContain("对应的那一次请求");
         // 状态码怎么映射只在「判定顺序」里写一遍
         assertThat(guide.split("没有步骤接手", -1).length - 1).isLessThanOrEqualTo(3);
         assertThat(guide.replace(responses.content(), "")).doesNotContain("其它非 2xx");

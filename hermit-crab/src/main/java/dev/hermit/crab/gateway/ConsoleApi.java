@@ -146,6 +146,8 @@ final class ConsoleApi {
                 ctx -> unbindIdentityMember(runtime, ctx));
         get(app, "/console/api/calls", ctx -> calls(runtime, ctx));
         get(app, "/console/api/calls/{traceId}", ctx -> call(runtime, ctx));
+        get(app, "/console/api/calls/{traceId}/issue-preview", ctx -> callIssuePreview(runtime, ctx));
+        post(app, "/console/api/calls/{traceId}/report-issue", ctx -> reportCallIssue(runtime, ctx));
         get(app, "/console/api/audit", ctx -> audit(runtime, ctx));
         get(app, "/console/api/debug", ctx -> debug(runtime, ctx));
         post(app, "/console/api/debug", ctx -> setDebug(runtime, ctx));
@@ -1503,6 +1505,109 @@ final class ConsoleApi {
         body.put("steps", steps);
         body.put("devTrace", devTrace(runtime, detail.call().traceId()));
         GatewayResponses.writeData(ctx, body);
+    }
+
+    private static void callIssuePreview(CrabRuntime runtime, Context ctx) {
+        if (apiKeyPresented(ctx)) {
+            GatewayResponses.writeError(ctx, 403, ErrorCode.FORBIDDEN, "API Key 不能访问故障上报预览，请在 Crab 控制台操作。");
+            return;
+        }
+        String traceId = ctx.pathParam("traceId");
+        CrabRuntime.IssueReportPreview preview = runtime.previewIssueReport(traceId).orElse(null);
+        if (preview == null) {
+            GatewayResponses.writeError(ctx, 404, ErrorCode.NOT_FOUND, "没有这条调用记录：编号不存在，或执行前就被拒绝（请求编号查不到记录）。");
+            return;
+        }
+        LinkedHashMap<String, Object> out = new LinkedHashMap<>();
+        out.put("canReport", preview.canReport());
+        out.put("reason", preview.reason());
+        if (preview.payload() != null) {
+            ConchSync.IssueReportPayload p = preview.payload();
+            LinkedHashMap<String, Object> payload = new LinkedHashMap<>();
+            payload.put("traceId", p.traceId());
+            payload.put("conch", p.conch());
+            payload.put("conchVersion", p.conchVersion());
+            payload.put("action", p.action());
+            payload.put("crabVersion", p.crabVersion());
+            payload.put("errorCode", p.errorCode());
+            payload.put("errorMessage", p.errorMessage());
+            payload.put("stepIndex", p.stepIndex());
+            payload.put("stepType", p.stepType());
+            ArrayList<Map<String, Object>> steps = new ArrayList<>();
+            for (ConchSync.IssueReportStep step : p.steps()) {
+                LinkedHashMap<String, Object> row = new LinkedHashMap<>();
+                row.put("index", step.index());
+                row.put("type", step.type());
+                row.put("durationMillis", step.durationMillis());
+                row.put("method", step.method());
+                row.put("path", step.path());
+                row.put("status", step.status());
+                row.put("extractCount", step.extractCount());
+                steps.add(row);
+            }
+            payload.put("steps", steps);
+            payload.put("occurredAt", p.occurredAt().toString());
+            out.put("payload", payload);
+        } else {
+            out.put("payload", null);
+        }
+        GatewayResponses.writeData(ctx, out);
+    }
+
+    private static void reportCallIssue(CrabRuntime runtime, Context ctx) throws Exception {
+        if (apiKeyPresented(ctx)) {
+            GatewayResponses.writeError(ctx, 403, ErrorCode.FORBIDDEN, "API Key 不能向 Reef 上报故障报告，请在 Crab 控制台操作。");
+            return;
+        }
+        String traceId = ctx.pathParam("traceId");
+        String userNote = null;
+        byte[] rawBody = RequestBodies.read(ctx.req());
+        if (rawBody != null && rawBody.length > 0) {
+            JsonNode body = ApiJson.tree(rawBody);
+            if (body != null && !body.isNull()) {
+                if (!body.isObject()) {
+                    throw new IllegalArgumentException("请求体必须是 JSON 对象");
+                }
+                rejectUnknownFields(body, Set.of("userNote"));
+                JsonNode noteNode = body.get("userNote");
+                if (noteNode != null && !noteNode.isNull()) {
+                    if (!noteNode.isTextual()) {
+                        throw new IllegalArgumentException("userNote 必须是字符串");
+                    }
+                    String trimmed = noteNode.asText().trim();
+                    if (!trimmed.isEmpty()) {
+                        userNote = trimmed;
+                    }
+                }
+            }
+        }
+        try {
+            ConchSync.SubmittedIssueReport submitted = runtime.submitIssueReportToReef(traceId, userNote, Actors.CONSOLE);
+            LinkedHashMap<String, Object> out = new LinkedHashMap<>();
+            out.put("id", submitted.id());
+            out.put("conch", submitted.conch());
+            out.put("conchVersion", submitted.conchVersion());
+            out.put("action", submitted.action());
+            out.put("traceId", submitted.traceId());
+            out.put("status", submitted.status());
+            out.put("createdAt", submitted.createdAt());
+            GatewayResponses.writeData(ctx, out);
+        } catch (java.util.NoSuchElementException ex) {
+            GatewayResponses.writeError(ctx, 404, ErrorCode.NOT_FOUND, "没有这条调用记录：编号不存在，或执行前就被拒绝（请求编号查不到记录）。");
+        } catch (ConchSync.SubmissionRejectedException ex) {
+            ErrorCode mapped = switch (ex.httpStatus()) {
+                case 401 -> ErrorCode.AUTH_FAILED;
+                case 403 -> ErrorCode.FORBIDDEN;
+                case 404 -> ErrorCode.NOT_FOUND;
+                case 409 -> ErrorCode.CONFLICT;
+                case 400, 422 -> ErrorCode.INVALID_INPUT;
+                default -> ErrorCode.UPSTREAM_ERROR;
+            };
+            int status = ex.httpStatus() >= 400 && ex.httpStatus() < 600 ? ex.httpStatus() : StatusCodes.of(mapped);
+            GatewayResponses.writeError(ctx, status, mapped, ex.getMessage());
+        } catch (dev.hermit.crab.sync.SyncException ex) {
+            GatewayResponses.writeError(ctx, StatusCodes.of(ErrorCode.NOT_CONFIGURED), ErrorCode.NOT_CONFIGURED, ex.getMessage());
+        }
     }
 
     private static Map<String, Object> parseDevTrace(DevTraceStore.Trace trace) {

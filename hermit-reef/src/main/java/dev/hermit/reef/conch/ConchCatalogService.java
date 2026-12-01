@@ -11,6 +11,8 @@ import dev.hermit.reef.web.ApiException;
 import dev.hermit.reef.web.ReefErrorCode;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -28,22 +30,36 @@ public class ConchCatalogService {
     /** from 与 to 都没给，并且这个规则包不足两个版本。 */
     public static final String DIFF_NEEDS_TWO_VERSIONS = "至少需要两个版本才能对比";
 
+    private static final Duration METRICS_WINDOW = Duration.ofDays(7);
+
     private final ConchRepository repository;
     private final ConchAvailabilityRepository availability;
+    private final IssueReportRepository issueReports;
     private final ConchStorage storage;
     private final ObjectMapper objectMapper;
+    private final Clock clock;
 
-    public ConchCatalogService(ConchRepository repository, ConchAvailabilityRepository availability,
-            ConchStorage storage, ObjectMapper objectMapper) {
+    public ConchCatalogService(
+            ConchRepository repository,
+            ConchAvailabilityRepository availability,
+            IssueReportRepository issueReports,
+            ConchStorage storage,
+            ObjectMapper objectMapper,
+            Clock clock) {
         this.repository = repository;
         this.availability = availability;
+        this.issueReports = issueReports;
         this.storage = storage;
         this.objectMapper = objectMapper;
+        this.clock = clock;
     }
 
     public List<ConchSummary> list(boolean includeUnpublished) {
         Map<String, List<VersionRow>> grouped = group(repository.listAll());
         Map<String, AvailabilityRow> flags = availability.all();
+        Map<String, Long> pullInstances = repository.pullInstanceCounts();
+        Map<String, Long> openIssues = issueReports.openCountsByConch();
+        Map<String, ConchRepository.CallStats7d> callStats = repository.callStatsSince(clock.instant().minus(METRICS_WINDOW));
         List<ConchSummary> summaries = new ArrayList<>();
         for (List<VersionRow> rows : grouped.values()) {
             VersionRow current = singleCurrent(rows);
@@ -55,6 +71,7 @@ public class ConchCatalogService {
             AvailabilityRow flag = flags.get(doc.conch());
             boolean disabled = flag != null && flag.disabled();
             McpPackageView.Projection mcp = McpPackageView.of(doc);
+            ConchRepository.CallStats7d stats = callStats.getOrDefault(doc.conch(), ConchRepository.CallStats7d.ZERO);
             summaries.add(new ConchSummary(
                     doc.conch(),
                     current == null ? null : current.version(),
@@ -70,6 +87,10 @@ public class ConchCatalogService {
                     disabled ? flag.disabledBy() : null,
                     disabled ? flag.disabledReason() : null,
                     pullTotal(rows),
+                    pullInstances.getOrDefault(doc.conch(), 0L),
+                    openIssues.getOrDefault(doc.conch(), 0L),
+                    stats.calls(),
+                    stats.failures(),
                     mcp.driver(),
                     mcp.upstream(),
                     mcp.snapshot(),
@@ -84,8 +105,17 @@ public class ConchCatalogService {
         List<VersionRow> rows = visibleRows(conch, includeUnpublished);
         VersionRow current = singleCurrent(rows);
         VersionRow source = current != null ? current : highest(rows);
+        ConchRepository.CallStats7d stats = repository.callStatsSince(
+                source.conch(), clock.instant().minus(METRICS_WINDOW));
         return ConchDetail.from(
-                readDoc(source), availability.find(source.conch()), pullTotal(rows), current != null);
+                readDoc(source),
+                availability.find(source.conch()),
+                pullTotal(rows),
+                repository.pullInstanceCount(source.conch()),
+                issueReports.countOpen(source.conch()),
+                stats.calls(),
+                stats.failures(),
+                current != null);
     }
 
     public List<ConchVersionItem> versions(String conch, boolean includeUnpublished) {
@@ -94,6 +124,7 @@ public class ConchCatalogService {
             throw notFound();
         }
         rows.sort(Comparator.comparing((VersionRow row) -> SemVer.parse(row.version())).reversed());
+        Map<String, Long> byVersion = repository.pullInstanceCountsByVersion(conch);
         List<ConchVersionItem> items = new ArrayList<>();
         for (VersionRow row : rows) {
             List<ValidationIssue> warnings = warnings(row.validationJson());
@@ -107,7 +138,8 @@ public class ConchCatalogService {
                     row.current(),
                     warnings.size(),
                     warnings,
-                    row.pullCount()));
+                    row.pullCount(),
+                    byVersion.getOrDefault(row.version(), 0L)));
         }
         return items;
     }

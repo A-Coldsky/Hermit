@@ -85,5 +85,7 @@ public enum AuditKind {
     /** 业务包的一个账号绑到授权器账号。target 是「来源/包/账号」，detail 有授权器那一边和确认过的地址。 */
     AUTH_BOUND,
     /** 解除授权器绑定。不是使用者手动解除时 detail 有 reason。 */
-    AUTH_UNBOUND
+    AUTH_UNBOUND,
+    /** 控制台用户主动向 Reef 上报一条脱敏后的官方规则包故障报告。detail 仅含报告号、规则包、版本与 traceId。 */
+    ISSUE_REPORTED
 }

@@ -147,6 +147,14 @@ export interface ConchSummary {
   disabledBy: string | null
   disabledReason: string | null
   pullCount: number
+  /** 按 Crab 实例去重的拉取客户端数（不因退订扣减）。 */
+  pullInstanceCount?: number
+  /** 当前处于 OPEN 状态的故障报告数。 */
+  openIssueCount?: number
+  /** 近 7 天汇总调用量（来自 Tide 小时汇总）。 */
+  calls7d?: number
+  /** 近 7 天汇总失败量（来自 Tide 小时汇总）。 */
+  failures7d?: number
   /** 缺省或空白按 `http`。 */
   driver: string
   /** 引用的授权器名（规则里的 `auth.use`）；不引用时为 null。 */
@@ -217,6 +225,10 @@ export interface ConchDetail {
   disabledBy: string | null
   disabledReason: string | null
   pullCount: number
+  pullInstanceCount?: number
+  openIssueCount?: number
+  calls7d?: number
+  failures7d?: number
   /** HTTP 包为 null。 */
   upstream: McpUpstreamInfo | null
   /** 包里没有 snapshot 时为 null。HTTP 包为 null。 */
@@ -236,6 +248,52 @@ export interface ConchVersion {
   warningCount: number
   warnings: ValidationIssue[]
   pullCount: number
+  /** 最近一次拉取停留在该版本的 Crab 客户端数（不扣减退订）。 */
+  pullInstanceCount?: number
+}
+
+export type IssueReportStatus = 'OPEN' | 'RESOLVED' | 'WONT_FIX'
+
+export interface IssueReportStep {
+  index: number
+  type: string
+  durationMillis: number
+  method: string | null
+  path: string | null
+  status: number | null
+  extractCount: number | null
+}
+
+export interface IssueReport {
+  id: number
+  conch: string
+  conchVersion: string
+  action: string
+  traceId: string
+  instanceId: string
+  crabVersion: string
+  reporterUserId: number | null
+  reporterUsername: string | null
+  errorCode: string
+  errorMessage: string | null
+  stepIndex: number | null
+  stepType: string | null
+  steps: IssueReportStep[]
+  userNote: string | null
+  status: IssueReportStatus
+  resolutionNote: string | null
+  fixedVersion: string | null
+  resolvedBy: string | null
+  resolvedAt: string | null
+  occurredAt: string
+  createdAt: string
+  canManage: boolean
+}
+
+export interface IssueReportList {
+  items: IssueReport[]
+  total: number
+  openCount: number
 }
 
 export interface UploadResult {
@@ -563,6 +621,21 @@ export const api = {
   ackAlert: (id: number) => http.post<Alert>(`/api/admin/alerts/${id}/ack`),
 
   audit: (query: { conch?: string | undefined; page: number; size: number }) => http.get<AuditPage>('/api/admin/audit', query),
+
+  issueReports: (query?: { conch?: string; status?: IssueReportStatus | 'ALL'; page?: number; limit?: number }) =>
+    http.get<IssueReportList>('/api/admin/issue-reports', {
+      conch: query?.conch,
+      status: query?.status && query.status !== 'ALL' ? query.status : undefined,
+      page: query?.page,
+      limit: query?.limit,
+    }),
+  issueReportOpenCount: (conch?: string) =>
+    http.get<{ openCount: number }>('/api/admin/issue-reports/open-count', conch ? { conch } : undefined),
+  issueReport: (id: number) => http.get<IssueReport>(`/api/admin/issue-reports/${id}`),
+  updateIssueReportStatus: (
+    id: number,
+    body: { status: IssueReportStatus; resolutionNote?: string; fixedVersion?: string },
+  ) => http.post<IssueReport>(`/api/admin/issue-reports/${id}/status`, body),
 
   purgeRetention: () => http.post<PurgeCounts>('/api/admin/retention/purge'),
 }

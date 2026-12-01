@@ -96,6 +96,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/admin/submissions/*/yaml").hasAnyRole("ADMIN", "USER")
                         .requestMatchers(HttpMethod.POST, "/api/admin/submissions").hasAnyRole("ADMIN", "USER")
                         .requestMatchers(HttpMethod.POST, "/api/admin/submissions/*/withdraw").hasAnyRole("ADMIN", "USER")
+                        .requestMatchers(HttpMethod.GET, "/api/admin/issue-reports").hasAnyRole("ADMIN", "USER")
+                        .requestMatchers(HttpMethod.GET, "/api/admin/issue-reports/open-count").hasAnyRole("ADMIN", "USER")
+                        .requestMatchers(HttpMethod.GET, "/api/admin/issue-reports/*").hasAnyRole("ADMIN", "USER")
+                        .requestMatchers(HttpMethod.POST, "/api/admin/issue-reports/*/status").hasAnyRole("ADMIN", "USER")
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(oauth -> oauth

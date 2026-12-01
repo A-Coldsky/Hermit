@@ -5,7 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, reactive, ref } from 'vue'
 import { copyText, formatTime, notifyError } from '@shared/format'
 import { api, type ConchDiff, type ConchVersion } from '../api'
-import { pullCountHint, versionStatusLabels } from '../labels'
+import { pullCountHint, versionAdoptionHint, versionStatusLabels } from '../labels'
 import DiffSummary from './DiffSummary.vue'
 import IssueList from './IssueList.vue'
 
@@ -168,6 +168,10 @@ async function runDiff() {
       </el-table-column>
       <el-table-column prop="pullCount" label="拉取次数" width="96" align="right">
         <template #header><span :title="pullCountHint">拉取次数</span></template>
+      </el-table-column>
+      <el-table-column label="采用客户端" width="108" align="right">
+        <template #header><span :title="versionAdoptionHint">采用客户端</span></template>
+        <template #default="{ row }">{{ row.pullInstanceCount ?? 0 }}</template>
       </el-table-column>
       <el-table-column label="操作" :width="isAdmin ? 320 : 160">
         <template #default="{ row }">

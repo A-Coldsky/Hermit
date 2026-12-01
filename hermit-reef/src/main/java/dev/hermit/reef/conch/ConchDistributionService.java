@@ -9,6 +9,7 @@ import dev.hermit.common.pkg.VerifiedConch;
 import dev.hermit.common.version.SemVer;
 import dev.hermit.reef.web.ApiException;
 import dev.hermit.reef.web.ReefErrorCode;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -30,6 +31,7 @@ public class ConchDistributionService {
     private final SigningKeyStore keys;
     private final PackageVerifier verifier;
     private final ObjectMapper objectMapper;
+    private final Clock clock;
     /**
      * 已验签包的清单条目，键是 zip 字节的 SHA-256。每次轮询仍然读文件、算摘要，
      * 磁盘上的包被改动后摘要对不上，会重新验签并失败；签名公钥在进程内不变。
@@ -37,13 +39,15 @@ public class ConchDistributionService {
     private final ConcurrentHashMap<String, ManifestEntry> verifiedEntries = new ConcurrentHashMap<>();
 
     public ConchDistributionService(ConchRepository repository, ConchAvailabilityRepository availability,
-            ConchStorage storage, SigningKeyStore keys, PackageVerifier verifier, ObjectMapper objectMapper) {
+            ConchStorage storage, SigningKeyStore keys, PackageVerifier verifier, ObjectMapper objectMapper,
+            Clock clock) {
         this.repository = repository;
         this.availability = availability;
         this.storage = storage;
         this.keys = keys;
         this.verifier = verifier;
         this.objectMapper = objectMapper;
+        this.clock = clock;
     }
 
     public ManifestNegotiation manifest(String ifNoneMatch) {
@@ -78,6 +82,10 @@ public class ConchDistributionService {
     }
 
     public byte[] publishedZip(String conch, String version) {
+        return publishedZip(conch, version, null, null);
+    }
+
+    public byte[] publishedZip(String conch, String version, String instanceId, Long ownerUserId) {
         if (conch != null && availability.isDisabled(conch)) {
             throw notFound();
         }
@@ -91,6 +99,9 @@ public class ConchDistributionService {
         }
         if (repository.incrementPullCount(row.conch(), row.version()) != 1) {
             throw notFound();
+        }
+        if (instanceId != null && !instanceId.isBlank()) {
+            repository.recordPullInstance(row.conch(), row.version(), instanceId, ownerUserId, clock.instant());
         }
         return zip;
     }

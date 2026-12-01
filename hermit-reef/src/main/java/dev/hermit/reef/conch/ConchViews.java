@@ -55,6 +55,10 @@ record ConchSummary(
         String disabledBy,
         String disabledReason,
         long pullCount,
+        long pullInstanceCount,
+        long openIssueCount,
+        long calls7d,
+        long failures7d,
         String driver,
         UpstreamView upstream,
         SnapshotView snapshot,
@@ -72,7 +76,8 @@ record ConchVersionItem(
         boolean current,
         int warningCount,
         List<ValidationIssue> warnings,
-        long pullCount) {
+        long pullCount,
+        long pullInstanceCount) {
 }
 
 record CredentialDeclaration(
@@ -182,6 +187,10 @@ record ConchDetail(
         String disabledBy,
         String disabledReason,
         long pullCount,
+        long pullInstanceCount,
+        long openIssueCount,
+        long calls7d,
+        long failures7d,
         UpstreamView upstream,
         SnapshotView snapshot,
         List<ToolView> tools,
@@ -189,7 +198,15 @@ record ConchDetail(
         List<String> authExports,
         List<String> authAllowHosts) {
 
-    static ConchDetail from(ConchDoc doc, AvailabilityRow availability, long pullCount, boolean published) {
+    static ConchDetail from(
+            ConchDoc doc,
+            AvailabilityRow availability,
+            long pullCount,
+            long pullInstanceCount,
+            long openIssueCount,
+            long calls7d,
+            long failures7d,
+            boolean published) {
         Map<String, CredentialDeclaration> credentials = new java.util.LinkedHashMap<>();
         if (doc.credentials() != null) {
             doc.credentials().forEach((name, field) -> credentials.put(name, CredentialDeclaration.from(field)));
@@ -225,6 +242,10 @@ record ConchDetail(
                 availability != null && availability.disabled() ? availability.disabledBy() : null,
                 availability != null && availability.disabled() ? availability.disabledReason() : null,
                 pullCount,
+                pullInstanceCount,
+                openIssueCount,
+                calls7d,
+                failures7d,
                 mcp.upstream(),
                 mcp.snapshot(),
                 mcp.tools(),

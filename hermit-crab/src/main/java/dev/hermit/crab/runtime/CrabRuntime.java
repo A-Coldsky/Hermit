@@ -2120,6 +2120,176 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         return sync.submitSubmission(exported.bytes(), note);
     }
 
+    public record IssueReportPreview(
+            boolean canReport,
+            String reason,
+            ConchSync.IssueReportPayload payload
+    ) {
+    }
+
+    /**
+     * 为一次已落库的失败官方规则调用构造「所见即所发」的脱敏故障报告预览。
+     * 绝不携带 account、apiKeyId、凭证、Cookie、请求头、查询串、请求/响应体或 devTrace 详情。
+     */
+    public Optional<IssueReportPreview> previewIssueReport(String traceId) {
+        prepare();
+        CallLogStore.CallDetail detail = callLogs.findByTraceId(traceId).orElse(null);
+        if (detail == null) {
+            return Optional.empty();
+        }
+        CallLogStore.CallSummary call = detail.call();
+        if (call.success()) {
+            return Optional.of(new IssueReportPreview(false, "成功的调用无需上报故障报告", null));
+        }
+        if (!Origin.OFFICIAL.name().equals(call.origin())) {
+            return Optional.of(new IssueReportPreview(
+                    false,
+                    "仅支持上报来自 Reef 的官方规则包调用故障（本地规则包请直接在本机修改）",
+                    null));
+        }
+        if (conchSync == null) {
+            return Optional.of(new IssueReportPreview(
+                    false,
+                    "当前未连接 Reef 服务，请先在「Reef 连接」配置连接后再上报",
+                    null));
+        }
+        if (isOfficialOffline(call.conch())) {
+            String label = officialSourceLabel(call.conch());
+            String reason = label == null
+                    ? "该规则包来自其他 Reef（与当前活跃 Reef 公钥不一致），请切换到对应 Reef 后再上报"
+                    : "该规则包来自其他 Reef（" + label + "），请先切换到对应 Reef 后再上报";
+            return Optional.of(new IssueReportPreview(false, reason, null));
+        }
+        if (call.conchVersion() == null || call.conchVersion().isBlank()) {
+            return Optional.of(new IssueReportPreview(false, "该条调用记录缺少规则包版本号，无法上报", null));
+        }
+        if (call.errorCode() == null || call.errorCode().isBlank()) {
+            return Optional.of(new IssueReportPreview(false, "该条调用记录缺少错误码，无法上报", null));
+        }
+
+        List<ConchSync.IssueReportStep> steps = new ArrayList<>(detail.steps().size());
+        for (CallLogStore.StepRow row : detail.steps()) {
+            steps.add(new ConchSync.IssueReportStep(
+                    row.index(),
+                    row.type(),
+                    Math.max(0L, row.durationMs()),
+                    row.method(),
+                    sanitizeIssueStepPath(row.path()),
+                    row.status(),
+                    row.extractCount()));
+        }
+        Integer stepIndex = steps.isEmpty() ? null : steps.get(steps.size() - 1).index();
+        String stepType = steps.isEmpty() ? null : steps.get(steps.size() - 1).type();
+        String errorMessage = sanitizeIssueText(call.errorMessage(), 500);
+        ConchSync.IssueReportPayload payload = new ConchSync.IssueReportPayload(
+                call.traceId(),
+                call.conch(),
+                call.conchVersion(),
+                call.action(),
+                CrabVersion.CURRENT.toString(),
+                call.errorCode(),
+                errorMessage,
+                stepIndex,
+                stepType,
+                List.copyOf(steps),
+                null,
+                call.at());
+        return Optional.of(new IssueReportPreview(true, null, payload));
+    }
+
+    public ConchSync.SubmittedIssueReport submitIssueReportToReef(String traceId, String userNote, String actor) {
+        prepare();
+        IssueReportPreview preview = previewIssueReport(traceId)
+                .orElseThrow(() -> new java.util.NoSuchElementException("没有这条调用记录"));
+        if (!preview.canReport()) {
+            if (conchSync == null || isOfficialOffline(callLogs.findByTraceId(traceId).map(d -> d.call().conch()).orElse(null))) {
+                throw new dev.hermit.crab.sync.SyncException(preview.reason());
+            }
+            throw new IllegalArgumentException(preview.reason());
+        }
+        String cleanedNote = null;
+        if (userNote != null) {
+            String trimmed = userNote.trim();
+            if (!trimmed.isEmpty()) {
+                if (trimmed.length() > 500) {
+                    throw new IllegalArgumentException("补充说明不能超过 500 字");
+                }
+                cleanedNote = sanitizeIssueText(trimmed, 500);
+            }
+        }
+        ConchSync sync = conchSync;
+        if (sync == null) {
+            throw new dev.hermit.crab.sync.SyncException("当前未连接 Reef 服务，请先在「Reef 连接」配置连接后再上报");
+        }
+        ConchSync.IssueReportPayload base = preview.payload();
+        ConchSync.IssueReportPayload finalPayload = new ConchSync.IssueReportPayload(
+                base.traceId(),
+                base.conch(),
+                base.conchVersion(),
+                base.action(),
+                base.crabVersion(),
+                base.errorCode(),
+                base.errorMessage(),
+                base.stepIndex(),
+                base.stepType(),
+                base.steps(),
+                cleanedNote,
+                base.occurredAt());
+        ConchSync.SubmittedIssueReport submitted = sync.submitIssueReport(finalPayload);
+        LinkedHashMap<String, Object> auditDetail = new LinkedHashMap<>();
+        auditDetail.put("id", submitted.id());
+        auditDetail.put("conch", submitted.conch());
+        auditDetail.put("conchVersion", submitted.conchVersion());
+        auditDetail.put("action", submitted.action());
+        auditDetail.put("traceId", submitted.traceId());
+        AuditLog.record(
+                database.dataSource(),
+                clock.instant(),
+                actor,
+                AuditKind.ISSUE_REPORTED,
+                "official/" + submitted.conch(),
+                ApiJson.write(auditDetail));
+        return submitted;
+    }
+
+    private static String sanitizeIssueStepPath(String rawPath) {
+        if (rawPath == null || rawPath.isBlank()) {
+            return null;
+        }
+        String value = rawPath.trim();
+        int q = value.indexOf('?');
+        if (q >= 0) {
+            value = value.substring(0, q);
+        }
+        int f = value.indexOf('#');
+        if (f >= 0) {
+            value = value.substring(0, f);
+        }
+        if (value.isBlank()) {
+            return null;
+        }
+        return value.length() > 256 ? value.substring(0, 256) : value;
+    }
+
+    private static String sanitizeIssueText(String raw, int maxLen) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(Math.min(raw.length(), maxLen));
+        for (int i = 0; i < raw.length() && sb.length() < maxLen; i++) {
+            char c = raw.charAt(i);
+            if (c == 0x7f) {
+                continue;
+            }
+            if (c < 0x20 && c != '\n' && c != '\r' && c != '\t') {
+                continue;
+            }
+            sb.append(c);
+        }
+        String cleaned = sb.toString().trim();
+        return cleaned.isEmpty() ? null : cleaned;
+    }
+
     public void setCapabilityDisabled(String conch, String action, boolean disabled, String actor) {
         synchronized (switchLock) {
             ConchRegistry.Active active = registry.active(conch).orElse(null);

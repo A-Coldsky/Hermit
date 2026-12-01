@@ -85,6 +85,7 @@ export const configAuditLabels: Record<string, { text: string; tone: 'success' |
   TLS_RELOADED: { text: '重新加载信任', tone: 'info' },
   TLS_HOST_TRUSTED: { text: '信任站点', tone: 'success' },
   TLS_HOST_REMOVED: { text: '取消信任站点', tone: 'warning' },
+  ISSUE_REPORTED: { text: '上报故障报告', tone: 'info' },
 }
 
 export const syncReasonLabels: Record<string, string> = {

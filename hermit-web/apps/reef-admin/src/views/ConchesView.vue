@@ -10,7 +10,7 @@ import HermitMark from '@shared/components/HermitMark.vue'
 import { formatTime, notifyError, relativeTime } from '@shared/format'
 import { api, type ConchSummary } from '../api'
 import DriverBadge from '../components/DriverBadge.vue'
-import { isMcp, pullCountHint, upstreamHost } from '../labels'
+import { isMcp, pullCountHint, pullInstanceCountHint, upstreamHost } from '../labels'
 
 const router = useRouter()
 const loading = ref(true)
@@ -19,6 +19,7 @@ const loadFailed = ref(false)
 const conches = ref<ConchSummary[]>([])
 const keyword = ref('')
 const kind = ref<'all' | 'mcp' | 'http'>('all')
+const sortBy = ref<'name' | 'pulls' | 'clients' | 'published'>('name')
 const mode = ref<'cards' | 'table'>(localStorage.getItem('hermit.reef.conchesView') === 'table' ? 'table' : 'cards')
 watch(mode, (value) => localStorage.setItem('hermit.reef.conchesView', value))
 
@@ -37,14 +38,31 @@ const filtered = computed(() => {
   const byKind = tab.value === 'authenticators'
     ? authenticators.value
     : kind.value === 'all' ? packages.value : packages.value.filter((s) => isMcp(s) === (kind.value === 'mcp'))
-  if (!q) {
-    return byKind
+  const matched = !q
+    ? byKind
+    : byKind.filter((s) =>
+        [s.conch, s.title, s.description, s.owner ?? '', upstreamHost(s.upstream?.url) ?? '', ...s.tags].some((v) =>
+          v.toLowerCase().includes(q),
+        ),
+      )
+  if (sortBy.value === 'name') {
+    return matched
   }
-  return byKind.filter((s) =>
-    [s.conch, s.title, s.description, s.owner ?? '', upstreamHost(s.upstream?.url) ?? '', ...s.tags].some((v) =>
-      v.toLowerCase().includes(q),
-    ),
-  )
+  const sorted = [...matched]
+  sorted.sort((a, b) => {
+    if (sortBy.value === 'pulls') {
+      const diff = (b.pullCount ?? 0) - (a.pullCount ?? 0)
+      return diff !== 0 ? diff : a.conch.localeCompare(b.conch)
+    }
+    if (sortBy.value === 'clients') {
+      const diff = (b.pullInstanceCount ?? 0) - (a.pullInstanceCount ?? 0)
+      return diff !== 0 ? diff : (b.pullCount ?? 0) - (a.pullCount ?? 0) || a.conch.localeCompare(b.conch)
+    }
+    const ta = a.publishedAt ? Date.parse(a.publishedAt) : 0
+    const tb = b.publishedAt ? Date.parse(b.publishedAt) : 0
+    return tb - ta || a.conch.localeCompare(b.conch)
+  })
+  return sorted
 })
 
 /** 目录本身为空才提示上传；筛选零匹配用另一句，两种视图共用。 */
@@ -104,6 +122,12 @@ onMounted(load)
         <el-radio-button value="mcp">原生 MCP</el-radio-button>
         <el-radio-button value="http">HTTP 规则</el-radio-button>
       </el-radio-group>
+      <el-select v-model="sortBy" size="small" class="sort-pick" data-test="sort-select" aria-label="排序方式">
+        <el-option value="name" label="按名称" />
+        <el-option value="pulls" label="最多拉取" />
+        <el-option value="clients" label="最多客户端" />
+        <el-option value="published" label="最近发布" />
+      </el-select>
       <span class="spacer" />
       <span v-if="!loading && !(loadFailed && !conches.length)" class="hm-muted" data-test="conch-count">共 {{ filtered.length }} 个</span>
       <el-radio-group v-model="mode" size="small">
@@ -152,6 +176,17 @@ onMounted(load)
           </div>
           <div class="kind">
             <DriverBadge :driver="row.driver" />
+            <el-tag
+              v-if="(row.openIssueCount ?? 0) > 0"
+              type="warning"
+              size="small"
+              effect="light"
+              round
+              data-test="open-issues-badge"
+              :title="`有 ${row.openIssueCount} 条待处理故障报告`"
+            >
+              {{ row.openIssueCount }} 条故障待处理
+            </el-tag>
             <span v-if="isMcp(row)" class="mono hm-muted host" data-test="upstream-host">{{ upstreamHost(row.upstream?.url) ?? '上游地址未填' }}</span>
             <span v-if="row.authUse" class="mono hm-muted host" data-test="auth-use">授权器：{{ row.authUse }}</span>
             <span v-if="row.driver === 'auth' && consumersOf(row.conch).length" class="mono hm-muted host" data-test="used-by">被引用：{{ consumersOf(row.conch).join('、') }}</span>
@@ -164,6 +199,7 @@ onMounted(load)
           <div class="foot hm-muted">
             <span><b class="num">{{ row.capabilityCount }}</b> 个{{ isMcp(row) ? '工具' : '能力' }}</span>
             <span :title="`${pullCountHint}，各版本合计`">拉取次数 <b class="num">{{ row.pullCount }}</b></span>
+            <span :title="pullInstanceCountHint" data-test="pull-instance-count">客户端 <b class="num">{{ row.pullInstanceCount ?? 0 }}</b></span>
             <span>{{ row.owner ?? '未填负责人' }}</span>
             <span class="spacer" />
             <span>{{ row.publishedAt ? `${relativeTime(row.publishedAt)}发布` : '' }}</span>
@@ -210,6 +246,16 @@ onMounted(load)
         <el-table-column prop="pullCount" label="拉取次数" width="100" align="right">
           <template #header><span :title="`${pullCountHint}，各版本合计`">拉取次数</span></template>
         </el-table-column>
+        <el-table-column label="客户端数" width="96" align="right">
+          <template #header><span :title="pullInstanceCountHint">客户端数</span></template>
+          <template #default="{ row }">{{ row.pullInstanceCount ?? 0 }}</template>
+        </el-table-column>
+        <el-table-column label="待处理故障" width="106" align="right">
+          <template #default="{ row }">
+            <el-tag v-if="(row.openIssueCount ?? 0) > 0" type="warning" size="small" effect="light" round>{{ row.openIssueCount }}</el-tag>
+            <span v-else class="hm-muted">0</span>
+          </template>
+        </el-table-column>
         <el-table-column label="负责人" width="140">
           <template #default="{ row }">{{ row.owner ?? '—' }}</template>
         </el-table-column>
@@ -242,6 +288,10 @@ onMounted(load)
 }
 .search {
   max-width: 340px;
+}
+
+.sort-pick {
+  width: 128px;
 }
 
 .bar {

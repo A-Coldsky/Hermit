@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import TimeText from '@shared/components/TimeText.vue'
-import { CopyDocument, Refresh } from '@element-plus/icons-vue'
+import { CopyDocument, Refresh, Warning } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '@shared/components/PageHeader.vue'
 import { copyText, errorCodeLabels, errorText, formatTime, millis, notifyError } from '@shared/format'
-import { api, type CallDetail, type CallSummary, type ConchSummary } from '../api'
+import { api, type CallDetail, type CallSummary, type ConchSummary, type IssueReportPreview } from '../api'
 import DevTracePanel from '../components/DevTracePanel.vue'
 import TrustJump from '../components/TrustJump.vue'
 import { channelLabels, originLabels, sourceLabels, stepTypeLabels } from '../labels'
@@ -33,6 +34,16 @@ const drawer = reactive({
   error: '',
   call: null as CallDetail | null,
 })
+const issuePreview = reactive({
+  loading: false,
+  data: null as IssueReportPreview | null,
+})
+const reportDialog = reactive({
+  open: false,
+  submitting: false,
+  userNote: '',
+})
+const reportedIds = reactive<Record<string, number>>({})
 let loadSeq = 0
 let traceSeq = 0
 
@@ -49,6 +60,17 @@ const summary = computed(() => {
 })
 
 const slowest = computed(() => Math.max(1, ...visible.value.map((c) => c.durationMs)))
+
+const previewJson = computed(() => {
+  const payload = issuePreview.data?.payload
+  if (!payload) return ''
+  const body: Record<string, unknown> = { ...payload }
+  const note = reportDialog.userNote.trim()
+  if (note) {
+    body.userNote = note
+  }
+  return JSON.stringify(body, null, 2)
+})
 
 async function load() {
   const seq = ++loadSeq
@@ -79,16 +101,54 @@ async function openTrace(traceId: string) {
   drawer.traceId = traceId
   drawer.error = ''
   drawer.call = null
+  issuePreview.loading = false
+  issuePreview.data = null
   try {
     const result = await api.call(traceId)
     if (seq !== traceSeq) return
     drawer.call = result
+    if (!result.success && result.source === 'REEF' && typeof api.callIssuePreview === 'function') {
+      issuePreview.loading = true
+      try {
+        const preview = await api.callIssuePreview(traceId)
+        if (seq === traceSeq) {
+          issuePreview.data = preview
+        }
+      } catch {
+        // 预览拉取失败不干扰调用详情展示
+      } finally {
+        if (seq === traceSeq) {
+          issuePreview.loading = false
+        }
+      }
+    }
   } catch (error) {
     if (seq !== traceSeq) return
     drawer.error = errorText(error)
     notifyError(error)
   } finally {
     if (seq === traceSeq) drawer.loading = false
+  }
+}
+
+function openReportDialog() {
+  reportDialog.userNote = ''
+  reportDialog.open = true
+}
+
+async function submitIssueReport() {
+  const traceId = drawer.call?.traceId
+  if (!traceId) return
+  reportDialog.submitting = true
+  try {
+    const submitted = await api.reportCallIssue(traceId, reportDialog.userNote)
+    reportedIds[traceId] = submitted.id
+    reportDialog.open = false
+    ElMessage.success(`故障报告已提交至 Reef（#${submitted.id}），感谢反馈`)
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    reportDialog.submitting = false
   }
 }
 
@@ -121,6 +181,8 @@ watch(
       drawer.loading = false
       drawer.error = ''
       drawer.call = null
+      issuePreview.loading = false
+      issuePreview.data = null
     }
   },
   { immediate: true },
@@ -139,6 +201,7 @@ watch(
     if (!open) {
       traceSeq++
       drawer.loading = false
+      issuePreview.loading = false
       if (route.query.trace) {
         const { trace: _trace, ...rest } = route.query
         void router.replace({ query: rest })
@@ -280,6 +343,34 @@ onMounted(async () => {
             :description="drawer.call.errorMessage ?? ''"
             class="notice"
           />
+          <div
+            v-if="!drawer.call.success && drawer.call.source === 'REEF' && (issuePreview.data || reportedIds[drawer.call.traceId])"
+            class="issue-bar"
+            data-test="issue-report-bar"
+          >
+            <template v-if="reportedIds[drawer.call.traceId]">
+              <el-tag type="success" effect="light" round data-test="issue-reported-tag">
+                已上报故障报告 #{{ reportedIds[drawer.call.traceId] }}
+              </el-tag>
+              <span class="hm-muted issue-hint">规则维护者可在 Reef 规则包详情的「故障报告」页签查看诊断信息。</span>
+            </template>
+            <template v-else-if="issuePreview.data?.canReport">
+              <el-button
+                type="warning"
+                plain
+                size="small"
+                :icon="Warning"
+                data-test="open-report-issue"
+                @click="openReportDialog"
+              >
+                向 Reef 上报此故障
+              </el-button>
+              <span class="hm-muted issue-hint">仅发送脱敏摘要与步骤轨迹，供规则开发者排查修复</span>
+            </template>
+            <span v-else-if="issuePreview.data?.reason" class="hm-muted issue-hint" data-test="issue-report-ineligible">
+              无法上报故障：{{ issuePreview.data.reason }}
+            </span>
+          </div>
           <TrustJump v-bind="tlsJump(drawer.call)" />
           <dl class="hm-kv">
             <template v-if="drawer.call.errorCode">
@@ -333,6 +424,88 @@ onMounted(async () => {
         </template>
       </div>
     </el-drawer>
+
+    <el-dialog
+      v-model="reportDialog.open"
+      title="向 Reef 上报故障报告（所见即所发）"
+      width="620px"
+      top="6vh"
+      data-test="report-issue-dialog"
+    >
+      <template v-if="issuePreview.data?.payload">
+        <el-alert type="info" show-icon :closable="false" class="notice" title="隐私边界说明">
+          以下预览即是将发送到 Reef 的全部数据：仅含规则包版本、能力名、错误码、已脱敏错误摘要、不含查询串的步骤轨迹以及你下方填写的补充说明。绝不发送账号名、API Key、凭证、Cookie、请求头、查询参数或业务正文。
+        </el-alert>
+
+        <div class="report-field">
+          <div class="report-label">补充说明（选填，最多 500 字）</div>
+          <el-input
+            v-model="reportDialog.userNote"
+            type="textarea"
+            :rows="3"
+            maxlength="500"
+            show-word-limit
+            placeholder="例如：今天老系统刚升级了审批页面，查询接口结构可能变了（请勿填写密码、Cookie 或敏感业务数据）"
+            data-test="report-user-note"
+          />
+        </div>
+
+        <div class="preview-box" data-test="report-preview-box">
+          <div class="report-label">即将发送的脱敏诊断内容</div>
+          <dl class="hm-kv preview-kv">
+            <dt>规则包</dt>
+            <dd class="mono">{{ issuePreview.data.payload.conch }} v{{ issuePreview.data.payload.conchVersion }}</dd>
+            <dt>能力</dt>
+            <dd class="mono">{{ issuePreview.data.payload.action }}</dd>
+            <dt>Crab 版本</dt>
+            <dd class="mono">v{{ issuePreview.data.payload.crabVersion }}</dd>
+            <dt>追踪编号</dt>
+            <dd class="mono">{{ issuePreview.data.payload.traceId }}</dd>
+            <dt>错误码</dt>
+            <dd class="mono">{{ issuePreview.data.payload.errorCode }}</dd>
+            <dt>发生时间</dt>
+            <dd>{{ formatTime(issuePreview.data.payload.occurredAt) }}</dd>
+          </dl>
+          <div v-if="issuePreview.data.payload.errorMessage" class="preview-err">
+            <span class="hm-muted">错误摘要：</span>
+            <span class="mono">{{ issuePreview.data.payload.errorMessage }}</span>
+          </div>
+          <el-table v-if="issuePreview.data.payload.steps.length" :data="issuePreview.data.payload.steps" size="small" border class="preview-steps">
+            <el-table-column prop="index" label="#" width="48" align="center" />
+            <el-table-column label="步骤" width="96">
+              <template #default="{ row: step }">{{ stepTypeLabels[step.type] ?? step.type }}</template>
+            </el-table-column>
+            <el-table-column label="方法与路径（无查询串）" min-width="180">
+              <template #default="{ row: step }">
+                <span v-if="step.method" class="mono">{{ step.method }} {{ step.path ?? '' }}</span>
+                <span v-else class="hm-muted">—</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="状态" width="70" align="center">
+              <template #default="{ row: step }">{{ step.status ?? '—' }}</template>
+            </el-table-column>
+            <el-table-column label="耗时" width="84" align="right">
+              <template #default="{ row: step }">{{ millis(step.durationMillis) }}</template>
+            </el-table-column>
+          </el-table>
+          <details class="raw-json">
+            <summary>查看即将发送的原始 JSON</summary>
+            <pre class="hm-pre raw-pre">{{ previewJson }}</pre>
+          </details>
+        </div>
+      </template>
+      <template #footer>
+        <el-button @click="reportDialog.open = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="reportDialog.submitting"
+          data-test="confirm-report-issue"
+          @click="submitIssueReport"
+        >
+          确认并上报至 Reef
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -371,6 +544,72 @@ onMounted(async () => {
 
 .notice {
   margin-bottom: 16px;
+}
+
+.issue-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  margin-bottom: 16px;
+  border-radius: 8px;
+  background: var(--hm-subtle);
+  border: 1px solid var(--hm-border);
+}
+
+.issue-hint {
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.report-field {
+  margin-bottom: 14px;
+}
+
+.report-label {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.preview-box {
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--hm-subtle);
+  border: 1px solid var(--hm-border);
+}
+
+.preview-kv {
+  margin-bottom: 8px;
+}
+
+.preview-err {
+  font-size: 12.5px;
+  line-height: 1.5;
+  word-break: break-word;
+  margin-bottom: 10px;
+}
+
+.preview-steps {
+  margin-top: 8px;
+}
+
+.raw-json {
+  margin-top: 10px;
+  font-size: 12.5px;
+}
+
+.raw-json summary {
+  cursor: pointer;
+  color: var(--hm-muted);
+}
+
+.raw-pre {
+  margin: 8px 0 0;
+  max-height: 200px;
+  overflow: auto;
+  font-size: 12px;
 }
 
 h4 {

@@ -31,6 +31,7 @@ export const auditActionLabels: Record<string, string> = {
   CRAB_JAR_ROLLED_BACK: '回退 Crab 版本',
   CRAB_JAR_RESET: '恢复内置 Crab',
   SITE_SETTINGS_UPDATED: '更新站点设置',
+  ISSUE_REPORT_STATUS_UPDATED: '更新故障报告状态',
 }
 
 export const announcementLevelLabels: Record<string, string> = {
@@ -175,6 +176,33 @@ export const versionChangeReasons: Record<string, string> = {
 }
 
 export const pullCountHint = '只计 Crab 成功下载的已发布包，不按实例去重'
+export const pullInstanceCountHint = '按 Crab 实例去重的累计拉取客户端数，不因退订扣减'
+export const versionAdoptionHint = '最近一次拉取停留在当前版本的 Crab 客户端数（不因退订扣减）'
+
+export const issueStatusLabels: Record<string, { text: string; tone: 'warning' | 'success' | 'info' }> = {
+  OPEN: { text: '待处理', tone: 'warning' },
+  RESOLVED: { text: '已解决', tone: 'success' },
+  WONT_FIX: { text: '已忽略', tone: 'info' },
+}
+
+export function conchHealth(
+  calls7d = 0,
+  failures7d = 0,
+): { label: string; rateText: string; tone: 'success' | 'warning' | 'danger' | 'info' } {
+  if (!calls7d || calls7d <= 0) {
+    return { label: '暂无调用', rateText: '—', tone: 'info' }
+  }
+  const ok = Math.max(0, calls7d - Math.max(0, failures7d))
+  const rate = (ok / calls7d) * 100
+  const rateText = `${rate.toFixed(1)}%`
+  if (rate >= 95) {
+    return { label: '健康', rateText, tone: 'success' }
+  }
+  if (rate >= 80) {
+    return { label: '关注', rateText, tone: 'warning' }
+  }
+  return { label: '异常', rateText, tone: 'danger' }
+}
 
 export const roleLabels: Record<string, string> = {
   ADMIN: '管理员',

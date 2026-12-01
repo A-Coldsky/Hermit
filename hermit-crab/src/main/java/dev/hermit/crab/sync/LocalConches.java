@@ -21,6 +21,7 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -32,6 +33,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.logging.Logger;
 
@@ -119,6 +121,10 @@ public final class LocalConches {
     private volatile Predicate<String> boundToIdentity = conch -> false;
     private volatile Predicate<String> boundToOfficialAuth = conch -> false;
     private volatile Predicate<String> boundToAnyAuth = conch -> false;
+    private volatile Function<String, Collection<String>> authorizedOrigins = conch -> Set.of();
+    private volatile AuthOverwriteCheck authUnbindCheck = (conch, before, after) -> false;
+    private volatile AuthOverwriteUnbind onAuthOverwriteUnbind = (conch, before, after) -> {
+    };
     /** 第一次清会话返回之后、写文件之前。测试在这个窗口里插入登录。生产路径是空操作。 */
     private volatile Runnable widenedGap = () -> {
     };
@@ -184,12 +190,40 @@ public final class LocalConches {
 
     /**
      * 检查本地包与授权器的绑定状态：
-     * {@code officialAuthCheck} 为绑定到正式来源授权器（同边界首次覆盖需确认，确认后保留绑定，勾选免确认后同边界免询问）；
-     * {@code anyAuthCheck} 为存在任意授权器绑定（仅当边界扩大时拒绝免确认并在确认后解绑）。
+     * {@code officialAuthCheck} 为绑定到正式来源授权器（同源同授权器首次覆盖需确认，确认后保留绑定，勾选免确认后后续同源免询问）；
+     * {@code anyAuthCheck} 为存在任意授权器绑定（含本地授权器被业务包引用；新增未授权目标或导致解绑时拒绝免确认）。
      */
     public void onBoundAuthChecks(Predicate<String> officialAuthCheck, Predicate<String> anyAuthCheck) {
         this.boundToOfficialAuth = officialAuthCheck == null ? conch -> false : officialAuthCheck;
         this.boundToAnyAuth = anyAuthCheck == null ? conch -> false : anyAuthCheck;
+    }
+
+    /** 查询本地业务包当前已绑定授权器的生效认证地址集合，用于同源同授权器的边界比对。 */
+    public void onAuthorizedOrigins(Function<String, Collection<String>> lookup) {
+        this.authorizedOrigins = lookup == null ? conch -> Set.of() : lookup;
+    }
+
+    /** 判定本次覆盖是否会导致授权器绑定失效，并在覆盖生效前按失效条件精确解绑。 */
+    public void onAuthOverwrite(AuthOverwriteCheck check, AuthOverwriteUnbind unbind) {
+        this.authUnbindCheck = check == null ? (conch, before, after) -> false : check;
+        this.onAuthOverwriteUnbind = unbind == null ? (conch, before, after) -> {
+        } : unbind;
+    }
+
+    /** 结合本地包当前已绑定授权器的生效认证地址，计算旧版本到新版本的目标边界差异。 */
+    public ConchDestinations.Boundary boundaryBetween(ConchDoc before, ConchDoc after) {
+        if (after == null) {
+            throw new IllegalArgumentException("after");
+        }
+        return ConchDestinations.between(before, after, authorizedOrigins.apply(after.conch()));
+    }
+
+    private boolean needsConfirm(String conch, ConchDoc before, ConchDoc after, ConchDestinations.Boundary boundary) {
+        return boundToIdentity.test(conch)
+                || boundToOfficialAuth.test(conch)
+                || !boundary.sameBoundary()
+                || ConchDestinations.authOriginsWidened(before, after)
+                || authUnbindCheck.wouldUnbind(conch, before, after);
     }
 
     /** 测试用：第一次清会话返回之后、写文件之前。 */
@@ -225,8 +259,40 @@ public final class LocalConches {
     }
 
     /**
-     * 已有本地包且目的地没有扩大、未绑共享身份、也未绑正式授权器时直接覆盖。否则抛 {@link LocalConchException#replaceRequired(String)}，
-     * 不写文件。判断和写入在同一把锁里。
+     * MCP 客户端通过 {@code elicitation/create} 弹窗由用户本人确认后的覆盖写入。
+     * 若用户在弹窗中勾选了 {@code remember} 且开发者模式开着（且未绑定共享身份），记下本包的自动确认授权；
+     * 未勾选时清除旧授权。调用方必须确保只在收到用户 accept 响应后调用，绝不能从工具参数透传。
+     */
+    public ImportResult importConfirmedByElicitation(
+            byte[] raw,
+            String actor,
+            ReplaceOptions options,
+            boolean remember
+    ) {
+        String checked = actor(actor);
+        requireRaw(raw);
+        ReplaceOptions opts = options == null ? ReplaceOptions.none() : options;
+        synchronized (lock) {
+            boolean wasBoundIdentity = false;
+            try {
+                Parsed parsed = parse(raw);
+                wasBoundIdentity = boundToIdentity.test(parsed.doc().conch());
+            } catch (RuntimeException ignored) {
+                // 校验错误交由 writeUnlocked 原样抛出
+            }
+            ImportResult result = writeUnlocked(raw, checked, true, opts);
+            if (remember && debugOn() && !wasBoundIdentity && !boundToIdentity.test(result.conch())) {
+                grants.put(result.conch(), new OverrideGrant(result.conch(), clock.instant(), "mcp_elicitation"));
+            } else if (!remember) {
+                grants.remove(result.conch());
+            }
+            return result;
+        }
+    }
+
+    /**
+     * 已有本地包且目的地没有扩大、未绑共享身份、未绑正式授权器、且不会导致授权器解绑时直接覆盖。
+     * 否则抛 {@link LocalConchException#replaceRequired(String)}，不写文件。判断和写入在同一把锁里。
      */
     public ImportResult replaceIfSameBoundary(byte[] raw, String actor, String keyName) {
         String checked = actor(actor);
@@ -239,9 +305,8 @@ public final class LocalConches {
                 return writeUnlocked(raw, checked, false, ReplaceOptions.none());
             }
             ConchDoc before = readableDoc(conch).orElse(null);
-            if (boundToIdentity.test(conch)
-                    || boundToOfficialAuth.test(conch)
-                    || !ConchDestinations.between(before, parsed.doc()).sameBoundary()) {
+            ConchDestinations.Boundary boundary = boundaryBetween(before, parsed.doc());
+            if (needsConfirm(conch, before, parsed.doc(), boundary)) {
                 throw LocalConchException.replaceRequired(conch);
             }
             return writeUnlocked(raw, checked, true, new ReplaceOptions(null, keyName, null));
@@ -249,7 +314,8 @@ public final class LocalConches {
     }
 
     /**
-     * 地址扩大、已绑共享身份或已绑正式授权器、客户端不能当场确认时记下一条待确认覆盖。已经是同一边界且无需确认，或包已经不在了，返回 empty，不写文件。
+     * 地址扩大、认证/授权器变化、已绑共享身份或已绑正式授权器、客户端不能当场确认时记下一条待确认覆盖。
+     * 已经是同一边界且无需确认，或包已经不在了，返回 empty，不写文件。
      */
     public Optional<PendingOverwrite> stagePending(byte[] raw, String actor, String submittedBy) {
         String checked = actor(actor);
@@ -262,8 +328,12 @@ public final class LocalConches {
                 return Optional.empty();
             }
             ConchDoc before = readableDoc(conch).orElse(null);
-            ConchDestinations.Boundary boundary = ConchDestinations.between(before, parsed.doc());
-            if (boundary.sameBoundary() && !boundToIdentity.test(conch) && !boundToOfficialAuth.test(conch)) {
+            ConchDestinations.Boundary boundary = boundaryBetween(before, parsed.doc());
+            boolean boundIdentity = boundToIdentity.test(conch);
+            boolean boundOfficialAuth = boundToOfficialAuth.test(conch);
+            boolean authOriginsWidened = ConchDestinations.authOriginsWidened(before, parsed.doc());
+            boolean willUnbindAuth = authUnbindCheck.wouldUnbind(conch, before, parsed.doc());
+            if (!boundIdentity && !boundOfficialAuth && boundary.sameBoundary() && !authOriginsWidened && !willUnbindAuth) {
                 return Optional.empty();
             }
             byte[] disk = readIfRegular(conch);
@@ -277,6 +347,10 @@ public final class LocalConches {
                     before == null ? null : before.version().toString(),
                     boundary.addedDestinations(),
                     boundary.undetermined(),
+                    boundary.authChanged() || authOriginsWidened,
+                    boundIdentity,
+                    boundOfficialAuth,
+                    willUnbindAuth,
                     blankToNull(submittedBy),
                     clock.instant());
             pending.put(conch, row);
@@ -317,7 +391,7 @@ public final class LocalConches {
     }
 
     /**
-     * {@code remember} 为 true 时，成功写入之后给这个包记下自动确认。
+     * {@code remember} 为 true 时，成功写入之后给这个包记下自动确认；为 false 时清除该包已有的自动确认。
      * 只有控制台 actor 可以记下；其它 actor 是 403，不写文件，也不留下授权。
      * 开发者模式关着时这次确认仍然写入，但不留下授权。
      * 判断、写入和记授权都在同一把锁里。
@@ -343,6 +417,8 @@ public final class LocalConches {
                         new ReplaceOptions(row.baseSha(), row.submittedBy(), AuditKind.LOCAL_CONCH_REPLACED));
                 if (remember && debugOn()) {
                     grants.put(result.conch(), new OverrideGrant(result.conch(), clock.instant(), checked));
+                } else if (!remember) {
+                    grants.remove(result.conch());
                 }
                 return result;
             } catch (LocalConchException ex) {
@@ -355,8 +431,9 @@ public final class LocalConches {
     }
 
     /**
-     * 这个包在本次开发者模式里已被控制台授权时，在同一把锁里走与确认相同的校验、大小、摘要和路径检查，
-     * 并写入历史。没有授权、开发者模式已经关掉，或包已绑定共享身份时返回 empty，不写文件。
+     * 这个包在本次开发者模式里已被授权自动确认时，在同一把锁里走与确认相同的校验、大小、摘要和路径检查，
+     * 并写入历史。没有授权、开发者模式已关闭、已绑定共享身份、新增或更换授权器/认证方式、扩大本地授权器
+     * {@code auth.origins}，或已绑定授权器的包新增了未授权目标/触发授权器解绑时返回 empty，要求重新确认。
      * 校验失败抛出，授权还在，文件不动。
      */
     public Optional<ImportResult> applyIfGranted(byte[] raw, String actor, String keyName) {
@@ -374,7 +451,13 @@ public final class LocalConches {
                 return Optional.empty();
             }
             ConchDoc before = readableDoc(conch).orElse(null);
-            if (!ConchDestinations.between(before, parsed.doc()).sameBoundary() && boundToAnyAuth.test(conch)) {
+            ConchDestinations.Boundary boundary = boundaryBetween(before, parsed.doc());
+            if (boundary.authChanged() || ConchDestinations.authOriginsWidened(before, parsed.doc())) {
+                return Optional.empty();
+            }
+            if (boundToAnyAuth.test(conch)
+                    && (!boundary.addedDestinations().isEmpty()
+                            || authUnbindCheck.wouldUnbind(conch, before, parsed.doc()))) {
                 return Optional.empty();
             }
             return Optional.of(writeUnlocked(
@@ -626,13 +709,19 @@ public final class LocalConches {
      * 上游主机或已声明的令牌端点主机会变时，写明旧主机、新主机，并说明确认后会清掉已保存的上游令牌。
      */
     public static String overwriteConfirm(String conch, ConchDoc before, ConchDoc after) {
+        return overwriteConfirm(conch, before, after, ConchDestinations.between(before, after));
+    }
+
+    public static String overwriteConfirm(
+            String conch, ConchDoc before, ConchDoc after, ConchDestinations.Boundary boundary) {
         String lead = "将覆盖已有的本地规则包 " + conch + "。";
-        ConchDestinations.Boundary boundary = ConchDestinations.between(before, after);
+        ConchDestinations.Boundary resolved = boundary == null ? ConchDestinations.between(before, after) : boundary;
+        boolean originsWidened = ConchDestinations.authOriginsWidened(before, after);
         StringBuilder text = new StringBuilder(lead);
-        if (!boundary.sameBoundary()) {
-            if (!boundary.addedDestinations().isEmpty() || boundary.undetermined()) {
-                text.append("新增地址：").append(ConchDestinations.describe(boundary)).append('。');
-            } else if (boundary.authChanged()) {
+        if (!resolved.sameBoundary() || originsWidened) {
+            if (!resolved.addedDestinations().isEmpty() || resolved.undetermined()) {
+                text.append("新增地址：").append(ConchDestinations.describe(resolved)).append('。');
+            } else if (resolved.authChanged() || originsWidened) {
                 text.append("认证方式有变化。");
             }
         }
@@ -641,7 +730,7 @@ public final class LocalConches {
         boolean urlHostChanged = !Objects.equals(left.host, right.host);
         boolean tokenHostChanged = !Objects.equals(left.tokenHost, right.tokenHost);
         if (!urlHostChanged && !tokenHostChanged) {
-            if (boundary.sameBoundary()) {
+            if (resolved.sameBoundary() && !originsWidened) {
                 return lead + "确认后才会写入。";
             }
             text.append("确认后才会写入。");
@@ -842,8 +931,12 @@ public final class LocalConches {
         }
         String conch = parsed.doc().conch();
         ConchDoc before = beforeDocs.get(conch);
-        boolean widened = (before != null && !ConchDestinations.between(before, parsed.doc()).sameBoundary())
+        ConchDestinations.Boundary boundary = before == null ? null : boundaryBetween(before, parsed.doc());
+        boolean widened = (before != null
+                && (!boundary.sameBoundary() || ConchDestinations.authOriginsWidened(before, parsed.doc())))
                 || (before == null && beforeBroken.contains(conch));
+        boolean unbindAuth = (before != null && authUnbindCheck.wouldUnbind(conch, before, parsed.doc()))
+                || (before == null && beforeBroken.contains(conch) && authUnbindCheck.wouldUnbind(conch, null, parsed.doc()));
         synchronized (ConchFileLocks.of(conch)) {
             try {
                 rejectClash(conch);
@@ -854,6 +947,9 @@ public final class LocalConches {
                 }
                 return failed(fileName, conch, parsed.doc().version().toString(),
                         issue("CONFLICT", conch, reason));
+            }
+            if (unbindAuth) {
+                onAuthOverwriteUnbind.unbind(conch, before, parsed.doc());
             }
             if (widened) {
                 onWidened.accept(conch);
@@ -1057,7 +1153,7 @@ public final class LocalConches {
                 throw LocalConchException.stale();
             }
             ConchDoc before = baseline(doc.conch(), previous);
-            ConchDestinations.Boundary boundary = ConchDestinations.between(before, doc);
+            ConchDestinations.Boundary boundary = boundaryBetween(before, doc);
             String backupId = null;
             if (previous != null && !Arrays.equals(previous, raw)) {
                 String version = before != null && ConchFiles.safeSegment(before.version().toString())
@@ -1065,10 +1161,15 @@ public final class LocalConches {
                         : "unknown";
                 backupId = backup(doc.conch(), version, previous, raw);
             }
-            boolean widened = replaced && !boundary.sameBoundary();
+            boolean widened = replaced
+                    && (!boundary.sameBoundary() || ConchDestinations.authOriginsWidened(before, doc));
+            boolean unbindAuth = replaced && authUnbindCheck.wouldUnbind(doc.conch(), before, doc);
             boolean clearSessions = replaced && (widened || boundToIdentity.test(doc.conch()));
             boolean authSpecChanged = replaced && !clearSessions && before != null
                     && !Objects.equals(before.auth(), doc.auth());
+            if (unbindAuth) {
+                onAuthOverwriteUnbind.unbind(doc.conch(), before, doc);
+            }
             if (clearSessions) {
                 onWidened.accept(doc.conch());
                 widenedGap.run();
@@ -1848,6 +1949,16 @@ public final class LocalConches {
         }
     }
 
+    @FunctionalInterface
+    public interface AuthOverwriteCheck {
+        boolean wouldUnbind(String conch, ConchDoc before, ConchDoc after);
+    }
+
+    @FunctionalInterface
+    public interface AuthOverwriteUnbind {
+        void unbind(String conch, ConchDoc before, ConchDoc after);
+    }
+
     /** 内存里的待确认覆盖。{@code yaml} 每次返回都是副本。 */
     public record PendingOverwrite(
             String conch,
@@ -1858,9 +1969,29 @@ public final class LocalConches {
             String previousVersion,
             List<String> addedDestinations,
             boolean undetermined,
+            boolean authChanged,
+            boolean boundIdentity,
+            boolean boundOfficialAuth,
+            boolean willUnbindAuth,
             String submittedBy,
             Instant submittedAt
     ) {
+        public PendingOverwrite(
+                String conch,
+                byte[] yaml,
+                String sha256,
+                String baseSha,
+                String version,
+                String previousVersion,
+                List<String> addedDestinations,
+                boolean undetermined,
+                String submittedBy,
+                Instant submittedAt
+        ) {
+            this(conch, yaml, sha256, baseSha, version, previousVersion, addedDestinations, undetermined,
+                    false, false, false, false, submittedBy, submittedAt);
+        }
+
         public PendingOverwrite {
             yaml = yaml == null ? new byte[0] : yaml.clone();
             addedDestinations = addedDestinations == null ? List.of() : List.copyOf(addedDestinations);

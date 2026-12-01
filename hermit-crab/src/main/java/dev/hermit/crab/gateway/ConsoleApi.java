@@ -2373,6 +2373,10 @@ final class ConsoleApi {
             item.put("submittedAt", row.submittedAt().toString());
             item.put("expiresAt", row.submittedAt().plus(LocalConches.PENDING_TTL).toString());
             item.put("undetermined", row.undetermined());
+            item.put("authChanged", row.authChanged());
+            item.put("boundIdentity", row.boundIdentity());
+            item.put("boundOfficialAuth", row.boundOfficialAuth());
+            item.put("willUnbindAuth", row.willUnbindAuth());
             item.put("yaml", new String(row.yaml(), java.nio.charset.StandardCharsets.UTF_8));
             rows.add(item);
         }

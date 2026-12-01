@@ -202,6 +202,179 @@ class ConchDestinationsTest {
         assertThat(ConchDestinations.between(widerAuth, restrictedAuth).sameBoundary()).isTrue();
     }
 
+    @Test
+    void authorizedOriginsBareSchemePrefixesConfigBaseUrlAndAuthOriginsWidened() {
+        // 1. 业务包同 auth.use 升级时，在 auth.exchange 里访问当前绑定授权器的 auth.origins 不算新增陌生地址
+        ConchDoc consumerBefore = ConchParser.parse("""
+                conch: demo_status
+                version: 1.0.0
+                driver: http
+                min_crab_version: 1.13.0
+                base_url: https://app.example/
+                title: 标题
+                description: 说明够长可以通过
+                auth:
+                  use: corp_sso
+                actions:
+                  ping:
+                    title: 探测
+                    description: 返回标记说明。
+                    steps:
+                      - request: { method: GET, path: /ping }
+                    output:
+                      marker: { type: string, description: 标记, value: ok }
+                    examples:
+                      - input: {}
+                        output: { marker: ok }
+                    notes: 本地
+                    related: []
+                """);
+        ConchDoc consumerWithExchange = ConchParser.parse("""
+                conch: demo_status
+                version: 1.1.0
+                driver: http
+                min_crab_version: 1.13.0
+                base_url: https://app.example/
+                title: 标题
+                description: 说明够长可以通过
+                auth:
+                  use: corp_sso
+                  exchange:
+                    - request: { method: POST, url: "https://sso.corp.example/ticket" }
+                actions:
+                  ping:
+                    title: 探测
+                    description: 返回标记说明。
+                    steps:
+                      - request: { method: GET, path: /ping }
+                      - script: { code: "const ok = 'abc'.startsWith('https://') || 'def'.startsWith(\\"http://\\"); ok;" }
+                    output:
+                      marker: { type: string, description: 标记, value: ok }
+                    examples:
+                      - input: {}
+                        output: { marker: ok }
+                    notes: 本地
+                    related: []
+                """);
+        ConchDestinations.Boundary sameWithAuthOrigins = ConchDestinations.between(
+                consumerBefore, consumerWithExchange, java.util.Set.of("https://sso.corp.example"));
+        assertThat(sameWithAuthOrigins.sameBoundary()).isTrue();
+        assertThat(sameWithAuthOrigins.addedDestinations()).isEmpty();
+        assertThat(sameWithAuthOrigins.undetermined()).isFalse();
+
+        // 更换 auth.use 时绝不复用旧授权器的 authorizedOrigins
+        ConchDoc switchedAuth = ConchParser.parse(consumerWithExchange.toString().contains("corp_sso")
+                ? """
+                conch: demo_status
+                version: 1.2.0
+                driver: http
+                min_crab_version: 1.13.0
+                base_url: https://app.example/
+                title: 标题
+                description: 说明够长可以通过
+                auth:
+                  use: other_sso
+                  exchange:
+                    - request: { method: POST, url: "https://sso.corp.example/ticket" }
+                actions:
+                  ping:
+                    title: 探测
+                    description: 返回标记说明。
+                    steps:
+                      - request: { method: GET, path: /ping }
+                    output:
+                      marker: { type: string, description: 标记, value: ok }
+                    examples:
+                      - input: {}
+                        output: { marker: ok }
+                    notes: 本地
+                    related: []
+                """ : "");
+        ConchDestinations.Boundary switched = ConchDestinations.between(
+                consumerBefore, switchedAuth, java.util.Set.of("https://sso.corp.example"));
+        assertThat(switched.sameBoundary()).isFalse();
+        assertThat(switched.authChanged()).isTrue();
+        assertThat(switched.addedDestinations()).containsExactly("https://sso.corp.example:443");
+
+        // 2. 脚本里孤立的 "https://" / 'http://' 不误触发 undetermined；但动态主机模板 `https://${host}` 仍被拦住
+        ConchDoc bareScheme = http("https://app.example/", """
+                - request: { method: GET, path: /ping }
+                - script: { code: "const ok = raw.startsWith('https://') || raw.startsWith(\\"http://\\"); ok;" }
+                """);
+        assertThat(ConchDestinations.between(http("https://app.example/", "- request: { method: GET, path: /ping }"), bareScheme)
+                .sameBoundary()).isTrue();
+
+        ConchDoc dynamicJsHost = http("https://app.example/", """
+                - request: { method: GET, path: /ping }
+                - script: { code: "const u = `https://${host}/leak`; u;" }
+                """);
+        assertThat(ConchDestinations.between(http("https://app.example/", "- request: { method: GET, path: /ping }"), dynamicJsHost)
+                .undetermined()).isTrue();
+
+        // 3. config.base_url 在新旧版本均已声明时，{{config.base_url}}/api 不误判为 undetermined
+        ConchDoc cfgBefore = ConchParser.parse(httpYaml("https://app.example/", """
+                - request: { method: GET, url: "{{config.base_url}}/ping" }
+                """, """
+                config:
+                  base_url: { type: url, default: "https://app.example" }
+                """));
+        ConchDoc cfgAfter = ConchParser.parse(httpYaml("https://app.example/", """
+                - request: { method: GET, url: "{{config.base_url}}/v2/ping" }
+                """, """
+                config:
+                  base_url: { type: url, default: "https://app.example" }
+                """));
+        assertThat(ConchDestinations.between(cfgBefore, cfgAfter).sameBoundary()).isTrue();
+
+        // 4. 本地授权器 authOriginsWidened：仅改登录步骤/脚本不扩大；新增认证主机才为 true
+        ConchDoc authV1 = authenticator("[\"https://oa.corp.example\"]");
+        ConchDoc authSameOrigin = ConchParser.parse("""
+                conch: corp_sso
+                version: 1.1.0
+                driver: auth
+                min_crab_version: 1.13.0
+                title: 登录
+                description: 统一登录组件说明
+                credentials:
+                  password: { type: secret, label: 密码 }
+                auth:
+                  origins: ["https://sso.corp.example"]
+                  allow_hosts: ["https://oa.corp.example"]
+                  steps:
+                    - request:
+                        method: POST
+                        url: https://sso.corp.example/login-v2
+                        form: { p: "{{credential.password}}" }
+                    - request:
+                        method: GET
+                        url: "{{redirect_url}}"
+                  alive_check:
+                    request: { method: GET, url: https://sso.corp.example/me }
+                """);
+        ConchDoc authWiderOrigin = ConchParser.parse("""
+                conch: corp_sso
+                version: 1.2.0
+                driver: auth
+                min_crab_version: 1.13.0
+                title: 登录
+                description: 统一登录组件说明
+                credentials:
+                  password: { type: secret, label: 密码 }
+                auth:
+                  origins: ["https://sso.corp.example", "https://idp2.corp.example"]
+                  allow_hosts: ["https://oa.corp.example"]
+                  steps:
+                    - request:
+                        method: POST
+                        url: https://sso.corp.example/login
+                        form: { p: "{{credential.password}}" }
+                  alive_check:
+                    request: { method: GET, url: https://sso.corp.example/me }
+                """);
+        assertThat(ConchDestinations.authOriginsWidened(authV1, authSameOrigin)).isFalse();
+        assertThat(ConchDestinations.authOriginsWidened(authV1, authWiderOrigin)).isTrue();
+    }
+
     private static ConchDoc authenticator(String allowHosts) {
         return ConchParser.parse("""
                 conch: corp_sso

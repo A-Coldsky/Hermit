@@ -755,18 +755,21 @@ final class AuthoringCalls {
             }
             ConchDoc after = parsedDoc;
             ConchDoc before = runtime.localConches().readableDoc(ex.replaceConch()).orElse(null);
-            ConchDestinations.Boundary boundary = ConchDestinations.between(before, after);
+            ConchDestinations.Boundary boundary = runtime.localConches().boundaryBetween(before, after);
+            boolean willUnbindAuth = runtime.authenticators().wouldUnbindOnOverwrite(ex.replaceConch(), before, after);
             boolean canElicit = session != null && session.supportsElicitation() && session.streaming();
             if (canElicit) {
                 String baseSha = runtime.localConches().diskSha(ex.replaceConch());
-                McpSchema.CallToolResult confirmed = confirmOverwrite(
-                        session, ex.replaceConch(), before, after, boundIdentity, boundOfficialAuth, boundAnyAuth, attempt);
-                if (confirmed != null) {
-                    return confirmed;
+                ElicitOutcome confirmed = confirmOverwrite(
+                        session, ex.replaceConch(), before, after, boundary,
+                        boundIdentity, boundOfficialAuth, boundAnyAuth, willUnbindAuth, attempt);
+                if (confirmed.failure() != null) {
+                    return confirmed.failure();
                 }
                 try {
-                    return saved(runtime.localConches().importBytes(
-                            raw, Actors.MCP, true, new LocalConches.ReplaceOptions(baseSha, keyName, null)), beforeKeys);
+                    return saved(runtime.localConches().importConfirmedByElicitation(
+                            raw, Actors.MCP, new LocalConches.ReplaceOptions(baseSha, keyName, null),
+                            confirmed.remember()), beforeKeys);
                 } catch (LocalConchException again) {
                     return importFailure(again, attempt);
                 }
@@ -786,27 +789,35 @@ final class AuthoringCalls {
                     }
                 }
             }
-            boundIdentity = boundIdentity || runtime.identities().hasSharedIdentityLocal(ex.replaceConch());
-            boundOfficialAuth = boundOfficialAuth || runtime.authenticators().hasBoundToOfficial(ex.replaceConch());
-            boundAnyAuth = boundAnyAuth || runtime.authenticators().hasBoundLocal(ex.replaceConch());
+            LocalConches.PendingOverwrite pendingRow = staged.get();
+            boundIdentity = pendingRow.boundIdentity();
+            boundOfficialAuth = pendingRow.boundOfficialAuth();
+            willUnbindAuth = pendingRow.willUnbindAuth();
+            boundAnyAuth = boundAnyAuth || boundOfficialAuth || willUnbindAuth
+                    || runtime.authenticators().hasBoundLocal(ex.replaceConch());
             return McpCalls.failAsRequest(
                     attempt,
                     "CONFIRM_REQUIRED",
-                    confirmRequiredMessage(boundary, boundIdentity, boundOfficialAuth, boundAnyAuth));
+                    confirmRequiredMessage(
+                            boundary, boundIdentity, boundOfficialAuth, boundAnyAuth,
+                            willUnbindAuth, pendingRow.authChanged()));
         }
     }
 
     static String confirmRequiredMessage(ConchDestinations.Boundary boundary) {
-        return confirmRequiredMessage(boundary, false, false, false);
+        return confirmRequiredMessage(boundary, false, false, false, false, boundary != null && boundary.authChanged());
     }
 
     static String confirmRequiredMessage(ConchDestinations.Boundary boundary, boolean boundIdentity) {
-        return confirmRequiredMessage(boundary, boundIdentity, false, false);
+        return confirmRequiredMessage(boundary, boundIdentity, false, false, false, boundary != null && boundary.authChanged());
     }
 
     static String confirmRequiredMessage(
             ConchDestinations.Boundary boundary, boolean boundLocal, boolean boundAuth) {
-        return confirmRequiredMessage(boundary, boundLocal && !boundAuth, boundAuth, boundAuth);
+        boolean willUnbind = boundAuth && boundary != null && !boundary.sameBoundary();
+        return confirmRequiredMessage(
+                boundary, boundLocal && !boundAuth, boundAuth, boundAuth, willUnbind,
+                boundary != null && boundary.authChanged());
     }
 
     static String confirmRequiredMessage(
@@ -815,27 +826,49 @@ final class AuthoringCalls {
             boolean boundOfficialAuth,
             boolean boundAnyAuth
     ) {
-        if (boundary.sameBoundary()) {
+        boolean willUnbind = boundAnyAuth && boundary != null && !boundary.sameBoundary();
+        return confirmRequiredMessage(
+                boundary, boundIdentity, boundOfficialAuth, boundAnyAuth, willUnbind,
+                boundary != null && boundary.authChanged());
+    }
+
+    static String confirmRequiredMessage(
+            ConchDestinations.Boundary boundary,
+            boolean boundIdentity,
+            boolean boundOfficialAuth,
+            boolean boundAnyAuth,
+            boolean willUnbindAuth,
+            boolean authChanged
+    ) {
+        if (boundary.sameBoundary() && !authChanged && !willUnbindAuth) {
             if (boundIdentity) {
                 return "该本地规则包已绑定共享身份，覆盖需要用户到 Crab 控制台确认，确认覆盖后会自动将其移出共享身份。请把这句话转告用户，不要换包名重新保存。";
             }
             if (boundOfficialAuth) {
-                return "该本地规则包存在正式授权器绑定，覆盖需要用户到 Crab 控制台确认（同边界确认覆盖后会保留现有授权器绑定；勾选“本次开发者模式内不再询问”后后续同边界修改无需重复确认）。请把这句话转告用户，不要换包名重新保存。";
+                return "该本地规则包存在正式授权器绑定，覆盖需要用户到 Crab 控制台确认（同边界确认覆盖后会保留现有授权器绑定；勾选“本次开发者模式内不再询问”后后续同源同授权器修改无需重复确认）。请把这句话转告用户，不要换包名重新保存。";
             }
         }
-        String list;
-        if (boundary.addedDestinations().isEmpty() && !boundary.undetermined() && boundary.authChanged()) {
-            list = "认证方式有变化";
+        String base;
+        if (boundary.addedDestinations().isEmpty() && !boundary.undetermined() && (boundary.authChanged() || authChanged)) {
+            base = "这次修改调整了认证方式或授权器配置，需要用户到 Crab 控制台确认。请把这句话转告用户，不要换包名重新保存。";
+        } else if (boundary.addedDestinations().isEmpty() && !boundary.undetermined() && willUnbindAuth) {
+            base = "这次修改会使现有授权器绑定失效，需要用户到 Crab 控制台确认。请把这句话转告用户，不要换包名重新保存。";
         } else {
-            list = ConchDestinations.describe(boundary);
+            String list = ConchDestinations.describe(boundary);
+            base = "这次修改让规则包访问新的地址 " + list
+                    + "，需要用户到 Crab 控制台确认。请把这句话转告用户，不要换包名重新保存。";
         }
-        String base = "这次修改让规则包访问新的地址 " + list
-                + "，需要用户到 Crab 控制台确认。请把这句话转告用户，不要换包名重新保存。";
         if (boundIdentity) {
             return "该本地规则包已绑定共享身份，覆盖需要用户到 Crab 控制台确认，确认覆盖后会自动将其移出共享身份。" + base;
         }
-        if (boundAnyAuth) {
+        if (willUnbindAuth) {
             return "该本地规则包存在授权器绑定，覆盖需要用户到 Crab 控制台确认，确认覆盖后会自动解除现有授权器绑定。" + base;
+        }
+        if (boundOfficialAuth) {
+            return "该本地规则包存在正式授权器绑定，覆盖需要用户到 Crab 控制台确认（确认覆盖后会保留现有授权器绑定；勾选“本次开发者模式内不再询问”后后续同源同授权器修改无需重复确认）。" + base;
+        }
+        if (boundAnyAuth) {
+            return "该本地规则包存在授权器绑定，覆盖需要用户到 Crab 控制台确认（确认覆盖后会保留现有授权器绑定）。" + base;
         }
         return base;
     }
@@ -1584,44 +1617,60 @@ final class AuthoringCalls {
         return McpCalls.fail(attempt, ex.code().name(), ex.getMessage());
     }
 
-    /** {@code null} means the user accepted. Any other result refuses the write. */
-    private McpSchema.CallToolResult confirmOverwrite(
+    private record ElicitOutcome(McpSchema.CallToolResult failure, boolean remember) {
+    }
+
+    /** {@code failure == null} means the user accepted. Any other result refuses the write. */
+    private ElicitOutcome confirmOverwrite(
             McpSession session,
             String conch,
             ConchDoc before,
             ConchDoc after,
+            ConchDestinations.Boundary boundary,
             boolean boundIdentity,
             boolean boundOfficialAuth,
             boolean boundAnyAuth,
+            boolean willUnbindAuth,
             McpCalls.Attempt attempt
     ) {
-        ConchDestinations.Boundary boundary = ConchDestinations.between(before, after);
         if (session == null || !session.supportsElicitation() || !session.streaming()) {
-            return McpCalls.failAsRequest(
+            return new ElicitOutcome(McpCalls.failAsRequest(
                     attempt,
                     "CONFIRM_REQUIRED",
-                    confirmRequiredMessage(boundary, boundIdentity, boundOfficialAuth, boundAnyAuth));
+                    confirmRequiredMessage(
+                            boundary, boundIdentity, boundOfficialAuth, boundAnyAuth,
+                            willUnbindAuth, boundary.authChanged() || ConchDestinations.authOriginsWidened(before, after))),
+                    false);
+        }
+        LinkedHashMap<String, Object> properties = new LinkedHashMap<>();
+        properties.put("confirm", Map.of("type", "boolean", "description", "确认覆盖这个本地规则包"));
+        if (!boundIdentity) {
+            properties.put("remember", Map.of(
+                    "type", "boolean",
+                    "default", false,
+                    "description", "本次开发者模式内不再询问（新增或更换授权器、扩大目标地址时仍会重新确认）"));
         }
         LinkedHashMap<String, Object> schema = new LinkedHashMap<>();
         schema.put("type", "object");
-        schema.put("properties", Map.of(
-                "confirm", Map.of("type", "boolean", "description", "确认覆盖这个本地规则包")));
-        String prompt = LocalConches.overwriteConfirm(conch, before, after);
+        schema.put("properties", properties);
+        String prompt = LocalConches.overwriteConfirm(conch, before, after, boundary);
         if (boundIdentity) {
             prompt = prompt + "\n注意：该本地规则包已绑定共享身份，确认覆盖后会自动将其移出共享身份。";
-        } else if (boundary.sameBoundary() && boundOfficialAuth) {
-            prompt = prompt + "\n注意：该本地规则包绑定了正式授权器账号，同边界确认覆盖后会保留现有授权器绑定。";
-        } else if (!boundary.sameBoundary() && boundAnyAuth) {
-            prompt = prompt + "\n注意：该本地规则包存在授权器绑定，边界扩大确认覆盖后会自动解除现有授权器绑定。";
+        } else if (willUnbindAuth) {
+            prompt = prompt + "\n注意：该本地规则包存在授权器绑定，本次修改会导致现有授权器绑定失效，确认覆盖后会自动解除现有授权器绑定。";
+        } else if (boundOfficialAuth) {
+            prompt = prompt + "\n注意：该本地规则包绑定了正式授权器账号，确认覆盖后会保留现有授权器绑定（勾选「本次开发者模式内不再询问」后，后续同源同授权器修改无需重复确认）。";
+        } else if (boundAnyAuth) {
+            prompt = prompt + "\n注意：该本地规则包存在授权器绑定，确认覆盖后会保留现有授权器绑定。";
         }
         JsonNode answer;
         try {
             answer = session.elicit(McpSchema.ElicitFormRequest.builder(prompt, schema).build());
         } catch (TimeoutException ex) {
-            return McpCalls.fail(attempt, "TIMEOUT", McpCalls.CONFIRM_TIMEOUT);
+            return new ElicitOutcome(McpCalls.fail(attempt, "TIMEOUT", McpCalls.CONFIRM_TIMEOUT), false);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            return McpCalls.fail(attempt, "INTERNAL", "internal error");
+            return new ElicitOutcome(McpCalls.fail(attempt, "INTERNAL", "internal error"), false);
         }
         JsonNode confirm = answer == null ? null : answer.path("content").path("confirm");
         boolean accepted = answer != null
@@ -1629,9 +1678,11 @@ final class AuthoringCalls {
                 && confirm.isBoolean()
                 && confirm.booleanValue();
         if (!accepted) {
-            return McpCalls.failAsRequest(attempt, "FORBIDDEN", OVERWRITE_DECLINED);
+            return new ElicitOutcome(McpCalls.failAsRequest(attempt, "FORBIDDEN", OVERWRITE_DECLINED), false);
         }
-        return null;
+        JsonNode rememberNode = answer.path("content").path("remember");
+        boolean remember = !boundIdentity && rememberNode.isBoolean() && rememberNode.booleanValue();
+        return new ElicitOutcome(null, remember);
     }
 
     private static McpSchema.CallToolResult trialFailure(

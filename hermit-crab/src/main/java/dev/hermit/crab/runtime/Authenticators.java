@@ -7,12 +7,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Predicate;
 
 import dev.hermit.common.http.AuthOrigins;
 import dev.hermit.common.http.SiteAddress;
 import dev.hermit.common.model.ConchDoc;
 import dev.hermit.common.validate.AuthenticatorChecks;
+import dev.hermit.common.validate.ConchDestinations;
 import dev.hermit.common.validate.ValidationIssue;
 import dev.hermit.crab.engine.AuthBindings;
 import dev.hermit.crab.engine.ConchRegistry;
@@ -207,6 +209,103 @@ public final class Authenticators implements AuthBindings {
             }
         }
         return false;
+    }
+
+    /** 本地业务包当前已绑定授权器的生效认证地址集合；未绑定授权器时为空。 */
+    public Set<String> authorizedOriginsForLocal(String conch) {
+        if (conch == null) {
+            return Set.of();
+        }
+        LinkedHashSet<String> origins = new LinkedHashSet<>();
+        for (AuthBinding binding : store.bindingsOf(Origin.LOCAL, conch)) {
+            SessionKey target = binding.authenticator();
+            ConchDoc authDoc = registry.find(target.conch(), target.origin()).orElse(null);
+            if (authDoc == null || !AuthenticatorChecks.isAuthenticator(authDoc)) {
+                continue;
+            }
+            Map<String, String> merged = DeclaredSettings.mergedConfig(
+                    authDoc, conchConfig.all(target.origin(), target.conch()));
+            origins.addAll(AuthOrigins.effective(authDoc, merged));
+        }
+        return origins.isEmpty() ? Set.of() : Set.copyOf(origins);
+    }
+
+    /**
+     * 判断覆盖本地规则包（{@code before -> after}）是否会导致其现有授权器绑定（含作为本地授权器被业务包引用）失效并解绑。
+     * 仅当业务包改动 {@code base_url} / {@code auth.use} / 驱动，或本地授权器扩大 {@code auth.origins} / 改换驱动 /
+     * 收紧 {@code allow_hosts} 排除已有业务包时返回 true；同源同授权器升级返回 false。
+     */
+    public boolean wouldUnbindOnOverwrite(String conch, ConchDoc before, ConchDoc after) {
+        if (conch == null) {
+            return false;
+        }
+        List<AuthBinding> outgoing = store.bindingsOf(Origin.LOCAL, conch);
+        if (!outgoing.isEmpty()) {
+            if (after == null || !AuthenticatorChecks.uses(after)) {
+                return true;
+            }
+            String nextSite = site(Origin.LOCAL, after);
+            for (AuthBinding binding : outgoing) {
+                if (!after.auth().use().equals(binding.authenticator().conch())) {
+                    return true;
+                }
+                if (nextSite == null || !binding.boundBaseUrl().equals(nextSite)) {
+                    return true;
+                }
+            }
+        }
+        List<AuthBinding> incoming = store.consumersOf(Origin.LOCAL, conch);
+        if (!incoming.isEmpty()) {
+            if (after == null || !AuthenticatorChecks.isAuthenticator(after)) {
+                return true;
+            }
+            if (ConchDestinations.authOriginsWidened(before, after)) {
+                return true;
+            }
+            for (AuthBinding binding : incoming) {
+                if (!allowed(after, Origin.LOCAL, binding.boundBaseUrl())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 覆盖本地规则包时按实际失效条件精确解绑授权器：同源同授权器升级保留绑定；
+     * 仅对更换/移除 {@code auth.use}、改动 {@code base_url}、本地授权器扩大 {@code auth.origins}、
+     * 改换驱动或收紧 {@code allow_hosts} 排除的绑定执行解绑。
+     */
+    void unbindForOverwrite(String conch, ConchDoc before, ConchDoc after) {
+        if (conch == null) {
+            return;
+        }
+        List<AuthBinding> outgoing = store.bindingsOf(Origin.LOCAL, conch);
+        if (!outgoing.isEmpty()) {
+            boolean uses = after != null && AuthenticatorChecks.uses(after);
+            String nextSite = uses ? site(Origin.LOCAL, after) : null;
+            for (AuthBinding binding : outgoing) {
+                if (!uses || !after.auth().use().equals(binding.authenticator().conch())) {
+                    leave(binding.account(), REASON_NO_LONGER_USES, Actors.SYNC);
+                } else if (nextSite == null || !binding.boundBaseUrl().equals(nextSite)) {
+                    leave(binding.account(), REASON_ADDRESS_CHANGED, Actors.SYNC);
+                }
+            }
+        }
+        List<AuthBinding> incoming = store.consumersOf(Origin.LOCAL, conch);
+        if (!incoming.isEmpty()) {
+            boolean isAuth = after != null && AuthenticatorChecks.isAuthenticator(after);
+            boolean originsWidened = isAuth && ConchDestinations.authOriginsWidened(before, after);
+            for (AuthBinding binding : incoming) {
+                if (!isAuth) {
+                    leave(binding.account(), REASON_NO_LONGER_USES, Actors.SYNC);
+                } else if (originsWidened) {
+                    leave(binding.account(), REASON_WIDENED, Actors.SYNC);
+                } else if (!allowed(after, Origin.LOCAL, binding.boundBaseUrl())) {
+                    leave(binding.account(), REASON_ADDRESS_CHANGED, Actors.SYNC);
+                }
+            }
+        }
     }
 
     public Check check(Origin origin, String conch, String account, String authAccount) {

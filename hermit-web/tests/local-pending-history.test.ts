@@ -271,6 +271,54 @@ describe('待确认覆盖', () => {
 
     expect(wrapper.get('[data-test="pending-confirm"]').attributes('disabled')).toBeDefined()
   })
+
+  it('正式授权器同源升级显示保留绑定提示，更换授权器或地址变化显示解绑提示，共享身份隐藏免询问复选框', async () => {
+    crab.pendingLocalOverwrites.mockResolvedValue({
+      pending: [
+        pending({
+          conch: 'official_keep',
+          addedDestinations: [],
+          boundOfficialAuth: true,
+          willUnbindAuth: false,
+          authChanged: false,
+          boundIdentity: false,
+        }),
+        pending({
+          conch: 'auth_unbind',
+          addedDestinations: ['https://other.example:443'],
+          boundOfficialAuth: true,
+          willUnbindAuth: true,
+          authChanged: true,
+          boundIdentity: false,
+        }),
+        pending({
+          conch: 'identity_pkg',
+          addedDestinations: [],
+          boundIdentity: true,
+          boundOfficialAuth: false,
+          willUnbindAuth: false,
+          authChanged: false,
+        }),
+      ],
+    })
+    const wrapper = await mountPage(ConchesView)
+    await flushPromises()
+
+    const cards = wrapper.findAll('[data-test="pending-overwrite"]')
+    expect(cards).toHaveLength(3)
+
+    expect(cards[0].get('[data-test="pending-auth-keep"]').text()).toContain('保留现有授权器绑定')
+    expect(cards[0].find('[data-test="pending-auth-unbind"]').exists()).toBe(false)
+    expect(cards[0].find('[data-test="pending-remember"]').exists()).toBe(true)
+
+    expect(cards[1].get('[data-test="pending-auth-changed"]').text()).toContain('认证方式或授权器配置有变化')
+    expect(cards[1].get('[data-test="pending-auth-unbind"]').text()).toContain('自动解除授权器绑定')
+    expect(cards[1].find('[data-test="pending-auth-keep"]').exists()).toBe(false)
+    expect(cards[1].find('[data-test="pending-remember"]').exists()).toBe(true)
+
+    expect(cards[2].get('[data-test="pending-identity-unbind"]').text()).toContain('移出共享身份')
+    expect(cards[2].find('[data-test="pending-remember"]').exists()).toBe(false)
+  })
 })
 
 describe('本地包历史', () => {

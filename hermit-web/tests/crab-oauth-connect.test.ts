@@ -59,7 +59,10 @@ describe('Crab 控制台连接上游', () => {
   it('显示未连接、已连接和到期时间，不显示令牌', async () => {
     const wrapper = await mountPanel([
       account('alice', { connected: false, expiresAt: null }),
-      account('bob', { connected: true, expiresAt: '2999-01-01T00:00:00Z' }),
+      account('bob', {
+        connected: true,
+        expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
+      }),
       account('carol', { connected: true, expiresAt: '2000-01-01T00:00:00Z' }),
     ])
     await flushPromises()

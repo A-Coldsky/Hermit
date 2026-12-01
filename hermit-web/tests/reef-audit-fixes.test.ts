@@ -57,7 +57,7 @@ import FailureGroups from '../apps/reef-admin/src/components/FailureGroups.vue'
 import ConchStats from '../apps/reef-admin/src/components/ConchStats.vue'
 import type { ConchVersion } from '../apps/reef-admin/src/api'
 
-const FUTURE = '2099-01-01T00:00:00.000Z'
+const FUTURE = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString()
 
 function makeVersion(overrides: Partial<ConchVersion> = {}): ConchVersion {
   return {

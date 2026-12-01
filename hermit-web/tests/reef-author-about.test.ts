@@ -20,7 +20,7 @@ vi.mock('../apps/reef-admin/src/auth', () => {
     user: 'admin',
     role: 'ADMIN' as 'ADMIN' | 'USER',
     token: 'tok',
-    expiresAt: '2099-01-01T00:00:00Z',
+    expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
   })
   return {
     session,

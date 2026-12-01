@@ -156,7 +156,7 @@ describe('版本表丢弃', () => {
 describe('USER 打开管理员页面', () => {
   it('送回概览时给出没有权限的提示', async () => {
     const warning = vi.spyOn(ElMessage, 'warning')
-    signIn('token', '2099-01-01T00:00:00Z', 'alice')
+    signIn('token', new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(), 'alice')
     setRole('USER')
     const { router } = await import('../apps/reef-admin/src/router')
     await router.push('/conches/upload')

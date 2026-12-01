@@ -48,7 +48,7 @@ async function fill(oldPassword: string, newPassword: string) {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  signIn('old-jwt', '2099-01-01T00:00:00Z', 'admin')
+  signIn('old-jwt', new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(), 'admin')
 })
 
 afterEach(() => {

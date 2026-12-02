@@ -1740,7 +1740,7 @@ final class McpCatalog {
         schema.put("minLength", 1);
         schema.put("maxLength", dev.hermit.crab.runtime.IdempotencyKeys.MAX_LENGTH);
         schema.put("description",
-                "可选（仅对支持幂等键的写操作生效，详见 describe_capability 的 supportsIdempotencyKey）。"
+                "可选。只有 describe_capability 返回 supportsIdempotencyKey 为 true 的能力才能传，其它能力传了返回 INVALID_INPUT。"
                         + "1–128 个可见 ASCII 字符的幂等键，用于超时或断连重试时防止重复提交："
                         + "重试同一笔操作必须复用同一个随机键，不同操作换新键或省略。");
         return schema;

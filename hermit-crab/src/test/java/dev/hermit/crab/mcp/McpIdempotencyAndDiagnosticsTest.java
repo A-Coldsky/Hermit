@@ -107,6 +107,22 @@ class McpIdempotencyAndDiagnosticsTest {
             assertThat(readReject.path("code").asText()).isEqualTo("INVALID_INPUT");
             assertThat(readReject.path("message").asText()).contains("只读调用").contains("idempotencyKey");
 
+            // 2.5) 回归：对外方法是 GET 的写类能力不支持幂等键，以前传了被接受但不生效；现在明确拒绝、不执行，
+            //      不带键照常可调。
+            JsonNode markDesc = structured(server.rpc(devKey.plaintext(), session, 203, "tools/call", Map.of(
+                    "name", McpCatalog.DESCRIBE,
+                    "arguments", Map.of("name", "mail_sys__mark_read"))));
+            assertThat(markDesc.path("supportsIdempotencyKey").asBoolean()).isFalse();
+            JsonNode getWriteReject = toolError(server.rpc(devKey.plaintext(), session, 204, "tools/call", Map.of(
+                    "name", McpCatalog.CALL_WRITE,
+                    "arguments", Map.of("name", "mail_sys__mark_read", "idempotencyKey", "k-get-1"))));
+            assertThat(getWriteReject.path("code").asText()).isEqualTo("INVALID_INPUT");
+            assertThat(getWriteReject.path("field").asText()).isEqualTo("idempotencyKey");
+            assertThat(getWriteReject.path("message").asText()).contains("不支持 idempotencyKey").contains("没有执行");
+            assertThat(structured(server.rpc(devKey.plaintext(), session, 205, "tools/call", Map.of(
+                    "name", McpCatalog.CALL_WRITE,
+                    "arguments", Map.of("name", "mail_sys__mark_read")))).path("ok").asText()).isEqualTo("yes");
+
             // 3) 首次写调用执行一次，无 Idempotent-Replayed 头。
             LinkedHashMap<String, Object> args1 = new LinkedHashMap<>();
             args1.put("to", "bob@example.com");
@@ -602,6 +618,16 @@ class McpIdempotencyAndDiagnosticsTest {
                     title: 状态
                     description: 只读查询
                     mcp: { read_only: true }
+                    steps:
+                      - set: { ok: "yes" }
+                    output: { ok: { type: string, description: 结果 } }
+                    examples: [{ input: {}, output: { ok: yes } }]
+                    notes: 测试
+                    related: []
+                  mark_read:
+                    title: 标记已读
+                    description: 把收件箱标记为已读
+                    method: GET
                     steps:
                       - set: { ok: "yes" }
                     output: { ok: { type: string, description: 结果 } }

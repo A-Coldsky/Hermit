@@ -36,9 +36,14 @@
 
 ## 构建与约束
 
-- 完整验证：`./mvnw -B verify`，先确认 `JAVA_HOME` 为 JDK 17。
-- 模块验证示例：`./mvnw -pl hermit-crab -am test -Dhermit.web.skip=true`。
-- `hermit-it` 依赖已打包 Reef jar 和 Crab test-jar；干净目录全量验证用 `verify`。
+- 完整验证：`./mvnw -B verify`，先确认 `JAVA_HOME` 为 JDK 17。单命令存在墙钟超时（如 10 分钟）的环境**不要**把五模块塞进一条 `./mvnw -B verify`，改按下方三段执行：
+  1. **迭代定点验证**：改哪测哪，后端用 `./mvnw -B -pl hermit-crab -am test -Dhermit.web.skip=true -Dtest=ClassA,ClassB -Dsurefire.failIfNoSpecifiedTests=false`（或对应模块），前端用 `cd hermit-web && npx vitest run tests/xxx.test.ts` 与 `npm run build`。
+  2. **合并前分段 + 并行全量回归**：
+     - 阶段 1（改动 `hermit-web` 或干净目录需打包前端静态资源）：`./mvnw -B -pl hermit-web install -Dhermit.web.skipTests=true`。
+     - 阶段 2（**可并行**，互不碰 `target/` 与端口）：一边跑 `cd hermit-web && npm test`，另一边跑 `./mvnw -B -pl hermit-common,hermit-crab install -Dhermit.web.skip=true`（产出普通 jar、`test-jar` 与 `-all.jar`）。
+     - 阶段 3（依赖阶段 2 产物）：`./mvnw -B -pl hermit-reef,hermit-it verify -Dhermit.web.skip=true`（内置新版 Crab fat JAR 并执行 Reef 测试与跨进程验收）。
+  3. **子代理协作边界**：只读调研或多模块交叉审查可并行派发 `research` 子代理；执行子代理共享工作区且受同一单命令超时限制，**禁止**并发执行两条写入同一模块 `target/` 或竞争固定本地端口（如 Crab 默认 `7777`）的 Maven 命令，只在不冲突的工具链之间并行（如 `hermit-web` Vitest 与 Java 后端测试），或用单个子代理隔离冗长回归日志。
+- `hermit-it` 依赖已打包 Reef jar 和 Crab test-jar；干净目录单命令全量入口是 `verify`，分段执行时靠阶段 2 的 `install` 写入本地仓库。
 - Crab 构建产出普通 jar（供 `hermit-it` 与开发 classpath 使用）以及附加产物 `hermit-crab-<version>-all.jar`（独立可执行 fat JAR，仅需 JDK 17 运行，排除了 `hermit-web/reef-admin/**`）。`hermit-reef` 在 `prepare-package` 阶段将同版本 `hermit-crab-<version>-all.jar` 内置进 `BOOT-INF/classes/bundled-crab/`（仅通过 `pom` 依赖控制 Reactor 顺序，不污染 Reef 运行时 classpath），开箱即可在「下载 Crab」页下载；管理员亦可通过管理台上传新版覆盖（存在 `data-dir/downloads/managed/`，仅保留当前与上一版，支持回退与恢复内置默认）。
 - 缺陷修复添加针对行为的回归测试；文档修改检查链接、命令与源码一致性。
 - 不复制真实 `.env`、`~/.hermit`、`reef-data`、数据库、密钥或凭证到代码/文档/测试输出。测试用临时目录和模拟服务。

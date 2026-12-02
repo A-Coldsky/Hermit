@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.MessageFormat;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -24,8 +25,13 @@ import java.util.logging.Logger;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import dev.hermit.crab.config.CrabConfig;
+import dev.hermit.crab.config.CrabConfigLoader;
 import dev.hermit.crab.engine.LoginInputMessages;
+import dev.hermit.crab.runtime.CrabRuntime;
 import dev.hermit.crab.runtime.CrabServer;
+import dev.hermit.crab.store.CrabPaths;
+import dev.hermit.crab.testing.MutableClock;
 import dev.hermit.crab.testing.SecretChecks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -79,7 +85,11 @@ class LoginCaptchaAcceptanceTest {
                       enabled: false
                     """);
             Function<String, String> env = name -> "HERMIT_HOME".equals(name) ? home.toString() : null;
-            try (CrabServer crab = CrabServer.start(env); LogCapture logs = new LogCapture()) {
+            MutableClock clock = new MutableClock(Instant.now());
+            CrabPaths paths = CrabPaths.fromEnvironment(env);
+            CrabConfig config = CrabConfigLoader.load(paths);
+            CrabRuntime runtime = CrabRuntime.open(paths, config, env, clock);
+            try (CrabServer crab = startOrClose(runtime); LogCapture logs = new LogCapture()) {
                 String base = "http://127.0.0.1:" + crab.port();
                 List<String> watched = new ArrayList<>();
                 importPackage(base, packageYaml(conch, site.baseUrl(), "1.0.0", "第一版测试夹具。", image), false);
@@ -94,7 +104,6 @@ class LoginCaptchaAcceptanceTest {
                 assertThat(apiKey).startsWith("hk_");
 
                 HttpResponse<String> paused = call(base, conch, apiKey, ALICE, "hold-alice", "{}");
-                long pausedAt = System.nanoTime();
                 assertThat(paused.statusCode()).isEqualTo(409);
                 JsonNode pausedBody = json(paused);
                 assertThat(pausedBody.path("error").path("code").asText()).isEqualTo("LOGIN_INPUT_REQUIRED");
@@ -123,9 +132,9 @@ class LoginCaptchaAcceptanceTest {
                 assertThat(view.path("canResend").asBoolean()).isTrue();
                 assertThat(view.path("expiresAt").asText()).contains("T");
                 if (image) {
-                    assertThat(view.path("resendAfter").asInt()).isBetween(1, 2);
+                    assertThat(view.path("resendAfter").asInt()).isEqualTo(2);
                 } else {
-                    assertThat(view.path("resendAfter").asInt()).isBetween(50, 60);
+                    assertThat(view.path("resendAfter").asInt()).isEqualTo(60);
                     SecretChecks.absent(site.lastSendBody(), first.answer());
                 }
                 JsonNode aliceRow = account(base, conch, ALICE);
@@ -150,7 +159,16 @@ class LoginCaptchaAcceptanceTest {
                 assertThat(site.challenges()).hasSize(1);
                 watched.add(again.body());
 
-                sleepUntil(pausedAt, image ? 2_100 : 61_000);
+                clock.advance(Duration.ofSeconds(image ? 1 : 59));
+                HttpResponse<String> almostReady = consoleRaw(
+                        base, "POST", "/console/api/conches/" + conch + "/accounts/" + ALICE + "/login-input/resend", "{}");
+                assertThat(almostReady.statusCode()).isEqualTo(409);
+                assertThat(json(almostReady).path("error").path("code").asText()).isEqualTo("CONFLICT");
+                assertThat(json(almostReady).path("error").path("message").asText()).isEqualTo(LoginInputMessages.TOO_FAST);
+                assertThat(site.challenges()).hasSize(1);
+                watched.add(almostReady.body());
+
+                clock.advance(Duration.ofSeconds(1));
                 HttpResponse<String> resent = consoleRaw(
                         base, "POST", "/console/api/conches/" + conch + "/accounts/" + ALICE + "/login-input/resend", "{}");
                 assertThat(resent.statusCode()).as(safe(resent.body(), List.of(apiKey))).isEqualTo(200);
@@ -426,10 +444,12 @@ class LoginCaptchaAcceptanceTest {
         return http.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
     }
 
-    private static void sleepUntil(long started, long delayMillis) throws InterruptedException {
-        long remain = TimeUnit.NANOSECONDS.toMillis(started + TimeUnit.MILLISECONDS.toNanos(delayMillis) - System.nanoTime());
-        if (remain > 0) {
-            Thread.sleep(remain);
+    private static CrabServer startOrClose(CrabRuntime runtime) {
+        try {
+            return CrabServer.start(runtime);
+        } catch (RuntimeException ex) {
+            runtime.close();
+            throw ex;
         }
     }
 

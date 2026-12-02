@@ -454,6 +454,14 @@ class FileStageHttpTest {
             assertThat(ApiJsonReader.data(ok.body()).path("size").asLong()).isEqualTo(3000);
             assertThat(listFiles(tmp)).isEmpty();
             assertThat(postMultipart(client, url, "z").statusCode()).isEqualTo(404);
+
+            // 超限的 multipart 也算票据的失败次数：到上限后票据作废，不能一直拿来灌正文。
+            String spent = server.base() + "/api/-/uploads/"
+                    + server.runtime.fileStage().createUploadTicket(null, null, null).token();
+            for (int i = 0; i < dev.hermit.crab.files.FileStage.MAX_TICKET_FAILURES; i++) {
+                assertThat(postMultipart(client, spent, big).statusCode()).isEqualTo(400);
+            }
+            assertThat(postMultipart(client, spent, "y").statusCode()).isEqualTo(404);
         }
     }
 

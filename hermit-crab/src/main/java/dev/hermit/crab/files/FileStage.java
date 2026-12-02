@@ -320,6 +320,24 @@ public final class FileStage implements AutoCloseable {
     }
 
     /**
+     * multipart 正文没能解析出文件（超限、格式错）时记一次失败，和 {@link #completeUploadTicket} 里的失败共用
+     * {@link #MAX_TICKET_FAILURES} 这个额度，免得同一张票据被反复拿来灌正文。
+     */
+    public void failUploadTicket(String token) {
+        synchronized (capacity) {
+            TicketEntry entry = ticketsByToken.get(token);
+            if (entry == null || entry.state != TicketState.PENDING) {
+                return;
+            }
+            entry.failures++;
+            if (entry.failures >= MAX_TICKET_FAILURES || !entry.expiresAt.isAfter(clock.instant())) {
+                entry.state = TicketState.CONSUMED;
+                removeTicketLocked(entry);
+            }
+        }
+    }
+
+    /**
      * 通过一次性票据上传文件。仅在上传成功提交后作废票据；若因超限或传输中断失败，会清理半截文件
      * 并允许在有效期内重试（最多 {@link #MAX_TICKET_FAILURES} 次）。并发双写返回 409。
      */

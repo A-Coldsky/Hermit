@@ -385,12 +385,14 @@ public final class CrabHttpServer implements AutoCloseable {
                 try {
                     uploaded = ctx.req().getPart("file");
                 } catch (IllegalStateException | jakarta.servlet.ServletException | IOException ex) {
+                    runtime.fileStage().failUploadTicket(ticketToken);
                     ctx.header("Connection", "close");
                     GatewayResponses.writeError(ctx, 400, ErrorCode.INVALID_INPUT,
                             "multipart 上传体无效或文件超过暂存区的单文件上限");
                     return;
                 }
                 if (uploaded == null) {
+                    runtime.fileStage().failUploadTicket(ticketToken);
                     GatewayResponses.writeError(ctx, 400, ErrorCode.INVALID_INPUT, "multipart 请求缺少 file 字段");
                     return;
                 }

@@ -1963,7 +1963,7 @@ final class AuthoringCalls {
                     sections.add("steps");
                 }
                 case ValidationCodes.REQUEST_BODY, ValidationCodes.QUERY_STYLE -> {
-                    hints.add("request 中 body、form、json、multipart、body_file 五选一互斥，body 必须是字符串模板，download.fallback_text_types 需是非空 MIME 列表，download.from_json（及可选 filename_json、content_type_json）需是以 $ 开头的确定性 JSON 路径；query_style 只允许 url 或 form。");
+                    hints.add("request 中 body、form、json、multipart、body_file 五选一互斥，body 必须是字符串模板，download.fallback_text_types 需是非空 MIME 列表，download.from_json（及可选 filename_json、content_type_json）需是以 $ 开头的确定性 JSON 路径且不能与 fallback_text_types 同时使用；query_style 只允许 url 或 form。");
                     if (fileRelated) {
                         sections.add("上传和下载文件");
                     }

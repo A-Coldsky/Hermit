@@ -90,6 +90,15 @@ class McpErrorsTest {
                 .contains("请勿立刻重试")
                 .contains("hermit_dev__debug_trace_list");
 
+        String mixedTimeout = McpErrors.toolHint("TIMEOUT",
+                "执行超时：停在第 0 步 request（已耗时 3.0 秒，其中等待账号锁 1.8 秒，能力超时上限 3 秒）");
+        assertThat(mixedTimeout)
+                .contains("排队拿锁后剩余时间不足")
+                .contains("单个能力执行超时上限")
+                .contains("hermit_dev__debug_trace_list")
+                .contains("idempotencyKey")
+                .doesNotContain("等锁超时");
+
         String stepTimeout = McpErrors.toolHint("TIMEOUT",
                 "执行超时：停在第 0 步 request（已耗时 180 秒，能力超时上限 180 秒）");
         assertThat(stepTimeout)

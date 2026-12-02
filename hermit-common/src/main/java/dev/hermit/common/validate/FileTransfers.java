@@ -53,6 +53,8 @@ public final class FileTransfers {
             "必须是以 $ 开头的确定性 JSON 路径（支持 .field、['field'] 和 [0]，不支持通配符、.. 或过滤表达式）";
     public static final String FROM_JSON_META_REQUIRES_SOURCE =
             "download.filename_json 和 download.content_type_json 只能与 download.from_json 一起使用";
+    public static final String FROM_JSON_EXCLUSIVE =
+            "download.from_json 与 download.fallback_text_types 不能同时使用（from_json 已保留紧凑 JSON 并在非 JSON 响应时自动回退为文本）";
     public static final String AUTH_STEPS = "登录步骤和 alive_check 不支持 multipart、body_file 和 download，只能写在能力的步骤里";
     public static final String MCP_DRIVER = "driver: mcp 的规则包不支持 type: file、multipart、body_file、input_files 和 download";
     public static final String INPUT_FILES_AUTH = "input_files 只能在能力步骤和返回值里使用";

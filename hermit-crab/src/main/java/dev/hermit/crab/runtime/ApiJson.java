@@ -76,6 +76,10 @@ public final class ApiJson {
         }
     }
 
+    public static <T> T convert(JsonNode node, Class<T> type) {
+        return MAPPER.convertValue(node, type);
+    }
+
     private static boolean blank(byte[] json) {
         for (byte value : json) {
             if (value != ' ' && value != '\n' && value != '\r' && value != '\t') {

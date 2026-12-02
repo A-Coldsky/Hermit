@@ -684,12 +684,13 @@ final class HttpCalls {
                     headerMap.putIfAbsent(header.getName().toLowerCase(Locale.ROOT), header.getValue());
                 }
                 FileMode fileMode = FILE_MODE.get();
-                boolean file = fileMode != null && fileMode.bodyLimit > 0 && status >= 200 && status < 300
+                boolean downloadEligible = fileMode != null && fileMode.bodyLimit > 0 && status >= 200 && status < 300;
+                boolean jsonFileMode = downloadEligible && fileMode.jsonDownload != null;
+                boolean file = downloadEligible && !jsonFileMode
                         && !FileSteps.shouldFallbackToText(
                                 fileMode.fallbackTextTypes,
                                 headerMap.get("content-disposition"),
                                 headerMap.get("content-type"));
-                boolean jsonFileMode = file && fileMode.jsonDownload != null;
                 String decoded;
                 byte[] bodyBytes;
                 boolean endedByIdle;

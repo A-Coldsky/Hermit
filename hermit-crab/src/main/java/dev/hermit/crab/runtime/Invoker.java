@@ -99,6 +99,9 @@ public final class Invoker {
      * 执行结束就移除，不随历史键的数量增长（审计 A05）。
      */
     private final ConcurrentHashMap<String, CompletableFuture<Void>> idempotencyInFlight = new ConcurrentHashMap<>();
+    /** 为 driver: mcp 的幂等回放保留原始 content/structuredContent/upstreamToolError（不改 DB 结构，重启后从信封降级还原）。 */
+    private static final int MAX_MCP_REPLAY_CACHE = 2048;
+    private final ConcurrentHashMap<String, CachedMcpPayload> mcpReplayPayloads = new ConcurrentHashMap<>();
     private volatile ReportQueue reportQueue;
     private volatile java.util.function.Predicate<String> officialReportFilter = conch -> true;
     private volatile KnownSecrets knownSecrets = KnownSecrets.empty();
@@ -498,11 +501,12 @@ public final class Invoker {
                 if (downloads && !stagedFilesLive(stored.get().envelope(), apiKeyId)) {
                     // 下载产物已到期、被删除或重启清空：不回放死链接，清掉旧缓存后重新执行。
                     idempotency.delete(origin, doc.conch(), account.account(), action, apiKeyId, key);
+                    mcpReplayPayloads.remove(lockId);
                 } else {
                     if (!sameBody(stored.get().bodySha256(), bodySha256)) {
                         return requestOnly(traceId, ErrorCode.IDEMPOTENCY_CONFLICT, IDEMPOTENCY_CONFLICT);
                     }
-                    return replay(stored.get().envelope());
+                    return replay(stored.get().envelope(), lockId, "mcp".equals(doc.driver()));
                 }
             }
             Map<String, Object> staged;
@@ -523,6 +527,9 @@ public final class Invoker {
                         key,
                         new String(outcome.body(), java.nio.charset.StandardCharsets.UTF_8),
                         bodySha256);
+                if (outcome.mcpCall() != null) {
+                    cacheMcpReplayPayload(lockId, outcome.mcpCall(), maxAge);
+                }
             }
             return outcome;
         } finally {
@@ -744,13 +751,64 @@ public final class Invoker {
         return stored.equals(incoming);
     }
 
-    private InvokeOutcome replay(String envelope) {
+    private InvokeOutcome replay(String envelope, String lockId, boolean mcpDriver) {
         JsonNode node = ApiJson.tree(envelope);
+        McpCallPayload payload = null;
+        if (mcpDriver) {
+            CachedMcpPayload cached = mcpReplayPayloads.get(lockId);
+            if (cached != null) {
+                payload = cached.payload();
+            } else {
+                payload = reconstructMcpPayload(node);
+            }
+        }
         return new InvokeOutcome(
                 ApiEnvelope.status(node),
                 ApiJson.bytes(envelope),
                 ApiEnvelope.traceId(node),
-                true);
+                true,
+                payload);
+    }
+
+    private void cacheMcpReplayPayload(String lockId, McpCallPayload payload, Duration ttl) {
+        Instant now = Instant.now();
+        if (mcpReplayPayloads.size() >= MAX_MCP_REPLAY_CACHE) {
+            mcpReplayPayloads.entrySet().removeIf(e -> !e.getValue().expiresAt().isAfter(now));
+            if (mcpReplayPayloads.size() >= MAX_MCP_REPLAY_CACHE) {
+                mcpReplayPayloads.clear();
+            }
+        }
+        mcpReplayPayloads.put(lockId, new CachedMcpPayload(payload, now.plus(ttl)));
+    }
+
+    /** 进程重启后内存缓存为空时，从持久化 HTTP 信封无损或平滑还原 driver: mcp 的回放载荷。 */
+    private static McpCallPayload reconstructMcpPayload(JsonNode envelope) {
+        if (envelope == null || !envelope.isObject()) {
+            return null;
+        }
+        boolean ok = envelope.path("success").asBoolean(false);
+        JsonNode data = envelope.get("data");
+        if (!ok) {
+            if (data != null && data.isArray()) {
+                @SuppressWarnings("unchecked")
+                List<Object> content = ApiJson.convert(data, List.class);
+                return new McpCallPayload(content, null, true);
+            }
+            return null;
+        }
+        if (data != null && data.isObject() && data.size() == 1 && data.has("content") && data.get("content").isArray()) {
+            @SuppressWarnings("unchecked")
+            List<Object> content = ApiJson.convert(data.get("content"), List.class);
+            return new McpCallPayload(content, null, false);
+        }
+        Object structured = data == null || data.isNull()
+                ? null
+                : ApiJson.convert(data, Object.class);
+        String text = data == null || data.isNull() ? "{}" : ApiJson.write(structured);
+        return new McpCallPayload(List.of(Map.of("type", "text", "text", text)), structured, false);
+    }
+
+    private record CachedMcpPayload(McpCallPayload payload, Instant expiresAt) {
     }
 
     private InvokeOutcome execute(

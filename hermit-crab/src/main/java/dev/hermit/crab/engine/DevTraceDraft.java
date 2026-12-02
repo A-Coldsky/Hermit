@@ -57,6 +57,8 @@ public final class DevTraceDraft {
     private Boolean loginOk;
     private boolean aliveCheckRan;
     private Boolean aliveCheckOk;
+    private Map<String, Object> outcome;
+    private long lockWaitMs;
     private Map<String, Object> timeout;
     private boolean collectDerived;
     private boolean traceOnlyDerived;
@@ -149,6 +151,21 @@ public final class DevTraceDraft {
         }
     }
 
+    public void lockWaitMs(long lockWaitMs) {
+        this.lockWaitMs = Math.max(0L, lockWaitMs);
+    }
+
+    public void outcome(boolean ok, String errorCode, long durationMs, boolean timedOut) {
+        LinkedHashMap<String, Object> info = new LinkedHashMap<>();
+        info.put("ok", ok);
+        if (errorCode != null && !errorCode.isBlank()) {
+            info.put("errorCode", errorCode);
+        }
+        info.put("timedOut", timedOut);
+        info.put("durationMs", Math.max(0L, durationMs));
+        this.outcome = info;
+    }
+
     public void timeout(
             String reason,
             String phase,
@@ -156,6 +173,18 @@ public final class DevTraceDraft {
             String stepType,
             long elapsedMs,
             long deadlineMs
+    ) {
+        timeout(reason, phase, stepIndex, stepType, elapsedMs, deadlineMs, 0L);
+    }
+
+    public void timeout(
+            String reason,
+            String phase,
+            Integer stepIndex,
+            String stepType,
+            long elapsedMs,
+            long deadlineMs,
+            long lockWaitMs
     ) {
         LinkedHashMap<String, Object> info = new LinkedHashMap<>();
         info.put("reason", reason);
@@ -169,6 +198,9 @@ public final class DevTraceDraft {
             info.put("stepType", stepType);
         }
         info.put("elapsedMs", Math.max(0L, elapsedMs));
+        if (lockWaitMs > 0L) {
+            info.put("lockWaitMs", lockWaitMs);
+        }
         info.put("deadlineMs", Math.max(0L, deadlineMs));
         this.timeout = info;
     }
@@ -231,7 +263,13 @@ public final class DevTraceDraft {
         session.put("cookieCount", cookieNames == null ? 0 : cookieNames.size());
         session.put("stored", sessionStored);
         LinkedHashMap<String, Object> document = base("http");
+        if (outcome != null) {
+            document.put("outcome", new LinkedHashMap<>(outcome));
+        }
         document.put("session", session);
+        if (lockWaitMs > 0L) {
+            document.put("lockWaitMs", lockWaitMs);
+        }
         if (timeout != null) {
             document.put("timeout", new LinkedHashMap<>(timeout));
         }
@@ -424,6 +462,7 @@ public final class DevTraceDraft {
 
     private static String renderMasked(Map<String, Object> document, Redactor redactor, String failure) {
         try {
+            Map<Integer, String> computedFileSha256 = captureStepFileSha256(document);
             Object stripped = stripHeaders(document);
             Redactor mask = redactor == null ? Redactor.of(Set.of()) : redactor;
             Object masked = OutputMask.apply(stripped, mask);
@@ -431,6 +470,7 @@ public final class DevTraceDraft {
                 return failure;
             }
             Map<String, Object> copy = mutableMap(masked);
+            restoreStepFileSha256(copy, computedFileSha256);
             maskDownloadUrls(copy);
             maskCredentialBodies(copy, mask);
             clipStepErrors(copy);
@@ -443,6 +483,52 @@ public final class DevTraceDraft {
             LOG.warning("dev trace redaction failed: " + ex.getClass().getName());
             return failure;
         }
+    }
+
+    /** Crab 自己根据暂存文件字节计算的 SHA-256 元数据不是秘密，避免被上游同名提取字段误打码成 ***。 */
+    private static Map<Integer, String> captureStepFileSha256(Map<String, Object> document) {
+        Object raw = document.get("steps");
+        if (!(raw instanceof List<?> steps) || steps.isEmpty()) {
+            return Map.of();
+        }
+        LinkedHashMap<Integer, String> out = new LinkedHashMap<>();
+        for (int i = 0; i < steps.size(); i++) {
+            if (steps.get(i) instanceof Map<?, ?> step
+                    && step.get("file") instanceof Map<?, ?> file
+                    && file.get("sha256") instanceof String hex
+                    && isLowerSha256(hex)) {
+                out.put(i, hex);
+            }
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void restoreStepFileSha256(Map<String, Object> document, Map<Integer, String> saved) {
+        if (saved.isEmpty() || !(document.get("steps") instanceof List<?> steps)) {
+            return;
+        }
+        for (Map.Entry<Integer, String> entry : saved.entrySet()) {
+            int idx = entry.getKey();
+            if (idx >= 0 && idx < steps.size()
+                    && steps.get(idx) instanceof Map<?, ?> step
+                    && step.get("file") instanceof Map<?, ?> file) {
+                ((Map<Object, Object>) file).put("sha256", entry.getValue());
+            }
+        }
+    }
+
+    private static boolean isLowerSha256(String value) {
+        if (value == null || value.length() != 64) {
+            return false;
+        }
+        for (int i = 0; i < 64; i++) {
+            char c = value.charAt(i);
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** 暂存区下载链接不需要 API Key，追踪里把令牌段替换成 ***，不影响正常调用返回值。 */

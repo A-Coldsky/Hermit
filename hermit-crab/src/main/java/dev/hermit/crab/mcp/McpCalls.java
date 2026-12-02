@@ -456,6 +456,13 @@ final class McpCalls {
             return fail(attempt, "FORBIDDEN", READ_ONLY_KEY);
         }
         // 先于开发者工具分流：否则 call_capability(name=hermit_dev__read_yaml, conch=…) 仍会丢参数。
+        if (entry == CapabilityKind.READ && arguments.containsKey("idempotencyKey")) {
+            return failAsRequest(
+                    attempt,
+                    "INVALID_INPUT",
+                    "只读调用（call_capability）不需要也不接受 idempotencyKey，请省略该参数。",
+                    "idempotencyKey");
+        }
         List<String> allowedFields = entry == CapabilityKind.READ ? READ_CALL_FIELDS : WRITE_CALL_FIELDS;
         String fieldHint = entry == CapabilityKind.READ
                 ? "只接受 name、arguments、account；能力参数要放进 arguments。"
@@ -799,6 +806,18 @@ final class McpCalls {
             item.put("conch", row.conch());
             item.put("account", row.account());
             item.put("action", row.action());
+            if (row.ok() != null) {
+                item.put("ok", row.ok());
+            }
+            if (row.errorCode() != null) {
+                item.put("errorCode", row.errorCode());
+            }
+            if (row.timedOut() != null) {
+                item.put("timedOut", row.timedOut());
+            }
+            if (row.durationMs() != null) {
+                item.put("durationMs", row.durationMs());
+            }
             item.put("createdAt", row.createdAt() == null ? null : row.createdAt().toString());
             item.put("expiresAt", row.expiresAt() == null ? null : row.expiresAt().toString());
             traces.add(item);
@@ -851,6 +870,7 @@ final class McpCalls {
             row.put("phase", call.phase());
             row.put("exclusive", call.exclusive());
             row.put("elapsedMs", call.elapsedMs());
+            row.put("waitingCount", call.waitingCount());
             row.put("traceId", call.traceId());
             out.add(row);
         }
@@ -1033,6 +1053,9 @@ final class McpCalls {
         }
         String code = envelope.path("error").path("code").asText("INTERNAL");
         String message = envelope.path("error").path("message").asText("");
+        if ("IDEMPOTENCY_CONFLICT".equals(code) && Invoker.IDEMPOTENCY_CONFLICT.equals(message)) {
+            message = "同一个 idempotencyKey 已用于另一组参数，无法重复使用。";
+        }
         if (outcome.requestOnly()) {
             return failAsRequest(attempt, code, message);
         }
@@ -1048,7 +1071,13 @@ final class McpCalls {
         McpCallPayload payload = outcome.mcpCall();
         try {
             if (envelope.path("success").asBoolean(false) && !payload.upstreamToolError()) {
-                return mcpResult(payload.content(), payload.structuredContent(), false);
+                java.util.List<Object> content = payload.content();
+                if (outcome.replayed()) {
+                    java.util.ArrayList<Object> withNote = new java.util.ArrayList<>(content);
+                    withNote.add(Map.of("type", "text", "text", REPLAYED_SUCCESS_NOTE));
+                    content = withNote;
+                }
+                return mcpResult(content, payload.structuredContent(), false);
             }
             LinkedHashMap<String, Object> structured = new LinkedHashMap<>();
             if (payload.copyStructured() != null) {
@@ -1058,9 +1087,18 @@ final class McpCalls {
             error.put("code", envelope.path("error").path("code").asText("UPSTREAM_ERROR"));
             error.put("message", envelope.path("error").path("message").asText(""));
             error.put("upstreamToolError", true);
+            if (outcome.replayed()) {
+                error.put("replayed", true);
+            }
             error.put("traceId", envelope.path("traceId").asText(attempt.traceId()));
             structured.put("error", error);
-            return mcpResult(payload.content(), structured, true);
+            java.util.List<Object> content = payload.content();
+            if (outcome.replayed()) {
+                java.util.ArrayList<Object> withNote = new java.util.ArrayList<>(content);
+                withNote.add(Map.of("type", "text", "text", REPLAYED_ERROR_HINT));
+                content = withNote;
+            }
+            return mcpResult(content, structured, true);
         } catch (RuntimeException ex) {
             return toolError("INTERNAL", "internal error", null, attempt.directory(), attempt.traceId());
         }

@@ -6,6 +6,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import dev.hermit.common.model.Action;
+import dev.hermit.common.model.ConchDoc;
+import dev.hermit.common.model.FlowSteps;
+import dev.hermit.common.model.Step;
 import dev.hermit.common.version.SemVer;
 
 /**
@@ -116,5 +120,56 @@ public final class FileTransfers {
                 && (options.get("from_json") != null
                 || options.get("filename_json") != null
                 || options.get("content_type_json") != null);
+    }
+
+    /**
+     * 1.16.0 之前 {@code input_files} 只是普通变量名。声明更低版本、并且自己写过这个变量的旧包继续按普通变量处理，
+     * 升级 Crab 后照常载入；声明 1.16.0 及以上的包里它是只读的文件元数据。
+     */
+    public static boolean legacyInputFilesVariable(ConchDoc doc) {
+        if (doc == null || doc.minCrabVersion() == null || doc.minCrabVersion().compareTo(V1_16) >= 0) {
+            return false;
+        }
+        if (doc.auth() != null && writesInputFiles(doc.auth().steps())) {
+            return true;
+        }
+        for (Action action : doc.actions().values()) {
+            if (writesInputFiles(action.steps())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean writesInputFiles(List<Step> steps) {
+        if (steps == null) {
+            return false;
+        }
+        for (Step step : FlowSteps.flat(steps)) {
+            Map<String, Object> def = step.def();
+            if (def == null) {
+                continue;
+            }
+            switch (step.type()) {
+                case "extract", "set" -> {
+                    if (def.containsKey(INPUT_FILES_VAR)) {
+                        return true;
+                    }
+                }
+                case "script", "ask" -> {
+                    if (INPUT_FILES_VAR.equals(def.get("into"))) {
+                        return true;
+                    }
+                }
+                case "repeat" -> {
+                    if (def.get("collect") instanceof Map<?, ?> collect && collect.containsKey(INPUT_FILES_VAR)) {
+                        return true;
+                    }
+                }
+                default -> {
+                }
+            }
+        }
+        return false;
     }
 }

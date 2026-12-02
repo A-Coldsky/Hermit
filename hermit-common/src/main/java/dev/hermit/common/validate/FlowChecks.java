@@ -169,7 +169,7 @@ final class FlowChecks {
             String child = path + "." + target;
             if (!NAME.matcher(target).matches()) {
                 errors.add(flow(child, "collect 的键是汇总后的变量名，只能用字母、数字和下划线"));
-            } else if (ConchValidator.RESERVED_NAMES.contains(target)) {
+            } else if (ConchValidator.reservedName(target)) {
                 errors.add(ConchValidator.issue(ValidationCodes.RESERVED_VARIABLE, child, "不能写入保留变量 " + target));
             }
             if (!(entry.getValue() instanceof String source) || !VARIABLE.matcher(source).matches()) {

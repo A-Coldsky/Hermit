@@ -260,6 +260,176 @@ class FileStageHttpTest {
         }
     }
 
+    @Test
+    void configYmlFilesDefaultsApplyWhenDbEmptyAndConsoleOverrideWins() throws Exception {
+        Path home = temp.resolve("config-files-home");
+        CrabConfig custom = CrabConfig.defaults()
+                .withListen("127.0.0.1", 0)
+                .withFiles(new dev.hermit.crab.files.FileStageSettings(1200, 4096, 16384), 180);
+        try (TestServer server = TestServer.open(home, PASSWORD, custom)) {
+            JsonNode listed = server.console("GET", "/console/api/files", null, true).json().path("data");
+            assertThat(listed.path("settings").path("ttlSeconds").asInt()).isEqualTo(1200);
+            assertThat(listed.path("settings").path("maxFileBytes").asLong()).isEqualTo(4096);
+            assertThat(listed.path("settings").path("maxTotalBytes").asLong()).isEqualTo(16384);
+            assertThat(server.runtime.fileStage().uploadTicketTtlSeconds()).isEqualTo(180);
+
+            // Console update writes to H2 and overrides config.yml across restart.
+            TestServer.Reply updated = server.console("PUT", "/console/api/files/settings",
+                    "{\"ttlSeconds\":900,\"maxFileBytes\":8192,\"maxTotalBytes\":32768}", true);
+            assertThat(updated.status()).as(updated.body()).isEqualTo(200);
+        }
+        try (dev.hermit.crab.runtime.CrabRuntime reopened = dev.hermit.crab.runtime.CrabRuntime.open(
+                new dev.hermit.crab.store.CrabPaths(home), custom)) {
+            assertThat(reopened.fileStage().settings().ttlSeconds()).isEqualTo(900);
+            assertThat(reopened.fileStage().settings().maxFileBytes()).isEqualTo(8192);
+            assertThat(reopened.fileStage().settings().maxTotalBytes()).isEqualTo(32768);
+        }
+    }
+
+    @Test
+    void tieredKeyPermissionsAndPresignedUploadTicketEndpointsWorkEndToEnd() throws Exception {
+        CrabConfig config = CrabConfig.defaults().withListen("127.0.0.1", 0);
+        try (TestServer server = TestServer.open(temp.resolve("tickets-http"), PASSWORD, config)) {
+            // Before any type: file conch exists, full-scope writable Key is allowed while scoped non-file Key is denied.
+            var fullKey = server.apiKey;
+            var readOnlyKey = server.runtime.admin().createApiKey(
+                    "ro", new dev.hermit.crab.store.ApiKeyScope(java.util.Set.of(), java.util.Set.of(), true),
+                    Actors.CONSOLE);
+            var legacyScopedKey = server.runtime.admin().createApiKey(
+                    "legacy-only",
+                    new dev.hermit.crab.store.ApiKeyScope(java.util.Set.of("legacy_oa"), java.util.Set.of(), false),
+                    Actors.CONSOLE);
+            var devScopedKey = server.runtime.admin().createApiKey(
+                    "dev-only",
+                    new dev.hermit.crab.store.ApiKeyScope(
+                            java.util.Set.of("legacy_oa"), java.util.Set.of(), false, false, java.util.Set.of(), true),
+                    Actors.CONSOLE);
+
+            HttpClient client = HttpClient.newHttpClient();
+            assertThat(postFile(client, server.base(), fullKey.plaintext(), "full.txt", "ok").statusCode())
+                    .isEqualTo(200);
+            assertThat(postFile(client, server.base(), readOnlyKey.plaintext(), "ro.txt", "no").statusCode())
+                    .isEqualTo(403);
+            HttpResponse<String> deniedScoped = postFile(
+                    client, server.base(), legacyScopedKey.plaintext(), "no.txt", "no");
+            assertThat(deniedScoped.statusCode()).isEqualTo(403);
+            assertThat(deniedScoped.body()).contains("FORBIDDEN");
+
+            // devTools key denied when devMode off, allowed once devMode turned on.
+            assertThat(postFile(client, server.base(), devScopedKey.plaintext(), "dev.txt", "no").statusCode())
+                    .isEqualTo(403);
+            server.runtime.debug().setEnabled(true, Actors.CONSOLE);
+            assertThat(postFile(client, server.base(), devScopedKey.plaintext(), "dev.txt", "yes").statusCode())
+                    .isEqualTo(200);
+            server.runtime.debug().setEnabled(false, Actors.CONSOLE);
+
+            // Import file_oa and verify dynamic scope derivation + disable/enable flip.
+            String yaml = TestServer.conchYaml()
+                    .replaceFirst("(?m)^conch:.*$", "conch: file_oa")
+                    .replaceFirst("(?m)^min_crab_version:.*$", "min_crab_version: 1.8.0")
+                    .replaceFirst("(?m)^actions:\\n", "actions:\n" + ACTIONS);
+            server.runtime.localConches().importBytes(yaml.getBytes(StandardCharsets.UTF_8), Actors.CONSOLE);
+            server.runtime.admin().createAccount("file_oa", "alice", Actors.CONSOLE);
+            server.runtime.admin().writeCredentials(
+                    server.runtime.registry().find("file_oa").orElseThrow(),
+                    "alice", java.util.Map.of("username", "alice", "password", PASSWORD), Actors.CONSOLE);
+            server.runtime.admin().putConfig(
+                    server.runtime.registry().find("file_oa").orElseThrow(),
+                    "base_url", server.fixture.baseUrl(), Actors.CONSOLE);
+
+            var fileScopedKey = server.runtime.admin().createApiKey(
+                    "file-scoped",
+                    new dev.hermit.crab.store.ApiKeyScope(java.util.Set.of("file_oa"), java.util.Set.of(), false),
+                    Actors.CONSOLE);
+            assertThat(postFile(client, server.base(), fileScopedKey.plaintext(), "ok.txt", "yes").statusCode())
+                    .isEqualTo(200);
+            // Disabling the only type: file action immediately revokes upload permission dynamically!
+            server.runtime.setCapabilityDisabled("file_oa", "upload_attachment", true, Actors.CONSOLE);
+            assertThat(postFile(client, server.base(), fileScopedKey.plaintext(), "no.txt", "no").statusCode())
+                    .isEqualTo(403);
+            server.runtime.setCapabilityDisabled("file_oa", "upload_attachment", false, Actors.CONSOLE);
+            assertThat(postFile(client, server.base(), fileScopedKey.plaintext(), "back.txt", "yes").statusCode())
+                    .isEqualTo(200);
+
+            // Presigned upload ticket: GET page (strict nonce CSP) + POST raw binary (no API key, no download url!).
+            dev.hermit.crab.files.FileStage.UploadTicket rawTicket = server.runtime.fileStage()
+                    .createUploadTicket(fileScopedKey.id(), "报销单.pdf", "application/pdf");
+            String ticketUrl = server.base() + "/api/-/uploads/" + rawTicket.token();
+            HttpResponse<String> page = client.send(
+                    HttpRequest.newBuilder(URI.create(ticketUrl)).GET().build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            assertThat(page.statusCode()).isEqualTo(200);
+            assertThat(page.headers().firstValue("Content-Security-Policy").orElse("")).contains("'nonce-");
+            assertThat(page.headers().firstValue("X-Frame-Options").orElse("")).isEqualTo("DENY");
+            assertThat(page.headers().firstValue("Cache-Control").orElse("")).isEqualTo("no-store");
+            assertThat(page.headers().firstValue("Referrer-Policy").orElse("")).isEqualTo("no-referrer");
+            assertThat(page.body()).contains("报销单.pdf").doesNotContain("/console/api");
+
+            HttpResponse<String> rawResp = client.send(
+                    HttpRequest.newBuilder(URI.create(ticketUrl))
+                            .header("Content-Type", "application/pdf")
+                            .POST(HttpRequest.BodyPublishers.ofString("raw-ticket-bytes"))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            assertThat(rawResp.statusCode()).as(rawResp.body()).isEqualTo(200);
+            JsonNode rawData = ApiJsonReader.data(rawResp.body());
+            assertThat(rawData.path("fileId").asText()).isEqualTo(rawTicket.fileId());
+            assertThat(rawData.has("url")).isFalse();
+            // Second use fails with 404.
+            assertThat(client.send(
+                    HttpRequest.newBuilder(URI.create(ticketUrl))
+                            .POST(HttpRequest.BodyPublishers.ofString("again")).build(),
+                    HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(404);
+            // GET on consumed ticket returns 404 HTML.
+            assertThat(client.send(
+                    HttpRequest.newBuilder(URI.create(ticketUrl)).GET().build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)).statusCode()).isEqualTo(404);
+
+            // Ticket file belongs strictly to fileScopedKey (works for it, rejected for fullKey!).
+            assertThat(server.call("POST", "/api/file_oa/upload_attachment", fileScopedKey.plaintext(), "alice", null,
+                    "{\"doc\":\"" + rawTicket.fileId() + "\"}").status()).isEqualTo(200);
+            assertThat(new String(server.fixture.uploadBody, StandardCharsets.UTF_8)).contains("raw-ticket-bytes");
+            assertThat(server.call("POST", "/api/file_oa/upload_attachment", fullKey.plaintext(), "alice", null,
+                    "{\"doc\":\"" + rawTicket.fileId() + "\"}").status()).isEqualTo(400);
+
+            // Presigned upload ticket also accepts multipart/form-data (field "file", no API key).
+            dev.hermit.crab.files.FileStage.UploadTicket mpTicket = server.runtime.fileStage()
+                    .createUploadTicket(fileScopedKey.id(), null, null);
+            String boundary = "----HermitTicketBoundary99";
+            String mpBody = "--" + boundary + "\r\n"
+                    + "Content-Disposition: form-data; name=\"file\"; filename=\"mp.txt\"\r\n"
+                    + "Content-Type: text/plain\r\n\r\n"
+                    + "multipart-ticket-content\r\n"
+                    + "--" + boundary + "--\r\n";
+            HttpResponse<String> mpResp = client.send(
+                    HttpRequest.newBuilder(URI.create(server.base() + "/api/-/uploads/" + mpTicket.token()))
+                            .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                            .POST(HttpRequest.BodyPublishers.ofString(mpBody))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            assertThat(mpResp.statusCode()).as(mpResp.body()).isEqualTo(200);
+            JsonNode mpData = ApiJsonReader.data(mpResp.body());
+            assertThat(mpData.path("fileId").asText()).isEqualTo(mpTicket.fileId());
+            assertThat(mpData.path("name").asText()).isEqualTo("mp.txt");
+            assertThat(mpData.has("url")).isFalse();
+            assertThat(server.call("POST", "/api/file_oa/upload_attachment", fileScopedKey.plaintext(), "alice", null,
+                    "{\"doc\":\"" + mpTicket.fileId() + "\"}").status()).isEqualTo(200);
+            assertThat(new String(server.fixture.uploadBody, StandardCharsets.UTF_8))
+                    .contains("multipart-ticket-content");
+        }
+    }
+
+    private static HttpResponse<String> postFile(
+            HttpClient client, String base, String key, String name, String body) throws Exception {
+        return client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/-/files?name=" + name))
+                        .header("Authorization", "Bearer " + key)
+                        .header("Content-Type", "text/plain")
+                        .POST(HttpRequest.BodyPublishers.ofString(body))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    }
+
     private long countFiles(TestServer server) throws Exception {
         Path dir = temp.resolve("files").resolve("data").resolve("files");
         if (!java.nio.file.Files.isDirectory(dir)) {

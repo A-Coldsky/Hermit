@@ -49,7 +49,7 @@ public final class ConchValidator {
     private static final Set<String> BUILTIN_ROOTS = Set.of("input", "response", "now");
     /** 与 {@code ConchRegistry.RESERVED} 一致。{@code set}/{@code extract}/{@code script.into}/{@code ask.into}/{@code repeat.collect} 均禁止写入。 */
     static final Set<String> RESERVED_NAMES = Set.of(
-            "input", "credential", "config", "response", "now", "login", FlowSteps.LOOP);
+            "input", "credential", "config", "response", "now", "login", FlowSteps.LOOP, FileTransfers.INPUT_FILES_VAR);
     private static final SemVer LOGIN_MIN_CRAB = SemVer.parse("1.3.0");
     private static final SemVer ASK_MIN_CRAB = SemVer.parse("1.4.0");
     private static final Set<String> ASK_KEYS = Set.of("into", "kind", "label", "hint", "timeout_s");
@@ -80,7 +80,7 @@ public final class ConchValidator {
     private static final Set<String> SCRIPT_KEYS = Set.of("code", "into", "timeout_ms", "use", "credential");
     private static final Set<String> REQUEST_KEYS = Set.of(
             "method", "path", "url", "query", "headers", "form", "json", "body",
-            "encoding", "follow_redirects", "timeout_ms", "query_style", "multipart", "download", "retry");
+            "encoding", "follow_redirects", "timeout_ms", "query_style", "multipart", "body_file", "download", "retry");
     private static final Set<String> EXTRACT_SELECTORS = Set.of("css", "xpath", "jsonpath", "regex");
     private static final Set<String> EXTRACT_KEYS = Set.of(
             "css", "xpath", "jsonpath", "regex", "attr", "html", "each", "min",
@@ -175,6 +175,7 @@ public final class ConchValidator {
         LinkedHashSet<String> loginNames = new LinkedHashSet<>();
         LinkedHashSet<String> loginVars = new LinkedHashSet<>();
         AtomicBoolean usesLogin = new AtomicBoolean();
+        AtomicBoolean usesInputFiles = new AtomicBoolean();
         Set<String> authInputs = sharedInputFields(doc);
         if (doc.auth() != null) {
             checkAuthCookies(doc.auth(), errors, usesLogin);
@@ -189,9 +190,11 @@ public final class ConchValidator {
                     Set.of(),
                     loginVars,
                     usesLogin,
+                    usesInputFiles,
                     errors,
                     warnings,
                     authInputs,
+                    null,
                     Nest.top(false, FlowChecks.strict(doc), true));
             if (!doc.auth().exchange().isEmpty()) {
                 checkSteps(doc.auth().exchange(), "auth.exchange", ctx, errors);
@@ -204,9 +207,11 @@ public final class ConchValidator {
                         Set.of(),
                         loginVars,
                         usesLogin,
+                        usesInputFiles,
                         errors,
                         warnings,
                         authInputs,
+                        null,
                         Nest.top(false, FlowChecks.strict(doc), true));
             }
             AliveCheck alive = doc.auth().aliveCheck();
@@ -222,9 +227,11 @@ public final class ConchValidator {
                         Set.of(),
                         loginVars,
                         usesLogin,
+                        usesInputFiles,
                         errors,
                         null,
-                        authInputs);
+                        authInputs,
+                        null);
                 checkRefs(
                         "auth.alive_check.expect_not_redirect",
                         alive.expectNotRedirect(),
@@ -233,9 +240,11 @@ public final class ConchValidator {
                         Set.of(),
                         loginVars,
                         usesLogin,
+                        usesInputFiles,
                         errors,
                         null,
-                        authInputs);
+                        authInputs,
+                        null);
                 checkRequestShape("auth.alive_check.request", alive.request(), errors, warnings,
                         FlowChecks.strict(doc));
                 if (alive.request() != null && alive.request().containsKey("retry")) {
@@ -255,6 +264,7 @@ public final class ConchValidator {
                     loginNames,
                     loginVars,
                     usesLogin,
+                    usesInputFiles,
                     errors,
                     warnings);
         }
@@ -270,6 +280,12 @@ public final class ConchValidator {
                     ValidationCodes.MIN_CRAB_VERSION,
                     "min_crab_version",
                     "使用 ask 时 min_crab_version 必须不低于 1.4.0"));
+        }
+        if (usesInputFiles.get() && doc.minCrabVersion().compareTo(FileTransfers.V1_16) < 0) {
+            errors.add(issue(
+                    ValidationCodes.MIN_CRAB_VERSION,
+                    "min_crab_version",
+                    FileTransfers.INPUT_FILES_VERSION));
         }
         checkLiteralHost("base_url", doc.baseUrl(), errors, warnings);
         ConfigField configuredBase = doc.config().get("base_url");
@@ -375,6 +391,7 @@ public final class ConchValidator {
             Set<String> loginNames,
             Set<String> loginVars,
             AtomicBoolean usesLogin,
+            AtomicBoolean usesInputFiles,
             List<ValidationIssue> errors,
             List<ValidationIssue> warnings
     ) {
@@ -398,7 +415,11 @@ public final class ConchValidator {
         checkKind(action, path, warnings);
         checkUnmarkedDelete(action, path, warnings);
         Set<String> inputFields = action.input().keySet();
+        LinkedHashSet<String> fileInputFields = new LinkedHashSet<>();
         for (Map.Entry<String, ParamSpec> param : action.input().entrySet()) {
+            if (param.getValue().file()) {
+                fileInputFields.add(param.getKey());
+            }
             String paramPath = path + ".input." + param.getKey();
             if (blank(param.getValue().description())) {
                 errors.add(issue(ValidationCodes.MISSING_DESCRIPTION, paramPath, "参数缺少 description"));
@@ -411,9 +432,11 @@ public final class ConchValidator {
                     Set.of(),
                     loginVars,
                     usesLogin,
+                    usesInputFiles,
                     errors,
                     null,
-                    inputFields);
+                    inputFields,
+                    null);
         }
         checkOutput(path + ".output", action.output(), errors);
         checkCredentialInOutput(path + ".output", action.outputTemplate(), doc, errors);
@@ -428,9 +451,11 @@ public final class ConchValidator {
                 loginNames,
                 loginVars,
                 usesLogin,
+                usesInputFiles,
                 errors,
                 warnings,
                 inputFields,
+                fileInputFields,
                 Nest.top(action.idempotent() || action.mcp().readOnly(), FlowChecks.strict(doc), false));
         checkRefs(
                 path + ".output",
@@ -440,9 +465,11 @@ public final class ConchValidator {
                 loginNames,
                 loginVars,
                 usesLogin,
+                usesInputFiles,
                 errors,
                 warnings,
-                inputFields);
+                inputFields,
+                fileInputFields);
         if (action.examples().isEmpty()) {
             errors.add(issue(ValidationCodes.MISSING_EXAMPLES, path + ".examples", "缺少 examples"));
         }
@@ -965,6 +992,15 @@ public final class ConchValidator {
                 }
             }
         }
+        Object bodyFile = request.get("body_file");
+        if (bodyFile != null) {
+            if (kinds > 0 || multipart != null) {
+                errors.add(issue(ValidationCodes.REQUEST_BODY, path, FileTransfers.BODY_FILE_EXCLUSIVE));
+            }
+            if (!FileTransfers.validBodyFile(bodyFile)) {
+                errors.add(issue(ValidationCodes.REQUEST_BODY, path + ".body_file", FileTransfers.BODY_FILE_TYPE));
+            }
+        }
         Object download = request.get("download");
         if (download != null && !(download instanceof Boolean)) {
             boolean ok = download instanceof Map<?, ?> options
@@ -972,6 +1008,14 @@ public final class ConchValidator {
                     && (options.get("filename") == null || options.get("filename") instanceof String);
             if (!ok) {
                 errors.add(issue(ValidationCodes.REQUEST_BODY, path + ".download", FileTransfers.DOWNLOAD_TYPE));
+            } else {
+                Object fallback = ((Map<?, ?>) download).get("fallback_text_types");
+                if (fallback != null && !FileTransfers.validFallbackTextTypes(fallback)) {
+                    errors.add(issue(
+                            ValidationCodes.REQUEST_BODY,
+                            path + ".download.fallback_text_types",
+                            FileTransfers.FALLBACK_TEXT_TYPES_TYPE));
+                }
             }
         }
         if (warnings != null
@@ -1224,9 +1268,11 @@ public final class ConchValidator {
             Set<String> loginNames,
             Set<String> loginVars,
             AtomicBoolean usesLogin,
+            AtomicBoolean usesInputFiles,
             List<ValidationIssue> errors,
             List<ValidationIssue> warnings,
             Set<String> inputFields,
+            Set<String> fileInputFields,
             Nest nest
     ) {
         if (steps == null) {
@@ -1247,7 +1293,7 @@ public final class ConchValidator {
                     declared.add(FlowSteps.LOOP);
                 } else {
                     checkRefs(typed, FlowSteps.own(step), doc, declared, loginNames, loginVars, usesLogin,
-                            errors, warnings, inputFields);
+                            usesInputFiles, errors, warnings, inputFields, fileInputFields);
                 }
                 Set<String> before = declared;
                 if (repeat && !nest.inRepeat()) {
@@ -1260,14 +1306,15 @@ public final class ConchValidator {
                 for (String key : FlowSteps.branchKeys(step)) {
                     Set<String> inside = new LinkedHashSet<>(before);
                     checkOrderedSteps(FlowSteps.branch(step, key), typed + "." + key, doc, inside, loginNames,
-                            loginVars, usesLogin, errors, warnings, inputFields, nest.into(repeat));
+                            loginVars, usesLogin, usesInputFiles, errors, warnings, inputFields, fileInputFields,
+                            nest.into(repeat));
                     after.addAll(inside);
                 }
                 declared.addAll(after);
                 if (repeat) {
                     // until 在每一轮的 steps 之后判断，读得到这一轮写的变量。
                     checkRefs(typed, FlowSteps.own(step), doc, declared, loginNames, loginVars, usesLogin,
-                            errors, warnings, inputFields);
+                            usesInputFiles, errors, warnings, inputFields, fileInputFields);
                 }
                 if (repeat && step.def().get("collect") instanceof Map<?, ?> collect) {
                     for (Object name : collect.keySet()) {
@@ -1297,7 +1344,9 @@ public final class ConchValidator {
                 }
             }
             if ("script".equals(step.type())) {
-                checkScriptStep(typed, step, doc.scripts() == null ? Map.of() : doc.scripts(), errors);
+                Map<String, String> libs = doc.scripts() == null ? Map.of() : doc.scripts();
+                checkScriptStep(typed, step, libs, errors);
+                checkScriptInputFiles(typed, step, libs, fileInputFields, usesInputFiles, errors);
                 for (Map.Entry<String, Object> entry : step.def().entrySet()) {
                     if (!"code".equals(entry.getKey())
                             && !"use".equals(entry.getKey())
@@ -1310,9 +1359,11 @@ public final class ConchValidator {
                                 loginNames,
                                 loginVars,
                                 usesLogin,
+                                usesInputFiles,
                                 errors,
                                 warnings,
-                                inputFields);
+                                inputFields,
+                                fileInputFields);
                     }
                 }
             } else {
@@ -1324,14 +1375,44 @@ public final class ConchValidator {
                         loginNames,
                         loginVars,
                         usesLogin,
+                        usesInputFiles,
                         errors,
                         warnings,
-                        inputFields);
+                        inputFields,
+                        fileInputFields);
             }
             declare(step, declared);
             if (declareAsk && step.def().get("into") instanceof String into) {
                 declared.add(into);
             }
+        }
+    }
+
+    private static void checkScriptInputFiles(
+            String path,
+            Step step,
+            Map<String, String> scripts,
+            Set<String> fileInputFields,
+            AtomicBoolean usesInputFiles,
+            List<ValidationIssue> errors
+    ) {
+        boolean touched = step.def().get("code") instanceof String code
+                && ScriptCryptoChecks.usesVarsRoot(code, FileTransfers.INPUT_FILES_VAR);
+        if (!touched && step.def().get("use") instanceof List<?> libs) {
+            for (Object item : libs) {
+                if (item instanceof String libName
+                        && ScriptCryptoChecks.usesVarsRoot(scripts.get(libName), FileTransfers.INPUT_FILES_VAR)) {
+                    touched = true;
+                    break;
+                }
+            }
+        }
+        if (!touched) {
+            return;
+        }
+        usesInputFiles.set(true);
+        if (fileInputFields == null) {
+            errors.add(issue(ValidationCodes.UNDECLARED_VARIABLE, path + ".code", FileTransfers.INPUT_FILES_AUTH));
         }
     }
 
@@ -1390,9 +1471,11 @@ public final class ConchValidator {
             Set<String> loginNames,
             Set<String> loginVars,
             AtomicBoolean usesLogin,
+            AtomicBoolean usesInputFiles,
             List<ValidationIssue> errors,
             List<ValidationIssue> warnings,
-            Set<String> inputFields
+            Set<String> inputFields,
+            Set<String> fileInputFields
     ) {
         if (node == null) {
             return;
@@ -1409,9 +1492,11 @@ public final class ConchValidator {
                             loginNames,
                             loginVars,
                             usesLogin,
+                            usesInputFiles,
                             errors,
                             warnings,
-                            inputFields);
+                            inputFields,
+                            fileInputFields);
                 }
             } catch (TemplateException ex) {
                 errors.add(issue(ValidationCodes.TEMPLATE_SYNTAX, path, ex.getMessage()));
@@ -1434,9 +1519,11 @@ public final class ConchValidator {
                                 loginNames,
                                 loginVars,
                                 usesLogin,
+                                usesInputFiles,
                                 errors,
                                 warnings,
-                                inputFields);
+                                inputFields,
+                                fileInputFields);
                     }
                 }
                 return;
@@ -1449,9 +1536,11 @@ public final class ConchValidator {
                     loginNames,
                     loginVars,
                     usesLogin,
+                    usesInputFiles,
                     errors,
                     warnings,
-                    inputFields);
+                    inputFields,
+                    fileInputFields);
             return;
         }
         if (node instanceof Map<?, ?> map) {
@@ -1464,9 +1553,11 @@ public final class ConchValidator {
                         loginNames,
                         loginVars,
                         usesLogin,
+                        usesInputFiles,
                         errors,
                         warnings,
-                        inputFields);
+                        inputFields,
+                        fileInputFields);
             }
             return;
         }
@@ -1480,9 +1571,11 @@ public final class ConchValidator {
                         loginNames,
                         loginVars,
                         usesLogin,
+                        usesInputFiles,
                         errors,
                         warnings,
-                        inputFields);
+                        inputFields,
+                        fileInputFields);
             }
         }
     }
@@ -1496,14 +1589,50 @@ public final class ConchValidator {
             Set<String> loginNames,
             Set<String> loginVars,
             AtomicBoolean usesLogin,
+            AtomicBoolean usesInputFiles,
             List<ValidationIssue> errors,
             List<ValidationIssue> warnings,
-            Set<String> inputFields
+            Set<String> inputFields,
+            Set<String> fileInputFields
     ) {
         noteQuotedSubscript(ref, doc, errors);
         if (QuotedSubscripts.reservedBracket(ref)) {
             // 后面的 credential. / login. 只认点号，根上的方括号在这里挡住。
             errors.add(issue(ValidationCodes.TEMPLATE_SYNTAX, path, QuotedSubscripts.USE_DOT));
+            return;
+        }
+        if (isInputFilesPath(ref)) {
+            usesInputFiles.set(true);
+            if (fileInputFields == null) {
+                errors.add(issue(ValidationCodes.UNDECLARED_VARIABLE, path, FileTransfers.INPUT_FILES_AUTH));
+                return;
+            }
+            String prefix = FileTransfers.INPUT_FILES_VAR + ".";
+            if (!ref.startsWith(prefix)) {
+                errors.add(issue(ValidationCodes.UNDECLARED_VARIABLE, path, FileTransfers.INPUT_FILES_SYNTAX));
+                return;
+            }
+            String rest = ref.substring(prefix.length());
+            if (rest.isEmpty() || rest.indexOf('[') >= 0) {
+                errors.add(issue(ValidationCodes.UNDECLARED_VARIABLE, path, FileTransfers.INPUT_FILES_SYNTAX));
+                return;
+            }
+            String[] parts = rest.split("\\.", -1);
+            if (parts.length < 1 || parts.length > 2 || parts[0].isEmpty()
+                    || (parts.length == 2 && parts[1].isEmpty())) {
+                errors.add(issue(ValidationCodes.UNDECLARED_VARIABLE, path, FileTransfers.INPUT_FILES_SYNTAX));
+                return;
+            }
+            if (!fileInputFields.contains(parts[0])) {
+                errors.add(issue(
+                        ValidationCodes.UNDECLARED_INPUT,
+                        path,
+                        "input_files 引用的参数 " + parts[0] + " 不是已声明的 type: file 入参"));
+                return;
+            }
+            if (parts.length == 2 && !FileTransfers.INPUT_FILE_FIELDS.contains(parts[1])) {
+                errors.add(issue(ValidationCodes.UNDECLARED_VARIABLE, path, FileTransfers.INPUT_FILES_SYNTAX));
+            }
             return;
         }
         if (isLoginPath(ref)) {
@@ -1588,6 +1717,12 @@ public final class ConchValidator {
                 ValidationCodes.UNDECLARED_VARIABLE,
                 path,
                 UndefinedVariable.message(ref)));
+    }
+
+    private static boolean isInputFilesPath(String ref) {
+        return FileTransfers.INPUT_FILES_VAR.equals(ref)
+                || ref.startsWith(FileTransfers.INPUT_FILES_VAR + ".")
+                || ref.startsWith(FileTransfers.INPUT_FILES_VAR + "[");
     }
 
     private static void noteQuotedSubscript(String ref, ConchDoc doc, List<ValidationIssue> errors) {
@@ -2414,41 +2549,57 @@ public final class ConchValidator {
             }
         }
         boolean multipart = usesRequestKey(doc, "multipart");
+        boolean bodyFile = usesRequestKey(doc, "body_file");
         boolean download = usesRequestKey(doc, "download");
+        boolean fallbackText = usesDownloadFallbackTextTypes(doc);
         if (doc.auth() != null) {
             AliveCheck alive = doc.auth().aliveCheck();
-            boolean inAuth = stepsUseKey(doc.auth().steps(), "multipart") || stepsUseKey(doc.auth().steps(), "download")
-                    || stepsUseKey(doc.auth().exchange(), "multipart") || stepsUseKey(doc.auth().exchange(), "download")
+            boolean inAuth = stepsUseKey(doc.auth().steps(), "multipart")
+                    || stepsUseKey(doc.auth().steps(), "body_file")
+                    || stepsUseKey(doc.auth().steps(), "download")
+                    || stepsUseKey(doc.auth().exchange(), "multipart")
+                    || stepsUseKey(doc.auth().exchange(), "body_file")
+                    || stepsUseKey(doc.auth().exchange(), "download")
                     || (alive != null && alive.request() != null
-                    && (used(alive.request().get("multipart")) || used(alive.request().get("download"))));
+                    && (used(alive.request().get("multipart"))
+                    || used(alive.request().get("body_file"))
+                    || used(alive.request().get("download"))));
             if (inAuth) {
                 errors.add(issue(ValidationCodes.REQUEST_BODY, "auth", FileTransfers.AUTH_STEPS));
             }
         }
-        if (!param && !multipart && !download) {
+        if (!param && !multipart && !bodyFile && !download) {
             return;
         }
         if ("mcp".equals(doc.driver())) {
             errors.add(issue(ValidationCodes.REQUEST_BODY, "driver", FileTransfers.MCP_DRIVER));
             return;
         }
-        if (doc.minCrabVersion().compareTo(FileTransfers.MIN_CRAB_VERSION) >= 0) {
-            return;
+        if (doc.minCrabVersion().compareTo(FileTransfers.MIN_CRAB_VERSION) < 0) {
+            if (param) {
+                errors.add(issue(ValidationCodes.MIN_CRAB_VERSION, "min_crab_version", FileTransfers.FILE_PARAM_VERSION));
+            }
+            if (multipart) {
+                errors.add(issue(ValidationCodes.MIN_CRAB_VERSION, "min_crab_version", FileTransfers.MULTIPART_VERSION));
+            }
+            if (download) {
+                errors.add(issue(ValidationCodes.MIN_CRAB_VERSION, "min_crab_version", FileTransfers.DOWNLOAD_VERSION));
+            }
         }
-        if (param) {
-            errors.add(issue(ValidationCodes.MIN_CRAB_VERSION, "min_crab_version", FileTransfers.FILE_PARAM_VERSION));
-        }
-        if (multipart) {
-            errors.add(issue(ValidationCodes.MIN_CRAB_VERSION, "min_crab_version", FileTransfers.MULTIPART_VERSION));
-        }
-        if (download) {
-            errors.add(issue(ValidationCodes.MIN_CRAB_VERSION, "min_crab_version", FileTransfers.DOWNLOAD_VERSION));
+        if (doc.minCrabVersion().compareTo(FileTransfers.V1_16) < 0) {
+            if (bodyFile) {
+                errors.add(issue(ValidationCodes.MIN_CRAB_VERSION, "min_crab_version", FileTransfers.BODY_FILE_VERSION));
+            }
+            if (fallbackText) {
+                errors.add(issue(ValidationCodes.MIN_CRAB_VERSION, "min_crab_version",
+                        FileTransfers.FALLBACK_TEXT_TYPES_VERSION));
+            }
         }
     }
 
     static boolean usesRequestKey(ConchDoc doc, String key) {
         if (doc.auth() != null) {
-            if (stepsUseKey(doc.auth().steps(), key)) {
+            if (stepsUseKey(doc.auth().steps(), key) || stepsUseKey(doc.auth().exchange(), key)) {
                 return true;
             }
             AliveCheck alive = doc.auth().aliveCheck();
@@ -2458,6 +2609,53 @@ public final class ConchValidator {
         }
         for (Action action : doc.actions().values()) {
             if (action != null && stepsUseKey(action.steps(), key)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean usesDownloadWithoutFallback(ConchDoc doc) {
+        for (Action action : doc.actions().values()) {
+            if (action == null) {
+                continue;
+            }
+            for (Step step : FlowSteps.flat(action.steps())) {
+                if ("request".equals(step.type())
+                        && used(step.def().get("download"))
+                        && !FileTransfers.hasFallbackTextTypes(step.def().get("download"))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean usesDownloadFallbackTextTypes(ConchDoc doc) {
+        if (doc.auth() != null) {
+            if (stepsUseDownloadFallback(doc.auth().steps()) || stepsUseDownloadFallback(doc.auth().exchange())) {
+                return true;
+            }
+            AliveCheck alive = doc.auth().aliveCheck();
+            if (alive != null && alive.request() != null
+                    && FileTransfers.hasFallbackTextTypes(alive.request().get("download"))) {
+                return true;
+            }
+        }
+        for (Action action : doc.actions().values()) {
+            if (action != null && stepsUseDownloadFallback(action.steps())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean stepsUseDownloadFallback(List<Step> steps) {
+        if (steps == null) {
+            return false;
+        }
+        for (Step step : FlowSteps.flat(steps)) {
+            if ("request".equals(step.type()) && FileTransfers.hasFallbackTextTypes(step.def().get("download"))) {
                 return true;
             }
         }

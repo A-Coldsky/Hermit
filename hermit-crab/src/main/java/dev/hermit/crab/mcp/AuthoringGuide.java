@@ -249,7 +249,7 @@ final class AuthoringGuide {
             "7. 请用户在 Crab 控制台建账号并填凭证（或绑定授权器账号、连接 MCP OAuth）。不要向用户索要口令、Cookie 或令牌，也不要写进 YAML。",
             "8. HTTP 包和授权器用 hermit_dev__test_login 验证登录和导出变量；MCP 包用 hermit_dev__mcp_refresh 拉取上游工具，"
                     + "再用 hermit_dev__mcp_configure 整理分组、只读和敏感。",
-            "9. 用 hermit_dev__trial_run 试跑每个能力；要测文件上传先用 hermit_dev__stage_text_file 生成 fileId。"
+            "9. 用 hermit_dev__trial_run 试跑每个能力；要测文件上传（multipart / body_file / input_files）先用 hermit_dev__stage_text_file 生成 fileId。"
                     + "试跑会真实调用上游：会修改数据的能力先告诉用户，敏感能力先取得用户同意。"
                     + "目录模式下按被试跑能力的类别选调用工具：只读用 call_capability，普通写用 call_write_capability，"
                     + "敏感能力（mcp.destructive: true）用 call_sensitive_capability，否则会先被拒绝一次。",
@@ -261,11 +261,11 @@ final class AuthoringGuide {
             "❌ 在能力步骤里直接写 {{token}} 引用登录提取值，或手写 Cookie/Host/Content-Length 请求头 → ✅ 跨登录读取一律写 {{login.token}}（带连字符 Cookie 先在 auth.cookies 映射）；Cookie 由 Crab 自动管理，不要写 Cookie/Host/Content-Length 头。",
             "❌ 写成 assert: {status: \"200\"}（带引号）或 if: \"{{count}} > 0\" / while / elif → ✅ status 写数字（200 或 [200, 302]）；分支和循环用 if / repeat + until，比较大小先用 script 算成变量再用 equals 判断。",
             "❌ 在 if/until/assert 的 equals/not_equals/present/not_present 里写 {{var}}（如 present: \"{{next}}\"） → ✅ 变量判断键直接写变量名，不加双花括号：present: next、equals: {code: \"0\"}；repeat 的 collect 也写变量名：collect: {all_rows: rows}。",
-            "❌ 用点号读带连字符的响应头（{{response.headers.content-type}}）或在 credential/login/input 后写方括号 → ✅ 带连字符用点号加引号下标：{{response.headers['content-type']}}；credential/login/config/input/now 一律用点号。",
-            "❌ 同一 request 同时写 json 和 body/form/multipart，GBK 老系统错写 charset: GBK，或需 302 跳转时漏写 follow_redirects: true → ✅ body/form/json/multipart 互斥；字符集写 encoding: GBK；需跟随跳转写 follow_redirects: true。",
+            "❌ 用点号读带连字符的响应头（{{response.headers.content-type}}）或在 credential/login/auth/input/input_files 后写方括号 → ✅ 带连字符用点号加引号下标：{{response.headers['content-type']}}；credential/login/auth/config/input/input_files/now 一律用点号。",
+            "❌ 同一 request 同时写 json 和 body/form/multipart/body_file，GBK 老系统错写 charset: GBK，或需 302 跳转时漏写 follow_redirects: true → ✅ body/form/json/multipart/body_file 五选一互斥；字符集写 encoding: GBK；需跟随跳转写 follow_redirects: true；两步上传需要文件名/大小/SHA-256 时直接读 {{input_files.<参数名>.name/size/mime/sha256}}。",
             "❌ HTTP 规则包漏写 actions.<name>.examples、output，省略 related 产生警告 → ✅ 每个 HTTP 能力必须写 title、description、output、examples 与 related: []；只读查询标 idempotent: true 与 mcp: {expose: true, read_only: true}，会修改数据但影响小、能撤回的（保存草稿、提交审查、打卡）标 mcp: {expose: true}（read_only 和 destructive 都不写），敏感操作（撤不回、涉及钱、影响别人或一次影响很多条）标 mcp: {expose: true, destructive: true}。能力上不能写 confirm。",
             "❌ 在 script 里不写 credential: true 就读 vars.credential/vars.login/vars.auth，手写百行 RSA/AES，或直接 return Uint8Array/Date → ✅ 读凭证/登录/授权器变量加 credential: true；md5/sha1/sha256/sha512/hmacSha1/hmacSha256/aesEncrypt/rsaEncrypt/gbk 均返回 Uint8Array，返回前必须包一层 hermit.hex(...) 或 hermit.base64(...)。",
-            "❌ 上游用 HTTP 200 加业务码表示掉线或拒绝操作时，只靠默认的 401/403 和普通 assert（调用方只看到 RULE_MISMATCH） → ✅ 表示掉线的业务码或登录页写 auth.expired_when（如 json_equals: {\"$.code\": 40100}）；其余业务拒绝先 extract 再写 assert: {equals: {code: \"0\"}, on_fail: business_error, message: \"{{msg}}\"}。完整规则见 section=session_expiry 的「判定顺序」。");
+            "❌ 上游用 HTTP 200 加业务码表示掉线或拒绝操作时，只靠默认的 401/403 和普通 assert（或 download 把 200 JSON 报错误存成坏文件） → ✅ 表示掉线的业务码或登录页写 auth.expired_when（如 json_equals: {\"$.code\": 40100}）；下载接口易吐 200 报错文本时在 download 写 fallback_text_types: [application/json, text/html]；其余业务拒绝先 extract 再写 assert: {equals: {code: \"0\"}, on_fail: business_error, message: \"{{msg}}\"}。完整规则见 section=session_expiry 和「上传和下载文件」。");
 
     private static final String STARTER_SECTION_CONTENT = buildStarterSection();
     private static final String STARTER_AUTH_SECTION_CONTENT = buildStarterAuthSection();

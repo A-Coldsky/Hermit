@@ -34,6 +34,13 @@ final class McpCatalog {
     static final String CALL = "call_capability";
     static final String CALL_WRITE = "call_write_capability";
     static final String CALL_SENSITIVE = "call_sensitive_capability";
+    /** 内置免 Key 一次性文件上传票据申请能力。以下划线开头，永不与规则包名冲突。 */
+    static final String CREATE_UPLOAD = "_hermit__create_upload";
+    static final String CREATE_UPLOAD_DESCRIPTION =
+            "为当前 API Key 申请一个一次性、短时效、免 API Key 的文件暂存区上传地址与预分配 fileId（一张票据仅限上传 1 个文件，且不要附带 API Key 请求头）。"
+                    + "建议传 filename（含扩展名，如 报销单.pdf）和 mimeType。"
+                    + "有本机终端时执行 curl -X POST \"<uploadUrl>\" -H \"Content-Type: <MIME类型或application/octet-stream>\" --data-binary @<本地路径> 上传；"
+                    + "纯对话或文件在用户电脑上时把 uploadPageUrl 发给用户在浏览器点选上传（免登录控制台、免复制 fileId），停下来等用户回复完成后再用同一个 fileId 调用上传能力。";
     static final String DEBUG_TRACE = "hermit_dev__debug_trace";
     static final String DEBUG_TRACE_LIST = "hermit_dev__debug_trace_list";
     static final String GUIDE = "hermit_dev__guide";
@@ -95,6 +102,12 @@ final class McpCatalog {
                     + "只读用 call_capability，会修改数据用 call_write_capability，敏感操作用 call_sensitive_capability。"
                     + "调用敏感操作前，先向用户说明要做什么和参数，得到明确同意。"
                     + "没有 list_systems 时，工具列表里的每个工具就是一个能力，名字是「系统__能力」，直接调用。\n"
+                    + "文件收发约定：能力返回带 url 和 fileId 的暂存文件时，"
+                    + "交给用户查看或保存请直接把 url 发给用户点击下载（有效期内免 API Key），"
+                    + "转给另一个上传能力请直接传 fileId（不要传 url，也不必先下载再上传）；"
+                    + "除非用户明确要求分析文件内容或指定本地保存路径，否则不要自行下载或静默写入用户本地磁盘。"
+                    + "调用含文件入参的能力时，绝不填本地路径、绝不向用户索要 API Key，"
+                    + "按参数说明传 fileId、≤256 KiB data URI，或先调 _hermit__create_upload（目录模式经 call_write_capability）申请一次性免 Key 上传地址。\n"
                     + "这里没有对应的系统或能力时，如实告诉用户，不要编造结果。"
                     + "工具列表为空，或 list_systems 返回的系统是空的，说明这把 API Key 当前没有可用的能力，请用户到 Crab 控制台检查 Key 的范围和规则包是否启用。";
     static final String SEARCH_EMPTY =
@@ -138,11 +151,14 @@ final class McpCatalog {
         ArrayList<McpSchema.Tool> tools = new ArrayList<>();
         List<CapabilityRef> visible = visible(principal);
         if (isDirectory(visible.size())) {
-            // 只读 Key 用不了两个写入口，不给它们占上下文。
+            // 只读 Key 用不了两个写入口，不给它们占上下文。目录模式工具列表恒定不变以保住 Prompt Cache。
             tools.addAll(directoryTools(outputSchema, principal == null || !principal.scope().readOnlyOnly()));
         } else {
             for (CapabilityRef ref : visible) {
                 tools.add(directTool(ref, visible, outputSchema));
+            }
+            if ((principal == null || !principal.scope().readOnlyOnly()) && hasFileInput(visible)) {
+                tools.add(createUploadTool(outputSchema));
             }
         }
         if (!isDirectory(visible.size()) && !devTools(principal, false, localCaller).isEmpty()) {
@@ -150,6 +166,54 @@ final class McpCatalog {
             tools.add(devEntryTool(principal));
         }
         return List.copyOf(tools);
+    }
+
+    private static boolean hasFileInput(List<CapabilityRef> visible) {
+        for (CapabilityRef ref : visible) {
+            for (ParamSpec spec : ref.action().input().values()) {
+                if (spec.file()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static McpSchema.Tool createUploadTool(boolean outputSchema) {
+        return tool(
+                CREATE_UPLOAD,
+                CREATE_UPLOAD_DESCRIPTION,
+                createUploadSchema(),
+                outputSchema ? createUploadOutputSchema() : null,
+                false,
+                false,
+                false);
+    }
+
+    private static Map<String, Object> createUploadSchema() {
+        LinkedHashMap<String, Object> properties = new LinkedHashMap<>();
+        properties.put("filename", Map.of(
+                "type", "string",
+                "description", "强烈建议填写（含扩展名，如 报销单.pdf）：展示在临时上传页并作为默认文件名，用 curl 上传中文文件名时也可省去手动 URL 编码 ?name="));
+        properties.put("mimeType", Map.of(
+                "type", "string",
+                "description", "建议填写（如 application/pdf、image/png、text/csv）；省略时默认 application/octet-stream"));
+        LinkedHashMap<String, Object> schema = objectSchema(properties);
+        schema.put("additionalProperties", false);
+        return schema;
+    }
+
+    private static Map<String, Object> createUploadOutputSchema() {
+        LinkedHashMap<String, Object> properties = new LinkedHashMap<>();
+        properties.put("fileId", Map.of("type", "string"));
+        properties.put("uploadUrl", Map.of("type", "string"));
+        properties.put("uploadPageUrl", Map.of("type", "string"));
+        properties.put("suggestedName", Map.of("type", "string"));
+        properties.put("suggestedMime", Map.of("type", "string"));
+        properties.put("maxFileBytes", Map.of("type", "integer"));
+        properties.put("expiresAt", Map.of("type", "string"));
+        properties.put("next", Map.of("type", "string"));
+        return objectSchema(properties);
     }
 
     /** 这把 Key 现在看不看得到内置开发者工具包：开发者模式打开，并且 Key 勾选了开发者工具。 */
@@ -467,6 +531,20 @@ final class McpCatalog {
     }
 
     Optional<Map<String, Object>> describe(ApiKeyPrincipal principal, String name, boolean localCaller) {
+        if (CREATE_UPLOAD.equals(name)) {
+            if (principal != null && principal.scope().readOnlyOnly()) {
+                return Optional.empty();
+            }
+            LinkedHashMap<String, Object> body = new LinkedHashMap<>();
+            body.put("name", CREATE_UPLOAD);
+            body.put("title", "申请一次性免 Key 文件上传地址");
+            body.put("description", CREATE_UPLOAD_DESCRIPTION);
+            body.put("readOnly", false);
+            putKind(body, CapabilityKind.WRITE);
+            body.put("idempotent", false);
+            body.put("inputSchema", createUploadSchema());
+            return Optional.of(body);
+        }
         if (devToolName(name)) {
             for (McpSchema.Tool tool : devTools(principal, false, localCaller)) {
                 if (tool.name().equals(name)) {
@@ -503,6 +581,7 @@ final class McpCatalog {
         if ("mcp".equals(ref.conch().driver())) {
             description = "来源：源站 MCP。" + (description == null ? "" : description);
         }
+        description = downloadMark(action, description);
         body.put("description", description);
         body.put("notes", action.notes());
         body.put("related", related(ref, visible));
@@ -709,7 +788,8 @@ final class McpCatalog {
         String groupTitle = action.group() == null ? null : CapabilityGroups.displayTitle(ref.conch(), action.group());
         McpSchema.Tool.Builder builder = McpSchema.Tool.builder(ref.toolName(), withAccount(action))
                 .title(action.title())
-                .description(localMark(ref.local(), sensitiveMark(action, toolDescription(action, related(ref, visible), groupTitle))))
+                .description(localMark(ref.local(),
+                        downloadMark(action, sensitiveMark(action, toolDescription(action, related(ref, visible), groupTitle)))))
                 .annotations(McpSchema.ToolAnnotations.builder()
                         .readOnlyHint(readOnly)
                         .destructiveHint(action.effectiveDestructive())
@@ -919,7 +999,7 @@ final class McpCatalog {
                     false,
                     true));
             tools.add(tool(STAGE_TEXT_FILE,
-                    "向本机 Crab 文件暂存区写入一份不超过 64 KiB 的纯文本测试文件（如 CSV/JSON/TXT），返回当前 API Key 专属的 fileId，便于直接通过 hermit_dev__trial_run 端到端测试 type: file 与 multipart 文件上传能力。",
+                    "向本机 Crab 文件暂存区写入一份不超过 64 KiB 的纯文本测试文件（如 CSV/JSON/TXT），返回当前 API Key 专属的 fileId，便于直接通过 hermit_dev__trial_run 端到端测试 type: file、multipart、body_file 与 input_files 文件上传能力。",
                     stageTextFileSchema(),
                     outputSchema ? stageTextFileOutputSchema() : null,
                     false,
@@ -992,6 +1072,7 @@ final class McpCatalog {
         snap.put("cookieNames", arraySchema(Map.of("type", "string")));
         snap.put("hasRedirects", Map.of("type", "boolean"));
         snap.put("hasDownloads", Map.of("type", "boolean"));
+        snap.put("hasUploads", Map.of("type", "boolean"));
         snap.put("entryCount", Map.of("type", "integer"));
         snap.put("entries", arraySchema(objectSchema(entry)));
 
@@ -1431,10 +1512,36 @@ final class McpCatalog {
     }
 
     static final String SENSITIVE_NOTE = "敏感操作：调用前先向用户说明要做什么和参数，得到同意后再调用。";
+    static final String DOWNLOAD_FILE_NOTE =
+            "下载文件约定：返回对象含 url 和 fileId。交给用户查看或保存请直接发 url 让用户点击下载（有效期内免 API Key）；"
+                    + "转给另一个上传能力请直接传 fileId（不要传 url）；除非用户明确要求分析文件内容或指定本地保存路径，否则不要自行下载或静默写入用户本地磁盘。";
 
     /** 有的客户端不把 destructiveHint 给模型看，直接模式的敏感能力在说明里再写一遍。 */
     private static String sensitiveMark(Action action, String description) {
         return action.kind() == CapabilityKind.SENSITIVE ? description + "\n" + SENSITIVE_NOTE : description;
+    }
+
+    /** 含 download 步骤的能力在说明里写明暂存文件消费约定，防止客户端忽略 initialize.instructions 后静默落盘。 */
+    private static String downloadMark(Action action, String description) {
+        if (!hasDownloadStep(action)) {
+            return description;
+        }
+        return description == null || description.isBlank() ? DOWNLOAD_FILE_NOTE : description + "\n" + DOWNLOAD_FILE_NOTE;
+    }
+
+    private static boolean hasDownloadStep(Action action) {
+        if (action == null || action.steps() == null || action.steps().isEmpty()) {
+            return false;
+        }
+        for (dev.hermit.common.model.Step step : dev.hermit.common.model.FlowSteps.flat(action.steps())) {
+            if ("request".equals(step.type())) {
+                Object download = step.def().get("download");
+                if (download != null && !Boolean.FALSE.equals(download)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     static String toolDescription(Action action, List<String> related) {
@@ -1761,6 +1868,9 @@ final class McpCatalog {
         if (kind == CapabilityKind.SENSITIVE) {
             text.append("- ").append(SENSITIVE_NOTE).append('\n');
         }
+        if (hasDownloadStep(action)) {
+            text.append("- ").append(DOWNLOAD_FILE_NOTE).append('\n');
+        }
         text.append("- 幂等: ").append(action.idempotent() ? "是" : "否").append('\n');
         List<String> related = related(ref, visibleInConch);
         if (!related.isEmpty()) {
@@ -1779,6 +1889,12 @@ final class McpCatalog {
             text.append(spec.required() ? "，必填" : "，可选");
             if (!blank(spec.description())) {
                 text.append(": ").append(spec.description());
+            }
+            if (spec.file()) {
+                text.append(blank(spec.description()) ? ": " : "（").append(ParamSpec.FILE_HINT);
+                if (!blank(spec.description())) {
+                    text.append("）");
+                }
             }
             text.append('\n');
         }

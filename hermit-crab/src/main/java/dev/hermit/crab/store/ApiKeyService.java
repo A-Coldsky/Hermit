@@ -169,6 +169,21 @@ public final class ApiKeyService {
         });
     }
 
+    public boolean isActive(String id) {
+        if (id == null || id.isBlank()) {
+            return false;
+        }
+        return Db.transaction(dataSource, connection -> {
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "SELECT 1 FROM api_keys WHERE id = ? AND revoked_at IS NULL")) {
+                statement.setString(1, id);
+                try (ResultSet resultSet = statement.executeQuery()) {
+                    return resultSet.next();
+                }
+            }
+        });
+    }
+
     private static List<StoredKey> loadByPrefix(Connection connection, String prefix) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("""
                 SELECT id, name, hash, scope_json, revoked_at, last_used_at

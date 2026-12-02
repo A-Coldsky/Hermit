@@ -173,13 +173,14 @@ final class HttpCalls {
             Duration bodyIdle,
             AuthReach reach
     ) {
-        // multipart 的请求体和 download 的响应正文是文件：追踪里只留摘要，正文上限改用暂存区的单文件上限。
-        if (spec.get("multipart") == null && !FileSteps.downloads(spec)) {
+        // multipart / body_file 的请求体和 download 的响应正文是文件：追踪里只留摘要，正文上限改用暂存区的单文件上限。
+        if (spec.get("multipart") == null && spec.get("body_file") == null && !FileSteps.downloads(spec)) {
             return run(spec, client, afterExchange, base, expectPrefix, deadlineNanos, sensitive, bodyIdle, reach);
         }
         FileMode mode = new FileMode();
         if (FileSteps.downloads(spec)) {
             mode.bodyLimit = FileSteps.scope().stage().settings().maxFileBytes();
+            mode.fallbackTextTypes = FileSteps.fallbackTextTypes(spec);
         }
         FILE_MODE.set(mode);
         HttpResult result = null;
@@ -203,6 +204,7 @@ final class HttpCalls {
     private static final class FileMode {
         /** 大于 0 时是 download：响应正文按文件收，不解码成文本。 */
         long bodyLimit;
+        List<String> fallbackTextTypes = List.of();
         String wireBody;
         /** 这次请求里开始收的文件，包括跟随跳转时前几跳的。 */
         final ArrayList<dev.hermit.crab.files.FileStage.Spool> spools = new ArrayList<>();
@@ -233,6 +235,11 @@ final class HttpCalls {
                 && (spec.get("json") != null || spec.get("form") != null || spec.get("body") != null)) {
             throw problem(ErrorCode.RULE_MISMATCH, FileTransfers.EXCLUSIVE);
         }
+        if (spec.get("body_file") != null
+                && (spec.get("json") != null || spec.get("form") != null || spec.get("body") != null
+                || spec.get("multipart") != null)) {
+            throw problem(ErrorCode.RULE_MISMATCH, FileTransfers.BODY_FILE_EXCLUSIVE);
+        }
         String method = Values.upper(spec.get("method"), "GET");
         if (!method.matches("[A-Z]+")) {
             throw problem(ErrorCode.RULE_MISMATCH, "方法无效");
@@ -252,11 +259,17 @@ final class HttpCalls {
         HttpEntity entity = null;
         ContentType generated = null;
         String multipartType = null;
+        String bodyFileType = null;
         if (spec.get("multipart") != null) {
             FileSteps.Multipart multipart = FileSteps.multipart(spec.get("multipart"), charset);
             entity = multipart.entity();
             multipartType = multipart.contentType();
             FILE_MODE.get().wireBody = multipart.wire();
+        } else if (spec.get("body_file") != null) {
+            FileSteps.BodyFile rawFile = FileSteps.bodyFile(spec.get("body_file"));
+            entity = rawFile.entity();
+            bodyFileType = rawFile.contentType();
+            FILE_MODE.get().wireBody = rawFile.wire();
         } else if (spec.get("form") != null) {
             Map<String, Object> form = optionalMap(spec.get("form"), "form");
             String encoded = appendQuery(null, form, charset, true, "form", warnings);
@@ -294,6 +307,8 @@ final class HttpCalls {
                 contentType = multipartType;
             } else if (declared != null) {
                 contentType = declared;
+            } else if (bodyFileType != null) {
+                contentType = bodyFileType;
             } else if (generated != null) {
                 contentType = generated.toString();
             } else {
@@ -666,6 +681,12 @@ final class HttpCalls {
                 for (Header header : response.getHeaders()) {
                     headerMap.putIfAbsent(header.getName().toLowerCase(Locale.ROOT), header.getValue());
                 }
+                FileMode fileMode = FILE_MODE.get();
+                boolean file = fileMode != null && fileMode.bodyLimit > 0 && status >= 200 && status < 300
+                        && !FileSteps.shouldFallbackToText(
+                                fileMode.fallbackTextTypes,
+                                headerMap.get("content-disposition"),
+                                headerMap.get("content-type"));
                 BodyBytes read = readBody(
                         response.getEntity(),
                         method,
@@ -675,14 +696,13 @@ final class HttpCalls {
                         deadlineFired,
                         cancellable,
                         bodyIdle,
-                        persistent(response));
+                        persistent(response),
+                        file);
                 String location = normalizeLocation(headerMap.get("location"));
                 if (location != null) {
                     headerMap.put("location", location);
                 }
                 String redirect = isRedirect(status) && location != null && !location.isBlank() ? location : null;
-                FileMode fileMode = FILE_MODE.get();
-                boolean file = fileMode != null && fileMode.bodyLimit > 0 && status >= 200 && status < 300;
                 // 文件正文不解码：response.body 留空，追踪里也就没有文件内容。
                 String decoded = file ? "" : decode(read.bytes(), headerMap.get("content-type"), responseCharset);
                 ArrayList<TraceWarning> stepWarnings = new ArrayList<>(warningsOf(notices));
@@ -932,15 +952,15 @@ final class HttpCalls {
             AtomicBoolean deadlineFired,
             Cancellable request,
             Duration bodyIdle,
-            boolean persistent
+            boolean persistent,
+            boolean asFile
     ) throws IOException {
         if (entity == null) {
             ensureWithinDeadline(deadlineNanos, deadlineFired, request);
             return new BodyBytes(new byte[0], false, null);
         }
         FileMode mode = FILE_MODE.get();
-        boolean asFile = mode != null && mode.bodyLimit > 0 && status >= 200 && status < 300;
-        long limit = asFile ? mode.bodyLimit : MAX_BODY_BYTES;
+        long limit = asFile && mode != null && mode.bodyLimit > 0 ? mode.bodyLimit : MAX_BODY_BYTES;
         String tooLarge = asFile ? dev.hermit.crab.files.FileStage.TOO_LARGE : "响应体超过 5MB";
         long declared = entity.getContentLength();
         if (declared > limit) {

@@ -236,4 +236,71 @@ class CrabConfigLoaderTest {
                 .hasMessageContaining("engine.validate_after_inactivity_ms")
                 .hasMessageContaining("unknown key");
     }
+
+    @Test
+    void filesSectionUsesDefaultsAndValidatesBounds() throws Exception {
+        Path file = new CrabPaths(temp).configFile();
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "files: {}\n");
+        CrabConfig defaults = CrabConfigLoader.load(file);
+        assertThat(defaults.fileStageSettings().ttlSeconds()).isEqualTo(3600);
+        assertThat(defaults.fileStageSettings().maxFileBytes()).isEqualTo(50L * 1024 * 1024);
+        assertThat(defaults.fileStageSettings().maxTotalBytes()).isEqualTo(1024L * 1024 * 1024);
+        assertThat(defaults.uploadTicketTtlSeconds()).isEqualTo(600);
+
+        Files.writeString(file, """
+                files:
+                  ttl_seconds: 1200
+                  max_file_bytes: 10485760
+                  max_total_bytes: 104857600
+                  upload_ticket_ttl_seconds: 300
+                """);
+        CrabConfig custom = CrabConfigLoader.load(file);
+        assertThat(custom.fileStageSettings().ttlSeconds()).isEqualTo(1200);
+        assertThat(custom.fileStageSettings().maxFileBytes()).isEqualTo(10_485_760L);
+        assertThat(custom.fileStageSettings().maxTotalBytes()).isEqualTo(104_857_600L);
+        assertThat(custom.uploadTicketTtlSeconds()).isEqualTo(300);
+
+        Files.writeString(file, """
+                files:
+                  ttl_seconds: 59
+                """);
+        assertThatThrownBy(() -> CrabConfigLoader.load(file))
+                .isInstanceOf(ConfigFileException.class)
+                .hasMessageContaining("files.ttl_seconds");
+
+        Files.writeString(file, """
+                files:
+                  max_file_bytes: 512
+                """);
+        assertThatThrownBy(() -> CrabConfigLoader.load(file))
+                .isInstanceOf(ConfigFileException.class)
+                .hasMessageContaining("files.max_file_bytes");
+
+        Files.writeString(file, """
+                files:
+                  max_file_bytes: 2048
+                  max_total_bytes: 1024
+                """);
+        assertThatThrownBy(() -> CrabConfigLoader.load(file))
+                .isInstanceOf(ConfigFileException.class)
+                .hasMessageContaining("files.max_total_bytes");
+
+        Files.writeString(file, """
+                files:
+                  upload_ticket_ttl_seconds: 3601
+                """);
+        assertThatThrownBy(() -> CrabConfigLoader.load(file))
+                .isInstanceOf(ConfigFileException.class)
+                .hasMessageContaining("files.upload_ticket_ttl_seconds");
+
+        Files.writeString(file, """
+                files:
+                  extra: 1
+                """);
+        assertThatThrownBy(() -> CrabConfigLoader.load(file))
+                .isInstanceOf(ConfigFileException.class)
+                .hasMessageContaining("files.extra")
+                .hasMessageContaining("unknown key");
+    }
 }

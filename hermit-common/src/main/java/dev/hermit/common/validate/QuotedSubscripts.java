@@ -12,7 +12,7 @@ public final class QuotedSubscripts {
     public static final String VERSION = "使用引号下标时 min_crab_version 必须不低于 1.6.0";
     public static final String USE_DOT = "这里请用点号";
 
-    private static final String[] RESERVED_ROOTS = {"credential", "login", "config", "input", "now"};
+    private static final String[] RESERVED_ROOTS = {"credential", "login", "config", "input", "input_files", "now"};
 
     private QuotedSubscripts() {
     }

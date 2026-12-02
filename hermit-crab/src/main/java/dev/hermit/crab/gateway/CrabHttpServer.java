@@ -134,6 +134,8 @@ public final class CrabHttpServer implements AutoCloseable {
         // 先于 /api/{conch}/{action} 注册；规则包名以小写字母开头，不会是 "-"。
         http.post(FileRoutes.UPLOAD, this::uploadFile);
         http.get(FileRoutes.DOWNLOAD_PREFIX + "{token}", this::downloadFile);
+        http.get(FileRoutes.UPLOAD_TICKET_PREFIX + "{token}", this::uploadTicketPage);
+        http.post(FileRoutes.UPLOAD_TICKET_PREFIX + "{token}", this::uploadByTicket);
         http.get("/openapi.json", ctx -> openApi(ctx, http.port()));
         route(http, "/api/{conch}/{action}", ctx -> handleApi(ctx, ctx.pathParam("conch"), ctx.pathParam("action")));
         for (Map.Entry<String, String> alias : runtime.config().aliases().entrySet()) {
@@ -325,8 +327,9 @@ public final class CrabHttpServer implements AutoCloseable {
             GatewayResponses.writeError(ctx, 401, ErrorCode.AUTH_FAILED, UserMessages.INVALID_KEY);
             return;
         }
-        if (principal.get().scope().readOnlyOnly()) {
-            GatewayResponses.writeError(ctx, 403, ErrorCode.FORBIDDEN, READ_ONLY_UPLOAD);
+        String denied = runtime.fileUploadDeniedReason(principal.get());
+        if (denied != null) {
+            GatewayResponses.writeError(ctx, 403, ErrorCode.FORBIDDEN, denied);
             return;
         }
         try {
@@ -337,6 +340,60 @@ public final class CrabHttpServer implements AutoCloseable {
             GatewayResponses.writeData(ctx, file.view(base == null ? runtime.fileBase() : base));
         } catch (FileStageException ex) {
             GatewayResponses.writeError(ctx, 400, ErrorCode.INVALID_INPUT, ex.getMessage());
+        }
+    }
+
+    /** 免登录控制台的极简一次性单文件上传页。 */
+    private void uploadTicketPage(Context ctx) {
+        Optional<FileStage.UploadTicket> ticket = runtime.fileStage().inspectUploadTicket(ctx.pathParam("token"));
+        if (ticket.isEmpty()) {
+            UploadTicketPage.renderMissing(ctx);
+            return;
+        }
+        UploadTicketPage.renderValid(ctx, ticket.get());
+    }
+
+    /**
+     * 通过一次性免 Key 票据上传文件：兼容原始二进制请求体与 multipart/form-data（字段 file）。
+     * 返回中不包含免密下载 url，仅回传 fileId 与元数据，文件归属签发票据的那把 API Key。
+     */
+    private void uploadByTicket(Context ctx) throws IOException {
+        String ticketToken = ctx.pathParam("token");
+        String contentType = ctx.header("Content-Type");
+        try {
+            StagedFile saved;
+            if (contentType != null && contentType.toLowerCase(Locale.ROOT).startsWith("multipart/")) {
+                io.javalin.http.UploadedFile uploaded;
+                try {
+                    uploaded = ctx.uploadedFile("file");
+                } catch (IllegalStateException ex) {
+                    GatewayResponses.writeError(ctx, 400, ErrorCode.INVALID_INPUT, "multipart 上传体无效或超过上限，请直接以原始二进制流上传");
+                    return;
+                }
+                if (uploaded == null) {
+                    GatewayResponses.writeError(ctx, 400, ErrorCode.INVALID_INPUT, "multipart 请求缺少 file 字段");
+                    return;
+                }
+                String name = ctx.queryParam("name");
+                if (name == null || name.isBlank()) {
+                    name = uploaded.filename();
+                }
+                try (java.io.InputStream in = uploaded.content()) {
+                    saved = runtime.fileStage().completeUploadTicket(ticketToken, in, name, uploaded.contentType());
+                }
+            } else {
+                saved = runtime.fileStage().completeUploadTicket(
+                        ticketToken, ctx.req().getInputStream(), ctx.queryParam("name"), contentType);
+            }
+            ctx.header("Cache-Control", "no-store");
+            ctx.header("Referrer-Policy", "no-referrer");
+            GatewayResponses.writeData(ctx, saved.view(null));
+        } catch (FileStageException ex) {
+            int status = ex.status();
+            ErrorCode code = status == 404 ? ErrorCode.NOT_FOUND
+                    : status == 409 ? ErrorCode.CONFLICT
+                    : ErrorCode.INVALID_INPUT;
+            GatewayResponses.writeError(ctx, status, code, ex.getMessage());
         }
     }
 

@@ -19,12 +19,13 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 
 import org.yaml.snakeyaml.LoaderOptions;
 
+import dev.hermit.crab.files.FileStageSettings;
 import dev.hermit.crab.store.CrabPaths;
 
 public final class CrabConfigLoader {
     private static final long MAX_BYTES = 1_000_000L;
     private static final Set<String> ROOT = Set.of(
-            "reef", "server", "sync", "report", "capabilities", "aliases", "engine", "mcp", "tls");
+            "reef", "server", "sync", "report", "capabilities", "aliases", "engine", "mcp", "tls", "files");
     private static final Set<String> REEF = Set.of("url", "token", "public_key");
     private static final Set<String> SERVER = Set.of("host", "port", "public_url");
     private static final Set<String> SYNC = Set.of("interval_seconds");
@@ -36,6 +37,8 @@ public final class CrabConfigLoader {
             "max_header_line_bytes", "max_header_count");
     private static final Set<String> MCP = Set.of("allowed_origins", "direct_limit");
     private static final Set<String> TLS = Set.of("ca_dir", "system_trust");
+    private static final Set<String> FILES = Set.of(
+            "ttl_seconds", "max_file_bytes", "max_total_bytes", "upload_ticket_ttl_seconds");
 
     private static final YAMLMapper YAML = yaml();
 
@@ -89,8 +92,26 @@ public final class CrabConfigLoader {
         JsonNode engine = object(file, root, "engine", ENGINE);
         JsonNode mcp = object(file, root, "mcp", MCP);
         JsonNode tls = object(file, root, "tls", TLS);
+        JsonNode files = object(file, root, "files", FILES);
         CrabConfig defaults = CrabConfig.defaults();
+        FileStageSettings defaultFiles = defaults.fileStageSettings();
         try {
+            int fileTtl = integer(file, files, "ttl_seconds", "files.ttl_seconds",
+                    defaultFiles.ttlSeconds(), FileStageSettings.MIN_TTL_SECONDS,
+                    FileStageSettings.MAX_TTL_SECONDS);
+            long maxFileBytes = longVal(file, files, "max_file_bytes", "files.max_file_bytes",
+                    defaultFiles.maxFileBytes(), FileStageSettings.MIN_FILE_BYTES,
+                    FileStageSettings.MAX_FILE_BYTES);
+            long maxTotalBytes = longVal(file, files, "max_total_bytes", "files.max_total_bytes",
+                    defaultFiles.maxTotalBytes(), FileStageSettings.MIN_FILE_BYTES,
+                    FileStageSettings.MAX_TOTAL_BYTES);
+            if (maxTotalBytes < maxFileBytes) {
+                throw new ConfigFileException(file + ": files.max_total_bytes: 总容量不能小于 files.max_file_bytes");
+            }
+            FileStageSettings fileSettings = new FileStageSettings(fileTtl, maxFileBytes, maxTotalBytes);
+            int uploadTicketTtl = integer(file, files, "upload_ticket_ttl_seconds", "files.upload_ticket_ttl_seconds",
+                    defaults.uploadTicketTtlSeconds(), FileStageSettings.MIN_UPLOAD_TICKET_TTL_SECONDS,
+                    FileStageSettings.MAX_UPLOAD_TICKET_TTL_SECONDS);
             return new CrabConfig(
                     text(file, reef, "url", "reef.url"),
                     text(file, reef, "token", "reef.token"),
@@ -124,7 +145,9 @@ public final class CrabConfigLoader {
                             defaults.maxHeaderCount(), 1, 10_000),
                     text(file, server, "public_url", "server.public_url"),
                     integer(file, mcp, "direct_limit", "mcp.direct_limit",
-                            defaults.mcpDirectLimit(), 0, 500));
+                            defaults.mcpDirectLimit(), 0, 500),
+                    fileSettings,
+                    uploadTicketTtl);
         } catch (IllegalArgumentException ex) {
             throw new ConfigFileException(file + ": " + ex.getMessage());
         }
@@ -183,6 +206,21 @@ public final class CrabConfigLoader {
             throw new ConfigFileException(file + ": " + path + ": out of range");
         }
         return (int) value;
+    }
+
+    private static long longVal(Path file, JsonNode parent, String name, String path, long fallback, long min, long max) {
+        if (parent == null || !parent.has(name) || parent.get(name).isNull()) {
+            return fallback;
+        }
+        JsonNode node = parent.get(name);
+        if (!node.isIntegralNumber() || !node.canConvertToLong()) {
+            throw new ConfigFileException(file + ": " + path + ": expected an integer");
+        }
+        long value = node.longValue();
+        if (value < min || value > max) {
+            throw new ConfigFileException(file + ": " + path + ": out of range");
+        }
+        return value;
     }
 
     private static boolean bool(Path file, JsonNode parent, String name, String path, boolean fallback) {

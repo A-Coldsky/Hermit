@@ -155,10 +155,10 @@ public final class SessionExpiryChecks {
             checkResponseRule(path, rule, true, errors);
         }
         if (warnings != null && hasNonEmptyExpiredRule && !hasNonBodyExpiredRule
-                && ConchValidator.usesRequestKey(doc, "download")) {
+                && ConchValidator.usesDownloadWithoutFallback(doc)) {
             warnings.add(expiry("auth.expired_when",
                     "规则包含 download 请求，但 auth.expired_when 全是依赖响应正文的规则；"
-                            + "download 的 2xx 响应不会扫描正文，建议补充 header_contains、header_exists 或非 2xx status 规则"));
+                            + "download 的 2xx 响应不会扫描正文，建议补充 header_contains、header_exists、非 2xx status 或 download.fallback_text_types 规则"));
         }
         AliveCheck alive = auth.aliveCheck();
         if (alive != null && !alive.expect().isEmpty()) {

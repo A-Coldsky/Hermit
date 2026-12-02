@@ -464,6 +464,257 @@ class FileStepsTest {
         }
     }
 
+    @Test
+    void inputFilesMetadataAndBodyFileRawStreamingWorkEndToEnd(@TempDir Path temp) throws Exception {
+        AtomicReference<String> initBody = new AtomicReference<>();
+        AtomicReference<String> putType = new AtomicReference<>();
+        AtomicReference<byte[]> putBytes = new AtomicReference<>();
+        AtomicReference<String> overrideType = new AtomicReference<>();
+        AtomicReference<String> headerWinType = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            byte[] req = exchange.getRequestBody().readAllBytes();
+            if ("/init".equals(path)) {
+                initBody.set(new String(req, StandardCharsets.UTF_8));
+                reply(exchange, 200, "application/json", "{\"uploadId\":\"u-99\"}".getBytes(StandardCharsets.UTF_8));
+                return;
+            }
+            if ("/put/u-99".equals(path)) {
+                putType.set(exchange.getRequestHeaders().getFirst("Content-Type"));
+                putBytes.set(req);
+                reply(exchange, 200, "application/json", "{\"ok\":true}".getBytes(StandardCharsets.UTF_8));
+                return;
+            }
+            if ("/put/override".equals(path)) {
+                overrideType.set(exchange.getRequestHeaders().getFirst("Content-Type"));
+                reply(exchange, 200, "text/plain", "ok".getBytes(StandardCharsets.UTF_8));
+                return;
+            }
+            if ("/put/header-wins".equals(path)) {
+                headerWinType.set(exchange.getRequestHeaders().getFirst("Content-Type"));
+                reply(exchange, 200, "text/plain", "ok".getBytes(StandardCharsets.UTF_8));
+                return;
+            }
+            reply(exchange, 404, "text/plain", "nope".getBytes(StandardCharsets.UTF_8));
+        });
+        server.start();
+        String base = "http://127.0.0.1:" + server.getAddress().getPort();
+        String yaml = """
+                conch: raw_uploader
+                version: 1.0.0
+                driver: http
+                min_crab_version: 1.16.0
+                base_url: %s
+                title: 原始二进制上传
+                description: 测试 input_files 元数据与 body_file 流式上传
+                credentials: {}
+                actions:
+                  upload_raw:
+                    title: 两步直传
+                    description: 先登记文件元信息，再以 body_file 直传字节流。
+                    method: POST
+                    input:
+                      doc: {type: file, required: true, description: 主附件}
+                      opt: {type: file, required: false, description: 可选附件}
+                    steps:
+                      - script:
+                          into: script_meta
+                          code: |
+                            return vars.input_files.doc.name + "|" + vars.input_files.doc.size
+                              + "|" + (vars.input_files.opt === null ? "none" : "present");
+                      - request:
+                          method: POST
+                          path: /init
+                          json:
+                            id: "{{input_files.doc.id}}"
+                            name: "{{input_files.doc.name}}"
+                            size: "{{input_files.doc.size}}"
+                            mime: "{{input_files.doc.mime}}"
+                            sha256: "{{input_files.doc.sha256}}"
+                      - extract: {upload_id: {jsonpath: "$.uploadId"}}
+                      - request:
+                          method: PUT
+                          path: "/put/{{upload_id}}"
+                          body_file: "{{input.doc}}"
+                      - request:
+                          method: PUT
+                          path: /put/override
+                          body_file: {file: "{{input.doc}}", content_type: application/vnd.custom}
+                      - request:
+                          method: PUT
+                          path: /put/header-wins
+                          headers: {Content-Type: application/x-explicit}
+                          body_file: {file: "{{input.doc}}", content_type: application/vnd.custom}
+                    output:
+                      meta: {type: string, description: 元数据摘要, value: "{{script_meta}}"}
+                    examples:
+                      - input: {doc: f_1}
+                        output: {meta: "a.bin|4|none"}
+                    notes: 测试
+                    related: []
+                """.formatted(base);
+        ConchDoc doc = ConchParser.parse(yaml);
+        assertThat(ConchValidator.validate(doc, ConchValidator.Context.of(CrabVersion.CURRENT)).errors()).isEmpty();
+        FileStage stage = new FileStage(temp.resolve("raw-files"), Clock.systemUTC(), FileStageSettings.defaults());
+        byte[] payload = new byte[] {0x00, 0x11, 0x22, (byte) 0xFF, 0x42, 0x43};
+        StagedFile staged = stage.store(payload, "invoice.pdf", "application/pdf", "k1");
+
+        AccountContext account = new EngineTestSupport.MapAccount(Map.of(), Map.of());
+        try (SessionManager sessions = new SessionManager()) {
+            ConchRegistry registry = new ConchRegistry();
+            registry.put(doc, Origin.LOCAL);
+            RuleEngine engine = new RuleEngine(registry, sessions);
+            FileScope prev = FileScope.begin(stage, "k1", "http://127.0.0.1:7777");
+            try {
+                ExecutionResult res = engine.execute(EngineTestSupport.request(
+                        Origin.LOCAL, "raw_uploader", "upload_raw", "alice", Map.of("doc", staged.fileId()), account));
+                assertThat(res.success()).as(String.valueOf(res.error())).isTrue();
+                assertThat(res.data()).isEqualTo(Map.of("meta", "invoice.pdf|6|none"));
+                assertThat(initBody.get())
+                        .contains("\"id\":\"" + staged.fileId() + "\"")
+                        .contains("\"name\":\"invoice.pdf\"")
+                        .contains("\"size\":6")
+                        .contains("\"mime\":\"application/pdf\"")
+                        .contains("\"sha256\":\"" + staged.sha256() + "\"");
+                // Content-Type priority: explicit header > body_file.content_type > staged file.mime
+                assertThat(putType.get()).isEqualTo("application/pdf");
+                assertThat(putBytes.get()).containsExactly(payload);
+                assertThat(overrideType.get()).isEqualTo("application/vnd.custom");
+                assertThat(headerWinType.get()).isEqualTo("application/x-explicit");
+            } finally {
+                FileScope.restore(prev);
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void downloadFallbackTextTypesHandlesBusinessErrorAndSessionExpiryButKeepsAttachments(@TempDir Path temp)
+            throws Exception {
+        AtomicInteger loginCalls = new AtomicInteger();
+        AtomicInteger exportCalls = new AtomicInteger();
+        AtomicReference<String> mode = new AtomicReference<>("business_error");
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            if ("/login".equals(path)) {
+                loginCalls.incrementAndGet();
+                exchange.getResponseHeaders().add("Set-Cookie", "SID=s-" + loginCalls.get() + "; Path=/");
+                reply(exchange, 200, "text/plain", "logged-in".getBytes(StandardCharsets.UTF_8));
+                return;
+            }
+            if ("/export".equals(path)) {
+                int hit = exportCalls.incrementAndGet();
+                String current = mode.get();
+                if ("business_error".equals(current)) {
+                    reply(exchange, 200, "application/json; charset=utf-8",
+                            "{\"code\":4001,\"msg\":\"报表尚未生成\"}".getBytes(StandardCharsets.UTF_8));
+                } else if ("expired_once".equals(current) && hit == 1) {
+                    reply(exchange, 200, "text/html; charset=utf-8",
+                            "<html><body>请重新登录</body></html>".getBytes(StandardCharsets.UTF_8));
+                } else if ("attachment_json".equals(current)) {
+                    exchange.getResponseHeaders().add("Content-Disposition", "attachment; filename=\"dump.json\"");
+                    reply(exchange, 200, "application/json", "{\"rows\":[1,2]}".getBytes(StandardCharsets.UTF_8));
+                } else {
+                    reply(exchange, 200, "application/pdf", "%PDF-1.7".getBytes(StandardCharsets.UTF_8));
+                }
+                return;
+            }
+            reply(exchange, 404, "text/plain", "nope".getBytes(StandardCharsets.UTF_8));
+        });
+        server.start();
+        String base = "http://127.0.0.1:" + server.getAddress().getPort();
+        String yaml = """
+                conch: fallback_dl
+                version: 1.0.0
+                driver: http
+                min_crab_version: 1.16.0
+                base_url: %s
+                title: 导出回退测试
+                description: 测试 download.fallback_text_types
+                credentials: {}
+                auth:
+                  steps:
+                    - request: {method: POST, path: /login}
+                    - assert: {status: 200, cookie_exists: SID}
+                  expired_when:
+                    - {status: 200, contains: "请重新登录"}
+                actions:
+                  export_doc:
+                    title: 导出报表
+                    description: 支持 200 JSON 业务错误和 200 HTML 掉登录。
+                    idempotent: true
+                    mcp: {expose: true, read_only: true}
+                    steps:
+                      - request:
+                          method: GET
+                          path: /export
+                          download:
+                            fallback_text_types: ["application/json", "text/*"]
+                      - if:
+                          not_present: response.file
+                          then:
+                            - extract: {msg: {jsonpath: "$.msg", optional: true}}
+                            - assert:
+                                present: response.file
+                                on_fail: business_error
+                                message: "{{msg}}"
+                      - set: {file: "{{response.file}}"}
+                    output:
+                      file: {type: object, description: 文件, value: "{{file}}"}
+                    examples:
+                      - input: {}
+                        output: {file: {fileId: f_1}}
+                    notes: 测试
+                    related: []
+                """.formatted(base);
+        ConchDoc doc = ConchParser.parse(yaml);
+        assertThat(ConchValidator.validate(doc, ConchValidator.Context.of(CrabVersion.CURRENT)).errors()).isEmpty();
+        FileStage stage = new FileStage(temp.resolve("fallback-files"), Clock.systemUTC(), FileStageSettings.defaults());
+        AccountContext account = new EngineTestSupport.MapAccount(Map.of(), Map.of());
+        try (SessionManager sessions = new SessionManager()) {
+            ConchRegistry registry = new ConchRegistry();
+            registry.put(doc, Origin.LOCAL);
+            RuleEngine engine = new RuleEngine(registry, sessions);
+
+            // 1. HTTP 200 application/json without Content-Disposition: attachment -> falls back to text & business_error!
+            FileScope prev = FileScope.begin(stage, "k1", "http://127.0.0.1:7777");
+            try {
+                ExecutionResult bizErr = engine.execute(EngineTestSupport.request(
+                        Origin.LOCAL, "fallback_dl", "export_doc", "alice", Map.of(), account));
+                assertThat(bizErr.success()).isFalse();
+                assertThat(bizErr.error().code()).isEqualTo(ErrorCode.INVALID_INPUT);
+                assertThat(bizErr.error().message()).contains("报表尚未生成");
+                assertThat(stage.list()).isEmpty();
+
+                // 2. HTTP 200 text/html matching auth.expired_when -> triggers re-login and replays idempotent export!
+                exportCalls.set(0);
+                mode.set("expired_once");
+                ExecutionResult relogged = engine.execute(EngineTestSupport.request(
+                        Origin.LOCAL, "fallback_dl", "export_doc", "alice", Map.of(), account));
+                assertThat(relogged.success()).as(String.valueOf(relogged.error())).isTrue();
+                assertThat(loginCalls.get()).isEqualTo(2);
+                assertThat(exportCalls.get()).isEqualTo(2);
+                assertThat(stage.list()).hasSize(1);
+                assertThat(stage.list().get(0).mime()).isEqualTo("application/pdf");
+
+                // 3. HTTP 200 application/json WITH Content-Disposition: attachment -> NOT fallback, downloads to FileStage!
+                mode.set("attachment_json");
+                ExecutionResult jsonAttachment = engine.execute(EngineTestSupport.request(
+                        Origin.LOCAL, "fallback_dl", "export_doc", "alice", Map.of(), account));
+                assertThat(jsonAttachment.success()).as(String.valueOf(jsonAttachment.error())).isTrue();
+                assertThat(stage.list()).hasSize(2);
+                assertThat(stage.list()).anyMatch(f -> "dump.json".equals(f.name()) && "application/json".equals(f.mime()));
+            } finally {
+                FileScope.restore(prev);
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private static void reply(com.sun.net.httpserver.HttpExchange exchange, int status, String type, byte[] body)
             throws IOException {
         exchange.getResponseHeaders().set("Content-Type", type);

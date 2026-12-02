@@ -19,16 +19,18 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 /**
  * 文件暂存区。规则和调用方之间只传 fileId，文件本身放在 Crab 数据目录下，到期删除。
- * 清单只在内存里：进程重启后目录被清空，旧的 fileId 和下载链接一起失效。
+ * 清单只在内存里：进程重启后目录被清空，旧的 fileId、上传票据和下载链接一起失效。
  *
  * <p>fileId 用来在调用里指代文件，只有创建它的 API Key 能用（控制台上传的所有 Key 都能用）。
- * 下载令牌是另一串随机数，只出现在下载链接里，拿到链接的人在有效期内可以反复下载。
+ * 下载令牌与上传票据令牌是独立的随机数，只返回给当次调用方。
  */
 public final class FileStage implements AutoCloseable {
 
@@ -36,11 +38,21 @@ public final class FileStage implements AutoCloseable {
     public static final int INLINE_LIMIT = 256 * 1024;
     /** 暂存区里最多同时放这么多个文件。 */
     public static final int MAX_FILES = 10_000;
+    /** 单把 API Key 最多同时保有的未消费上传票据数。 */
+    public static final int MAX_TICKETS_PER_OWNER = 20;
+    /** 单实例最多同时保有的未消费上传票据总数。 */
+    public static final int MAX_TOTAL_TICKETS = 2_000;
+    /** 同一张上传票据因超限/网络中断允许重试的最大失败次数，超出后自动作废防刷。 */
+    public static final int MAX_TICKET_FAILURES = 5;
     /** 控制台/CLI 本地试跑时使用的归属标记：隔离真实 API Key，同时仍可读控制台显式上传（owner 为 null）的文件。 */
     public static final String CONSOLE_TRIAL_OWNER = "__console_trial__";
     public static final String TOO_LARGE = "文件超过暂存区的单文件上限";
     public static final String FULL = "文件暂存区已满，等已有文件过期后再试，或在 Crab 控制台调大总容量";
     public static final String MISSING = "文件不存在、已过期，或不属于这个 API Key";
+    public static final String PENDING_UPLOAD = "文件尚未上传完成，请先通过上传链接完成上传后再重试";
+    public static final String TICKET_MISSING = "上传链接不存在、已过期或已使用";
+    public static final String TICKET_CONFLICT = "这个上传链接正在上传中，请稍候";
+    public static final String TOO_MANY_TICKETS = "待上传的临时链接过多，请先完成已有上传或等待过期后再试";
 
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final int NAME_LIMIT = 200;
@@ -49,20 +61,40 @@ public final class FileStage implements AutoCloseable {
     private final Clock clock;
     private final Map<String, StagedFile> byId = new ConcurrentHashMap<>();
     private final Map<String, StagedFile> byToken = new ConcurrentHashMap<>();
+    private final Map<String, TicketEntry> ticketsByToken = new ConcurrentHashMap<>();
+    private final Map<String, TicketEntry> ticketsByFileId = new ConcurrentHashMap<>();
     private final Object capacity = new Object();
+    private final int uploadTicketTtlSeconds;
+    private final Predicate<String> ownerActive;
     private volatile FileStageSettings settings;
     private long reserved;
     private int activeSpools;
 
     public FileStage(Path dir, Clock clock, FileStageSettings settings) {
+        this(dir, clock, settings, FileStageSettings.DEFAULT_UPLOAD_TICKET_TTL_SECONDS, owner -> true);
+    }
+
+    public FileStage(
+            Path dir,
+            Clock clock,
+            FileStageSettings settings,
+            int uploadTicketTtlSeconds,
+            Predicate<String> ownerActive
+    ) {
         this.dir = dir;
         this.clock = clock;
         this.settings = settings;
+        this.uploadTicketTtlSeconds = FileStageSettings.requireUploadTicketTtl(uploadTicketTtlSeconds);
+        this.ownerActive = ownerActive == null ? owner -> true : ownerActive;
         clearDirectory();
     }
 
     public FileStageSettings settings() {
         return settings;
+    }
+
+    public int uploadTicketTtlSeconds() {
+        return uploadTicketTtlSeconds;
     }
 
     public void updateSettings(FileStageSettings next) {
@@ -95,6 +127,10 @@ public final class FileStage implements AutoCloseable {
 
     /** 开始收一个文件。内容边到边写盘，{@link Spool#commit} 之前别人看不到它。 */
     public Spool spool() {
+        return spoolWithId("f_" + random(12));
+    }
+
+    private Spool spoolWithId(String fixedFileId) {
         sweep();
         // 空文件不占字节数，另按个数拦；正在收的文件也算名额，避免并发越过上限。
         synchronized (capacity) {
@@ -104,7 +140,7 @@ public final class FileStage implements AutoCloseable {
             activeSpools++;
         }
         try {
-            return new Spool();
+            return new Spool(fixedFileId);
         } catch (Throwable ex) {
             synchronized (capacity) {
                 activeSpools = Math.max(0, activeSpools - 1);
@@ -119,14 +155,16 @@ public final class FileStage implements AutoCloseable {
      */
     public final class Spool {
         private final FileStageSettings limits = settings;
-        private final String fileId = "f_" + random(12);
-        private final Path target = dir.resolve(fileId);
+        private final String fileId;
+        private final Path target;
         private final MessageDigest digest = sha256();
         private OutputStream out;
         private long written;
         private boolean finished;
 
-        private Spool() {
+        private Spool(String fileId) {
+            this.fileId = fileId;
+            this.target = dir.resolve(fileId);
         }
 
         public void write(byte[] buffer, int offset, int length) {
@@ -219,6 +257,183 @@ public final class FileStage implements AutoCloseable {
         }
     }
 
+    /** 签发一次性免 Key 上传票据：预分配 fileId 并绑定签发者 API Key。 */
+    public UploadTicket createUploadTicket(String owner, String suggestedName, String suggestedMime) {
+        if (owner != null && !ownerActive.test(owner)) {
+            throw new FileStageException(403, "API Key 已吊销或无效");
+        }
+        sweep();
+        Instant now = clock.instant();
+        Instant expiresAt = now.plus(Duration.ofSeconds(uploadTicketTtlSeconds));
+        String cleanedName = suggestedName == null || suggestedName.isBlank() ? null : cleanName(suggestedName);
+        String cleanedMime = suggestedMime == null || suggestedMime.isBlank() ? null : cleanMime(suggestedMime);
+        synchronized (capacity) {
+            int total = 0;
+            int owned = 0;
+            for (TicketEntry existing : ticketsByToken.values()) {
+                if (existing.state != TicketState.CONSUMED && existing.expiresAt.isAfter(now)) {
+                    total++;
+                    if (Objects.equals(existing.owner, owner)) {
+                        owned++;
+                    }
+                }
+            }
+            if (total >= MAX_TOTAL_TICKETS || owned >= MAX_TICKETS_PER_OWNER) {
+                throw new FileStageException(429, TOO_MANY_TICKETS);
+            }
+            String token = random(32);
+            String fileId = "f_" + random(12);
+            TicketEntry entry = new TicketEntry(token, fileId, owner, cleanedName, cleanedMime, now, expiresAt);
+            ticketsByToken.put(token, entry);
+            ticketsByFileId.put(fileId, entry);
+            return entry.snapshot(settings.maxFileBytes());
+        }
+    }
+
+    /** 供临时上传页 GET /api/-/uploads/{token} 查询票据状态。过期、已消费或所属 Key 已吊销时返回空。 */
+    public Optional<UploadTicket> inspectUploadTicket(String token) {
+        if (token == null || token.isBlank()) {
+            return Optional.empty();
+        }
+        sweep();
+        Instant now = clock.instant();
+        TicketEntry found;
+        UploadTicket snapshot;
+        synchronized (capacity) {
+            found = ticketsByToken.get(token);
+            if (found == null || found.state == TicketState.CONSUMED || !found.expiresAt.isAfter(now)) {
+                if (found != null) {
+                    removeTicketLocked(found);
+                }
+                return Optional.empty();
+            }
+            snapshot = found.snapshot(settings.maxFileBytes());
+        }
+        if (found.owner != null && !ownerActive.test(found.owner)) {
+            synchronized (capacity) {
+                removeTicketLocked(found);
+            }
+            return Optional.empty();
+        }
+        return Optional.of(snapshot);
+    }
+
+    /**
+     * 通过一次性票据上传文件。仅在上传成功提交后作废票据；若因超限或传输中断失败，会清理半截文件
+     * 并允许在有效期内重试（最多 {@link #MAX_TICKET_FAILURES} 次）。并发双写返回 409。
+     */
+    public StagedFile completeUploadTicket(String token, InputStream in, String overrideName, String overrideMime) {
+        if (token == null || token.isBlank()) {
+            throw new FileStageException(404, TICKET_MISSING);
+        }
+        sweep();
+        Instant now = clock.instant();
+        TicketEntry entry;
+        synchronized (capacity) {
+            entry = ticketsByToken.get(token);
+            if (entry == null || entry.state == TicketState.CONSUMED || !entry.expiresAt.isAfter(now)) {
+                if (entry != null) {
+                    removeTicketLocked(entry);
+                }
+                throw new FileStageException(404, TICKET_MISSING);
+            }
+            if (entry.state == TicketState.UPLOADING) {
+                throw new FileStageException(409, TICKET_CONFLICT);
+            }
+            entry.state = TicketState.UPLOADING;
+        }
+        if (entry.owner != null && !ownerActive.test(entry.owner)) {
+            synchronized (capacity) {
+                entry.state = TicketState.CONSUMED;
+                removeTicketLocked(entry);
+            }
+            throw new FileStageException(404, TICKET_MISSING);
+        }
+        boolean committed = false;
+        Spool spool = null;
+        try {
+            spool = spoolWithId(entry.fileId);
+            byte[] buffer = new byte[64 * 1024];
+            while (true) {
+                int read = in.read(buffer);
+                if (read < 0) {
+                    break;
+                }
+                spool.write(buffer, 0, read);
+            }
+            if (entry.owner != null && !ownerActive.test(entry.owner)) {
+                synchronized (capacity) {
+                    entry.state = TicketState.CONSUMED;
+                    removeTicketLocked(entry);
+                }
+                throw new FileStageException(404, TICKET_MISSING);
+            }
+            String finalName = overrideName != null && !overrideName.isBlank() ? overrideName : entry.suggestedName;
+            // curl --data-binary 未显式指定 -H "Content-Type" 时默认发 application/x-www-form-urlencoded，
+            // 视为未指定 MIME，优先回落到票据声明的 suggestedMime（或最终默认 application/octet-stream）。
+            String effectiveOverrideMime = overrideMime;
+            if (effectiveOverrideMime != null && effectiveOverrideMime.trim().toLowerCase(java.util.Locale.ROOT)
+                    .startsWith("application/x-www-form-urlencoded")) {
+                effectiveOverrideMime = null;
+            }
+            String finalMime = effectiveOverrideMime != null && !effectiveOverrideMime.isBlank()
+                    ? effectiveOverrideMime
+                    : entry.suggestedMime;
+            StagedFile saved = spool.commit(finalName, finalMime, entry.owner);
+            synchronized (capacity) {
+                entry.state = TicketState.CONSUMED;
+                removeTicketLocked(entry);
+            }
+            committed = true;
+            return saved;
+        } catch (IOException ex) {
+            throw new UncheckedIOException(ex);
+        } finally {
+            if (spool != null) {
+                spool.discard();
+            }
+            if (!committed) {
+                synchronized (capacity) {
+                    if (entry.state == TicketState.UPLOADING) {
+                        entry.failures++;
+                        if (entry.failures >= MAX_TICKET_FAILURES || !entry.expiresAt.isAfter(clock.instant())) {
+                            entry.state = TicketState.CONSUMED;
+                            removeTicketLocked(entry);
+                        } else {
+                            entry.state = TicketState.PENDING;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** 调用里按 fileId 取文件；同 Key 的未完成上传票据给出明确提示，跨 Key 一律返回不透明的 MISSING。 */
+    public StagedFile require(String fileId, String owner) {
+        Optional<StagedFile> existing = find(fileId, owner);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+        if (fileId != null) {
+            Instant now = clock.instant();
+            boolean pendingOwned = false;
+            synchronized (capacity) {
+                TicketEntry ticket = ticketsByFileId.get(fileId);
+                if (ticket != null) {
+                    if (ticket.state == TicketState.CONSUMED || !ticket.expiresAt.isAfter(now)) {
+                        removeTicketLocked(ticket);
+                    } else if (Objects.equals(ticket.owner, owner)) {
+                        pendingOwned = true;
+                    }
+                }
+            }
+            if (pendingOwned && (owner == null || ownerActive.test(owner))) {
+                throw new FileStageException(PENDING_UPLOAD);
+            }
+        }
+        throw new FileStageException(MISSING);
+    }
+
     /** 调用里按 fileId 取文件。别的 Key 创建的文件按不存在处理。 */
     public Optional<StagedFile> find(String fileId, String owner) {
         if (fileId == null) {
@@ -277,12 +492,20 @@ public final class FileStage implements AutoCloseable {
         return usage;
     }
 
-    /** 删掉到期的文件。每次存取前都会调，另有定时任务兜底。 */
+    /** 删掉到期的文件与过期上传票据。每次存取前都会调，另有定时任务兜底。 */
     public void sweep() {
         Instant now = clock.instant();
         for (StagedFile file : new ArrayList<>(byId.values())) {
             if (!file.expiresAt().isAfter(now)) {
                 drop(file);
+            }
+        }
+        synchronized (capacity) {
+            for (TicketEntry ticket : new ArrayList<>(ticketsByToken.values())) {
+                if (ticket.state == TicketState.CONSUMED
+                        || (ticket.state == TicketState.PENDING && !ticket.expiresAt.isAfter(now))) {
+                    removeTicketLocked(ticket);
+                }
             }
         }
     }
@@ -291,6 +514,84 @@ public final class FileStage implements AutoCloseable {
     public void close() {
         for (StagedFile file : new ArrayList<>(byId.values())) {
             drop(file);
+        }
+        synchronized (capacity) {
+            ticketsByToken.clear();
+            ticketsByFileId.clear();
+        }
+    }
+
+    private void removeTicketLocked(TicketEntry entry) {
+        ticketsByToken.remove(entry.token, entry);
+        ticketsByFileId.remove(entry.fileId, entry);
+    }
+
+    private enum TicketState {
+        PENDING,
+        UPLOADING,
+        CONSUMED
+    }
+
+    private static final class TicketEntry {
+        final String token;
+        final String fileId;
+        final String owner;
+        final String suggestedName;
+        final String suggestedMime;
+        final Instant createdAt;
+        final Instant expiresAt;
+        TicketState state = TicketState.PENDING;
+        int failures;
+
+        TicketEntry(
+                String token,
+                String fileId,
+                String owner,
+                String suggestedName,
+                String suggestedMime,
+                Instant createdAt,
+                Instant expiresAt
+        ) {
+            this.token = token;
+            this.fileId = fileId;
+            this.owner = owner;
+            this.suggestedName = suggestedName;
+            this.suggestedMime = suggestedMime;
+            this.createdAt = createdAt;
+            this.expiresAt = expiresAt;
+        }
+
+        UploadTicket snapshot(long maxFileBytes) {
+            return new UploadTicket(token, fileId, owner, suggestedName, suggestedMime, createdAt, expiresAt, maxFileBytes);
+        }
+    }
+
+    /** 一次性免 Key 上传票据视图。 */
+    public record UploadTicket(
+            String token,
+            String fileId,
+            String owner,
+            String suggestedName,
+            String suggestedMime,
+            Instant createdAt,
+            Instant expiresAt,
+            long maxFileBytes
+    ) {
+        public Map<String, Object> view(String baseUrl) {
+            String url = (baseUrl == null ? "" : baseUrl) + FileRoutes.UPLOAD_TICKET_PREFIX + token;
+            LinkedHashMap<String, Object> view = new LinkedHashMap<>();
+            view.put("fileId", fileId);
+            view.put("uploadUrl", url);
+            view.put("uploadPageUrl", url);
+            if (suggestedName != null) {
+                view.put("suggestedName", suggestedName);
+            }
+            if (suggestedMime != null) {
+                view.put("suggestedMime", suggestedMime);
+            }
+            view.put("maxFileBytes", maxFileBytes);
+            view.put("expiresAt", expiresAt.toString());
+            return view;
         }
     }
 

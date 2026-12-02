@@ -59,12 +59,17 @@ engine:
 mcp:
   allowed_origins: []
   direct_limit: 0
+files:
+  ttl_seconds: 3600
+  max_file_bytes: 52428800
+  max_total_bytes: 1073741824
+  upload_ticket_ttl_seconds: 600
 tls:
   system_trust: true
   ca_dir: trust/ca
 ```
 
-`server.public_url` 可选，是文件暂存区下载链接的前缀（例如 `https://crab.example.com`），只接受 http 或 https 地址。不写时用调用请求里的 Host。Crab 在容器或反向代理后面、调用方看到的地址和 Crab 监听的地址不一样时填它。文件暂存区的有效期和容量上限不在 `config.yml` 里，在控制台「文件暂存区」页修改。
+`server.public_url` 可选，是文件暂存区下载链接与一次性免 Key 上传页的前缀（例如 `https://crab.example.com`），只接受 http 或 https 地址。不写时用调用请求里受信任的 Host。Crab 在容器或反向代理后面、调用方看到的地址和 Crab 监听的地址不一样时填它。`files` 段落为可选配置，用于设定文件暂存区的初始上限与上传票据有效期：`ttl_seconds`（60–604800，默认 3600）、`max_file_bytes`（1 KiB–1 GiB，默认 50 MiB）、`max_total_bytes`（≥ `max_file_bytes` 且 ≤ 100 GiB，默认 1 GiB）、`upload_ticket_ttl_seconds`（60–3600，默认 600，供 MCP `_hermit__create_upload` 签发的一次性上传链接使用）。当 H2 `file_stage_settings` 尚无记录时使用 `config.yml` 中的 `ttl_seconds`/`max_file_bytes`/`max_total_bytes`；在控制台「文件暂存区」页热修改并落库后，控制台设置优先于 `config.yml`（与 `report` 段落模型一致）。
 
 此例的 disabled 项是路径格式示意，示例 Conch 中不包含 submit_leave。别名仍使用相同的 API Key、账号和能力权限；重启后读取新别名。
 
@@ -116,6 +121,7 @@ tls:
 | `HERMIT_MASTER_KEY_FILE` | 未使用环境主密钥时，将挂载文件复制到 `data/master.key`；已有内容不同则拒绝覆盖。目标文件不存在且卷里已有凭证时，Java 不会另造一把新密钥 |
 | `HERMIT_CONSOLE_PASSWORD` | 可选。仅当库中还没有口令哈希时，启动时哈希入库一次。不写入 config.yml。容器入口不把它抄进文件，空白视为未设置。过短或过长由 Java 拒绝启动，错误信息里没有口令 |
 | `HERMIT_CHROME_PATH` / `HERMIT_BROWSER_PATH` | 可选。覆盖开发者模式「浏览器录制」自动探测到的本机 Chrome / Edge / Chromium 可执行文件路径（也可在控制台页面临时手填） |
+| `HERMIT_FILES_TTL_SECONDS` / `HERMIT_FILES_MAX_FILE_BYTES` / `HERMIT_FILES_MAX_TOTAL_BYTES` / `HERMIT_FILES_UPLOAD_TICKET_TTL_SECONDS` | 可选。首次生成 `config.yml` 时写入 `files` 段落（暂存文件初始有效期、单文件上限、总容量上限与一次性上传票据有效期）；控制台在 H2 `file_stage_settings` 写入后仍以控制台设置为准 |
 
 路径变量不会自动挂载文件，需要 Compose override 的只读 bind mount 或 `docker run --mount`。主密钥文件格式沿用 `data/master.key` 的 Base64 文本，不能填原始二进制密钥。
 
@@ -219,7 +225,7 @@ schema 15 增加 `dev_traces`（`trace_id`、`origin`、`conch`、`account`、`a
 
 schema 16 增加 `session_login`（`origin`、`conch`、`account`、`ciphertext`、`updated_at`，主键是前三列）。判断依据是版本 16 这一行是否已经记下，不改 schema 15，也不改 `schema/crab-v15.sql`。升级不回填。密文是一个账号的登录快照，AAD 字段是 `login`，和 Cookie 的 `session` 分开。空快照不插行。解密失败只删这一行。不进 `config.yml`，也不进 `config_audit`。
 
-schema 17 增加 `tls_trusted_hosts`（按主机和端口记录站点证书指纹，见上方「内网 HTTPS」），空表启动，不回填。schema 18 增加 `conch_switches`（`conch`、`disabled`、`updated_at`，本机整包停用开关），空表启动，存量规则包保持启用。schema 19 增加 `conch_active_origin`（`conch`、`origin`、`updated_at`，记录同名本地包和正式包哪一份生效），空表启动，没有记录时正式包生效。schema 20 增加 `file_stage_settings`（单行 `id = 1`：`ttl_seconds`、`max_file_bytes`、`max_total_bytes`、`updated_at`），空表启动，未写入时使用默认值（有效期 1 小时、单文件 50 MiB、总容量 1 GiB）；暂存文件本身存在 `$HERMIT_HOME/data/files`，不进数据库，重启清空。schema 21 增加 `identities`、`identity_members`、`identity_sessions`（共享身份与共用 Cookie 密文），空表启动，不回填。schema 22 给 `idempotency` 增加 `api_key_id VARCHAR(64) NOT NULL DEFAULT ''` 并重建联合主键 `(origin, conch, account, action, api_key_id, "key")`，存量行回填空串、不与真实 Key 请求碰撞并按原 TTL 过期。schema 23 增加 `auth_bindings`（业务包账号绑定的授权器账号及确认时的 `base_url`），空表启动，不回填。schema 24 增加 `reef_keys`、`reef_profiles`、`reef_connection_state` 与 `official_conch_sources`（已信任 Reef 公钥、AES-256-GCM 加密的多 Reef 连接档案、显式连接/断开状态及正式包来源公钥指纹），四张表空表启动、DDL 不回填，运行时按已有引导文件或配置自动登记。这些步骤同样按各自版本号是否已记下执行，不改写之前的步骤和 `schema/crab-v15.sql`。
+schema 17 增加 `tls_trusted_hosts`（按主机和端口记录站点证书指纹，见上方「内网 HTTPS」），空表启动，不回填。schema 18 增加 `conch_switches`（`conch`、`disabled`、`updated_at`，本机整包停用开关），空表启动，存量规则包保持启用。schema 19 增加 `conch_active_origin`（`conch`、`origin`、`updated_at`，记录同名本地包和正式包哪一份生效），空表启动，没有记录时正式包生效。schema 20 增加 `file_stage_settings`（单行 `id = 1`：`ttl_seconds`、`max_file_bytes`、`max_total_bytes`、`updated_at`），空表启动，未写入时使用 `config.yml` 的 `files` 配置（均未配置时默认有效期 1 小时、单文件 50 MiB、总容量 1 GiB）；暂存文件本身存在 `$HERMIT_HOME/data/files`，不进数据库，重启清空。schema 21 增加 `identities`、`identity_members`、`identity_sessions`（共享身份与共用 Cookie 密文），空表启动，不回填。schema 22 给 `idempotency` 增加 `api_key_id VARCHAR(64) NOT NULL DEFAULT ''` 并重建联合主键 `(origin, conch, account, action, api_key_id, "key")`，存量行回填空串、不与真实 Key 请求碰撞并按原 TTL 过期。schema 23 增加 `auth_bindings`（业务包账号绑定的授权器账号及确认时的 `base_url`），空表启动，不回填。schema 24 增加 `reef_keys`、`reef_profiles`、`reef_connection_state` 与 `official_conch_sources`（已信任 Reef 公钥、AES-256-GCM 加密的多 Reef 连接档案、显式连接/断开状态及正式包来源公钥指纹），四张表空表启动、DDL 不回填，运行时按已有引导文件或配置自动登记。这些步骤同样按各自版本号是否已记下执行，不改写之前的步骤和 `schema/crab-v15.sql`。
 
 小时成功/失败计数和失败明细先留在内存。每 30 秒、每次发送前，以及进程正常关闭时，一起写入 H2。批次为空时不向 Reef 发 HTTP。发送的小时统计是合并后的全量，不是增量。异常退出可能丢掉尚未刷盘的最近 30 秒计数，以及还在内存里的失败明细。回滚事件仍在入队时立即写入 H2。导入的 Reef 令牌和 config.yml 里的令牌都会进入脱敏用的已知秘密列表（长度至少 4，并包含其 URL 编码）。签名校验和公钥信任根不变：已安装的正式包在下载时用当前 Reef 公钥验签，离线断开或切换至其他公钥的 Reef 后仍按其在 `reef_keys` 中记录的原来源公钥验签加载，且同步与 Tide 上报仅限签名公钥匹配当前活跃 Reef 的正式包。
 

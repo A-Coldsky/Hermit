@@ -108,6 +108,8 @@ final class AuthoringCalls {
                     + "3) 写完先调用 hermit_dev__validate 校验至 ok=true，再调用 hermit_dev__save_local 保存。";
     static final String NEXT_CAPTURE_MULTI_ORIGIN =
             "检测到抓包跨越多个源站（如统一认证 SSO 与业务系统分离）：落盘前请先询问用户该登录是否会被多个内部系统共用——若多系统共用，建议拆分为可复用授权器（driver: auth）+ 业务包（auth.use）；若仅当前单一系统使用，直接在业务包配置 auth.origins 即可。";
+    static final String NEXT_CAPTURE_FILES =
+            "检测到抓包包含文件上传或下载请求（hasUploads / hasDownloads）：编写前请调用 hermit_dev__guide(section=\"上传和下载文件\") 查阅选型与最佳实践（区分是否走暂存区、拆分上传普通写与正式发送敏感能力、用 input_files 读元数据、用 body_file 传原始二进制，以及给易吐 200 报错的下载接口配 fallback_text_types），并和用户确认导出结果是要作为文件下载/转发还是直接解析文本。";
     static final String GUIDE_OVERVIEW_NOTE =
             "写规则按 workflow 的顺序做。建议直接复制 starterTemplate（或按 section 传 starter_auth / starter_auth_use / starter_mcp 获取授权器、引用授权器、MCP 起始模板）按抓包或接口结构修改，并对照 pitfalls 避坑；传 section（章节 id、章节标题、子标题，或 all 获取全文）按需阅读；也可传 query 按关键词定位章节。同源资源 URI 为 hermit://conches/hermit_dev/guide。";
     static final String REEF_READ_ONLY_NOTE =
@@ -437,9 +439,13 @@ final class AuthoringCalls {
         List<CaptureSnapshot> snapshots = runtime.recorder().listSnapshots();
         ArrayList<Map<String, Object>> rows = new ArrayList<>(snapshots.size());
         boolean anyMultiOrigin = false;
+        boolean anyFiles = false;
         for (CaptureSnapshot snapshot : snapshots) {
             if (snapshot.origins().size() > 1) {
                 anyMultiOrigin = true;
+            }
+            if (snapshot.hasDownloads() || snapshot.hasUploads()) {
+                anyFiles = true;
             }
             LinkedHashMap<String, Object> row = new LinkedHashMap<>();
             row.put("captureId", snapshot.id());
@@ -450,6 +456,7 @@ final class AuthoringCalls {
             row.put("cookieNames", snapshot.cookieNames());
             row.put("hasRedirects", snapshot.hasRedirects());
             row.put("hasDownloads", snapshot.hasDownloads());
+            row.put("hasUploads", snapshot.hasUploads());
             row.put("entryCount", snapshot.entries().size());
             ArrayList<Map<String, Object>> catalog = new ArrayList<>(snapshot.entries().size());
             for (RecordedEntry entry : snapshot.entries()) {
@@ -481,6 +488,9 @@ final class AuthoringCalls {
         String nextText = rows.isEmpty() ? NEXT_CAPTURE_LIST_EMPTY : NEXT_CAPTURE_LIST;
         if (anyMultiOrigin) {
             nextText = nextText + " " + NEXT_CAPTURE_MULTI_ORIGIN;
+        }
+        if (anyFiles) {
+            nextText = nextText + " " + NEXT_CAPTURE_FILES;
         }
         body.put("next", nextText);
         return McpCalls.ok(body);
@@ -582,9 +592,14 @@ final class AuthoringCalls {
         body.put("missingIndices", missing);
         body.put("note", UNTRUSTED);
         body.put("untrusted", true);
-        body.put("next", snapshot.origins().size() > 1
-                ? NEXT_CAPTURE_GET + " " + NEXT_CAPTURE_MULTI_ORIGIN
-                : NEXT_CAPTURE_GET);
+        String nextText = NEXT_CAPTURE_GET;
+        if (snapshot.origins().size() > 1) {
+            nextText = nextText + " " + NEXT_CAPTURE_MULTI_ORIGIN;
+        }
+        if (snapshot.hasDownloads() || snapshot.hasUploads()) {
+            nextText = nextText + " " + NEXT_CAPTURE_FILES;
+        }
+        body.put("next", nextText);
         return McpCalls.ok(body);
     }
 
@@ -1353,7 +1368,7 @@ final class AuthoringCalls {
         out.put("mimeType", staged.mime());
         out.put("sha256", staged.sha256());
         out.put("expiresAt", staged.expiresAt().toString());
-        out.put("next", "可将此 fileId 填入 hermit_dev__trial_run 的 type: file 入参测试 multipart 文件上传能力。");
+        out.put("next", "可将此 fileId 填入 hermit_dev__trial_run 的 type: file 入参，测试 multipart、body_file 与 input_files 文件上传能力。");
         return McpCalls.ok(out);
     }
 
@@ -1798,6 +1813,11 @@ final class AuthoringCalls {
         for (ValidationIssue issue : errors) {
             String code = issue == null || issue.code() == null ? "" : issue.code();
             String path = issue == null || issue.path() == null ? "" : issue.path();
+            String msg = issue == null || issue.message() == null ? "" : issue.message();
+            boolean fileRelated = path.contains("multipart") || path.contains("body_file") || path.contains("download")
+                    || msg.contains("input_files") || msg.contains("type: file")
+                    || msg.contains("multipart") || msg.contains("body_file")
+                    || msg.contains("download") || msg.contains("fallback_text_types");
             switch (code) {
                 case "PARSE" -> {
                     if (path.endsWith(".mcp.confirm") || path.endsWith(".mcp.readOnly")) {
@@ -1874,8 +1894,13 @@ final class AuthoringCalls {
                     sections.add("fields");
                 }
                 case ValidationCodes.UNDECLARED_INPUT -> {
-                    hints.add("模板引用了未声明的 {{input.xxx}}，请先在该 action 的 input 下声明该入参字段。");
-                    sections.add("fields");
+                    if (fileRelated) {
+                        hints.add("input_files.<参数名>.<字段> 只能引用当前 action 声明了 type: file 的入参（可用字段仅限 id、name、size、mime、sha256）。");
+                        sections.add("上传和下载文件");
+                    } else {
+                        hints.add("模板引用了未声明的 {{input.xxx}}，请先在该 action 的 input 下声明该入参字段。");
+                        sections.add("fields");
+                    }
                 }
                 case ValidationCodes.UNDECLARED_VARIABLE -> {
                     hints.add("引用了未声明的变量：能力步骤读取登录阶段提取的值请改用 {{login.xxx}}（先在 auth.steps 产出或在 auth.cookies 映射）；本步骤列表内的变量须由前面的 extract/set/script.into 产出，或用 {{var | default('')}} 处理可选值。");
@@ -1895,11 +1920,18 @@ final class AuthoringCalls {
                     sections.add("templates_scripts");
                 }
                 case ValidationCodes.RESERVED_VARIABLE -> {
-                    hints.add("input、credential、config、response、now、login、loop 是保留变量名，不能用 set/extract/script.into/ask.into/collect 写入，请改用其他业务变量名。");
+                    hints.add("input、input_files、credential、config、response、now、login、loop 是保留变量名，不能用 set/extract/script.into/ask.into/collect 写入，请改用其他业务变量名。");
                     sections.add("templates_scripts");
+                    if (fileRelated) {
+                        sections.add("上传和下载文件");
+                    }
                 }
                 case ValidationCodes.TEMPLATE_SYNTAX -> {
-                    hints.add("检查 {{ ... }} 模板语法：带连字符的头名请用点号加引号下标 {{response.headers['content-type']}}；credential/login/config/input/now 后一律用点号。");
+                    hints.add("检查 {{ ... }} 模板语法：带连字符的头名请用点号加引号下标 {{response.headers['content-type']}}；credential/login/auth/config/input/input_files/now 后一律用点号。");
+                    if (fileRelated) {
+                        hints.add("input_files.<文件参数名>.<字段> 仅支持 id、name、size、mime、sha256 五个只读字段。");
+                        sections.add("上传和下载文件");
+                    }
                     sections.add("templates_scripts");
                 }
                 case ValidationCodes.IGNORED_REQUEST_FIELD -> {
@@ -1920,7 +1952,10 @@ final class AuthoringCalls {
                     sections.add("steps");
                 }
                 case ValidationCodes.REQUEST_BODY, ValidationCodes.QUERY_STYLE -> {
-                    hints.add("request 中 body、form、json、multipart 四选一互斥，body 必须是字符串模板；query_style 只允许 url 或 form。");
+                    hints.add("request 中 body、form、json、multipart、body_file 五选一互斥，body 必须是字符串模板，download.fallback_text_types 需是非空 MIME 列表；query_style 只允许 url 或 form。");
+                    if (fileRelated) {
+                        sections.add("上传和下载文件");
+                    }
                     sections.add("steps");
                 }
                 case ValidationCodes.SCRIPT_STEP -> {

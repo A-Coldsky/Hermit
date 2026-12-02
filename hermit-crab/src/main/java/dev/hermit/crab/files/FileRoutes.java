@@ -4,6 +4,7 @@ package dev.hermit.crab.files;
 public final class FileRoutes {
     public static final String UPLOAD = "/api/-/files";
     public static final String DOWNLOAD_PREFIX = "/api/-/files/";
+    public static final String UPLOAD_TICKET_PREFIX = "/api/-/uploads/";
 
     private FileRoutes() {
     }

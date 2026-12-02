@@ -276,10 +276,34 @@ final class McpErrors {
             return "去掉 confirm。覆盖已有本地规则包时，在客户端确认。";
         }
         if ("FORBIDDEN".equals(code)) {
-            if (McpCalls.READ_ONLY_KEY.equals(message)) {
+            if (McpCalls.READ_ONLY_KEY.equals(message) || CrabRuntime.READ_ONLY_FILE_UPLOAD.equals(message)) {
                 return "换一把没有勾选「只允许调用只读能力」的 Key。";
             }
+            if (CrabRuntime.FILE_UPLOAD_NO_SCOPE.equals(message)) {
+                return "当前 API Key 授权范围内没有含 type: file 入参的能力，不能写入文件暂存区。请在 Crab 控制台为该 Key 勾选对应的文件上传能力，或改用全部权限读写 Key。";
+            }
             return "当前 API Key 无权调用该能力。请在 Crab 控制台或 CLI 调整范围后重试。";
+        }
+        if (dev.hermit.crab.files.FileStage.PENDING_UPLOAD.equals(message)) {
+            return "文件尚未完成上传：有本机终端请先执行 curl -X POST \"<uploadUrl>\" -H \"Content-Type: <类型或application/octet-stream>\" --data-binary @<本地路径> 确认成功；"
+                    + "纯对话请等用户通过 uploadPageUrl 上传完成回复后再用同一个 fileId 重试，不要重复生成新链接。";
+        }
+        if (dev.hermit.crab.files.FileStage.MISSING.equals(message)) {
+            return "文件参数只能填 Crab 暂存区的 fileId 或 ≤256 KiB 的 data URI，不能填本地文件路径或下载 url。"
+                    + "请先调用 _hermit__create_upload（目录模式用 call_write_capability(name=\"_hermit__create_upload\", arguments={\"filename\":\"含扩展名文件名\"})）"
+                    + "获取一次性免 Key 上传地址并完成上传，或请用户在 Crab 控制台「文件暂存区」上传后重试。";
+        }
+        if (message != null && message.contains("超过 256 KiB")) {
+            return "超过 256 KiB 的文件不能用 data URI 传入。请改用 _hermit__create_upload"
+                    + "（目录模式用 call_write_capability(name=\"_hermit__create_upload\", arguments={\"filename\":\"含扩展名文件名\"})）"
+                    + "申请一次性免 Key 上传地址取得 fileId（或请用户在 Crab 控制台「文件暂存区」页上传），不要继续传 Base64。";
+        }
+        if (dev.hermit.crab.files.FileStage.TOO_LARGE.equals(message)
+                || dev.hermit.crab.files.FileStage.FULL.equals(message)) {
+            return "请告知用户当前文件超过单文件上限或暂存区总容量已满，可在 Crab 控制台「文件暂存区」清理文件或调大上限后再试。";
+        }
+        if (dev.hermit.crab.files.FileStage.TOO_MANY_TICKETS.equals(message)) {
+            return "当前待上传的临时链接过多。请复用已发出的上传链接等待用户完成上传，或等旧链接过期后再申请。";
         }
         return switch (code == null ? "" : code) {
             case "INVALID_INPUT" -> message != null && message.startsWith(dev.hermit.crab.engine.RuleEngine.BUSINESS_REJECTED)

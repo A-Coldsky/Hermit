@@ -31,9 +31,9 @@ import dev.hermit.crab.files.FileStage;
 import dev.hermit.crab.files.FileStageException;
 import dev.hermit.crab.files.StagedFile;
 
-/** request 步骤里和文件有关的两件事：把暂存区的文件组装成 multipart，把响应正文存进暂存区。 */
+/** request 步骤里和文件有关的事：把暂存区的文件组装成 multipart 或原始二进制 body_file，把响应正文存进暂存区。 */
 final class FileSteps {
-    static final String NO_SCOPE = "这次请求不在能力调用里，不能传文件（测试登录和保活请求不支持 multipart 和 download）";
+    static final String NO_SCOPE = "这次请求不在能力调用里，不能传文件（测试登录和保活请求不支持 multipart、body_file 和 download）";
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final Pattern STAR = Pattern.compile("filename\\*\\s*=\\s*([^']*)'[^']*'([^;]+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern QUOTED = Pattern.compile("filename\\s*=\\s*\"([^\"]*)\"", Pattern.CASE_INSENSITIVE);
@@ -46,9 +46,111 @@ final class FileSteps {
     record Multipart(HttpEntity entity, String contentType, String wire) {
     }
 
+    /** {@code body_file} 原始二进制流式上传。 */
+    record BodyFile(HttpEntity entity, String contentType, String wire) {
+    }
+
     static boolean downloads(Map<String, Object> spec) {
         Object download = spec.get("download");
         return Boolean.TRUE.equals(download) || download instanceof Map<?, ?>;
+    }
+
+    static List<String> fallbackTextTypes(Map<String, Object> spec) {
+        if (!(spec.get("download") instanceof Map<?, ?> options)) {
+            return List.of();
+        }
+        Object raw = options.get("fallback_text_types");
+        if (!(raw instanceof List<?> list) || list.isEmpty()) {
+            return List.of();
+        }
+        ArrayList<String> out = new ArrayList<>(list.size());
+        for (Object item : list) {
+            if (item instanceof String text && !text.isBlank()) {
+                out.add(text.trim().toLowerCase(java.util.Locale.ROOT));
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    /**
+     * 2xx 响应若没有 {@code Content-Disposition: attachment} 且 {@code Content-Type} 命中
+     * {@code download.fallback_text_types}，则不写进暂存区，改按普通文本读取（供 expired_when 与 business_error 使用）。
+     */
+    static boolean shouldFallbackToText(List<String> fallbackTypes, String contentDisposition, String contentType) {
+        if (fallbackTypes == null || fallbackTypes.isEmpty()) {
+            return false;
+        }
+        if (contentDisposition != null && contentDisposition.toLowerCase(java.util.Locale.ROOT).contains("attachment")) {
+            return false;
+        }
+        if (contentType == null || contentType.isBlank()) {
+            return false;
+        }
+        String base = contentType;
+        int semi = base.indexOf(';');
+        if (semi >= 0) {
+            base = base.substring(0, semi);
+        }
+        base = base.trim().toLowerCase(java.util.Locale.ROOT);
+        if (base.isEmpty()) {
+            return false;
+        }
+        for (String pattern : fallbackTypes) {
+            if (pattern.equals(base)) {
+                return true;
+            }
+            if (pattern.endsWith("/*")) {
+                String prefix = pattern.substring(0, pattern.length() - 1);
+                if (base.startsWith(prefix)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    static Map<String, Object> inputFileMetadata(StagedFile file) {
+        LinkedHashMap<String, Object> meta = new LinkedHashMap<>();
+        meta.put("id", file.fileId());
+        meta.put("name", file.name());
+        meta.put("size", file.size());
+        meta.put("mime", file.mime());
+        meta.put("sha256", file.sha256());
+        return java.util.Collections.unmodifiableMap(meta);
+    }
+
+    static BodyFile bodyFile(Object spec) {
+        String fileId;
+        String overrideType = null;
+        if (spec instanceof String text) {
+            fileId = text;
+        } else if (spec instanceof Map<?, ?> map) {
+            Object raw = map.get("file");
+            fileId = raw instanceof String text ? text : null;
+            if (map.get("content_type") instanceof String given && !given.isBlank()) {
+                overrideType = given;
+            }
+        } else {
+            throw new RuleProblem(ErrorCode.RULE_MISMATCH, FileTransfers.BODY_FILE_TYPE, null, null, null);
+        }
+        if (fileId == null || fileId.isBlank()) {
+            throw new RuleProblem(ErrorCode.RULE_MISMATCH, "body_file 没有渲染出 fileId", null, null, null);
+        }
+        FileScope current = scope();
+        StagedFile file;
+        try {
+            file = current.require(fileId);
+            if (!Files.isRegularFile(file.path())) {
+                throw new FileStageException(FileStage.MISSING);
+            }
+        } catch (FileStageException ex) {
+            throw new RuleProblem(ErrorCode.INVALID_INPUT, ex.getMessage(), null, null, null);
+        }
+        String type = overrideType != null ? oneLine(overrideType) : file.mime();
+        return new BodyFile(
+                new MultipartEntity(List.of(new FileSegment(current.stage(), file)), file.size()),
+                type,
+                "<原始文件 " + file.name() + "，" + file.size() + " 字节，" + type + "，sha256 " + file.sha256() + ">");
     }
 
     static FileScope scope() {

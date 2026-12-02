@@ -2029,7 +2029,7 @@ class AuthoringMcpTest {
             assertThat(overData.path("quickReference").asText()).contains("- if:").contains("- repeat:");
             assertThat(overData.path("starterTemplate").asText())
                     .contains("conch: my_system")
-                    .contains("min_crab_version: 1.15.0")
+                    .contains("min_crab_version: " + dev.hermit.crab.engine.CrabVersion.CURRENT)
                     .contains("related: []");
             assertThat(overData.path("pitfalls").isArray()).isTrue();
             assertThat(overData.path("workflow").isArray()).isTrue();
@@ -2121,7 +2121,7 @@ class AuthoringMcpTest {
                 assertThat(body.path("ok").asBoolean()).isFalse();
                 assertThat(body.path("fixHints").isArray()).isTrue();
                 assertThat(body.path("fixHints").toString())
-                        .contains("1.15.0")
+                        .contains(dev.hermit.crab.engine.CrabVersion.CURRENT.toString())
                         .contains("credentials: {}")
                         .contains("examples")
                         .contains("{{login.xxx}}");

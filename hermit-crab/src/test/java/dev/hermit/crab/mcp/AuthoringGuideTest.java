@@ -255,6 +255,23 @@ class AuthoringGuideTest {
                         .isPresent();
             }
         }
+
+        // 文件类校验报错应精准导向「上传和下载文件」子章节
+        assertThat(AuthoringCalls.recoveryFor(List.of(new ValidationIssue(
+                dev.hermit.common.validate.ValidationCodes.REQUEST_BODY,
+                "actions.up.steps[0].request.body_file",
+                "body_file 与 body、form、json、multipart 互斥"))).suggestedSections())
+                .contains("上传和下载文件");
+        assertThat(AuthoringCalls.recoveryFor(List.of(new ValidationIssue(
+                dev.hermit.common.validate.ValidationCodes.UNDECLARED_INPUT,
+                "actions.up.steps[0]",
+                "order 不是已声明的 type: file 入参"))).suggestedSections())
+                .contains("上传和下载文件");
+        assertThat(AuthoringCalls.recoveryFor(List.of(new ValidationIssue(
+                dev.hermit.common.validate.ValidationCodes.TEMPLATE_SYNTAX,
+                "actions.up.steps[0]",
+                "input_files 要写成 input_files.<文件参数名>.<字段>"))).suggestedSections())
+                .contains("上传和下载文件");
     }
 
     /** 盲测：多个关键词曾被当成一个词，必然 0 条；必填入参和输出改名只在 AI 不一定读的章节里。 */

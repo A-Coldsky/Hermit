@@ -301,6 +301,29 @@ fi
 
 write_config() {
     reef_block=$1
+    files_block=""
+    for pair in \
+        "ttl_seconds:${HERMIT_FILES_TTL_SECONDS:-}" \
+        "max_file_bytes:${HERMIT_FILES_MAX_FILE_BYTES:-}" \
+        "max_total_bytes:${HERMIT_FILES_MAX_TOTAL_BYTES:-}" \
+        "upload_ticket_ttl_seconds:${HERMIT_FILES_UPLOAD_TICKET_TTL_SECONDS:-}"
+    do
+        k=${pair%%:*}
+        v=${pair#*:}
+        if [ -n "$v" ]; then
+            case "$v" in
+                ''|*[!0-9]*)
+                    echo "HERMIT_FILES_${k} 必须是非负整数" >&2
+                    exit 1
+                    ;;
+            esac
+            if [ -z "$files_block" ]; then
+                files_block="files:"
+            fi
+            files_block="${files_block}
+  ${k}: ${v}"
+        fi
+    done
     tmp_config=$(mktemp)
     {
         if [ -n "$reef_block" ]; then
@@ -316,6 +339,9 @@ report:
   enabled: true
   interval_seconds: 1800
 EOF
+        if [ -n "$files_block" ]; then
+            printf '%s\n' "$files_block"
+        fi
     } > "$tmp_config"
     mv "$tmp_config" "$home/config.yml"
     chmod 600 "$home/config.yml"

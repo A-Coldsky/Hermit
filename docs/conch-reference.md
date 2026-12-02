@@ -73,7 +73,7 @@
 - **拆成多个能力（或拆成多个包）**：满足任一条件时拆开，不要硬塞进同一个能力：
   1. **中途需要人或 AI 看结果、做选择或确认**（例如先查可选假别或待办列表，再由用户决定提交或审批哪一条）：按只读（`mcp.read_only: true`）、普通写、敏感（`mcp.destructive: true`）拆清权限边界，在 `related` 里互相关联，并在 `notes` 里写明前置调用顺序（例如「先调用 `list_leave_types` 取假别编号」）。
   2. **接口分属不同站点（不同 `base_url`）**：能力步骤严格只能访问当前包的 `base_url`（`auth.origins` 仅限登录步骤和 `auth.exchange`）。跨站点应拆成多个规则包；共用单点登录时把登录抽成 `driver: auth` 授权器并用 `auth.use` 复用，跨包传文件时把前一个能力 `download: true` 返回的 `fileId` 传给后一个能力的 `type: file` 入参。
-  3. **长耗时或混合不可回滚写操作**：单个能力的全部步骤共用一个总超时（默认 60 秒），且写操作（`idempotent: false`）中途失败不会自动回滚；把只读前置查询与核心写提交拆开更利于控风险和排障。
+  3. **长耗时或混合不可回滚写操作**：单个能力的全部步骤共用一个总超时（默认 60 秒，可在控制台「系统设置 → 运行与安全」调整），且写操作（`idempotent: false`）中途失败不会自动回滚；把只读前置查询与核心写提交拆开更利于控风险和排障。对于发信、支付、批量删除这类不可撤回操作，如果上游支持草稿箱或预校验接口，优先拆出草稿/预校验能力再由用户确认提交，不要用规则去伪造「干跑」。
 
 ### 把 HAR 写成规则
 
@@ -1070,6 +1070,7 @@ actions:
 ### 请求超时、重定向与状态码处理
 
 - **超时与连接复用**：未写 `timeout_ms` 时，有 Content-Length 或分块编码的空闲读超时等于剩余的能力 deadline（`engine.capability_timeout_seconds`，默认 60 秒），到点是 `TIMEOUT`；写了 `timeout_ms` 时使用该毫秒数且不超过剩余 deadline，更短的空闲读到点是 `UPSTREAM_ERROR`「步骤超时」。没有 Content-Length、也不是分块编码、并且响应会保持连接（HTTP/1.1 且没有 `Connection: close`，或 HTTP/1.0 且有 `Connection: keep-alive`）时，正文改按相邻读取的空闲计时（`engine.body_idle_timeout_ms`，默认 5 秒），到点就把已读到的内容当作正文，开发追踪记一条 `body_ended_by_idle`（不把这次当成步骤超时；这段空闲比 `timeout_ms` 更长时仍以步骤超时为准）；`Connection: close` 和没有 keep-alive 的 HTTP/1.0 一直读到对端关闭。连接池里闲置超过 2 秒的连接借出前会先确认存活；GET、HEAD 和 OPTIONS 仅在复用已完成过请求的连接且遇到对端关闭或连接重置时换连接重试一次（新连接失败、POST/其他方法、503 和超时不自动重试）。响应头单行默认 64 KiB、最多 500 个（`engine.max_header_line_bytes` / `engine.max_header_count`），TCP 连接超时默认 15 秒（`engine.connect_timeout_ms`）。
+- **账号锁与超时诊断**：同一 `(origin, conch, account)` 的调用按账号锁串行执行（共用身份或绑定同一授权器账号的包共享同一把锁；声明 `auth.concurrent_reads: true` 的只读能力在会话就绪时并行持共享读锁），等待账号锁的时间计入能力总超时。能力 deadline 到点时，Crab 会主动取消在途的底层 HTTP 请求并在退出阶段释放账号锁，错误信息会明确区分「等待账号锁超时」与「停在第 N 步（含步骤类型、已耗时与当前超时上限）」，并将超时步骤（含 `timedOut: true`、已发送报文摘要与顶层 `timeout` 元数据）写入开发追踪。如果外部 MCP 客户端的超时短于本机 `engine.capability_timeout_seconds`，客户端提前断开并不会中断本机正在跑的调用，立即重试会排队等锁；开发者可调用 `hermit_dev__debug_trace_list`（查看 `engine.capabilityTimeoutSeconds` 与 `activeCalls`）或 `hermit_dev__guide` 核对生效超时上限与在途占锁状态，避免盲目连环重试。
 - **响应解码与重定向**：写了步骤 `encoding` 时响应用它解码（盖过 Content-Type charset 和 HTML meta），没写或空白则依次用 Content-Type、meta、UTF-8，并去掉开头的 U+FEFF；请求的 query、form 和 JSON 没写 `encoding` 时仍是 UTF-8。`follow_redirects` 默认 false；写成 true 时最多跟随 5 次，第 6 个响应仍是 3xx 则 `UPSTREAM_ERROR`「重定向过多」。同源跳转保留规则请求头；301、302、303 改成 GET 并去掉 `Content-Type`、`Content-Length` 和正文；307、308 保留方法、正文和这些头。同一主机、默认端口的 http 到 https（80 到 443，没写端口也算默认端口）可以跟随，这一跳不发送 `Authorization`、`Proxy-Authorization`、`Cookie` 及值里含凭证/登录变量/Cookie 值的头；其它跨源不跟随，把 3xx 交回规则并记追踪 `cross_origin`「跳转到不同源 scheme://host[:port]，未跟随」（不含路径和查询）。`Location` 无法按 URI 解析时不跟随并记追踪 `location_unresolved`「Location 无法解析，未跟随」；这种 GET 若后面没有覆盖该状态码的 `assert.status`，调用错误为 `UPSTREAM_ERROR`「重定向地址无法解析，未跟随」，非 GET 仅在开发追踪里警告。`Location` 里的裸 UTF-8 会按 UTF-8 收回并对空格等非法字符百分号编码，已有 `%HH` 不动。
 - **Cookie 管理与解析**：Cookie 由账号客户端管理，按 `(origin, conch, account)` 隔离，规则不能自行覆盖 Cookie 头。全名星期加两位年的 `Expires`（例如 `Wednesday, 09-Nov-99 23:12:40 GMT`）按 RFC 6265 解析（70–99 为 19xx、00–69 为 20xx），星期和日期对不上也不拒绝；`Path` 没有前导斜杠时不覆盖默认路径。明文连接上的 Secure cookie 会记下但不发回，追踪警告 `secure_cookie`「收到 Secure cookie 名字，明文连接不会发送」；解析不了的 `Set-Cookie` 记 `cookie_rejected`（不写值）。
 - **能力请求的 HTTP 状态码**：见「上游响应怎么判」的「判定顺序」。

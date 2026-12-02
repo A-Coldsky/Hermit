@@ -266,8 +266,14 @@ class ScriptStepTest {
         long elapsed = Duration.ofNanos(System.nanoTime() - started).toMillis();
         assertThat(result.success()).isFalse();
         assertThat(result.error().code()).isEqualTo(ErrorCode.TIMEOUT);
-        assertThat(result.error().message()).isEqualTo("执行超时");
+        assertThat(result.error().message())
+                .startsWith("执行超时")
+                .contains("第 0 步")
+                .contains("script")
+                .contains("能力超时上限");
         assertThat(result.error().failedStepType()).isEqualTo("script");
+        assertThat(result.stepLogs()).hasSize(1);
+        assertThat(result.stepLogs().get(0).type()).isEqualTo("script");
         assertThat(elapsed).isLessThan(4_000);
     }
 

@@ -47,9 +47,16 @@ class RegexDeadlineTest {
             assertThat(stuck.success()).isFalse();
             assertThat(stuck.data()).isNull();
             assertThat(stuck.error().code()).isEqualTo(ErrorCode.TIMEOUT);
-            assertThat(stuck.error().message()).isEqualTo("执行超时");
+            assertThat(stuck.error().message())
+                    .startsWith("执行超时")
+                    .contains("第 1 步")
+                    .contains("extract")
+                    .contains("能力超时上限");
             assertThat(stuck.error().failedStepIndex()).isEqualTo(1);
             assertThat(stuck.error().failedStepType()).isEqualTo("extract");
+            assertThat(stuck.stepLogs()).hasSize(2);
+            assertThat(stuck.stepLogs().get(1).index()).isEqualTo(1);
+            assertThat(stuck.stepLogs().get(1).type()).isEqualTo("extract");
             assertThat(stuck.durationMillis()).isBetween(100L, 1_000L);
 
             ExecutionResult plain = engine.execute(EngineTestSupport.request(

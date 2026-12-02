@@ -548,7 +548,11 @@ class ConchValidatorTest {
 
         ValidationResult plaintext = Fixtures.validate("plaintext_password.yaml");
         assertThat(codes(plaintext)).containsExactly(ValidationCodes.PLAINTEXT_CREDENTIAL);
-        assertThat(plaintext.errors().get(0).message()).isEqualTo("疑似明文凭证。把它声明成凭证字段，不要写进规则。");
+        assertThat(plaintext.errors().get(0).message())
+                .startsWith("疑似明文凭证。")
+                .contains("credentials")
+                .contains("config")
+                .contains("default");
         assertThat(plaintext.errors().get(0).path()).isEqualTo("auth.steps[2].request.form.password");
 
         ValidationResult undeclared = Fixtures.validate("undeclared_credential.yaml");

@@ -284,6 +284,16 @@ final class StepRunner {
                 retried = Retry.note(retried, ex.retryReason);
                 continue;
             }
+            if (capture) {
+                Map<String, Object> piece = DevTraceDraft.requestPiece(
+                        spec, ex.method, ex.path, ex.status, null, null, ex.wire);
+                piece.put("passed", false);
+                piece.put("timedOut", true);
+                if (retried != null) {
+                    piece.put("retries", retried);
+                }
+                DevTraceScope.stash(piece);
+            }
             throw ex;
         } catch (RuleProblem ex) {
             String reason = retry == null ? null : retry.reason(ex);

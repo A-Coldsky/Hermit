@@ -62,6 +62,8 @@ public final class SessionManager implements AutoCloseable {
     private final ConcurrentMap<SessionKey, Failures> carried = new ConcurrentHashMap<>();
     /** 全局单调会话代次，避免状态重建后 concurrent_reads 交接发生 ABA 碰撞。 */
     private final AtomicLong epochSeq = new AtomicLong();
+    /** 进行中调用跟踪编号，仅内存、零锁争用。 */
+    private final AtomicLong inFlightSeq = new AtomicLong();
     /** 按账号的作废代次：invalidate 或 clearIdentity 时递增，阻止过期的 seedIdentity 复活旧 Cookie。 */
     private final ConcurrentHashMap<SessionKey, AtomicLong> invalidationGen = new ConcurrentHashMap<>();
     private final Object[] keyGates = new Object[KEY_STRIPES];
@@ -1560,6 +1562,192 @@ public final class SessionManager implements AutoCloseable {
         store.addCookie(restored);
     }
 
+    /** 账号或共享罐上正在执行中的调用摘要（仅内存、零凭证、零入参）。 */
+    public record InFlight(
+            SessionKey key,
+            Instant startedAt,
+            long elapsedMs,
+            boolean exclusive,
+            String action,
+            String phase,
+            String traceId
+    ) {
+    }
+
+    /** 无锁读取的锁状态快照，供等锁超时诊断使用。 */
+    public record LockSnapshot(
+            boolean busy,
+            boolean exclusive,
+            int sharedCount,
+            int waitingCount,
+            InFlight holder,
+            List<InFlight> sharedHolders
+    ) {
+        static final LockSnapshot IDLE = new LockSnapshot(false, false, 0, 0, null, List.of());
+    }
+
+    /** 持锁期间的轻量在途句柄；在 finally 里先于 unlock 关闭。 */
+    public static final class InFlightHandle implements AutoCloseable {
+        static final InFlightHandle NOOP = new InFlightHandle(null, 0L, null, false);
+
+        private final Jar jar;
+        private final long id;
+        private final ActiveEntry entry;
+        private final boolean exclusive;
+
+        private InFlightHandle(Jar jar, long id, ActiveEntry entry, boolean exclusive) {
+            this.jar = jar;
+            this.id = id;
+            this.entry = entry;
+            this.exclusive = exclusive;
+        }
+
+        public void phase(String phase) {
+            if (entry != null && phase != null && !phase.isBlank()) {
+                entry.phase = phase;
+            }
+        }
+
+        @Override
+        public void close() {
+            if (jar == null || entry == null) {
+                return;
+            }
+            if (exclusive) {
+                if (jar.exclusiveHolder == entry) {
+                    jar.exclusiveHolder = null;
+                }
+            } else {
+                jar.sharedHolders.remove(id, entry);
+            }
+        }
+    }
+
+    /** 拿到账号独占锁或共享读锁后登记当前在途调用；不额外加锁。 */
+    public InFlightHandle enterInFlight(
+            SessionKey key,
+            boolean exclusive,
+            String action,
+            String phase,
+            String traceId
+    ) {
+        AccountState state = states.get(key);
+        if (state == null) {
+            return InFlightHandle.NOOP;
+        }
+        Jar jar = state.jar;
+        long id = inFlightSeq.incrementAndGet();
+        ActiveEntry entry = new ActiveEntry(
+                key, clock.instant(), System.nanoTime(), exclusive, action, phase, traceId);
+        if (exclusive) {
+            jar.exclusiveHolder = entry;
+        } else {
+            jar.sharedHolders.put(id, entry);
+        }
+        return new InFlightHandle(jar, id, entry, exclusive);
+    }
+
+    /** 无锁查看该账号（含其共享身份/授权器罐）当前是否在执行调用。 */
+    public LockSnapshot inspectLock(SessionKey key) {
+        if (key == null) {
+            return LockSnapshot.IDLE;
+        }
+        AccountState state = states.get(key);
+        Jar jar = state != null ? state.jar : null;
+        if (jar == null) {
+            String identity = shared.identityOf(key);
+            if (identity != null) {
+                jar = jars.get(identity);
+            }
+        }
+        if (jar == null) {
+            return LockSnapshot.IDLE;
+        }
+        long nowNanos = System.nanoTime();
+        ActiveEntry exclusive = jar.exclusiveHolder;
+        InFlight holder = exclusive == null ? null : exclusive.snapshot(nowNanos);
+        ArrayList<InFlight> sharedList = new ArrayList<>();
+        for (ActiveEntry item : jar.sharedHolders.values()) {
+            sharedList.add(item.snapshot(nowNanos));
+        }
+        boolean writeLocked = holder != null || jar.gate.isWriteLocked();
+        int readCount = Math.max(sharedList.size(), jar.gate.getReadLockCount());
+        boolean busy = writeLocked || readCount > 0;
+        return new LockSnapshot(
+                busy,
+                writeLocked,
+                readCount,
+                jar.gate.getQueueLength(),
+                holder,
+                List.copyOf(sharedList));
+    }
+
+    /** 无锁列出本机所有正在执行中的调用摘要（按开始时间升序），供开发者排障使用。 */
+    public List<InFlight> activeCalls() {
+        long nowNanos = System.nanoTime();
+        java.util.IdentityHashMap<Jar, Boolean> visited = new java.util.IdentityHashMap<>();
+        ArrayList<InFlight> out = new ArrayList<>();
+        for (AccountState state : states.values()) {
+            collectJarInFlight(state.jar, visited, nowNanos, out);
+        }
+        for (Jar jar : jars.values()) {
+            collectJarInFlight(jar, visited, nowNanos, out);
+        }
+        out.sort(java.util.Comparator.comparing(InFlight::startedAt));
+        return List.copyOf(out);
+    }
+
+    private static void collectJarInFlight(
+            Jar jar,
+            java.util.IdentityHashMap<Jar, Boolean> visited,
+            long nowNanos,
+            List<InFlight> out
+    ) {
+        if (jar == null || visited.put(jar, Boolean.TRUE) != null) {
+            return;
+        }
+        ActiveEntry exclusive = jar.exclusiveHolder;
+        if (exclusive != null) {
+            out.add(exclusive.snapshot(nowNanos));
+        }
+        for (ActiveEntry sharedEntry : jar.sharedHolders.values()) {
+            out.add(sharedEntry.snapshot(nowNanos));
+        }
+    }
+
+    private static final class ActiveEntry {
+        final SessionKey key;
+        final Instant startedAt;
+        final long startedNanos;
+        final boolean exclusive;
+        final String action;
+        volatile String phase;
+        final String traceId;
+
+        ActiveEntry(
+                SessionKey key,
+                Instant startedAt,
+                long startedNanos,
+                boolean exclusive,
+                String action,
+                String phase,
+                String traceId
+        ) {
+            this.key = key;
+            this.startedAt = startedAt;
+            this.startedNanos = startedNanos;
+            this.exclusive = exclusive;
+            this.action = action;
+            this.phase = phase;
+            this.traceId = traceId;
+        }
+
+        InFlight snapshot(long nowNanos) {
+            long elapsedMs = Math.max(0L, TimeUnit.NANOSECONDS.toMillis(nowNanos - startedNanos));
+            return new InFlight(key, startedAt, elapsedMs, exclusive, action, phase, traceId);
+        }
+    }
+
     /** Cookie、客户端和锁。没绑身份的账号各有一个；绑到同一个身份的账号共用一个。 */
     private static final class Jar {
         /** 身份 id；账号自己的罐为 null。 */
@@ -1568,6 +1756,8 @@ public final class SessionManager implements AutoCloseable {
         final ReentrantReadWriteLock gate = new ReentrantReadWriteLock(true);
         /** 并行的只读调用会同时写它。 */
         final Set<String> seenCookieValues = java.util.Collections.synchronizedSet(new LinkedHashSet<>());
+        volatile ActiveEntry exclusiveHolder;
+        final ConcurrentHashMap<Long, ActiveEntry> sharedHolders = new ConcurrentHashMap<>();
         CloseableHttpClient client;
         volatile BasicCookieStore cookies;
         /** 是否已由任一成员完成登录、从持久化加载或从已登录成员播种；防止 ask 暂停期写入的登录前 Cookie 误导同身份其它成员。 */

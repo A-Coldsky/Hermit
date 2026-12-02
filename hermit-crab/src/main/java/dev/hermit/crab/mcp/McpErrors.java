@@ -323,7 +323,9 @@ final class McpErrors {
             case "NOT_CONFIGURED" -> "在 Crab 控制台补齐该规则包的配置和凭证。";
             case "AUTH_FAILED" -> "这是上游登录失败，不是 API Key 错误。请检查该账号的凭证，或在控制台执行测试登录。";
             case "SESSION_EXPIRED" -> "上游会话已失效，Crab 会在下一次调用时重新登录。只读能力可以原样重试一次；会修改数据的能力先用查询类能力确认上一次有没有生效，没有生效再重试，免得重复写入。仍然失败再到控制台检查该账号的凭证或执行测试登录，不要向用户索要口令。";
-            case "TIMEOUT" -> "调用超时。请稍后重试。";
+            case "TIMEOUT" -> message != null && message.contains("等待账号锁")
+                    ? "该账号上仍有前一次调用尚未结束，本次排队等锁超时。请勿立刻重试（以免继续叠加排队），稍候再试，或让开发者用 hermit_dev__debug_trace_list 查看在途调用并在控制台检查能力超时上限。"
+                    : "调用超过当前能力执行超时上限。若上游为慢查询或大导出接口，可在 Crab 控制台「系统设置 → 运行与安全」调大单个能力执行超时上限；非幂等写操作重试前请先确认上次是否已生效，或复用同一个 idempotencyKey 防止重复提交。";
             case "UPSTREAM_ERROR" -> message != null && message.startsWith("上游状态码 4")
                     // 4xx 不是暂时故障，重试结果一样，要改请求。
                     ? "上游拒绝了这个请求（" + message.substring("上游状态码 ".length()).trim()
@@ -333,7 +335,7 @@ final class McpErrors {
                     : "上游返回错误。请稍后重试。";
             case "RULE_MISMATCH" -> "上游的响应和规则预期不一致：可能是这次的参数不被上游接受，也可能是上游改版、规则过期。先核对参数；参数没问题就告诉用户这个规则包需要更新，不要反复重试。";
             case "INTERNAL" -> "内部错误。请稍后重试。";
-            case "IDEMPOTENCY_CONFLICT" -> "这个 Idempotency-Key 已经用于另一个请求体。请换一个新键，或原样重发上一次的请求体。";
+            case "IDEMPOTENCY_CONFLICT" -> "这个幂等键（idempotencyKey / Idempotency-Key）已经用于另一组参数或请求体。不同操作请换一个新键，重试同一笔操作请原样重发上次参数。";
             case "LOGIN_INPUT_REQUIRED" -> "到 Crab 控制台的账号页输入验证码后再试。不要把验证码发给 AI。";
             default -> "查看 error.code 后重试。";
         };

@@ -80,4 +80,29 @@ class McpErrorsTest {
         assertThat(McpErrors.toolHint("FORBIDDEN", dev.hermit.crab.runtime.CrabRuntime.FILE_UPLOAD_NO_SCOPE))
                 .contains("type: file").contains("全部权限读写 Key");
     }
+
+    @Test
+    void timeoutHintsDistinguishAccountLockWaitFromStepDeadline() {
+        String lockWait = McpErrors.toolHint("TIMEOUT",
+                "执行超时：等待账号锁超时（当前账号已有调用执行中（阶段：能力步骤，已持续 12.3 秒），已等待 180 秒，能力超时上限 180 秒）");
+        assertThat(lockWait)
+                .contains("等锁超时")
+                .contains("请勿立刻重试")
+                .contains("hermit_dev__debug_trace_list");
+
+        String stepTimeout = McpErrors.toolHint("TIMEOUT",
+                "执行超时：停在第 0 步 request（已耗时 180 秒，能力超时上限 180 秒）");
+        assertThat(stepTimeout)
+                .contains("系统设置")
+                .contains("单个能力执行超时上限")
+                .contains("idempotencyKey")
+                .doesNotContain("排队");
+    }
+
+    @Test
+    void idempotencyConflictHintCoversMcpAndHttp() {
+        assertThat(McpErrors.toolHint("IDEMPOTENCY_CONFLICT", "同一个幂等键不能用于不同的请求内容"))
+                .contains("idempotencyKey")
+                .contains("Idempotency-Key");
+    }
 }

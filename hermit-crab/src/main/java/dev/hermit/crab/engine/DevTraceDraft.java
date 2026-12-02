@@ -40,7 +40,7 @@ public final class DevTraceDraft {
     private static final Set<String> DROPPED_HEADERS = Set.of(
             "cookie", "set-cookie", "authorization", "proxy-authorization", "mcp-session-id");
     private static final Set<String> KEEP_TEXT = Set.of(
-            "note", "truncation", "type", "phase", "kind", "sha256");
+            "note", "truncation", "type", "phase", "kind", "sha256", "reason");
     private static final List<String> SELECTORS = List.of("css", "xpath", "jsonpath", "regex");
     private static final Pattern JWT = Pattern.compile(
             "eyJ[A-Za-z0-9_-]*\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+|[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{16,}");
@@ -57,6 +57,7 @@ public final class DevTraceDraft {
     private Boolean loginOk;
     private boolean aliveCheckRan;
     private Boolean aliveCheckOk;
+    private Map<String, Object> timeout;
     private boolean collectDerived;
     private boolean traceOnlyDerived;
     private final LinkedHashSet<String> derived = new LinkedHashSet<>();
@@ -148,6 +149,30 @@ public final class DevTraceDraft {
         }
     }
 
+    public void timeout(
+            String reason,
+            String phase,
+            Integer stepIndex,
+            String stepType,
+            long elapsedMs,
+            long deadlineMs
+    ) {
+        LinkedHashMap<String, Object> info = new LinkedHashMap<>();
+        info.put("reason", reason);
+        if (phase != null && !phase.isBlank()) {
+            info.put("phase", phase);
+        }
+        if (stepIndex != null) {
+            info.put("stepIndex", stepIndex);
+        }
+        if (stepType != null && !stepType.isBlank()) {
+            info.put("stepType", stepType);
+        }
+        info.put("elapsedMs", Math.max(0L, elapsedMs));
+        info.put("deadlineMs", Math.max(0L, deadlineMs));
+        this.timeout = info;
+    }
+
     /**
      * 把一条警告挂到已经记下的步骤上。续跑登录时，产出变量的步骤可能不在这一次追踪里，那时补一条只含警告的步骤。
      */
@@ -207,6 +232,9 @@ public final class DevTraceDraft {
         session.put("stored", sessionStored);
         LinkedHashMap<String, Object> document = base("http");
         document.put("session", session);
+        if (timeout != null) {
+            document.put("timeout", new LinkedHashMap<>(timeout));
+        }
         document.put("steps", new ArrayList<>(steps));
         return renderMasked(document, redactor, HTTP_FAILURE);
     }

@@ -5,7 +5,7 @@
 写规则先看这一节，细节在后面各节。`steps` 是列表，每一项是只有一个键的映射，键就是步骤类型。下面每个例子都可以原样复制。
 
 ```yaml
-# request：发请求。path 和 url 二选一；body、form、json 三选一。
+# request：发请求。path 和 url 二选一；body、body_file、form、json、multipart 五选一；download 存文件。
 - request: {method: POST, path: /api/search, json: {keyword: "{{input.keyword}}"}}
 
 # assert：检查最近一次响应或变量，不成立就失败。能力步骤里可加 on_fail，见「上游响应怎么判」。
@@ -46,9 +46,9 @@
 - request: {method: GET, path: /report, retry: {times: 2, delay_ms: 500}}
 ```
 
-- 变量用 `{{名字}}` 引用：`{{input.x}}` 入参，`{{credential.x}}` 凭证，`{{config.x}}` 配置，`{{response.status}}` 最近一次响应。
+- 变量用 `{{名字}}` 引用：`{{input.x}}` 入参，`{{input_files.f.name}}` 文件元数据，`{{credential.x}}` 凭证，`{{config.x}}` 配置，`{{response.status}}` 最近一次响应。
 - 判断键（`if`、`until`、`assert` 用）：`status`、`contains`、`not_contains`、`cookie_exists`、`header_exists` 看最近一次响应；`equals: {变量名: 值}`、`not_equals`、`present: 变量名`、`not_present` 看变量。变量名直接写，不加 `{{ }}`；`equals` 把两边转成文本再比，数字 `0` 和 `"0"` 相等。没有「或」。
-- 新规则包的 `min_crab_version` 直接写当前版本 `1.15.0`，这样本文档里的写法都能用；改旧包时各特性的最低版本见「把 HAR 写成规则」里的清单。步骤里不认识的键是错误，报错会列出可用的键。
+- 新规则包的 `min_crab_version` 直接写当前版本 `1.16.0`，这样本文档里的写法都能用；改旧包时各特性的最低版本见「把 HAR 写成规则」里的清单。步骤里不认识的键是错误，报错会列出可用的键。
 - `ask`（等用户输入验证码）只能直接写在 `auth.steps` 下。
 - 写或改规则前可用 `hermit_dev__guide` 按章节/关键词查本文档；改已有包或基于 Reef 订阅包二次开发时先用 `hermit_dev__read_yaml` 读原文（Reef 订阅包只读不可直接改，需保存为本地包）；写完用 `hermit_dev__validate` 校验再试跑，以校验结果为准。
 
@@ -83,7 +83,7 @@
 
 凭证只能声明字段。真实口令、Cookie 和 Bearer 令牌由用户在控制台填写，不能写进 YAML，也不能发给 AI。`credentials` 必须出现，没有凭证时写 `{}`。包名匹配 `^[a-z][a-z0-9_]{1,63}$`；本地规则包可以与正式包同名，两份各自保留账号、凭证和配置，同一时刻只有一份生效，在控制台切换来源。
 
-`min_crab_version` 填 SemVer，不要高于当前 Crab（当前兼容版本是 1.15.0；新规则包推荐直接写 `1.15.0`）。用到以下特性时须满足最低版本要求：
+`min_crab_version` 填 SemVer，不要高于当前 Crab（当前兼容版本是 1.16.0；新规则包推荐直接写 `1.16.0`）。用到以下特性时须满足最低版本要求：
 
 - `1.1.0`：`driver: mcp`。
 - `1.2.0`：顶层 `scripts` 或 script 步骤的 `use`。
@@ -99,6 +99,7 @@
 - `1.13.0`：授权器（`driver: auth`），或 `driver: http` 的 `auth.use`、`auth.min_version`、`auth.exchange`（见「授权器」）。
 - `1.14.0`：脚本里的 `hermit.gbk`、`hermit.fromGbk`、`hermit.md5`、`hermit.sha1`、`hermit.sha256`、`hermit.sha512`、`hermit.hmacSha1`、`hermit.hmacSha256`、`hermit.aesEncrypt`、`hermit.aesDecrypt`、`hermit.rsaEncrypt`，或在写了 `credential: true` 的 `script` 步骤里读取 `vars.login`、`vars.auth`。
 - `1.15.0`：能力步骤 `assert` 的 `on_fail: business_error` 或 `message`（否则 message 为「使用 assert 的 on_fail: business_error 或 message 时 min_crab_version 必须不低于 1.15.0」）。
+- `1.16.0`：`driver: http` 的 `input_files.<参数>.*`（及脚本中的 `vars.input_files`）、request 的 `body_file` 或 `download.fallback_text_types`（`driver: mcp` 以及 `auth.steps`/`alive_check`/`auth.exchange` 不能用）。
 
 ### 令牌
 
@@ -125,7 +126,7 @@
 conch: demo_status
 version: 1.0.0
 driver: http
-min_crab_version: 1.15.0
+min_crab_version: 1.16.0
 base_url: http://127.0.0.1:8080
 title: 状态示例
 description: 不登录，返回固定状态，用来确认规则能通过校验。
@@ -156,7 +157,7 @@ actions:
 conch: sample_oa
 version: 1.0.0
 driver: http
-min_crab_version: 1.15.0
+min_crab_version: 1.16.0
 base_url: http://127.0.0.1:8080
 title: 待办示例
 description: 表单登录后查询待办。凭证只声明字段。
@@ -233,7 +234,7 @@ actions:
 conch: sample_csrf
 version: 1.0.0
 driver: http
-min_crab_version: 1.15.0
+min_crab_version: 1.16.0
 base_url: http://127.0.0.1:8080
 title: 待办示例（CSRF）
 description: JSON 登录后取 CSRF token，新增待办时放进请求头。
@@ -322,7 +323,7 @@ actions:
 | 字段 | 当前规则 |
 | --- | --- |
 | `conch`、action 名、分组名 | `^[a-z][a-z0-9_]{1,63}$` |
-| `version`、`min_crab_version` | SemVer。新规则包的 `min_crab_version` 写当前 Crab 兼容版本 1.15.0；各特性的最低版本只列在「把 HAR 写成规则」的清单里。需要 query 的 URL 编码时至少写 1.5.0；只写 `query_style` 不必抬高，旧 Crab 会忽略它。headers 里声明 Content-Type 盖过 form/json 的默认值，不必因此抬高 |
+| `version`、`min_crab_version` | SemVer。新规则包的 `min_crab_version` 写当前 Crab 兼容版本 1.16.0；各特性的最低版本只列在「把 HAR 写成规则」的清单里。需要 query 的 URL 编码时至少写 1.5.0；只写 `query_style` 不必抬高，旧 Crab 会忽略它。headers 里声明 Content-Type 盖过 form/json 的默认值，不必因此抬高 |
 | `driver` | `http`、`mcp` 或 `auth`。mcp 的字段见「MCP 上游包」；`auth` 为可复用授权器，见「授权器」。Crab 按 `headers` 转发，也做 `oauth` 的 PKCE 登录、令牌保存和刷新。开发者模式打开时，本地 MCP 包可以刷新 `tools/list` |
 | `title`、`description` | Conch/action 均需要；输入参数和输出说明也有描述要求。其它 AI 靠这些文字找到规则包和能力，写法见「让其他 AI 找得到」 |
 | `credentials` | 必须显式声明，无凭证时写 `{}`；遗漏会报错。写了 `auth.use` 的业务包不声明 `credentials`（凭证由绑定的授权器账号持有） |
@@ -426,7 +427,7 @@ actions:
 conch: vendor_crm
 version: 1.0.0
 driver: mcp
-min_crab_version: 1.15.0
+min_crab_version: 1.16.0
 title: 客户系统
 description: 源站提供的 MCP 服务。
 credentials: {}
@@ -763,7 +764,7 @@ auth:
 - **执行时机**：见「判定顺序」第 2 行，在 `extract`、`assert` 以及 `download` 入暂存区之前检查。`status` 只允许 `100` 到 `499` 的整数或其列表。
 - **防误杀约束**：最多 16 条规则。单条规则不能只写 `2xx` 的 `status`（必须同时搭配 `contains`、`regex`、`json_*` 或 `header_*`）；规则值均为字面量，不走模板渲染，JSON 花括号和正则量词无需转义。非 JSON 响应遇到 `json_*` 条件时直接判为不命中，不会报 `RULE_MISMATCH`。
 - **支持键**：`status`、`contains`、`not_contains`、`regex`（复用提取器的 ReDoS 与 deadline 保护）、`header_exists`（头名忽略大小写）、`header_contains`（映射 `{头名: 子串或子串列表}`，头名与值均忽略大小写）、`json_equals`（映射 `{"$.path": 标量或标量列表}`，数字按数值比较）、`json_not_equals`（仅当响应为 JSON 且路径存在、值不相等时为真）、`json_exists`（`$...` 路径或路径列表，路径存在且值非空）。
-- **`download` 请求**：不扫描流式下载的文件内容，仅检查 `status`、`header_exists` 和 `header_contains`（涉及正文的条件返回不命中）。命中失效时丢弃临时下载流，不写入文件暂存区。
+- **`download` 请求**：流式落盘的响应不扫描文件内容，仅检查 `status`、`header_exists` 和 `header_contains`（涉及正文的条件返回不命中）；命中失效时丢弃临时下载流，不写入文件暂存区。如果上游导出接口在登录失效时会返回 HTTP 200 的 JSON 或 HTML（且无 `Content-Disposition: attachment`），在 `download` 里配置 `fallback_text_types`（1.16.0 起），命中时改为按文本读入 `response.body`，`auth.expired_when` 就能扫描正文。
 - **命中效果**：与 401/403 完全一致，按「判定顺序」里的会话失效处理。另外：绑了身份的账号按 API 文档「身份：共用登录会话」的规则，不一定清空会话；记入交替登录监测；支持 `concurrent_reads` 升级独占锁重登；开发追踪会在对应步骤附加 `session_expired` 警告。
 
 ### 2. 探活正向预期：`auth.alive_check.expect`
@@ -830,7 +831,7 @@ auth:
 
 | 类型 | 示例/能力 |
 | --- | --- |
-| request | method、path/url、query、headers、body/form/json/multipart、download、encoding、follow_redirects、timeout_ms、query_style、retry |
+| request | method、path/url、query、headers、body/body_file/form/json/multipart、download、encoding、follow_redirects、timeout_ms、query_style、retry |
 | extract | CSS、XPath、JSONPath、regex；可 each 遍历及 filter 转换 |
 | assert | status、contains、not_contains、cookie_exists、header_exists、not_redirected_to；1.12.0 起另支持 equals、not_equals、present、not_present 及能力步骤的 on_fail: session_expired；1.15.0 起另支持 on_fail: business_error 和 message |
 | set | 设置后续步骤/输出使用的变量 |
@@ -847,7 +848,7 @@ auth:
 
 ### request（请求与编码）
 
-- **地址与正文互斥**：request 的 `path` 与 `url` 必须二选一。`body`、`form` 与 `json`（及 `multipart`）互斥，都不写就没有正文；同时写了 `body`、`form`、`json` 里的两个或三个是错误「body、form 与 json 互斥」，`body` 不是字符串是错误「body 必须是字符串」。默认 GET、UTF-8、不跟随重定向；响应最多 5 MiB。
+- **地址与正文互斥**：request 的 `path` 与 `url` 必须二选一。`body`、`body_file`、`form`、`json` 与 `multipart` 五者互斥，都不写就没有正文；同时写了多个正文键会报错，`body` 不是字符串是错误「body 必须是字符串」。默认 GET、UTF-8、不跟随重定向；普通响应最多 5 MiB（`download` 改用暂存区单文件上限）。
 - **原始 `body` 与 `xml_escape`**：`body` 是字符串模板，登录步骤、能力步骤和 `alive_check.request` 都能写，渲染之后按步骤的 `encoding`（没写就是 UTF-8）转成字节原样发送，不做表单编码也不做 JSON 序列化。整段只有一个表达式、结果又不是文本时失败，message 为「body 的渲染结果不是文本」，不写出结果；数字和布尔要写进周围的文本里，例如 `<int name="fid">{{input.fid}}</int>`。往 XML 文本里插值时，对会变的值使用 `xml_escape`（转义 `& < > " '`；已转义文本会再转一次，`body` 本身不会自动转义）。表示不了的字符失败，message 为「body 含有编码无法表示的字符」，不会换成问号。用了 `body` 或 `xml_escape`（出现在模板或提取 `filter` 链中，不含 script 源码）时 `min_crab_version` 必须不低于 1.7.0，否则 `MIN_CRAB_VERSION`，message 分别为「使用 body 时 min_crab_version 必须不低于 1.7.0」和「使用 xml_escape 时 min_crab_version 必须不低于 1.7.0」。
 - **`Content-Type` 覆盖与字符集**：`Content-Type` 取 headers 里声明的值，名字大小写不敏感，原样发送、不自动追加 charset（空白值不算声明，继续看后面的同名键）。`body` 没声明时按 `text/plain; charset=<encoding>` 发送，发布时警告「body 没有在 headers 里声明 Content-Type，将按 text/plain 发送。需要 XML 时请声明 Content-Type。」，不阻止保存。headers 里的 Content-Type 同样盖过 form 和 json 的默认值，原样使用、不追加 charset，不抬高 `min_crab_version`。写了 `encoding` 时，JSON 正文按该字符集编码（未声明 Content-Type 时带上这个 charset），表示不了的字符失败，message 为「json 含有编码无法表示的字符」，不会换成问号；没写 `encoding` 时 JSON 仍是 UTF-8。form 正文未声明 Content-Type 时仍是 `application/x-www-form-urlencoded` 加 charset。
 - **`query` 编码与 `query_style`**：`query` 默认按 URL 编码：空格是 `%20`，`+` 是 `%2B`，冒号、斜杠、问号和 `@` 原样保留，`&`、`=`、`#`、`%` 和非 ASCII 仍编码（非 ASCII 用步骤 `encoding`，默认 UTF-8）。`query_style` 省略或 `url` 用这套规则；`form` 退回 HTML 表单编码（空格是 `+`，冒号编成 `%3A`），它只影响 `query`，form 正文始终用表单编码。`urlencode` 过滤器仍按 UTF-8 做表单编码并把 `+` 换成 `%20`，放进 query 或 form 发出去时还会再编码一次。对象和数组放进 query 或 form 时先写成 JSON 再编码，数字和布尔仍是十进制与 `true`/`false`，开发追踪记一条 `not_text`（「query.字段 不是文本，已按 JSON 写入」或「form.字段 不是文本，已按 JSON 写入」，只写字段名不写值）。
@@ -963,28 +964,44 @@ auth:
 
 ### 上传和下载文件
 
-文件不放进调用参数和返回里，放在 Crab 的文件暂存区，参数和返回里只有 `fileId`。这三种写法从 1.8.0 起可用，用了任意一种时 `min_crab_version` 必须不低于 1.8.0；只有 `driver: http` 的包能用，`driver: mcp` 的包写了会报「driver: mcp 的规则包不支持 type: file、multipart 和 download」。登录步骤和 `alive_check` 里不能写 `multipart` 和 `download`。
+文件不放进调用参数和返回里，放在 Crab 的文件暂存区，参数和返回里只有 `fileId`。`type: file`、`multipart`、`download` 从 1.8.0 起可用（`min_crab_version` 须不低于 1.8.0）；`input_files.<参数>.*`、`body_file`、`download.fallback_text_types` 从 1.16.0 起可用（`min_crab_version` 须不低于 1.16.0）。这些写法都只支持 `driver: http`，`driver: mcp` 的包写了会报错；`auth.steps`、`auth.alive_check` 和 `auth.exchange` 里不能写 `multipart`、`body_file`、`download` 或引用 `input_files`。
 
-| 写法 | 位置 | 含义 |
-| --- | --- | --- |
-| `type: file` | 能力的 `input` | 文件参数。在 JSON Schema 里是字符串，调用方填 `fileId`，或 256 KiB 以内的 `data:<类型>;name=<文件名>;base64,<内容>`。说明后面会自动加上怎么取得 `fileId` 的提示 |
-| `multipart` | request | 「字段名: 值」的映射，按 `multipart/form-data` 发出。值是文本，或 `{file, filename, content_type}`：`file` 渲染出 `fileId`，后两项可省略，省略时用暂存区里记的文件名和类型。与 `body`、`form`、`json` 互斥，Content-Type 由 Crab 生成 |
-| `download` | request | `true`，或 `{filename: ...}`。2xx 响应的正文存进暂存区，`response.file` 是 `{fileId, url, name, size, mime, expiresAt}`，`response.body` 为空。文件名依次取 `filename`、响应的 Content-Disposition、URL 最后一段 |
+| 写法 | 版本 | 位置 | 含义 |
+| --- | --- | --- | --- |
+| `type: file` | 1.8.0 | 能力的 `input` | 文件参数。在 JSON Schema 里是字符串，调用方填 `fileId`，或 256 KiB 以内的 `data:<类型>;name=<文件名>;base64,<内容>`。说明后面会自动附带申请上传与取 `fileId` 的指引 |
+| `input_files.<参数>.<字段>` | 1.16.0 | 能力步骤模板 / `script` | 只读文件元数据映射，可用字段为 `id`、`name`、`size`（字节数）、`mime`、`sha256`（在 `script` 中通过 `vars.input_files.<参数>.<字段>` 访问）。只能引用当前能力声明的 `type: file` 入参；省略的可选文件入参对应为 `null`。在 `json` 里把 `"{{ input_files.<参数>.size }}"` 作为整项值写时会保持整数类型，嵌进字符串或请求头里自动转为文本 |
+| `multipart` | 1.8.0 | request | 「字段名: 值」的映射，按 `multipart/form-data` 发出。值是文本，或 `{file, filename, content_type}`：`file` 渲染出 `fileId`，后两项可省略，省略时用暂存区里记的文件名和类型。与 `body`、`body_file`、`form`、`json` 互斥，Content-Type 由 Crab 生成 |
+| `body_file` | 1.16.0 | request | 原始二进制流上传。可写为字符串模板（渲染出 `fileId`）或映射 `{file, content_type}`。直接从暂存区流式写出，不在内存中攒整份文件；`Content-Type` 优先级为显式 `headers` > `body_file.content_type` > 暂存区 `file.mime`。与 `body`、`form`、`json`、`multipart` 互斥 |
+| `download` | 1.8.0 / 1.16.0 | request | `true`，或 `{filename: ..., fallback_text_types: [...]}`。2xx 响应正文流式存进暂存区，`response.file` 是 `{fileId, url, name, size, mime, expiresAt}`，`response.body` 为空。文件名依次取 `filename`、响应的 `Content-Disposition`、URL 最后一段。1.16.0 起可配 `fallback_text_types`（如 `["application/json", "text/html", "text/*"]`）：2xx 且没有 `Content-Disposition: attachment`、同时响应 `Content-Type` 命中列表时，不入暂存区而按普通文本读入 `response.body` |
 
 ```yaml
-min_crab_version: 1.8.0
+min_crab_version: 1.16.0
 actions:
   export_report:
     title: 导出报表
     description: 导出本月报表，返回文件的下载链接。
+    mcp: { expose: true, read_only: true }
     steps:
-      - request: { method: GET, path: /report/export, download: true }
+      - request:
+          method: GET
+          path: /report/export
+          download:
+            fallback_text_types: ["application/json", "text/html"]
+      - if:
+          not_present: response.file
+          then:
+            - extract:
+                msg: { jsonpath: "$.msg", optional: true }
+            - assert:
+                present: response.file
+                on_fail: business_error
+                message: "{{ msg | default('导出失败，上游返回了非文件响应') }}"
       - set: { file: "{{ response.file }}" }
     output:
-      file: { type: object, description: 报表文件，url 是下载链接 }
+      file: { type: object, description: 报表文件，url 是下载链接，fileId 可直接传给其他上传能力 }
   upload_attachment:
     title: 上传附件
-    description: 给一张审批单上传附件。
+    description: 给一张审批单上传附件（multipart 表单）。
     method: POST
     input:
       id: { type: string, required: true, description: 审批单号 }
@@ -996,11 +1013,57 @@ actions:
           multipart:
             id: "{{ input.id }}"
             file: { file: "{{ input.doc }}" }
+      - extract:
+          attachment_id: { jsonpath: "$.data.id" }
+    output:
+      attachment_id: { type: string, description: 上传后的附件编号 }
+  upload_binary_with_meta:
+    title: 两步直传文件
+    description: 先登记文件元信息，再以原始二进制流 PUT 上传。
+    method: POST
+    input:
+      doc: { type: file, required: true, description: 待上传文件 }
+    steps:
+      - request:
+          method: POST
+          path: /files/init
+          json:
+            fileName: "{{ input_files.doc.name }}"
+            fileSize: "{{ input_files.doc.size }}"
+            sha256: "{{ input_files.doc.sha256 }}"
+      - extract:
+          upload_id: { jsonpath: "$.uploadId" }
+      - request:
+          method: PUT
+          path: "/files/{{ upload_id }}/content"
+          # 需要覆写 Content-Type 时可写成映射：body_file: { file: "{{ input.doc }}", content_type: application/octet-stream }
+          body_file: "{{ input.doc }}"
+    output:
+      upload_id: { type: string, description: 已上传的文件编号 }
+# 完整规则包中每个 HTTP 能力仍须补齐 examples 与 related: []。
 ```
 
-调用方先把文件传到 Crab（`POST /api/-/files`，或在控制台「文件暂存区」页上传），拿到 `fileId` 再调用能力。一个能力下载得到的 `fileId` 可以直接作另一个能力的文件参数。`fileId` 只有创建它的 API Key 能用，控制台上传的文件所有 Key 都能用；别的 Key 的 `fileId`、过期或不存在的 `fileId` 都是 `INVALID_INPUT`「文件不存在、已过期，或不属于这个 API Key」。`url` 自带随机令牌，有效期内不需要 API Key 就能反复下载，拿到链接的人都能下载。
+#### 规则编写与选型边界
 
-下载的文件大小不受 5MB 响应上限约束，改用暂存区的单文件上限（默认 50 MiB，控制台可改）；超过时调用失败，message 为「文件超过暂存区的单文件上限」。暂存区满了是「文件暂存区已满，等已有文件过期后再试，或在 Crab 控制台调大总容量」。下载的正文边收边写进暂存区，不在内存里攒整份；收的时候就占总容量，超限、超时或上游中途断开时，已收到的半截文件随即删除。非 2xx 响应不存文件，正文仍按文本处理。
+- **选 `multipart` 还是 `body_file`**：抓包里请求头是 `Content-Type: multipart/form-data` 且正文带 boundary 分隔段时用 `multipart`；请求体就是原始文件字节流（例如 `PUT /upload` 或 `POST` 带 `Content-Type: application/octet-stream` / `application/pdf` / `image/png`）时用 `body_file`。如果上游接口只需要纯文本内容或几 KB 的 JSON 字段，用普通 `type: string` 即可，不必走 `type: file`。
+- **元数据用 `input_files`，不要重复建入参**：需要把文件名、字节大小、MIME 或 SHA-256 填进预登记 JSON、查询参数、签名脚本或自定义请求头（如 `X-File-Size`、`X-File-Name`）时，直接读 `{{ input_files.<参数>.name / size / mime / sha256 }}` 或 `vars.input_files`，不要让调用方再单独传 `filename`/`fileSize`/`sha256` 入参，避免传入值与实际文件不一致。
+- **文件大小可变与流式上传边界**：`multipart` 和 `body_file` 都从暂存区直接流式发送，规则里不要手写固定 `Content-Length` 头（HTTP 客户端会自动处理传输长度或分块传输 `chunked`）。遇到必须由客户端按字节偏移切片的多步分片上传协议时，当前引擎不支持按字节范围读取暂存文件，不要尝试把大文件转成 Base64 放进 JSON，应如实告知用户。
+- **下载返回 HTTP 200 错误页或业务错误**：老系统导出接口常在会话过期或业务参数不合法时仍返回 HTTP 200 的 JSON/HTML。务必在 `download` 里加上 `fallback_text_types`（例如 `["application/json", "text/html"]`）：命中时正文回退为文本，既能让 `auth.expired_when` 识别登录失效，也能在规则里用 `not_present: response.file` 结合 `assert` 的 `on_fail: business_error` 把上游原因清晰返给调用方，而不是把一段报错 JSON 当成附件存进暂存区。若上游带了 `Content-Disposition: attachment`（即使内容类型是 `application/json` 或 `text/csv`），仍视为正常附件下载，不会误回退。
+- **下载与写入拆分**：导出或下载文件的动作应独立做成 `mcp.read_only: true` 的只读能力，在 `output` 中直接返回 `response.file`；不要把下载和修改业务状态的写操作混在同一个能力里。
+
+#### 调用方与 AI 传输约定
+
+- **上传文件取得 `fileId`**：
+  1. **MCP 调用方**：调用内置能力 `_hermit__create_upload`（目录模式用 `call_write_capability(name="_hermit__create_upload", arguments={"filename": "报销单.pdf", "mimeType": "application/pdf"})`，直接模式直接调用）申请一次性免 API Key 上传票据（一张票据仅限上传 1 个文件，且不附带 `Authorization`/`X-Hermit-Key` 头）。强烈建议在申请时传入含扩展名的 `filename` 与 `mimeType`（这样不仅在临时上传页清晰展示，用 `curl` 上传中文文件名时也无需手动 URL 编码 `?name=`）。有本机终端且文件在本机时执行 `curl -X POST "<uploadUrl>" -H "Content-Type: <MIME类型或application/octet-stream>" --data-binary @<本地路径>` 上传；纯对话客户端或文件在用户电脑上时把 `uploadPageUrl` 发给用户在浏览器点选上传（免登录控制台、免复制 `fileId`），停下来等用户回复完成后再用同一个 `fileId` 调用上传能力。切勿把下载 `url` 或本地路径直接填入 `type: file` 参数，也切勿在上传完成前提前调用业务能力。
+  2. **HTTP 调用方**：直接以原始二进制体调 `POST /api/-/files?name=<文件名>` 上传，拿到 `fileId`。
+  3. **小文件与控制台**：256 KiB 以内的小文件可直接以 `data:<类型>;name=<文件名>;base64,<内容>` 传入；用户也可以在 Crab 控制台「文件暂存区」页面手动上传（控制台上传的文件所有有权限的 API Key 均可使用）。
+  4. **权限与隔离**：`fileId` 仅创建它的 API Key 可用（控制台上传的除外）；别人 Key 的、过期或不存在的 `fileId` 一律返回 `INVALID_INPUT`「文件不存在、已过期，或不属于这个 API Key」。只读 Key 以及授权范围内没有任何启用中 `type: file` 能力的受限 Key 均不能写入暂存区或申请上传票据。
+- **下载文件的三条消费路径（绝不静默写用户磁盘）**：
+  1. **交给用户查看或保存**：直接把 `response.file.url` 展示给用户点击下载（自带随机令牌，有效期内无需 API Key 即可反复下载）。
+  2. **跨能力流转**：把下载得到的 `fileId` 直接传入另一个能力的 `type: file` 参数（不要传 `url`），文件在 Crab 暂存区内直接转发，无需经过调用方下载再上传。
+  3. **按用户明确指示读取或落盘**：Crab 与规则本身从不主动写入用户本机文件系统；仅当用户明确要求读取文件内容分析或保存到本地指定路径，且调用方具备相应本地工具/终端权限时，再由调用方通过 `url` 拉取。
+
+下载的文件大小不受 5MB 响应上限约束，改用暂存区的单文件上限（默认 50 MiB，可在 `config.yml` 的 `files` 段落设初始值，也可在控制台热修改）；超过时调用失败，message 为「文件超过暂存区的单文件上限」。暂存区满了是「文件暂存区已满，等已有文件过期后再试，或在 Crab 控制台调大总容量」。下载的正文边收边写进暂存区，不在内存里攒整份；收的时候就占总容量，超限、超时或上游中途断开时，已收到的半截文件随即删除。非 2xx 响应不存文件，正文仍按文本处理。
 
 开发追踪、调用记录和发给 Reef 的上报只有文件名、大小、类型和 SHA-256，没有文件内容。**输出脱敏不扫描文件内容**：老系统导出的文件里如果带口令或 Cookie，会原样交给调用方。
 
@@ -1081,7 +1144,7 @@ steps:
 
 ### 模板与过滤器
 
-- **路径与引号下标**：模板如 `{{input.page}}`、`{{credential.password | md5}}`、`{{config.base_url}}`、`{{items}}`、`{{response.headers['content-type']}}`。路径用 `.` 取字段、用 `[0]` 取列表元素；键名含连字符等非标识符字符时用点号加引号下标（单引号或双引号均可），`{{response.headers.content-type}}` 会在连字符处断开而不合法。`response.headers` 头名为小写且查找忽略大小写（如 `{{response.headers.ETag}}` 读到 `etag`）；没有该头时报「路径不存在」（不带值或正文）。根上直接写 `row['a-b']` 或 `items[0]` 会按整段路径找变量；`credential`、`login`、`config`、`input`、`now` 后直接写方括号不能保存（如 `credential['password']` 或 `login[0]`），message 为「这里请用点号」。用了引号下标时 `min_crab_version` 必须不低于 1.6.0（`MIN_CRAB_VERSION`「使用引号下标时 min_crab_version 必须不低于 1.6.0」），头名忽略大小写不另设门槛。
+- **路径与引号下标**：模板如 `{{input.page}}`、`{{credential.password | md5}}`、`{{config.base_url}}`、`{{items}}`、`{{response.headers['content-type']}}`。路径用 `.` 取字段、用 `[0]` 取列表元素；键名含连字符等非标识符字符时用点号加引号下标（单引号或双引号均可），`{{response.headers.content-type}}` 会在连字符处断开而不合法。`response.headers` 头名为小写且查找忽略大小写（如 `{{response.headers.ETag}}` 读到 `etag`）；没有该头时报「路径不存在」（不带值或正文）。根上直接写 `row['a-b']` 或 `items[0]` 会按整段路径找变量；`credential`、`login`、`config`、`input`、`input_files`、`now` 后直接写方括号不能保存（如 `credential['password']` 或 `login[0]`），message 为「这里请用点号」。用了引号下标时 `min_crab_version` 必须不低于 1.6.0（`MIN_CRAB_VERSION`「使用引号下标时 min_crab_version 必须不低于 1.6.0」），头名忽略大小写不另设门槛。
 - **摘要与编码过滤器**：`md5`、`sha256`（对 UTF-8 文本做摘要输出小写十六进制）、`base64`、`urlencode`、`trim` 均不接受参数，接受字符串、数字（十进制文本）和布尔（`true`/`false`）；传入 Map、List 或其他非文本会失败，句子是「md5 需要文本，得到的是对象」（过滤器名换成实际名称，不写出对象内容，不设版本门槛）。
 - **`default`、`date`、`rsa` 与 `xml_escape`**：
   - `default`：需要一个后备值，只在原值是 null 或空串时替换；只含空白的字符串、`0`、`false` 和空列表保持原值（空白要先 `trim`）。
@@ -1092,7 +1155,7 @@ steps:
 
 ### 保留变量与作用域
 
-- **保留变量**：`input`、`credential`、`config`、`response`、`now`、`login`、`auth`、`loop` 是保留变量，不能通过 `set`/`extract`/`script.into`/`ask.into`/`collect` 覆盖；写入 `login`、`auth` 或 `loop` 的 message 分别是「不能写入保留变量 login」「不能写入保留变量 auth」「不能写入保留变量 loop」。
+- **保留变量**：`input`、`input_files`、`credential`、`config`、`response`、`now`、`login`、`auth`、`loop` 是保留变量，不能通过 `set`/`extract`/`script.into`/`ask.into`/`collect` 覆盖；写入 `login`、`auth`、`loop` 或 `input_files` 的 message 分别是「不能写入保留变量 login」「不能写入保留变量 auth」「不能写入保留变量 loop」「不能写入保留变量 input_files」。
 - **步骤内传递与入参校验**：`request` 更新 `response`，`extract`/`set`/`script.into` 产生同一步骤列表内后续步骤可用的变量（如登录里先提取 `viewstate` 再写 `{{viewstate}}`）。`{{input.page}}` 须在该能力的 `input` 中声明，否则报 `UNDECLARED_INPUT` 并带行号；登录步骤里的 `{{input.字段}}` 要求每个能力都声明该字段。
 - **未声明检查与 `default`**：`{{name | default(...)}}` 中未先声明的名字不算 `UNDECLARED_VARIABLE`（例如 `{{token | default('')}}`），但没加 `default` 的未声明名字（如 `{{vars.token}}`、`{{token}}`、`{{auth.token}}`）会在 `hermit_dev__validate` 报错并带行号；能力步骤直接引用只在登录步骤里声明、又没有 `default` 的名字，错误是「能力不能引用登录步骤里的变量。」（跨登录应改写 `{{login.名字}}`）。`credential.*` 和 `config.*` 不会因为加了 `default` 就放过未声明的凭证或配置。试跑遇到未定义变量时会点名该变量，不会报成上游故障。
 

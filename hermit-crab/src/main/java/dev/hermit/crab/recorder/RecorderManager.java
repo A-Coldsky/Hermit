@@ -409,6 +409,7 @@ public final class RecorderManager implements AutoCloseable {
         ArrayList<RecordedEntry> redacted = new ArrayList<>(selectedRaw.size());
         boolean hasRedirects = false;
         boolean hasDownloads = false;
+        boolean hasUploads = false;
         int idx = 0;
         for (RecordedEntry raw : selectedRaw) {
             idx++;
@@ -419,6 +420,9 @@ public final class RecorderManager implements AutoCloseable {
             }
             if (clean.binary()) {
                 hasDownloads = true;
+            }
+            if (looksLikeUpload(clean)) {
+                hasUploads = true;
             }
             redacted.add(clean);
         }
@@ -438,6 +442,7 @@ public final class RecorderManager implements AutoCloseable {
                 cookieNames,
                 hasRedirects,
                 hasDownloads,
+                hasUploads,
                 redacted);
 
         synchronized (lock) {
@@ -573,6 +578,24 @@ public final class RecorderManager implements AutoCloseable {
     private static String trimTitle(String raw) {
         String trimmed = raw.trim().replaceAll("\\s+", " ");
         return trimmed.length() > 80 ? trimmed.substring(0, 80) : trimmed;
+    }
+
+    private static boolean looksLikeUpload(RecordedEntry entry) {
+        if (entry == null || entry.requestHeaders() == null) {
+            return false;
+        }
+        String ct = null;
+        for (RecordedEntry.HeaderPair header : entry.requestHeaders()) {
+            if ("content-type".equalsIgnoreCase(header.name())) {
+                ct = header.value();
+                break;
+            }
+        }
+        if (ct == null || ct.isBlank()) {
+            return false;
+        }
+        String lower = ct.toLowerCase(java.util.Locale.ROOT);
+        return lower.startsWith("multipart/") || lower.startsWith("application/octet-stream");
     }
 
     private static void closeQuietly(

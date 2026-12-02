@@ -302,6 +302,15 @@ public final class ScriptCryptoChecks {
         return result.hermit114;
     }
 
+    static boolean usesVarsRoot(String code, String root) {
+        if (code == null || code.isEmpty() || root == null || root.isEmpty()) {
+            return false;
+        }
+        ScanResult result = new ScanResult();
+        scanSource(code, 0, code.length(), false, root, result);
+        return result.memberAccess || result.bareAccess;
+    }
+
     private static final class ScanResult {
         boolean memberAccess;
         boolean bareAccess;

@@ -49,7 +49,7 @@ public final class FileScope {
         return CURRENT.get();
     }
 
-    /** HTTP 层在请求开始时记下对外地址，下载链接用它拼。 */
+    /** HTTP 层在请求开始时记下对外地址，下载链接和临时上传链接用它拼。 */
     public static void publicBase(String base) {
         if (base == null) {
             PUBLIC_BASE.remove();
@@ -58,12 +58,20 @@ public final class FileScope {
         }
     }
 
+    public static String currentPublicBase() {
+        return PUBLIC_BASE.get();
+    }
+
     public FileStage stage() {
         return stage;
     }
 
     public StagedFile require(String fileId) {
-        return stage.find(fileId, owner).orElseThrow(() -> new FileStageException(FileStage.MISSING));
+        return stage.require(fileId, owner);
+    }
+
+    public java.util.Optional<StagedFile> find(String fileId) {
+        return stage.find(fileId, owner);
     }
 
     public StagedFile store(byte[] bytes, String name, String mime) {

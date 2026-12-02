@@ -16,6 +16,9 @@ import dev.hermit.common.model.Action;
 import dev.hermit.common.model.CapabilityKind;
 import dev.hermit.common.model.ConchDoc;
 import dev.hermit.crab.engine.DevTraceDraft;
+import dev.hermit.crab.files.FileScope;
+import dev.hermit.crab.files.FileStage;
+import dev.hermit.crab.files.FileStageException;
 import dev.hermit.crab.sync.DisabledConches;
 import dev.hermit.crab.gateway.UserMessages;
 import dev.hermit.crab.runtime.ApiEnvelope;
@@ -37,6 +40,13 @@ final class McpCalls {
     static final String DIRECT_MODE_HINT = "当前是直接模式，工具列表里的每个工具就是一个能力，直接调用。";
     private static final List<String> SEARCH_FIELDS = List.of("query", "conch", "group", "ungrouped", "kind");
     private static final List<String> CALL_FIELDS = List.of("name", "arguments", "account");
+    private static final List<String> CREATE_UPLOAD_FIELDS = List.of("filename", "mimeType");
+    private static final String CREATE_UPLOAD_NEXT =
+            "一张票据仅限上传 1 个文件，且无需也不要附带 Authorization 或 X-Hermit-Key 请求头。按环境二选一："
+                    + "(1) 有本机终端且文件在本机：执行 curl -X POST \"<uploadUrl>\" -H \"Content-Type: <MIME类型或application/octet-stream>\" --data-binary @<本地路径>"
+                    + "（申请时未传 filename 可在 URL 后补 ?name=<URL编码文件名>），确认返回 HTTP 200 且 success=true 后，再把本响应里的 fileId 传给目标上传能力；"
+                    + "(2) 纯对话客户端或文件在用户电脑上：把 uploadPageUrl 直接发给用户在浏览器点选上传（免登录控制台、免复制 fileId），"
+                    + "然后停下来等用户回复「已上传」，再用同一个 fileId 调用目标上传能力——不要在上传完成前提前调用，也不要反复申请新链接。";
     /** 只读 Key 调用两个写入口，或经它们调写能力。 */
     static final String READ_ONLY_KEY = "这把 API Key 只允许调用只读能力。";
     static final String TRACE_DENIED =
@@ -146,6 +156,9 @@ final class McpCalls {
         }
         if (attempt.directory()) {
             return directory(principal, session, headerAccount, name, arguments, localCaller, attempt);
+        }
+        if (McpCatalog.CREATE_UPLOAD.equals(name)) {
+            return createUpload(principal, arguments, attempt, CapabilityKind.SENSITIVE);
         }
         Optional<McpCatalog.CapabilityRef> found = catalog.find(principal, name);
         if (found.isEmpty()) {
@@ -290,6 +303,11 @@ final class McpCalls {
                     principal, session, headerAccount, arguments, localCaller, attempt, CapabilityKind.WRITE);
             case McpCatalog.CALL_SENSITIVE -> callCapability(
                     principal, session, headerAccount, arguments, localCaller, attempt, CapabilityKind.SENSITIVE);
+            case McpCatalog.CREATE_UPLOAD -> principal != null && principal.scope().readOnlyOnly()
+                    ? fail(attempt, "FORBIDDEN", CrabRuntime.READ_ONLY_FILE_UPLOAD)
+                    : failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null,
+                            "能力不直接出现在工具列表里。请用 " + McpCatalog.CALL_WRITE
+                                    + "(name=\"" + McpCatalog.CREATE_UPLOAD + "\", arguments={…}) 调用。");
             default -> catalog.find(principal, name).isPresent()
                     // 升级前的提示词会按「规则包__能力」直接调用。工具列表里只有目录工具，要告诉它怎么调。
                     ? failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null,
@@ -438,6 +456,14 @@ final class McpCalls {
             return devCall(
                     principal, session, text, devInput == null ? Map.of() : devInput, localCaller, attempt, entry);
         }
+        if (McpCatalog.CREATE_UPLOAD.equals(text)) {
+            Object raw = arguments.get("arguments");
+            Map<String, Object> uploadInput = copyObject(raw);
+            if (raw != null && uploadInput == null) {
+                return fail(attempt, "INVALID_INPUT", "arguments must be an object");
+            }
+            return createUpload(principal, uploadInput == null ? Map.of() : uploadInput, attempt, entry);
+        }
         Optional<McpCatalog.CapabilityRef> found = catalog.find(principal, text);
         if (found.isEmpty()) {
             return missingTool(attempt, text);
@@ -462,6 +488,57 @@ final class McpCalls {
             return wrongEntry(attempt, text, kind);
         }
         return invoke(principal, found.get(), input, account, attempt);
+    }
+
+    /** 签发一次性免 Key 文件上传票据：与 POST /api/-/files 共用动态上传权限判定。 */
+    private McpSchema.CallToolResult createUpload(
+            ApiKeyPrincipal principal,
+            Map<String, Object> arguments,
+            Attempt attempt,
+            CapabilityKind entry
+    ) {
+        if (!CapabilityKind.WRITE.allowedBy(entry)) {
+            if (principal != null && principal.scope().readOnlyOnly()) {
+                return fail(attempt, "FORBIDDEN", CrabRuntime.READ_ONLY_FILE_UPLOAD);
+            }
+            return wrongEntry(attempt, McpCatalog.CREATE_UPLOAD, CapabilityKind.WRITE);
+        }
+        String denied = runtime.fileUploadDeniedReason(principal);
+        if (denied != null) {
+            return fail(attempt, "FORBIDDEN", denied);
+        }
+        McpSchema.CallToolResult unknown = unknownField(
+                arguments, CREATE_UPLOAD_FIELDS, "只接受 filename 和 mimeType。", attempt);
+        if (unknown != null) {
+            return unknown;
+        }
+        Object rawFilename = arguments.get("filename");
+        if (rawFilename != null && !(rawFilename instanceof String)) {
+            return fail(attempt, "INVALID_INPUT", "filename 必须是字符串。", "filename");
+        }
+        Object rawMime = arguments.get("mimeType");
+        if (rawMime != null && !(rawMime instanceof String)) {
+            return fail(attempt, "INVALID_INPUT", "mimeType 必须是字符串。", "mimeType");
+        }
+        String filename = rawFilename instanceof String s && !s.isBlank() ? s : null;
+        String mimeType = rawMime instanceof String s && !s.isBlank() ? s : null;
+        FileStage.UploadTicket ticket;
+        try {
+            ticket = runtime.fileStage().createUploadTicket(
+                    principal == null ? null : principal.id(), filename, mimeType);
+        } catch (FileStageException ex) {
+            String code = ex.status() == 403 ? "FORBIDDEN"
+                    : ex.status() == 429 ? "CONFLICT"
+                    : "INVALID_INPUT";
+            return fail(attempt, code, ex.getMessage());
+        }
+        String base = FileScope.currentPublicBase();
+        if (base == null || base.isBlank()) {
+            base = runtime.fileBase();
+        }
+        Map<String, Object> body = ticket.view(base);
+        body.put("next", CREATE_UPLOAD_NEXT);
+        return ok(body);
     }
 
     private McpSchema.CallToolResult invokeDirect(

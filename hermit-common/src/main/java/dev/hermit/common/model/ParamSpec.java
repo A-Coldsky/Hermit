@@ -19,9 +19,15 @@ public record ParamSpec(
     public static final String FILE_TYPE = "file";
     /** 追加在文件入参的说明后面，Agent 从工具参数说明里读到。 */
     public static final String FILE_HINT =
-            "文件参数：填 Crab 暂存区的 fileId（先把文件用 POST 传到 Crab 的 /api/-/files 取得，"
-                    + "或用其它能力返回的 fileId）。不超过 256 KiB 的小文件也可以直接填 "
-                    + "data:<类型>;name=<文件名>;base64,<内容>。";
+            "文件参数：只能填 Crab 暂存区的 fileId，或 ≤256 KiB 的 data:<MIME>;name=<文件名>;base64,<内容>；"
+                    + "绝不能填本地文件路径或下载 url，也不要向用户索要 API Key。"
+                    + "获取 fileId 按顺序选："
+                    + "(1) 跨能力转传直接复用下载能力返回的 fileId；"
+                    + "(2) ≤256 KiB 小文件可直接填 data URI；"
+                    + "(3) 更大或用户本地文件，先调用 _hermit__create_upload 申请一次性免 Key 上传地址与预分配 fileId"
+                    + "（目录模式用 call_write_capability(name=\"_hermit__create_upload\", arguments={\"filename\":\"含扩展名文件名\",\"mimeType\":\"MIME类型\"})，"
+                    + "直接模式直接调 _hermit__create_upload），按返回里的 next 完成上传后再填入该 fileId；"
+                    + "(4) 也可请用户在 Crab 控制台「文件暂存区」上传并把 fileId 发来（HTTP/OpenAPI 程序可带 Key 调 POST /api/-/files）。";
 
     public boolean file() {
         return FILE_TYPE.equals(type);

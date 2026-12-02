@@ -320,7 +320,9 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         this.fileStage = new FileStage(
                 paths.data().resolve("files"),
                 clock,
-                new FileStageSettingsStore(database.dataSource()).read().orElse(FileStageSettings.defaults()));
+                new FileStageSettingsStore(database.dataSource()).read().orElse(config.fileStageSettings()),
+                config.uploadTicketTtlSeconds(),
+                owner -> owner == null || apiKeys.isActive(owner));
         this.recorder = new dev.hermit.crab.recorder.RecorderManager(
                 paths.data().resolve("chrome-recorder"),
                 clock,
@@ -1788,8 +1790,65 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
                 .orElse(fp.length() > 12 ? fp.substring(0, 12) + "…" : fp);
     }
 
+    public static final String READ_ONLY_FILE_UPLOAD = "这把 API Key 只允许调用只读能力，不能上传暂存文件。";
+    public static final String FILE_UPLOAD_NO_SCOPE =
+            "当前 API Key 授权范围内没有需要上传文件的能力，不能写入文件暂存区。";
+
     public FileStage fileStage() {
         return fileStage;
+    }
+
+    /**
+     * 分层实时推导这把 API Key 是否允许向文件暂存区上传文件（同时用于 POST /api/-/files 与 MCP _hermit__create_upload）：
+     * <ul>
+     *   <li>只读 Key 一律拒绝；</li>
+     *   <li>全部权限读写 Key 放行（即使当前尚未安装含 type: file 的包）；</li>
+     *   <li>开发者模式打开时，带 devTools 的读写 Key 放行；</li>
+     *   <li>其余限定范围读写 Key 实时扫描当前已启用且有权调用的能力，至少包含一个 type: file 入参时自动放行。</li>
+     * </ul>
+     *
+     * @return 允许时返回 {@code null}，否则返回可读拒绝原因
+     */
+    public String fileUploadDeniedReason(ApiKeyPrincipal principal) {
+        if (principal == null) {
+            return null;
+        }
+        if (principal.scope().readOnlyOnly()) {
+            return READ_ONLY_FILE_UPLOAD;
+        }
+        if (principal.scope().grantsAllOfficial()) {
+            return null;
+        }
+        if (principal.scope().devTools() && debug.get().enabled()) {
+            return null;
+        }
+        for (String name : registry.snapshot().keySet()) {
+            if (conchSwitchedOff(name)) {
+                continue;
+            }
+            ConchRegistry.Active active = registry.active(name).orElse(null);
+            if (active == null) {
+                continue;
+            }
+            if (active.origin() == Origin.LOCAL && !principal.scope().allowsLocal(name)) {
+                continue;
+            }
+            ConchDoc conch = active.doc();
+            for (Action action : conch.actions().values()) {
+                if (disabled(name, action.name())) {
+                    continue;
+                }
+                if (!principal.permits(name, action.name(), action.group(), CapabilityHttp.readOnly(action))) {
+                    continue;
+                }
+                for (dev.hermit.common.model.ParamSpec spec : action.input().values()) {
+                    if (spec.file()) {
+                        return null;
+                    }
+                }
+            }
+        }
+        return FILE_UPLOAD_NO_SCOPE;
     }
 
     /** 拿不到请求地址时拼下载链接用的前缀：配置的对外地址，否则监听地址。 */

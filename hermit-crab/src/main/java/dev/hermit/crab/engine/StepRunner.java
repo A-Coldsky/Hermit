@@ -327,7 +327,7 @@ final class StepRunner {
             }
         }
         dev.hermit.crab.files.StagedFile saved = null;
-        if (FileSteps.downloads(spec)) {
+        if (FileSteps.downloads(spec) && result.downloaded()) {
             if (sessionLost) {
                 // 会话失效的下载响应不入文件暂存区，避免把登录页或报错内容当附件保存。
                 if (result.spool() != null) {

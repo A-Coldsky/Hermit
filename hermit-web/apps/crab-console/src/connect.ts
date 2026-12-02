@@ -19,5 +19,6 @@ export function connectPrompt(endpoint: string): string {
     '4. 列表和目录里没有的能力就是这把 Key 不能用或已停用，不要猜工具名。调用失败时按返回里的 code 和 hint 处理。',
     '5. 一个规则包有多个账号时，用 account 参数指定账号。',
     '6. 连接返回 401 说明 Key 还没填或填错了，提醒我去检查占位符的位置，不要让我把 Key 发给你。',
+    '7. 收发文件：能力返回带 url 和 fileId 的文件时，给我保存直接把 url 发给我点击下载，转给另一个上传能力直接传 fileId；除非我明确要求分析内容或指定保存路径，否则不要自行下载或静默写入我的本地磁盘。需要上传超过 256 KiB 的本地文件时，按参数说明先调用 _hermit__create_upload（目录模式经 call_write_capability）申请一次性免 Key 上传地址，绝不填本地路径，也不要向我索要 API Key。',
   ].join('\n')
 }

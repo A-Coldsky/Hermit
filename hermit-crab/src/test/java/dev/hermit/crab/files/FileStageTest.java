@@ -238,6 +238,164 @@ class FileStageTest {
         assertThat(stage.find(keyFile.fileId(), FileStage.CONSOLE_TRIAL_OWNER)).isEmpty();
     }
 
+    @Test
+    void uploadTicketLifecycleSupportsRetryBlocksConcurrencyAndBurnsOnCommit() throws Exception {
+        FileStage stage = new FileStage(
+                temp.resolve("ticket-life"), clock, new FileStageSettings(3600, 1024, 4096), 600, owner -> true);
+        FileStage.UploadTicket ticket = stage.createUploadTicket("key-1", "报销单.pdf", "application/pdf");
+        assertThat(ticket.fileId()).startsWith("f_");
+        assertThat(stage.inspectUploadTicket(ticket.token())).isPresent();
+
+        // Anti-race: same Key gets PENDING_UPLOAD, other Key gets opaque MISSING.
+        assertThatThrownBy(() -> stage.require(ticket.fileId(), "key-1"))
+                .isInstanceOf(FileStageException.class)
+                .hasMessage(FileStage.PENDING_UPLOAD);
+        assertThatThrownBy(() -> stage.require(ticket.fileId(), "key-2"))
+                .isInstanceOf(FileStageException.class)
+                .hasMessage(FileStage.MISSING);
+
+        // Oversized upload fails without burning ticket and cleans up spool bytes.
+        assertThatThrownBy(() -> stage.completeUploadTicket(
+                ticket.token(), new java.io.ByteArrayInputStream(new byte[2048]), null, null))
+                .isInstanceOf(FileStageException.class)
+                .hasMessage(FileStage.TOO_LARGE);
+        assertThat(stage.usage()).containsEntry("bytes", 0L).containsEntry("files", 0);
+        assertThat(stage.inspectUploadTicket(ticket.token())).isPresent();
+
+        // Concurrent upload on the same ticket returns 409 CONFLICT.
+        java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        java.io.InputStream slow = new java.io.InputStream() {
+            private boolean sent;
+
+            @Override
+            public int read() {
+                started.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+                if (sent) {
+                    return -1;
+                }
+                sent = true;
+                return 'X';
+            }
+        };
+        java.util.concurrent.CompletableFuture<StagedFile> first = java.util.concurrent.CompletableFuture.supplyAsync(
+                () -> stage.completeUploadTicket(ticket.token(), slow, null, null));
+        assertThat(started.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        assertThatThrownBy(() -> stage.completeUploadTicket(
+                ticket.token(), new java.io.ByteArrayInputStream(bytes("dup")), null, null))
+                .isInstanceOf(FileStageException.class)
+                .satisfies(ex -> assertThat(((FileStageException) ex).status()).isEqualTo(409))
+                .hasMessage(FileStage.TICKET_CONFLICT);
+        release.countDown();
+
+        StagedFile committed = first.get(5, java.util.concurrent.TimeUnit.SECONDS);
+        assertThat(committed.fileId()).isEqualTo(ticket.fileId());
+        assertThat(committed.name()).isEqualTo("报销单.pdf");
+        assertThat(committed.mime()).isEqualTo("application/pdf");
+        assertThat(stage.require(ticket.fileId(), "key-1").size()).isEqualTo(1);
+        assertThat(stage.inspectUploadTicket(ticket.token())).isEmpty();
+        assertThatThrownBy(() -> stage.completeUploadTicket(
+                ticket.token(), new java.io.ByteArrayInputStream(bytes("again")), null, null))
+                .isInstanceOf(FileStageException.class)
+                .satisfies(ex -> assertThat(((FileStageException) ex).status()).isEqualTo(404))
+                .hasMessage(FileStage.TICKET_MISSING);
+
+        // Five consecutive failures automatically burn the ticket.
+        FileStage.UploadTicket fragile = stage.createUploadTicket("key-1", null, null);
+        for (int i = 0; i < FileStage.MAX_TICKET_FAILURES; i++) {
+            assertThatThrownBy(() -> stage.completeUploadTicket(
+                    fragile.token(), new java.io.ByteArrayInputStream(new byte[2048]), null, null))
+                    .isInstanceOf(FileStageException.class)
+                    .hasMessage(FileStage.TOO_LARGE);
+        }
+        assertThat(stage.inspectUploadTicket(fragile.token())).isEmpty();
+        assertThatThrownBy(() -> stage.completeUploadTicket(
+                fragile.token(), new java.io.ByteArrayInputStream(bytes("ok")), null, null))
+                .isInstanceOf(FileStageException.class)
+                .satisfies(ex -> assertThat(((FileStageException) ex).status()).isEqualTo(404));
+    }
+
+    @Test
+    void uploadTicketsRespectExpiryPerOwnerLimitAndKeyRevocation() {
+        java.util.concurrent.atomic.AtomicBoolean keyActive = new java.util.concurrent.atomic.AtomicBoolean(true);
+        FileStage stage = new FileStage(
+                temp.resolve("ticket-limits"), clock, FileStageSettings.defaults(), 300,
+                owner -> "key-1".equals(owner) ? keyActive.get() : true);
+
+        // Per-owner cap of 20 pending tickets
+        FileStage.UploadTicket first = null;
+        for (int i = 0; i < FileStage.MAX_TICKETS_PER_OWNER; i++) {
+            FileStage.UploadTicket created = stage.createUploadTicket("key-1", "f" + i + ".txt", null);
+            if (first == null) {
+                first = created;
+            }
+        }
+        assertThatThrownBy(() -> stage.createUploadTicket("key-1", "overflow.txt", null))
+                .isInstanceOf(FileStageException.class)
+                .satisfies(ex -> assertThat(((FileStageException) ex).status()).isEqualTo(429))
+                .hasMessage(FileStage.TOO_MANY_TICKETS);
+        // Other owner still unaffected
+        FileStage.UploadTicket other = stage.createUploadTicket("key-2", "other.txt", null);
+        assertThat(stage.inspectUploadTicket(other.token())).isPresent();
+
+        // Revoking key-1 invalidates its tickets immediately
+        keyActive.set(false);
+        FileStage.UploadTicket revokedTicket = first;
+        assertThat(stage.inspectUploadTicket(revokedTicket.token())).isEmpty();
+        assertThatThrownBy(() -> stage.require(revokedTicket.fileId(), "key-1"))
+                .isInstanceOf(FileStageException.class)
+                .hasMessage(FileStage.MISSING);
+        assertThatThrownBy(() -> stage.createUploadTicket("key-1", "new.txt", null))
+                .isInstanceOf(FileStageException.class)
+                .satisfies(ex -> assertThat(((FileStageException) ex).status()).isEqualTo(403));
+
+        // Expiry invalidates key-2's ticket
+        now.set(START.plusSeconds(301));
+        assertThat(stage.inspectUploadTicket(other.token())).isEmpty();
+        assertThatThrownBy(() -> stage.completeUploadTicket(
+                other.token(), new java.io.ByteArrayInputStream(bytes("late")), null, null))
+                .isInstanceOf(FileStageException.class)
+                .satisfies(ex -> assertThat(((FileStageException) ex).status()).isEqualTo(404));
+        assertThatThrownBy(() -> stage.require(other.fileId(), "key-2"))
+                .isInstanceOf(FileStageException.class)
+                .hasMessage(FileStage.MISSING);
+    }
+
+    @Test
+    void uploadTicketIgnoresCurlDefaultFormUrlencodedMime() {
+        FileStage stage = new FileStage(temp.resolve("ticket-curl-mime"), clock, FileStageSettings.defaults());
+
+        FileStage.UploadTicket withSuggested = stage.createUploadTicket("key-1", "报销单.pdf", "application/pdf");
+        StagedFile savedWithSuggested = stage.completeUploadTicket(
+                withSuggested.token(),
+                new java.io.ByteArrayInputStream(bytes("%PDF-1.7")),
+                null,
+                "application/x-www-form-urlencoded");
+        assertThat(savedWithSuggested.name()).isEqualTo("报销单.pdf");
+        assertThat(savedWithSuggested.mime()).isEqualTo("application/pdf");
+
+        FileStage.UploadTicket withoutSuggested = stage.createUploadTicket("key-1", "raw.bin", null);
+        StagedFile savedFallback = stage.completeUploadTicket(
+                withoutSuggested.token(),
+                new java.io.ByteArrayInputStream(bytes("RAW")),
+                null,
+                "application/x-www-form-urlencoded; charset=utf-8");
+        assertThat(savedFallback.mime()).isEqualTo("application/octet-stream");
+
+        FileStage.UploadTicket explicitOverride = stage.createUploadTicket("key-1", "img.png", "application/octet-stream");
+        StagedFile savedExplicit = stage.completeUploadTicket(
+                explicitOverride.token(),
+                new java.io.ByteArrayInputStream(bytes("PNG")),
+                null,
+                "image/png");
+        assertThat(savedExplicit.mime()).isEqualTo("image/png");
+    }
+
     private static byte[] bytes(String text) {
         return text.getBytes(StandardCharsets.UTF_8);
     }

@@ -27,7 +27,8 @@ import dev.hermit.crab.store.Origin;
 public final class ConchRegistry {
     private static final Logger LOG = Logger.getLogger(ConchRegistry.class.getName());
 
-    static final Set<String> RESERVED = Set.of("input", "credential", "config", "response", "now", "login", "loop");
+    static final Set<String> RESERVED = Set.of(
+            "input", "credential", "config", "response", "now", "login", "loop", "input_files");
     /** 业务包里另外保留。没写 {@code auth.use} 的旧包可以继续把 auth 当普通变量名。 */
     static final String AUTH_VAR = "auth";
     private static final Set<String> STEP_TYPES = Set.of(

@@ -48,7 +48,7 @@ public final class DevTraceDraft {
     private static final Pattern BASE64_RUN = Pattern.compile("(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{32,}={0,2}(?![A-Za-z0-9+/])");
     private static final Pattern BASE64URL_RUN = Pattern.compile("(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])");
     private static final Pattern DOWNLOAD_TOKEN = Pattern.compile(
-            "((?:(?i:/|%2f)|\\\\/)api(?:(?i:/|%2f)|\\\\/)-(?:(?i:/|%2f)|\\\\/)files(?:(?i:/|%2f)|\\\\/))[A-Za-z0-9_-]{16,}");
+            "((?:(?i:/|%2f)|\\\\/)api(?:(?i:/|%2f)|\\\\/)-(?:(?i:/|%2f)|\\\\/)(?:files|uploads)(?:(?i:/|%2f)|\\\\/))[A-Za-z0-9_-]{16,}");
     private static final String DOWNLOAD_MASK = "$1***";
 
     private final Instant expiresAt;
@@ -453,7 +453,7 @@ public final class DevTraceDraft {
     }
 
     private static String maskDownloadUrl(String text) {
-        if (text == null || !containsIgnoreCase(text, "files")) {
+        if (text == null || (!containsIgnoreCase(text, "files") && !containsIgnoreCase(text, "uploads"))) {
             return text;
         }
         return DOWNLOAD_TOKEN.matcher(text).replaceAll(DOWNLOAD_MASK);

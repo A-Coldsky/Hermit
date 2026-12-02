@@ -253,6 +253,35 @@ class CrabEntrypointTest {
         assertThat(Files.readString(temp.resolve("home/config.yml"))).doesNotContain("HERMIT_CONSOLE_PASSWORD");
     }
 
+    @Test
+    void filesEnvVarsEmitFilesSectionAndRejectNonIntegers() throws Exception {
+        Result bad = run(Map.of("HERMIT_FILES_MAX_FILE_BYTES", "50MB"));
+        assertThat(bad.status).isEqualTo(1);
+        assertThat(bad.err).contains("非负整数");
+
+        Result ok = run(Map.of(
+                "HERMIT_FILES_TTL_SECONDS", "1200",
+                "HERMIT_FILES_MAX_FILE_BYTES", "10485760",
+                "HERMIT_FILES_MAX_TOTAL_BYTES", "104857600",
+                "HERMIT_FILES_UPLOAD_TICKET_TTL_SECONDS", "300"));
+        assertThat(ok.status).as(ok.err).isZero();
+        String config = Files.readString(temp.resolve("home/config.yml"));
+        assertThat(config).contains("""
+                files:
+                  ttl_seconds: 1200
+                  max_file_bytes: 10485760
+                  max_total_bytes: 104857600
+                  upload_ticket_ttl_seconds: 300
+                """);
+        // Verify CrabConfigLoader parses the generated config cleanly!
+        dev.hermit.crab.config.CrabConfig parsed = dev.hermit.crab.config.CrabConfigLoader.load(
+                temp.resolve("home/config.yml"));
+        assertThat(parsed.fileStageSettings().ttlSeconds()).isEqualTo(1200);
+        assertThat(parsed.fileStageSettings().maxFileBytes()).isEqualTo(10_485_760L);
+        assertThat(parsed.fileStageSettings().maxTotalBytes()).isEqualTo(104_857_600L);
+        assertThat(parsed.uploadTicketTtlSeconds()).isEqualTo(300);
+    }
+
     private Result run(Map<String, String> extra) throws Exception {
         return run(extra, "#!/bin/sh\nexit 0\n");
     }

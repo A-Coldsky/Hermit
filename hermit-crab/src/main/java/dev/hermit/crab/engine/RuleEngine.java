@@ -64,10 +64,29 @@ public final class RuleEngine implements ConchExecutor {
     private static final String LOGIN_COOKIE_MISSING =
             "登录未建立会话：上游没有发回会话 Cookie。请核对用户名和密码；若凭证正确，请重新测试登录，或检查登录页是否已改版。";
 
-    /** 暂存区下载链接（不需要 API Key）在步骤路径和错误信息中的兜底脱敏模式，与 DevTraceDraft 一致。 */
+    /** 暂存区下载与临时上传链接（不需要 API Key）在步骤路径和错误信息中的兜底脱敏模式，与 DevTraceDraft 一致。 */
     private static final Pattern DOWNLOAD_TOKEN = Pattern.compile(
-            "((?:(?i:/|%2f)|\\\\/)api(?:(?i:/|%2f)|\\\\/)-(?:(?i:/|%2f)|\\\\/)files(?:(?i:/|%2f)|\\\\/))[A-Za-z0-9_-]{16,}");
+            "((?:(?i:/|%2f)|\\\\/)api(?:(?i:/|%2f)|\\\\/)-(?:(?i:/|%2f)|\\\\/)(?:files|uploads)(?:(?i:/|%2f)|\\\\/))[A-Za-z0-9_-]{16,}");
     private static final String DOWNLOAD_MASK = "$1***";
+
+    private static Map<String, Object> inputFilesView(Action action, Map<String, Object> input, FileScope fileScope) {
+        if (action == null) {
+            return Map.of();
+        }
+        LinkedHashMap<String, Object> view = new LinkedHashMap<>();
+        for (Map.Entry<String, dev.hermit.common.model.ParamSpec> entry : action.input().entrySet()) {
+            if (!entry.getValue().file()) {
+                continue;
+            }
+            Object raw = input == null ? null : input.get(entry.getKey());
+            if (!(raw instanceof String fileId) || fileId.isBlank() || fileScope == null) {
+                view.put(entry.getKey(), null);
+                continue;
+            }
+            view.put(entry.getKey(), fileScope.find(fileId).map(FileSteps::inputFileMetadata).orElse(null));
+        }
+        return view.isEmpty() ? Map.of() : Collections.unmodifiableMap(view);
+    }
 
     private final ConchRegistry registry;
     private final SessionManager sessions;
@@ -1534,6 +1553,7 @@ public final class RuleEngine implements ConchExecutor {
         if (fileScope != null) {
             fileScope.beginAttempt();
         }
+        vars.put(dev.hermit.common.validate.FileTransfers.INPUT_FILES_VAR, inputFilesView(action, scope.input, fileScope));
         boolean committed = false;
         try {
             runSteps(action.steps(), vars, false, expectPrefix(scope.conch), logs, scope.key, scope.base,

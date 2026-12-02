@@ -16,8 +16,23 @@ public record CaptureSnapshot(
         List<String> cookieNames,
         boolean hasRedirects,
         boolean hasDownloads,
+        boolean hasUploads,
         List<RecordedEntry> entries
 ) {
+    public CaptureSnapshot(
+            String id,
+            String title,
+            Instant createdAt,
+            String source,
+            List<String> origins,
+            List<String> cookieNames,
+            boolean hasRedirects,
+            boolean hasDownloads,
+            List<RecordedEntry> entries
+    ) {
+        this(id, title, createdAt, source, origins, cookieNames, hasRedirects, hasDownloads, false, entries);
+    }
+
     public CaptureSnapshot {
         id = id == null ? "" : id;
         title = title == null ? "" : title;

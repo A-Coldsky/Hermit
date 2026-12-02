@@ -64,4 +64,20 @@ class McpErrorsTest {
                 .contains("核对参数").contains("维护者").doesNotContain("HAR").doesNotContain("规则里");
         assertThat(McpErrors.toolHint("UPSTREAM_ERROR", "上游状态码 404", true, true)).contains("HAR");
     }
+
+    @Test
+    void fileTransferHintsGuideCallersAccurately() {
+        assertThat(McpErrors.toolHint("INVALID_INPUT", dev.hermit.crab.files.FileStage.PENDING_UPLOAD))
+                .contains("uploadUrl").contains("uploadPageUrl").contains("同一个 fileId").contains("Content-Type");
+        assertThat(McpErrors.toolHint("INVALID_INPUT", dev.hermit.crab.files.FileStage.MISSING))
+                .contains("_hermit__create_upload").contains("call_write_capability").contains("下载 url");
+        assertThat(McpErrors.toolHint("INVALID_INPUT", "data URI 里的文件超过 256 KiB，请先上传到暂存区再传 fileId"))
+                .contains("_hermit__create_upload").contains("call_write_capability").contains("Base64");
+        assertThat(McpErrors.toolHint("INVALID_INPUT", dev.hermit.crab.files.FileStage.TOO_LARGE))
+                .contains("单文件上限").contains("文件暂存区");
+        assertThat(McpErrors.toolHint("CONFLICT", dev.hermit.crab.files.FileStage.TOO_MANY_TICKETS))
+                .contains("复用已发出的上传链接");
+        assertThat(McpErrors.toolHint("FORBIDDEN", dev.hermit.crab.runtime.CrabRuntime.FILE_UPLOAD_NO_SCOPE))
+                .contains("type: file").contains("全部权限读写 Key");
+    }
 }

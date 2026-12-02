@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.util.List;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -417,6 +418,64 @@ class FileStageHttpTest {
             assertThat(new String(server.fixture.uploadBody, StandardCharsets.UTF_8))
                     .contains("multipart-ticket-content");
         }
+    }
+
+    /**
+     * 回归：免 Key 上传链接收到 multipart 时，Crab 先把整个正文解析进系统临时目录再核对票据，也不设文件上限。
+     * 现在票据无效直接 404、不解析正文；有效票据按暂存区单文件上限解析，超限 400 且票据可重试；临时文件不留在磁盘上。
+     */
+    @Test
+    void multipartTicketUploadChecksTheTicketFirstAndEnforcesTheFileLimit() throws Exception {
+        Path home = temp.resolve("multipart-ticket-home");
+        CrabConfig custom = CrabConfig.defaults()
+                .withListen("127.0.0.1", 0)
+                .withFiles(new dev.hermit.crab.files.FileStageSettings(1200, 4096, 1 << 20), 180);
+        try (TestServer server = TestServer.open(home, PASSWORD, custom)) {
+            HttpClient client = HttpClient.newHttpClient();
+            Path tmp = server.runtime.fileStage().multipartTempDir();
+            assertThat(tmp).startsWith(home);
+            String big = "x".repeat(200_000);
+
+            HttpResponse<String> fake = postMultipart(client, server.base() + "/api/-/uploads/" + "a".repeat(43), big);
+            assertThat(fake.statusCode()).as(fake.body()).isEqualTo(404);
+            assertThat(listFiles(tmp)).isEmpty();
+
+            dev.hermit.crab.files.FileStage.UploadTicket ticket = server.runtime.fileStage()
+                    .createUploadTicket(null, null, null);
+            String url = server.base() + "/api/-/uploads/" + ticket.token();
+            HttpResponse<String> tooBig = postMultipart(client, url, big);
+            assertThat(tooBig.statusCode()).as(tooBig.body()).isEqualTo(400);
+            assertThat(tooBig.body()).contains("单文件上限");
+            assertThat(listFiles(tmp)).isEmpty();
+            assertThat(server.runtime.fileStage().list()).isEmpty();
+
+            HttpResponse<String> ok = postMultipart(client, url, "y".repeat(3000));
+            assertThat(ok.statusCode()).as(ok.body()).isEqualTo(200);
+            assertThat(ApiJsonReader.data(ok.body()).path("size").asLong()).isEqualTo(3000);
+            assertThat(listFiles(tmp)).isEmpty();
+            assertThat(postMultipart(client, url, "z").statusCode()).isEqualTo(404);
+        }
+    }
+
+    private static List<Path> listFiles(Path dir) throws Exception {
+        try (java.util.stream.Stream<Path> entries = java.nio.file.Files.list(dir)) {
+            return entries.toList();
+        }
+    }
+
+    private static HttpResponse<String> postMultipart(HttpClient client, String url, String content) throws Exception {
+        String boundary = "----HermitTicketBoundary77";
+        String body = "--" + boundary + "\r\n"
+                + "Content-Disposition: form-data; name=\"file\"; filename=\"mp.txt\"\r\n"
+                + "Content-Type: text/plain\r\n\r\n"
+                + content + "\r\n"
+                + "--" + boundary + "--\r\n";
+        return client.send(
+                HttpRequest.newBuilder(URI.create(url))
+                        .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                        .POST(HttpRequest.BodyPublishers.ofString(body))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
     }
 
     private static HttpResponse<String> postFile(

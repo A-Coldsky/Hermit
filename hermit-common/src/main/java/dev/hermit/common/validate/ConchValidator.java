@@ -741,7 +741,7 @@ public final class ConchValidator {
         errors.add(issue(
                 ValidationCodes.PLAINTEXT_CREDENTIAL,
                 path,
-                "疑似明文凭证。把它声明成凭证字段，不要写进规则。"));
+                "疑似明文凭证。用户私有秘密请声明成 credentials 字段，不要写进规则；若是站点前端公开的固定应用常量（如公开的 client_id/client_secret/appKey），可声明为顶层 config 字段并配 default。"));
     }
 
     private static boolean hasWhitespace(String text) {
@@ -770,7 +770,7 @@ public final class ConchValidator {
         errors.add(issue(
                 ValidationCodes.PLAINTEXT_CREDENTIAL,
                 path,
-                "疑似明文凭证。把它声明成凭证字段，不要写进规则。"));
+                "疑似明文凭证。用户私有秘密请声明成 credentials 字段，不要写进规则；若是站点前端公开的固定应用常量（如公开的 client_id/client_secret/appKey），可声明为顶层 config 字段并配 default。"));
     }
 
     private static final Set<String> ASSERT_NAME_KEYS = Set.of("cookie_exists", "header_exists");

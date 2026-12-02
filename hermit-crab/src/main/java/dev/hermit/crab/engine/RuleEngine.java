@@ -204,7 +204,8 @@ public final class RuleEngine implements ConchExecutor {
 
     private ExecutionResult executeCaptured(ExecutionRequest request, ConchDoc authorized) {
         long start = System.nanoTime();
-        long deadline = Math.addExact(start, capabilityTimeout.toNanos());
+        Duration timeout = capabilityTimeout;
+        long deadline = Math.addExact(start, timeout.toNanos());
         Map<String, String> credentials = copyStrings(request.accountContext().credentials());
         Map<String, String> config = copyStrings(request.accountContext().config());
         String version = null;
@@ -244,15 +245,17 @@ public final class RuleEngine implements ConchExecutor {
                             traceBase);
                 }
                 if (!locked) {
-                    return finish(false, null, ErrorCode.TIMEOUT, "执行超时", null, null, "执行超时",
-                            List.of(), version, request, credentials, handoffRedaction(handoff, key), start,
-                            traceBase);
+                    return finishLockTimeout(key, start, timeout, version, request, credentials,
+                            handoffRedaction(handoff, key), traceBase);
                 }
                 ExecutionResult result;
+                SessionManager.InFlightHandle inFlight = sessions.enterInFlight(
+                        key, false, request.action(), "action", request.traceId());
                 try {
                     result = locked(request, conch, action, input, credentials, config, key, version, start,
-                            deadline, handoff, true);
+                            deadline, timeout, handoff, true, inFlight);
                 } finally {
+                    inFlight.close();
                     sessions.unlockShared(key);
                 }
                 if (result != null) {
@@ -267,13 +270,16 @@ public final class RuleEngine implements ConchExecutor {
                 return internal(request, credentials, handoffRedaction(handoff, key), version, start, ex, traceBase);
             }
             if (!locked) {
-                return finish(false, null, ErrorCode.TIMEOUT, "执行超时", null, null, "执行超时",
-                        List.of(), version, request, credentials, handoffRedaction(handoff, key), start, traceBase);
+                return finishLockTimeout(key, start, timeout, version, request, credentials,
+                        handoffRedaction(handoff, key), traceBase);
             }
+            SessionManager.InFlightHandle inFlight = sessions.enterInFlight(
+                    key, true, request.action(), "session", request.traceId());
             try {
                 return locked(request, conch, action, input, credentials, config, key, version, start, deadline,
-                        handoff, false);
+                        timeout, handoff, false, inFlight);
             } finally {
+                inFlight.close();
                 sessions.unlock(key);
             }
         } catch (RuntimeException ex) {
@@ -331,7 +337,8 @@ public final class RuleEngine implements ConchExecutor {
 
     private ExecutionResult testLoginCaptured(ExecutionRequest request) {
         long start = System.nanoTime();
-        long deadline = Math.addExact(start, capabilityTimeout.toNanos());
+        Duration timeout = capabilityTimeout;
+        long deadline = Math.addExact(start, timeout.toNanos());
         Map<String, String> credentials = copyStrings(request.accountContext().credentials());
         Map<String, String> config = copyStrings(request.accountContext().config());
         String version = null;
@@ -353,10 +360,11 @@ public final class RuleEngine implements ConchExecutor {
                 return internal(request, credentials, List.of(), version, start, ex, traceBase);
             }
             if (!locked) {
-                return finish(false, null, ErrorCode.TIMEOUT, "执行超时", null, null, "执行超时",
-                        List.of(), version, request, credentials, List.of(), start, traceBase);
+                return finishLockTimeout(key, start, timeout, version, request, credentials, List.of(), traceBase);
             }
             LoginScope scope = null;
+            SessionManager.InFlightHandle inFlight = sessions.enterInFlight(
+                    key, true, dev.hermit.crab.store.DevTraceStore.TEST_LOGIN_ACTION, "login", request.traceId());
             try {
                 URI base = baseUri(conch, config);
                 traceBase = base;
@@ -376,15 +384,15 @@ public final class RuleEngine implements ConchExecutor {
                 return finish(false, null, ex.code, ex.summary, index, ex.type, ex.summary, ex.logs, version, request,
                         credentials, redactionOf(scope, key), start, traceBase);
             } catch (DeadlineExceeded ex) {
-                Integer index = ex.index < 0 ? null : ex.index;
-                return finish(false, null, ErrorCode.TIMEOUT, "执行超时", index, ex.type, "执行超时", ex.logs, version,
-                        request, credentials, redactionOf(scope, key), start, traceBase);
+                return finishStepTimeout(ex, start, timeout, version, request, credentials,
+                        redactionOf(scope, key), traceBase);
             } catch (RuleProblem ex) {
                 return finish(false, null, ex.code, ex.summary, null, null, ex.summary, List.of(), version, request,
                         credentials, redactionOf(scope, key), start, traceBase);
             } catch (RuntimeException ex) {
                 return internal(request, credentials, redactionOf(scope, key), version, start, ex, traceBase);
             } finally {
+                inFlight.close();
                 sessions.unlock(key);
             }
         } catch (RuntimeException ex) {
@@ -403,8 +411,10 @@ public final class RuleEngine implements ConchExecutor {
             String version,
             long start,
             long deadline,
+            Duration timeout,
             Handoff handoff,
-            boolean shared
+            boolean shared,
+            SessionManager.InFlightHandle inFlight
     ) {
         LoginScope scope = null;
         URI traceBase = tryBaseUri(conch, config);
@@ -437,6 +447,7 @@ public final class RuleEngine implements ConchExecutor {
             boolean lostBefore = handoff != null && handoff.lost != null;
             if (shared) {
                 handoff.epoch = sessions.epoch(key);
+                inFlight.phase("action");
                 requireStepLoginRefs(scope, action.steps());
                 Attempt first = runAction(action, scope);
                 if (first.lost) {
@@ -444,7 +455,7 @@ public final class RuleEngine implements ConchExecutor {
                     handoff.lost = first;
                     return null;
                 }
-                return settle(first, action, scope, key, version, request, credentials, start);
+                return settle(first, action, scope, key, version, request, credentials, start, timeout);
             }
             if (lostBefore) {
                 // 共享锁下那一次已经发现会话失效：别的调用还没重新登录过才登出，这一次算重跑。
@@ -459,7 +470,9 @@ public final class RuleEngine implements ConchExecutor {
                     return expired(handoff.lost.logs, version, request, credentials, scope, start);
                 }
             }
+            inFlight.phase("login");
             ensureSession(scope, !lostBefore);
+            inFlight.phase("action");
             requireStepLoginRefs(scope, action.steps());
             Attempt attempt = runAction(action, scope);
             if (attempt.lost) {
@@ -468,7 +481,9 @@ public final class RuleEngine implements ConchExecutor {
                 if (!action.idempotent() || lostBefore) {
                     return expired(attempt.logs, version, request, credentials, scope, start);
                 }
+                inFlight.phase("login");
                 ensureSession(scope, false);
+                inFlight.phase("action");
                 requireStepLoginRefs(scope, action.steps());
                 attempt = runAction(action, scope);
                 if (attempt.lost) {
@@ -477,7 +492,7 @@ public final class RuleEngine implements ConchExecutor {
                     return expired(attempt.logs, version, request, credentials, scope, start);
                 }
             }
-            return settle(attempt, action, scope, key, version, request, credentials, start);
+            return settle(attempt, action, scope, key, version, request, credentials, start, timeout);
         } catch (NeedsExclusive ex) {
             if (handoff != null && handoff.seen != null) {
                 handoff.seen.addAll(scope != null ? scope.redactionValues() : sessions.redactionValues(key));
@@ -488,9 +503,8 @@ public final class RuleEngine implements ConchExecutor {
             return finish(false, null, ex.code, ex.summary, index, ex.type, ex.summary, ex.logs, version, request,
                     credentials, redactionOf(scope, key, handoff), start, traceBase);
         } catch (DeadlineExceeded ex) {
-            Integer index = ex.index < 0 ? null : ex.index;
-            return finish(false, null, ErrorCode.TIMEOUT, "执行超时", index, ex.type, "执行超时", ex.logs, version,
-                    request, credentials, redactionOf(scope, key, handoff), start, traceBase);
+            return finishStepTimeout(ex, start, timeout, version, request, credentials,
+                    redactionOf(scope, key, handoff), traceBase);
         } catch (RuleProblem ex) {
             return finish(false, null, ex.code, ex.summary, null, null, ex.summary, List.of(), version, request,
                     credentials, redactionOf(scope, key, handoff), start, traceBase);
@@ -521,7 +535,8 @@ public final class RuleEngine implements ConchExecutor {
             String version,
             ExecutionRequest request,
             Map<String, String> credentials,
-            long start
+            long start,
+            Duration timeout
     ) {
         try {
             if (attempt.failure != null) {
@@ -551,9 +566,8 @@ public final class RuleEngine implements ConchExecutor {
             return finish(false, null, ex.code, ex.summary, index, ex.type, ex.summary, ex.logs, version, request,
                     credentials, redactionOf(scope, key), start, scope.base);
         } catch (DeadlineExceeded ex) {
-            Integer index = ex.index < 0 ? null : ex.index;
-            return finish(false, null, ErrorCode.TIMEOUT, "执行超时", index, ex.type, "执行超时", ex.logs, version,
-                    request, credentials, redactionOf(scope, key), start, scope.base);
+            return finishStepTimeout(ex, start, timeout, version, request, credentials,
+                    redactionOf(scope, key), scope.base);
         } catch (RuleProblem ex) {
             return finish(false, null, ex.code, ex.summary, null, null, ex.summary, List.of(), version, request,
                     credentials, redactionOf(scope, key), start, scope.base);
@@ -703,6 +717,10 @@ public final class RuleEngine implements ConchExecutor {
             recordAlive(spec, ex.method, ex.path, ex.status, ex.responseHeaders, ex.responseBody, ex.wire, started,
                     false, ex.transport, ex.warnings);
             throw ex;
+        } catch (DeadlineExceeded ex) {
+            recordAlive(spec, ex.method, ex.path, ex.status, null, null, ex.wire, started,
+                    false, null, List.of());
+            throw ex.atStep(-1, "request", "alive_check", List.of());
         }
         List<TraceWarning> aliveWarnings = new ArrayList<>(result.warnings());
         boolean aliveOk = !(result.sessionLost() || result.status() == 401 || result.status() == 403);
@@ -730,10 +748,14 @@ public final class RuleEngine implements ConchExecutor {
                             "未通过 alive_check.expect（" + failed + "），按会话失效处理"));
                 }
             }
-        } catch (RuleProblem | DeadlineExceeded ex) {
+        } catch (RuleProblem ex) {
             recordAlive(spec, result.method(), result.path(), result.status(), result.headers(), result.body(),
                     result.wire(), started, false, null, aliveWarnings);
             throw ex;
+        } catch (DeadlineExceeded ex) {
+            recordAlive(spec, result.method(), result.path(), result.status(), result.headers(), result.body(),
+                    result.wire(), started, false, null, aliveWarnings);
+            throw ex.atStep(-1, "request", "alive_check", List.of());
         }
         recordAlive(spec, result.method(), result.path(), result.status(), result.headers(), result.body(),
                 result.wire(), started, aliveOk, null, aliveWarnings);
@@ -803,6 +825,9 @@ public final class RuleEngine implements ConchExecutor {
                         List.of());
             }
             throw new StepFailure(ex.code, ex.summary, -1, ex.type, List.of());
+        } catch (DeadlineExceeded ex) {
+            // 授权器内部超时不泄露其步骤下标、路径与报文。
+            throw new DeadlineExceeded(-1, "auth", List.of(), null, "authenticator", null, null, null, null);
         }
         long epoch = sessions.epoch(a.key);
         if (sessions.loggedIn(scope.key) && sessions.boundEpoch(scope.key) == epoch) {
@@ -998,7 +1023,8 @@ public final class RuleEngine implements ConchExecutor {
 
     private ExecutionResult continueCaptured(ExecutionRequest request, String value) {
         long start = System.nanoTime();
-        long deadline = Math.addExact(start, capabilityTimeout.toNanos());
+        Duration timeout = capabilityTimeout;
+        long deadline = Math.addExact(start, timeout.toNanos());
         Map<String, String> credentials = copyStrings(request.accountContext().credentials());
         Map<String, String> config = copyStrings(request.accountContext().config());
         String rejected = LoginInputMessages.rejectValue(value);
@@ -1026,10 +1052,11 @@ public final class RuleEngine implements ConchExecutor {
                 return internal(request, credentials, supplied, version, start, ex, traceBase);
             }
             if (!locked) {
-                return finish(false, null, ErrorCode.TIMEOUT, "执行超时", null, null, "执行超时",
-                        List.of(), version, request, credentials, supplied, start, traceBase);
+                return finishLockTimeout(key, start, timeout, version, request, credentials, supplied, traceBase);
             }
             LoginScope scope = null;
+            SessionManager.InFlightHandle inFlight = sessions.enterInFlight(
+                    key, true, dev.hermit.crab.store.DevTraceStore.LOGIN_INPUT_ACTION, "login", request.traceId());
             try {
                 PendingLogins.Pending pending = sessions.pending().current(key);
                 if (pending == null) {
@@ -1056,15 +1083,15 @@ public final class RuleEngine implements ConchExecutor {
                 return finish(false, null, ex.code, ex.summary, index, ex.type, ex.summary, ex.logs, version,
                         request, credentials, redactionOf(scope, key, supplied), start, traceBase);
             } catch (DeadlineExceeded ex) {
-                Integer index = ex.index < 0 ? null : ex.index;
-                return finish(false, null, ErrorCode.TIMEOUT, "执行超时", index, ex.type, "执行超时", ex.logs, version,
-                        request, credentials, redactionOf(scope, key, supplied), start, traceBase);
+                return finishStepTimeout(ex, start, timeout, version, request, credentials,
+                        redactionOf(scope, key, supplied), traceBase);
             } catch (RuleProblem ex) {
                 return finish(false, null, ex.code, ex.summary, null, null, ex.summary, List.of(), version, request,
                         credentials, redactionOf(scope, key, supplied), start, traceBase);
             } catch (RuntimeException ex) {
                 return internal(request, credentials, redactionOf(scope, key, supplied), version, start, ex, traceBase);
             } finally {
+                inFlight.close();
                 sessions.unlock(key);
             }
         } catch (RuntimeException ex) {
@@ -1127,7 +1154,8 @@ public final class RuleEngine implements ConchExecutor {
 
     private ExecutionResult resendCaptured(ExecutionRequest request) {
         long start = System.nanoTime();
-        long deadline = Math.addExact(start, capabilityTimeout.toNanos());
+        Duration timeout = capabilityTimeout;
+        long deadline = Math.addExact(start, timeout.toNanos());
         Map<String, String> credentials = copyStrings(request.accountContext().credentials());
         Map<String, String> config = copyStrings(request.accountContext().config());
         String version = null;
@@ -1149,10 +1177,11 @@ public final class RuleEngine implements ConchExecutor {
                 return internal(request, credentials, List.of(), version, start, ex, traceBase);
             }
             if (!locked) {
-                return finish(false, null, ErrorCode.TIMEOUT, "执行超时", null, null, "执行超时",
-                        List.of(), version, request, credentials, List.of(), start, traceBase);
+                return finishLockTimeout(key, start, timeout, version, request, credentials, List.of(), traceBase);
             }
             LoginScope scope = null;
+            SessionManager.InFlightHandle inFlight = sessions.enterInFlight(
+                    key, true, dev.hermit.crab.store.DevTraceStore.LOGIN_INPUT_ACTION, "login", request.traceId());
             try {
                 PendingLogins.Pending pending = sessions.pending().current(key);
                 if (pending == null) {
@@ -1226,9 +1255,8 @@ public final class RuleEngine implements ConchExecutor {
                 return finish(false, null, ex.code, ex.summary, index, ex.type, ex.summary, ex.logs, version,
                         request, credentials, redactionOf(scope, key, List.of()), start, traceBase);
             } catch (DeadlineExceeded ex) {
-                Integer index = ex.index < 0 ? null : ex.index;
-                return finish(false, null, ErrorCode.TIMEOUT, "执行超时", index, ex.type, "执行超时", ex.logs, version,
-                        request, credentials, redactionOf(scope, key, List.of()), start, traceBase);
+                return finishStepTimeout(ex, start, timeout, version, request, credentials,
+                        redactionOf(scope, key, List.of()), traceBase);
             } catch (RuleProblem ex) {
                 return finish(false, null, ex.code, ex.summary, null, null, ex.summary, List.of(), version, request,
                         credentials, redactionOf(scope, key, List.of()), start, traceBase);
@@ -1236,6 +1264,7 @@ public final class RuleEngine implements ConchExecutor {
                 return internal(request, credentials, redactionOf(scope, key, List.of()), version, start, ex,
                         traceBase);
             } finally {
+                inFlight.close();
                 sessions.unlock(key);
             }
         } catch (RuntimeException ex) {
@@ -1689,7 +1718,10 @@ public final class RuleEngine implements ConchExecutor {
                 draft.collectDerived(loginPhase || (block.deriveNext && extractOrScript), !loginPhase);
             }
             if (System.nanoTime() >= deadline) {
-                throw new DeadlineExceeded(at, step.type(), logs);
+                logs.add(new StepLog(at, step.type(), 0, null, null, null, null));
+                recordTimeoutStep(phase, at, step, 0, null, "执行超时",
+                        credentialBearingRequest(loginPhase, step, vars, block.taintedVars), block.round);
+                throw new DeadlineExceeded(at, step.type(), logs, null, phase, null, null, null, null);
             }
             long started = System.nanoTime();
             if ("ask".equals(step.type())) {
@@ -1727,6 +1759,13 @@ public final class RuleEngine implements ConchExecutor {
                                 : new StepLog(at, failed.type(), elapsed(started), failed.method(), failed.path(),
                                         failed.status(), failed.extractCount()));
                         throw ex;
+                    } catch (DeadlineExceeded ex) {
+                        StepLog failed = ex.logs.isEmpty() ? null : ex.logs.get(ex.logs.size() - 1);
+                        logs.add(failed == null
+                                ? new StepLog(at, step.type(), elapsed(started), ex.method, ex.path, ex.status, null)
+                                : new StepLog(at, failed.type(), elapsed(started), failed.method(), failed.path(),
+                                        failed.status(), failed.extractCount()));
+                        throw ex.atStep(at, ex.index >= 0 ? ex.type : step.type(), phase, logs);
                     }
                     logs.add(new StepLog(at, step.type(), elapsed(started), null, null, null, null));
                     continue;
@@ -1810,8 +1849,15 @@ public final class RuleEngine implements ConchExecutor {
                 ErrorCode code = auth ? ErrorCode.AUTH_FAILED : ErrorCode.RULE_MISMATCH;
                 throw new StepFailure(code, summary, at, step.type(), logs);
             } catch (DeadlineExceeded ex) {
-                // 子步骤超时的，类型已经是那个子步骤的。
-                throw new DeadlineExceeded(at, ex.index >= 0 ? ex.type : step.type(), logs);
+                // 子步骤超时的，类型和日志已在内层记过；叶子步骤在这里补记 StepLog 与追踪，消灭空 steps。
+                if (ex.index < 0) {
+                    long durationMs = elapsed(started);
+                    logs.add(new StepLog(at, step.type(), durationMs, ex.method, ex.path, ex.status, null));
+                    recordTimeoutStep(
+                            phase, at, step, durationMs, ex, "执行超时",
+                            credentialBearingRequest(loginPhase, step, vars, block.taintedVars), block.round);
+                }
+                throw ex.atStep(at, ex.index >= 0 ? ex.type : step.type(), phase, logs);
             }
         }
         if (depth == 0 && block.pendingStatus != null) {
@@ -1891,7 +1937,8 @@ public final class RuleEngine implements ConchExecutor {
         try {
             while (rounds < max && !stopped) {
                 if (System.nanoTime() >= deadline) {
-                    throw new DeadlineExceeded(at, "repeat", logs);
+                    recordTimeoutStep(phase, at, step, elapsed(started), null, "执行超时", false, rounds);
+                    throw new DeadlineExceeded(at, "repeat", logs, null, phase, null, null, null, null);
                 }
                 rounds++;
                 block.round = rounds;
@@ -2360,6 +2407,182 @@ public final class RuleEngine implements ConchExecutor {
         stampFailure(piece, step.type(), summary);
         stampCredential(piece, credentialBearing);
         draft.add(phase, index, durationMs, piece);
+    }
+
+    private static void recordTimeoutStep(
+            String phase,
+            int index,
+            Step step,
+            long durationMs,
+            DeadlineExceeded ex,
+            String summary,
+            boolean credentialBearing,
+            int round
+    ) {
+        DevTraceDraft draft = DevTraceScope.current();
+        if (draft == null) {
+            return;
+        }
+        Map<String, Object> pending = DevTraceScope.takePending();
+        if (pending != null) {
+            pending.put("passed", Boolean.FALSE);
+            pending.put("timedOut", Boolean.TRUE);
+            pending.putIfAbsent("error", summary);
+            if (round > 0) {
+                pending.putIfAbsent("round", round);
+            }
+            stampCredential(pending, credentialBearing);
+            draft.add(phase, index, durationMs, pending);
+            return;
+        }
+        Map<String, Object> piece = switch (step.type()) {
+            case "assert" -> DevTraceDraft.assertPiece(step.def(), false);
+            case "extract" -> DevTraceDraft.extractPiece(step.def(), 0, Map.of());
+            case "set" -> DevTraceDraft.variablePiece(step.type(), namesOnly(step.def(), false));
+            case "script" -> DevTraceDraft.scriptFailurePiece(namesOnly(step.def(), true), null);
+            case "request" -> DevTraceDraft.requestPiece(
+                    null,
+                    ex == null ? null : ex.method,
+                    ex == null ? null : ex.path,
+                    ex == null ? null : ex.status,
+                    null,
+                    null,
+                    ex == null ? null : ex.wire);
+            default -> {
+                LinkedHashMap<String, Object> other = new LinkedHashMap<>();
+                other.put("type", step.type());
+                yield other;
+            }
+        };
+        piece.put("passed", Boolean.FALSE);
+        piece.put("timedOut", Boolean.TRUE);
+        piece.put("error", summary);
+        if (round > 0) {
+            piece.put("round", round);
+        }
+        stampCredential(piece, credentialBearing);
+        draft.add(phase, index, durationMs, piece);
+    }
+
+    private ExecutionResult finishLockTimeout(
+            SessionKey key,
+            long startNanos,
+            Duration limit,
+            String version,
+            ExecutionRequest request,
+            Map<String, String> credentials,
+            List<String> cookies,
+            URI traceBase
+    ) {
+        long elapsedMs = elapsed(startNanos);
+        SessionManager.LockSnapshot snap = sessions.inspectLock(key);
+        StringBuilder message = new StringBuilder("执行超时：等待账号锁超时（");
+        if (snap.holder() != null) {
+            if (key != null && key.equals(snap.holder().key())) {
+                message.append("当前账号已有调用执行中（阶段：")
+                        .append(phaseLabel(snap.holder().phase()))
+                        .append("，已持续 ")
+                        .append(formatElapsed(snap.holder().elapsedMs()))
+                        .append("），");
+            } else {
+                // 共享身份或绑定授权器上的其他调用：绝不泄露其他规则包名或授权器名。
+                message.append("同会话上有其他调用执行中（已持续 ")
+                        .append(formatElapsed(snap.holder().elapsedMs()))
+                        .append("），");
+            }
+        } else if (snap.sharedCount() > 0) {
+            boolean sameAccount = !snap.sharedHolders().isEmpty()
+                    && snap.sharedHolders().stream().allMatch(item -> key != null && key.equals(item.key()));
+            message.append(sameAccount ? "当前账号有并行只读调用执行中，" : "同会话上有并行只读调用执行中，");
+        }
+        message.append("已等待 ")
+                .append(formatElapsed(elapsedMs))
+                .append("，能力超时上限 ")
+                .append(formatLimit(limit))
+                .append("）");
+        String text = message.toString();
+        DevTraceDraft draft = DevTraceScope.current();
+        if (draft != null) {
+            draft.timeout("account_lock", "account_lock", null, null, elapsedMs, limit.toMillis());
+        }
+        return finish(false, null, ErrorCode.TIMEOUT, text, null, null, text,
+                List.of(), version, request, credentials, cookies, startNanos, traceBase);
+    }
+
+    private ExecutionResult finishStepTimeout(
+            DeadlineExceeded ex,
+            long startNanos,
+            Duration limit,
+            String version,
+            ExecutionRequest request,
+            Map<String, String> credentials,
+            List<String> cookies,
+            URI traceBase
+    ) {
+        long elapsedMs = elapsed(startNanos);
+        Integer index = ex.index < 0 ? null : ex.index;
+        String detail;
+        if ("authenticator".equals(ex.phase)) {
+            detail = "执行超时：登录授权超时（已耗时 " + formatElapsed(elapsedMs)
+                    + "，能力超时上限 " + formatLimit(limit) + "）";
+        } else if ("alive_check".equals(ex.phase)) {
+            detail = "执行超时：会话探活超时（已耗时 " + formatElapsed(elapsedMs)
+                    + "，能力超时上限 " + formatLimit(limit) + "）";
+        } else if (index != null && ex.type != null && !ex.type.isBlank()) {
+            String prefix = "login".equals(ex.phase) ? "登录第 "
+                    : "exchange".equals(ex.phase) ? "换票第 "
+                    : "第 ";
+            detail = "执行超时：停在" + prefix + index + " 步 " + ex.type
+                    + "（已耗时 " + formatElapsed(elapsedMs)
+                    + "，能力超时上限 " + formatLimit(limit) + "）";
+        } else {
+            detail = "执行超时（已耗时 " + formatElapsed(elapsedMs)
+                    + "，能力超时上限 " + formatLimit(limit) + "）";
+        }
+        DevTraceDraft draft = DevTraceScope.current();
+        if (draft != null) {
+            draft.timeout("step_deadline", ex.phase, index, ex.type, elapsedMs, limit.toMillis());
+        }
+        return finish(false, null, ErrorCode.TIMEOUT, detail, index, ex.type, detail, ex.logs,
+                version, request, credentials, cookies, startNanos, traceBase);
+    }
+
+    private static String phaseLabel(String phase) {
+        if ("login".equals(phase)) {
+            return "登录";
+        }
+        if ("alive_check".equals(phase)) {
+            return "探活";
+        }
+        if ("exchange".equals(phase)) {
+            return "换票";
+        }
+        if ("action".equals(phase)) {
+            return "能力步骤";
+        }
+        return "会话准备";
+    }
+
+    private static String formatElapsed(long millis) {
+        long safe = Math.max(0L, millis);
+        if (safe < 1_000L) {
+            return safe + "ms";
+        }
+        return String.format(java.util.Locale.ROOT, "%.1f 秒", safe / 1000.0);
+    }
+
+    private static String formatLimit(Duration limit) {
+        if (limit == null) {
+            return "未知";
+        }
+        long ms = Math.max(0L, limit.toMillis());
+        if (ms < 1_000L) {
+            return ms + "ms";
+        }
+        if (ms % 1_000L == 0L) {
+            return (ms / 1_000L) + " 秒";
+        }
+        return String.format(java.util.Locale.ROOT, "%.1f 秒", ms / 1000.0);
     }
 
     /** 提取、set、if、repeat，以及没有抛出位置的脚本。已有 {@code scriptError} 的抛出保持原样。 */

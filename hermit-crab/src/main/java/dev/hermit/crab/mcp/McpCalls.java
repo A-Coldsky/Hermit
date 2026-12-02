@@ -39,8 +39,19 @@ import io.modelcontextprotocol.spec.McpSchema;
 final class McpCalls {
     static final String DIRECT_MODE_HINT = "当前是直接模式，工具列表里的每个工具就是一个能力，直接调用。";
     private static final List<String> SEARCH_FIELDS = List.of("query", "conch", "group", "ungrouped", "kind");
-    private static final List<String> CALL_FIELDS = List.of("name", "arguments", "account");
+    private static final List<String> READ_CALL_FIELDS = List.of("name", "arguments", "account");
+    private static final List<String> WRITE_CALL_FIELDS = List.of("name", "arguments", "account", "idempotencyKey");
     private static final List<String> CREATE_UPLOAD_FIELDS = List.of("filename", "mimeType");
+    private static final com.fasterxml.jackson.databind.ObjectMapper CANONICAL_JSON =
+            com.fasterxml.jackson.databind.json.JsonMapper.builder()
+                    .configure(com.fasterxml.jackson.databind.MapperFeature.SORT_PROPERTIES_ALPHABETICALLY, true)
+                    .configure(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true)
+                    .build();
+    private static final String REPLAYED_SUCCESS_NOTE =
+            "注：本次结果来自同 idempotencyKey 上一次执行的幂等回放（replayed=true），未重复向系统提交。";
+    private static final String REPLAYED_ERROR_HINT =
+            "这是同 idempotencyKey 上一次执行缓存的失败结果（replayed=true），本次未重复提交上游；"
+                    + "请先核实上次操作是否已生效，如需重新执行请更换新的 idempotencyKey。";
     private static final String CREATE_UPLOAD_NEXT =
             "一张票据仅限上传 1 个文件，且无需也不要附带 Authorization 或 X-Hermit-Key 请求头。按环境二选一："
                     + "(1) 有本机终端且文件在本机：执行 curl -X POST \"<uploadUrl>\" -H \"Content-Type: <MIME类型或application/octet-stream>\" --data-binary @<本地路径>"
@@ -74,14 +85,21 @@ final class McpCalls {
      * {@code traceId} 在执行前被拒时就是请求编号。{@code stored} 在真正执行（写了调用记录或追踪）后置为 true，
      * 只有这时编号才能拿去查，响应头才带 {@code X-Hermit-Trace}。
      */
-    record Attempt(boolean directory, String traceId, AtomicBoolean stored) {
+    record Attempt(
+            boolean directory,
+            String traceId,
+            AtomicBoolean stored,
+            AtomicBoolean replayed,
+            java.util.concurrent.atomic.AtomicReference<String> effectiveTraceId
+    ) {
         Attempt(boolean directory, String traceId) {
-            this(directory, traceId, new AtomicBoolean());
+            this(directory, traceId, new AtomicBoolean(), new AtomicBoolean(),
+                    new java.util.concurrent.atomic.AtomicReference<>(traceId));
         }
     }
 
-    /** 工具结果，以及这次调用有没有留下能查的记录。 */
-    record Called(McpSchema.CallToolResult result, boolean traced) {
+    /** 工具结果，以及这次调用有没有留下能查的记录、是否幂等回放、最终对外追踪编号。 */
+    record Called(McpSchema.CallToolResult result, boolean traced, boolean replayed, String traceId) {
     }
 
     McpSchema.CallToolResult call(
@@ -126,7 +144,7 @@ final class McpCalls {
                 ? UUID.randomUUID().toString()
                 : traceId);
         McpSchema.CallToolResult result = dispatch(principal, session, headerAccount, params, localCaller, attempt);
-        return new Called(result, attempt.stored().get());
+        return new Called(result, attempt.stored().get(), attempt.replayed().get(), attempt.effectiveTraceId().get());
     }
 
     private McpSchema.CallToolResult dispatch(
@@ -438,8 +456,11 @@ final class McpCalls {
             return fail(attempt, "FORBIDDEN", READ_ONLY_KEY);
         }
         // 先于开发者工具分流：否则 call_capability(name=hermit_dev__read_yaml, conch=…) 仍会丢参数。
-        McpSchema.CallToolResult unknown = unknownField(
-                arguments, CALL_FIELDS, "只接受 name、arguments、account；能力参数要放进 arguments。", attempt);
+        List<String> allowedFields = entry == CapabilityKind.READ ? READ_CALL_FIELDS : WRITE_CALL_FIELDS;
+        String fieldHint = entry == CapabilityKind.READ
+                ? "只接受 name、arguments、account；能力参数要放进 arguments。"
+                : "只接受 name、arguments、account、idempotencyKey；能力参数要放进 arguments。";
+        McpSchema.CallToolResult unknown = unknownField(arguments, allowedFields, fieldHint, attempt);
         if (unknown != null) {
             return unknown;
         }
@@ -447,7 +468,23 @@ final class McpCalls {
         if (!(name instanceof String text) || text.isBlank()) {
             return fail(attempt, "INVALID_INPUT", "name is required");
         }
+        Optional<String> idempotencyKey = Optional.empty();
+        if (entry != CapabilityKind.READ && arguments.containsKey("idempotencyKey")
+                && arguments.get("idempotencyKey") != null) {
+            idempotencyKey = parseIdempotencyKey(arguments.get("idempotencyKey"));
+            if (idempotencyKey == null) {
+                return failAsRequest(
+                        attempt,
+                        "INVALID_INPUT",
+                        "idempotencyKey 格式不对：1 到 128 个可见 ASCII 字符。",
+                        "idempotencyKey");
+            }
+        }
         if (McpCatalog.devToolName(text)) {
+            if (idempotencyKey.isPresent()) {
+                return failAsRequest(
+                        attempt, "INVALID_INPUT", "内置工具不支持 idempotencyKey，请省略该参数。", "idempotencyKey");
+            }
             Object raw = arguments.get("arguments");
             Map<String, Object> devInput = copyObject(raw);
             if (raw != null && devInput == null) {
@@ -457,6 +494,10 @@ final class McpCalls {
                     principal, session, text, devInput == null ? Map.of() : devInput, localCaller, attempt, entry);
         }
         if (McpCatalog.CREATE_UPLOAD.equals(text)) {
+            if (idempotencyKey.isPresent()) {
+                return failAsRequest(
+                        attempt, "INVALID_INPUT", "内置工具不支持 idempotencyKey，请省略该参数。", "idempotencyKey");
+            }
             Object raw = arguments.get("arguments");
             Map<String, Object> uploadInput = copyObject(raw);
             if (raw != null && uploadInput == null) {
@@ -487,7 +528,7 @@ final class McpCalls {
             }
             return wrongEntry(attempt, text, kind);
         }
-        return invoke(principal, found.get(), input, account, attempt);
+        return invoke(principal, found.get(), input, account, idempotencyKey, attempt);
     }
 
     /** 签发一次性免 Key 文件上传票据：与 POST /api/-/files 共用动态上传权限判定。 */
@@ -550,14 +591,31 @@ final class McpCalls {
             Attempt attempt
     ) {
         LinkedHashMap<String, Object> input = new LinkedHashMap<>(arguments);
-        // 账号选择不是能力入参。校验前先拿掉，避免被当成未声明字段。
+        // 账号选择和幂等键不是能力入参。校验前先拿掉，避免被当成未声明字段。
         String selector = McpCatalog.hasAccountParam(ref.action()) ? "_account" : "account";
         Object rawAccount = input.remove(selector);
         Optional<String> account = account(headerAccount, rawAccount);
         if (account == null) {
             return failAsRequest(attempt, "INVALID_INPUT", Invoker.INVALID_ACCOUNT_NAME, selector);
         }
-        return invoke(principal, ref, input, account, attempt);
+        Optional<String> idempotencyKey = Optional.empty();
+        if (McpCatalog.directSupportsIdempotency(ref.action())) {
+            String idemField = McpCatalog.hasIdempotencyKeyParam(ref.action()) ? "_idempotency_key" : "idempotencyKey";
+            if (input.containsKey(idemField)) {
+                Object rawKey = input.remove(idemField);
+                if (rawKey != null) {
+                    idempotencyKey = parseIdempotencyKey(rawKey);
+                    if (idempotencyKey == null) {
+                        return failAsRequest(
+                                attempt,
+                                "INVALID_INPUT",
+                                "idempotencyKey 格式不对：1 到 128 个可见 ASCII 字符。",
+                                idemField);
+                    }
+                }
+            }
+        }
+        return invoke(principal, ref, input, account, idempotencyKey, attempt);
     }
 
     /**
@@ -751,10 +809,80 @@ final class McpCalls {
         LinkedHashMap<String, Object> body = new LinkedHashMap<>();
         body.put("traces", traces);
         body.put("total", traces.size());
+        body.put("engine", authoring.engineSummary());
+        body.put("activeCalls", visibleActiveCalls(principal, conch, action, localCaller));
         body.put("note", traces.isEmpty()
                 ? "当前没有可见的本机开发追踪。请在控制台执行测试登录/试跑，或调用 hermit_dev__trial_run 后再查。"
                 : "调用 hermit_dev__debug_trace(traceId=...) 查看完整脱敏步骤详情。");
         return ok(body);
+    }
+
+    private java.util.List<Map<String, Object>> visibleActiveCalls(
+            ApiKeyPrincipal principal,
+            String conchFilter,
+            String actionFilter,
+            boolean localCaller
+    ) {
+        if (principal == null || principal.scope() == null) {
+            return java.util.List.of();
+        }
+        boolean fullLocalDev = localCaller
+                && principal.scope().grantsAllOfficial()
+                && !principal.scope().readOnlyOnly()
+                && principal.scope().groups().isEmpty()
+                && principal.scope().actions().isEmpty();
+        java.util.ArrayList<Map<String, Object>> out = new java.util.ArrayList<>();
+        for (dev.hermit.crab.engine.SessionManager.InFlight call : runtime.activeCalls()) {
+            String conch = call.key().conch();
+            if (conchFilter != null && !conchFilter.equals(conch)) {
+                continue;
+            }
+            if (actionFilter != null && !actionFilter.equals(call.action())) {
+                continue;
+            }
+            if (!activeCallVisible(principal, call, fullLocalDev)) {
+                continue;
+            }
+            LinkedHashMap<String, Object> row = new LinkedHashMap<>();
+            row.put("origin", call.key().origin().name());
+            row.put("conch", conch);
+            row.put("account", call.key().account());
+            row.put("action", call.action());
+            row.put("phase", call.phase());
+            row.put("exclusive", call.exclusive());
+            row.put("elapsedMs", call.elapsedMs());
+            row.put("traceId", call.traceId());
+            out.add(row);
+        }
+        return out;
+    }
+
+    private boolean activeCallVisible(
+            ApiKeyPrincipal principal,
+            dev.hermit.crab.engine.SessionManager.InFlight call,
+            boolean fullLocalDev
+    ) {
+        String conch = call.key().conch();
+        Origin origin = call.key().origin();
+        ConchDoc doc = runtime.registry().find(conch, origin).orElse(null);
+        boolean isAuthenticator = (doc != null && "auth".equals(doc.driver()))
+                || runtime.registry().authenticator(conch).isPresent();
+        if (isAuthenticator) {
+            return fullLocalDev;
+        }
+        if (origin == Origin.LOCAL && !principal.scope().allowsLocal(conch)) {
+            return false;
+        }
+        if (origin == Origin.OFFICIAL
+                && !principal.scope().grantsAllOfficial()
+                && !principal.scope().conches().contains(conch)) {
+            return false;
+        }
+        Action action = doc == null || call.action() == null ? null : doc.actions().get(call.action());
+        if (action != null) {
+            return principal.permits(conch, call.action(), action.group(), CapabilityHttp.readOnly(action));
+        }
+        return fullLocalDev || principal.scope().conches().contains(conch);
     }
 
     /**
@@ -835,23 +963,45 @@ final class McpCalls {
         return best;
     }
 
+    /** {@code null} 表示不是合法的 1..128 可见 ASCII 幂等键。 */
+    private static Optional<String> parseIdempotencyKey(Object raw) {
+        if (!(raw instanceof String text) || !dev.hermit.crab.runtime.IdempotencyKeys.valid(text)) {
+            return null;
+        }
+        return Optional.of(text);
+    }
+
+    private static String canonicalInputSha256(Map<String, Object> input) {
+        try {
+            byte[] bytes = CANONICAL_JSON.writeValueAsBytes(input == null ? Map.of() : input);
+            return dev.hermit.crab.runtime.BodyDigests.sha256(bytes);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            throw new IllegalStateException("failed to serialize MCP arguments for idempotency digest", ex);
+        }
+    }
+
     private McpSchema.CallToolResult invoke(
             ApiKeyPrincipal principal,
             McpCatalog.CapabilityRef ref,
             Map<String, Object> input,
             Optional<String> account,
+            Optional<String> idempotencyKey,
             Attempt attempt
     ) {
         InvokeOutcome outcome;
         try {
-            // MCP 不传 Idempotency-Key。同键回放只在 HTTP POST。
             // 每次都带上按类别放行时看到的那份规则包和来源：之后换了版本或来源就拒绝（审计 A01），
             // 不会按只读放行、执行的却是写操作。
-            outcome = runtime.invoker().invoke(
-                    InvokeRequest.of(principal, ref.conch().conch(), ref.action().name(), input, attempt.traceId())
-                            .account(account)
-                            .channel(CallChannel.MCP)
-                            .confirmedAgainst(ref.conch(), ref.origin()));
+            InvokeRequest request = InvokeRequest.of(
+                            principal, ref.conch().conch(), ref.action().name(), input, attempt.traceId())
+                    .account(account)
+                    .channel(CallChannel.MCP)
+                    .confirmedAgainst(ref.conch(), ref.origin());
+            if (idempotencyKey != null && idempotencyKey.isPresent()
+                    && CapabilityHttp.method(ref.action()) == dev.hermit.common.model.HttpMethod.POST) {
+                request = request.idempotency(idempotencyKey, canonicalInputSha256(input));
+            }
+            outcome = runtime.invoker().invoke(request);
         } catch (RuntimeException ex) {
             return fail(attempt, "INTERNAL", "internal error");
         }
@@ -861,6 +1011,12 @@ final class McpCalls {
     private static McpSchema.CallToolResult fromOutcome(InvokeOutcome outcome, Attempt attempt) {
         if (!outcome.requestOnly()) {
             attempt.stored().set(true);
+        }
+        if (outcome.replayed()) {
+            attempt.replayed().set(true);
+            if (outcome.traceId() != null && !outcome.traceId().isBlank()) {
+                attempt.effectiveTraceId().set(outcome.traceId());
+            }
         }
         JsonNode envelope;
         try {
@@ -872,7 +1028,8 @@ final class McpCalls {
             return mcpPayload(outcome, envelope, attempt);
         }
         if (envelope.path("success").asBoolean(false)) {
-            return ok(structured(envelope.get("data")));
+            Object data = structured(envelope.get("data"));
+            return outcome.replayed() ? okReplayed(data) : ok(data);
         }
         String code = envelope.path("error").path("code").asText("INTERNAL");
         String message = envelope.path("error").path("message").asText("");
@@ -881,7 +1038,10 @@ final class McpCalls {
         }
         String logged = envelope.path("traceId").asText("");
         String traceId = logged.isBlank() ? attempt.traceId() : logged;
-        return toolError(code, message, null, attempt.directory(), traceId);
+        if (outcome.replayed()) {
+            attempt.effectiveTraceId().set(traceId);
+        }
+        return toolError(code, message, null, attempt.directory(), traceId, true, outcome.replayed());
     }
 
     private static McpSchema.CallToolResult mcpPayload(InvokeOutcome outcome, JsonNode envelope, Attempt attempt) {
@@ -960,6 +1120,17 @@ final class McpCalls {
                 .build();
     }
 
+    /** 幂等回放成功：保持 structuredContent 原样满足 outputSchema，在 content 附加一条中文回放提示。 */
+    private static McpSchema.CallToolResult okReplayed(Object structured) {
+        Object body = structured == null ? Map.of() : structured;
+        return McpSchema.CallToolResult.builder()
+                .addTextContent(ApiJson.write(body))
+                .addTextContent(REPLAYED_SUCCESS_NOTE)
+                .structuredContent(body)
+                .isError(false)
+                .build();
+    }
+
     /**
      * 没有执行就失败：参数不对、开发者模式关着、确认没过、查不到追踪等。这些都没有留下记录，
      * 只给请求编号，不给查不到的追踪编号。执行过的失败走 {@link #fromOutcome}。
@@ -970,7 +1141,7 @@ final class McpCalls {
 
     /** A trial rejected before execution has no trace. The response must not hand back an id. */
     static McpSchema.CallToolResult failWithoutTrace(Attempt attempt, String code, String message) {
-        return toolError(code, message, null, attempt.directory(), null, false);
+        return toolError(code, message, null, attempt.directory(), null, false, false);
     }
 
     /** The id is a request number. It is not a trace and must not be opened in the call drawer. */
@@ -1020,7 +1191,7 @@ final class McpCalls {
             boolean directory,
             String traceId
     ) {
-        return toolError(code, message, field, directory, traceId, true);
+        return toolError(code, message, field, directory, traceId, true, false);
     }
 
     static McpSchema.CallToolResult toolError(
@@ -1031,15 +1202,30 @@ final class McpCalls {
             String traceId,
             boolean includeTrace
     ) {
+        return toolError(code, message, field, directory, traceId, includeTrace, false);
+    }
+
+    static McpSchema.CallToolResult toolError(
+            String code,
+            String message,
+            String field,
+            boolean directory,
+            String traceId,
+            boolean includeTrace,
+            boolean replayed
+    ) {
         String resolved = code == null || code.isBlank() ? "INTERNAL" : code;
         String text = message == null ? "" : message;
         if ("NOT_FOUND".equals(resolved) && (text.isBlank() || "not found".equals(text))) {
             text = McpErrors.UNKNOWN_TOOL;
         }
-        LinkedHashMap<String, String> error = new LinkedHashMap<>();
+        LinkedHashMap<String, Object> error = new LinkedHashMap<>();
         error.put("code", resolved);
         error.put("message", text);
-        error.put("hint", McpErrors.toolHint(resolved, text, directory));
+        error.put("hint", replayed ? REPLAYED_ERROR_HINT : McpErrors.toolHint(resolved, text, directory));
+        if (replayed) {
+            error.put("replayed", Boolean.TRUE);
+        }
         if (includeTrace) {
             String id = traceId == null || traceId.isBlank() ? UUID.randomUUID().toString() : traceId;
             error.put("traceId", id);

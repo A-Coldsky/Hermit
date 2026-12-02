@@ -245,6 +245,7 @@ final class AuthoringCalls {
         LinkedHashMap<String, Object> body = new LinkedHashMap<>();
         body.put("workflow", AuthoringGuide.workflow());
         body.put("crabVersion", crabVersion);
+        body.put("engine", engineSummary());
         body.put("quickReference", quick.content());
         body.put("starterTemplate", AuthoringGuide.starterTemplate());
         body.put("starterSections", AuthoringGuide.starterSections());
@@ -252,6 +253,14 @@ final class AuthoringCalls {
         body.put("sections", catalog);
         body.put("note", GUIDE_OVERVIEW_NOTE);
         return McpCalls.ok(body);
+    }
+
+    Map<String, Object> engineSummary() {
+        CrabRuntime.EngineSettingsView view = runtime.engineSettings();
+        LinkedHashMap<String, Object> engine = new LinkedHashMap<>();
+        engine.put("capabilityTimeoutSeconds", view.capabilityTimeoutSeconds());
+        engine.put("capabilityTimeoutSource", view.overridden() ? "override" : "config");
+        return engine;
     }
 
     /**
@@ -1877,7 +1886,7 @@ final class AuthoringCalls {
                     sections.add("fields");
                 }
                 case ValidationCodes.PLAINTEXT_CREDENTIAL, "LITERAL_CREDENTIAL" -> {
-                    hints.add("绝不能把密码、Cookie、Session 或 Bearer 令牌原文写进 YAML：在 credentials 声明 type: secret 字段，步骤中用 {{credential.xxx}} 引用；会话 Cookie 由 Crab 自动管理，不要写 Cookie 请求头。");
+                    hints.add("绝不能把密码、Cookie、Session 或 Bearer 令牌原文写进 YAML：用户私有秘密在 credentials 声明 type: secret 并用 {{credential.xxx}} 引用；若是站点前端公开的固定应用常量（如公开的 client_id / client_secret / appKey），可声明为顶层 config 字段并配 default，用 {{config.xxx}} 引用；会话 Cookie 由 Crab 自动管理，不要写 Cookie 请求头。");
                     sections.add("from_har");
                     sections.add("fields");
                 }

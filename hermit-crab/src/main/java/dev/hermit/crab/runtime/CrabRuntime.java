@@ -1038,6 +1038,11 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         }
     }
 
+    /** 无锁查看当前占锁执行中的调用摘要（仅内存、零凭证、零入参）。 */
+    public List<SessionManager.InFlight> activeCalls() {
+        return sessions.activeCalls();
+    }
+
     /**
      * 在线更新或恢复引擎运行参数（目前支持单个能力执行超时上限）。
      * 传 {@code null} 表示清除数据库覆盖、恢复使用 {@code config.yml} 中的配置值。

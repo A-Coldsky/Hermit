@@ -180,15 +180,65 @@ final class DeadlineExceeded extends RuntimeException {
     final List<StepLog> logs;
     /** 能力 deadline 未到时的内部超时分类（"connect" 或 "timeout"）；真正到达能力 deadline 时为 null。 */
     final String retryReason;
+    final String phase;
+    final String method;
+    final String path;
+    final Integer status;
+    final Map<String, Object> wire;
 
     DeadlineExceeded(int index, String type, List<StepLog> logs) {
-        this(index, type, logs, null);
+        this(index, type, logs, null, null, null, null, null, null);
     }
 
     DeadlineExceeded(int index, String type, List<StepLog> logs, String retryReason) {
+        this(index, type, logs, retryReason, null, null, null, null, null);
+    }
+
+    DeadlineExceeded(
+            int index,
+            String type,
+            List<StepLog> logs,
+            String retryReason,
+            String phase,
+            String method,
+            String path,
+            Integer status,
+            Map<String, Object> wire
+    ) {
         this.index = index;
         this.type = type;
         this.logs = logs == null ? List.of() : List.copyOf(logs);
         this.retryReason = retryReason;
+        this.phase = phase;
+        this.method = method;
+        this.path = path;
+        this.status = status;
+        this.wire = wire;
+    }
+
+    DeadlineExceeded withRequest(String requestMethod, String requestPath, Integer responseStatus, Map<String, Object> capturedWire) {
+        return new DeadlineExceeded(
+                index,
+                type,
+                logs,
+                retryReason,
+                phase,
+                this.method != null ? this.method : requestMethod,
+                this.path != null ? this.path : requestPath,
+                this.status != null ? this.status : responseStatus,
+                this.wire != null ? this.wire : capturedWire);
+    }
+
+    DeadlineExceeded atStep(int stepIndex, String stepType, String stepPhase, List<StepLog> stepLogs) {
+        return new DeadlineExceeded(
+                stepIndex,
+                stepType,
+                stepLogs,
+                retryReason,
+                this.phase != null ? this.phase : stepPhase,
+                method,
+                path,
+                status,
+                wire);
     }
 }

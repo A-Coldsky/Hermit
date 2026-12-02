@@ -272,6 +272,15 @@ class AuthoringGuideTest {
                 "actions.up.steps[0]",
                 "input_files 要写成 input_files.<文件参数名>.<字段>"))).suggestedSections())
                 .contains("上传和下载文件");
+
+        // 明文凭证修正提示应同时指出公开应用常量可走顶层 config + default
+        assertThat(AuthoringCalls.recoveryFor(List.of(new ValidationIssue(
+                dev.hermit.common.validate.ValidationCodes.PLAINTEXT_CREDENTIAL,
+                "auth.steps[0].request.form.client_secret",
+                "疑似明文凭证"))).fixHints().toString())
+                .contains("credentials")
+                .contains("config")
+                .contains("default");
     }
 
     /** 盲测：多个关键词曾被当成一个词，必然 0 条；必填入参和输出改名只在 AI 不一定读的章节里。 */

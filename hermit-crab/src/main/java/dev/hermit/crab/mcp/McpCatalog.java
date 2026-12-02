@@ -101,6 +101,7 @@ final class McpCatalog {
                     + "describe_capability 看参数和类别，最后用它返回的 callWith 指明的工具调用："
                     + "只读用 call_capability，会修改数据用 call_write_capability，敏感操作用 call_sensitive_capability。"
                     + "调用敏感操作前，先向用户说明要做什么和参数，得到明确同意。"
+                    + "写操作或敏感操作可传可选 idempotencyKey（同一笔操作超时或断连重试时复用同一个随机键以防重复提交，新操作换新键或省略）。"
                     + "没有 list_systems 时，工具列表里的每个工具就是一个能力，名字是「系统__能力」，直接调用。\n"
                     + "文件收发约定：能力返回带 url 和 fileId 的暂存文件时，"
                     + "交给用户查看或保存请直接把 url 发给用户点击下载（有效期内免 API Key），"
@@ -753,6 +754,7 @@ final class McpCatalog {
     }
 
     static final String CALL_ARGS = "参数：name 是能力名，arguments 是能力参数，account 可选。";
+    static final String WRITE_CALL_ARGS = "参数：name 是能力名，arguments 是能力参数，account 与 idempotencyKey 可选。";
 
     private static List<McpSchema.Tool> directoryTools(boolean outputSchema, boolean writable) {
         ArrayList<McpSchema.Tool> tools = new ArrayList<>(List.of(
@@ -771,11 +773,11 @@ final class McpCatalog {
                         + CALL_ARGS, callSchema(), null, true, false, false)));
         if (writable) {
             tools.add(tool(CALL_WRITE, "调用会修改数据的普通能力（kind 为 write），也可以调只读能力。"
-                    + "敏感能力（kind 为 sensitive）要用 call_sensitive_capability。" + CALL_ARGS,
-                    callSchema(), null, false, false, false));
+                    + "敏感能力（kind 为 sensitive）要用 call_sensitive_capability。" + WRITE_CALL_ARGS,
+                    writeCallSchema(), null, false, false, false));
             tools.add(tool(CALL_SENSITIVE, "调用敏感能力（kind 为 sensitive）：做了撤不回、涉及钱、影响别人或一次影响很多条。"
-                    + "调用前必须先向用户说明要做什么、用哪些参数，得到用户明确同意后再调用；用户没同意就不要调用。" + CALL_ARGS,
-                    callSchema(), null, false, false, true));
+                    + "调用前必须先向用户说明要做什么、用哪些参数，得到用户明确同意后再调用；用户没同意就不要调用。" + WRITE_CALL_ARGS,
+                    writeCallSchema(), null, false, false, true));
         }
         return tools;
     }
@@ -884,12 +886,26 @@ final class McpCatalog {
         itemProps.put("action", Map.of("type", "string"));
         itemProps.put("createdAt", Map.of("type", "string"));
         itemProps.put("expiresAt", Map.of());
+        LinkedHashMap<String, Object> activeProps = new LinkedHashMap<>();
+        activeProps.put("origin", Map.of("type", "string"));
+        activeProps.put("conch", Map.of("type", "string"));
+        activeProps.put("account", Map.of("type", "string"));
+        activeProps.put("action", Map.of("type", "string"));
+        activeProps.put("phase", Map.of("type", "string"));
+        activeProps.put("exclusive", Map.of("type", "boolean"));
+        activeProps.put("elapsedMs", Map.of("type", "integer"));
+        activeProps.put("traceId", Map.of("type", "string"));
+        LinkedHashMap<String, Object> engineProps = new LinkedHashMap<>();
+        engineProps.put("capabilityTimeoutSeconds", Map.of("type", "integer"));
+        engineProps.put("capabilityTimeoutSource", Map.of("type", "string"));
         LinkedHashMap<String, Object> output = new LinkedHashMap<>();
         output.put("traces", Map.of("type", "array", "items", objectSchema(itemProps)));
         output.put("total", Map.of("type", "integer"));
+        output.put("engine", objectSchema(engineProps));
+        output.put("activeCalls", Map.of("type", "array", "items", objectSchema(activeProps)));
         output.put("note", Map.of("type", "string"));
         return tool(DEBUG_TRACE_LIST,
-                "列出当前开发者模式下这把 API Key 可见的最近本地规则包开发追踪摘要（按时间倒序，包含测试登录 test_login、验证码续登 login_input、试跑与 MCP 刷新），便于不手抄 traceId 直接定位后调用 hermit_dev__debug_trace 查看详情。",
+                "列出当前开发者模式下这把 API Key 可见的最近本地规则包开发追踪摘要（按时间倒序，包含测试登录 test_login、验证码续登 login_input、试跑与 MCP 刷新），并附带当前生效的引擎超时上限（engine）与正在占锁执行中的调用摘要（activeCalls），便于排查超时和账号锁排队。",
                 schema,
                 outputSchema ? objectSchema(output) : null,
                 true,
@@ -1137,8 +1153,12 @@ final class McpCatalog {
         starterSection.put("title", Map.of("type", "string"));
         LinkedHashMap<String, Object> match = new LinkedHashMap<>(section);
         match.put("excerpts", arraySchema(Map.of("type", "string")));
+        LinkedHashMap<String, Object> engineProps = new LinkedHashMap<>();
+        engineProps.put("capabilityTimeoutSeconds", Map.of("type", "integer"));
+        engineProps.put("capabilityTimeoutSource", Map.of("type", "string"));
         LinkedHashMap<String, Object> properties = new LinkedHashMap<>();
         properties.put("crabVersion", Map.of("type", "string"));
+        properties.put("engine", objectSchema(engineProps));
         properties.put("workflow", arraySchema(Map.of("type", "string")));
         properties.put("quickReference", Map.of("type", "string"));
         properties.put("starterTemplate", Map.of("type", "string"));
@@ -1604,6 +1624,27 @@ final class McpCatalog {
         return false;
     }
 
+    static boolean hasIdempotencyKeyParam(Action action) {
+        if (action == null) {
+            return false;
+        }
+        Object raw = action.inputJsonSchema().get("properties");
+        if (raw instanceof Map<?, ?> map) {
+            for (Object key : map.keySet()) {
+                if ("idempotencyKey".equals(String.valueOf(key))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    static boolean directSupportsIdempotency(Action action) {
+        return action != null
+                && action.kind() != CapabilityKind.READ
+                && CapabilityHttp.method(action) == dev.hermit.common.model.HttpMethod.POST;
+    }
+
     static Map<String, Object> withAccount(Action action) {
         LinkedHashMap<String, Object> properties = new LinkedHashMap<>();
         Object raw = action.inputJsonSchema().get("properties");
@@ -1614,11 +1655,16 @@ final class McpCatalog {
         }
         properties.put(hasAccountParam(action) ? "_account" : "account", accountSchema(
                 "可选。选择该规则包的命名账号，覆盖请求头 X-Hermit-Account。"));
+        if (directSupportsIdempotency(action)) {
+            properties.put(
+                    hasIdempotencyKeyParam(action) ? "_idempotency_key" : "idempotencyKey",
+                    idempotencyKeySchema());
+        }
         LinkedHashMap<String, Object> schema = new LinkedHashMap<>();
         schema.put("type", "object");
         schema.put("properties", properties);
         if (action.tool() == null) {
-            // HTTP 能力入参拒绝未声明字段。校验前会先把这里的账号选择拿掉。
+            // HTTP 能力入参拒绝未声明字段。校验前会先把这里的账号选择和幂等键拿掉。
             schema.put("additionalProperties", false);
         } else {
             for (Map.Entry<String, Object> entry : action.inputJsonSchema().entrySet()) {
@@ -1654,6 +1700,17 @@ final class McpCatalog {
         return schema;
     }
 
+    private static Map<String, Object> idempotencyKeySchema() {
+        LinkedHashMap<String, Object> schema = new LinkedHashMap<>();
+        schema.put("type", "string");
+        schema.put("minLength", 1);
+        schema.put("maxLength", dev.hermit.crab.runtime.IdempotencyKeys.MAX_LENGTH);
+        schema.put("description",
+                "可选（仅对 POST 写操作生效）。1–128 个可见 ASCII 字符的幂等键，用于超时或断连重试时防止重复提交："
+                        + "重试同一笔操作必须复用同一个随机键，不同操作换新键或省略。");
+        return schema;
+    }
+
     private static LinkedHashMap<String, Object> objectSchema(Map<String, Object> properties) {
         LinkedHashMap<String, Object> schema = new LinkedHashMap<>();
         schema.put("type", "object");
@@ -1665,7 +1722,7 @@ final class McpCatalog {
         LinkedHashMap<String, Object> properties = new LinkedHashMap<>();
         properties.put("query", Map.of("type", "string", "description", "可选（未指定 conch/group/ungrouped/kind 时必填）。支持中英文短词、驼峰/下划线标识和中文短语（多个关键词用空格分开更精准）；按 BM25F 分字段加权匹配能力名、标题、分组、说明、入参名与说明、备注及规则包信息，不做语义同义词扩展；全部关键词都命中的能力优先"));
         properties.put("conch", Map.of("type", "string", "description", "可选。只搜索或浏览这个规则包；只传它时列出该规则包的全部能力"));
-        properties.put("group", Map.of("type", "string", "description", "可选。按分组筛选，形如 approval 或 approval/leave（一级分组包含其二级子分组）"));
+        properties.put("group", Map.of("type", "string", "description", "可选。按分组筛选，只填分组路径本身，形如 approval 或 approval/leave（一级分组包含其二级子分组）；不要带规则包名前缀，系统名请单独传 conch"));
         properties.put("ungrouped", Map.of("type", "boolean", "description", "可选。设为 true 时只列出顶层未分组能力，不能与 group 同时使用"));
         LinkedHashMap<String, Object> kind = new LinkedHashMap<>();
         kind.put("type", "string");
@@ -1691,6 +1748,18 @@ final class McpCatalog {
         properties.put("name", Map.of("type", "string", "description", "能力名，形如 conch__action"));
         properties.put("arguments", Map.of("type", "object", "description", "能力参数。不包含凭证。"));
         properties.put("account", accountSchema("可选。选择命名账号，覆盖请求头 X-Hermit-Account。账号选择只写在这里，不放进 arguments。"));
+        LinkedHashMap<String, Object> schema = objectSchema(properties);
+        schema.put("required", List.of("name"));
+        schema.put("additionalProperties", false);
+        return schema;
+    }
+
+    private static Map<String, Object> writeCallSchema() {
+        LinkedHashMap<String, Object> properties = new LinkedHashMap<>();
+        properties.put("name", Map.of("type", "string", "description", "能力名，形如 conch__action"));
+        properties.put("arguments", Map.of("type", "object", "description", "能力参数。不包含凭证。"));
+        properties.put("account", accountSchema("可选。选择命名账号，覆盖请求头 X-Hermit-Account。账号选择只写在这里，不放进 arguments。"));
+        properties.put("idempotencyKey", idempotencyKeySchema());
         LinkedHashMap<String, Object> schema = objectSchema(properties);
         schema.put("required", List.of("name"));
         schema.put("additionalProperties", false);

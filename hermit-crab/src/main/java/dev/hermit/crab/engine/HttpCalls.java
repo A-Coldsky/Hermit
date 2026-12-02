@@ -731,11 +731,18 @@ final class HttpCalls {
             });
             if (pastDeadline(deadlineNanos, deadlineFired)) {
                 cancellable.cancel();
-                throw new DeadlineExceeded(-1, "request", List.of());
+                Map<String, Object> wire = captured.get() != null
+                        ? captured.get()
+                        : snapshotWire(executed(context, request), body, requestCharset);
+                throw new DeadlineExceeded(-1, "request", List.of())
+                        .withRequest(method, path, exchange.status(), wire);
             }
             return exchange;
         } catch (DeadlineExceeded ex) {
-            throw ex;
+            Map<String, Object> wire = captured.get() != null
+                    ? captured.get()
+                    : snapshotWire(executed(context, request), body, requestCharset);
+            throw ex.withRequest(method, path, null, wire);
         } catch (RuleProblem ex) {
             throw ex.withWire(captured.get());
         } catch (IOException ex) {
@@ -755,10 +762,12 @@ final class HttpCalls {
             // 这里仍按能力超时返回，不误判成上游传输错误。
             if (pastDeadline(deadlineNanos, deadlineFired)) {
                 cancellable.cancel();
-                throw new DeadlineExceeded(-1, "request", List.of());
+                throw new DeadlineExceeded(-1, "request", List.of())
+                        .withRequest(method, path, null, wire);
             }
             if (isTimeout(ex) && capabilityBound) {
-                throw new DeadlineExceeded(-1, "request", List.of(), isConnectTimeout(ex) ? "connect" : "timeout");
+                throw new DeadlineExceeded(-1, "request", List.of(), isConnectTimeout(ex) ? "connect" : "timeout")
+                        .withRequest(method, path, null, wire);
             }
             if (isTimeout(ex)) {
                 throw new RuleProblem(ErrorCode.UPSTREAM_ERROR, STEP_TIMEOUT, method, path, null, wire)
@@ -956,7 +965,7 @@ final class HttpCalls {
             boolean asFile
     ) throws IOException {
         if (entity == null) {
-            ensureWithinDeadline(deadlineNanos, deadlineFired, request);
+            ensureWithinDeadline(deadlineNanos, deadlineFired, request, method, path, status);
             return new BodyBytes(new byte[0], false, null);
         }
         FileMode mode = FILE_MODE.get();
@@ -986,7 +995,7 @@ final class HttpCalls {
             byte[] buffer = new byte[8192];
             long total = 0;
             while (true) {
-                ensureWithinDeadline(deadlineNanos, deadlineFired, request);
+                ensureWithinDeadline(deadlineNanos, deadlineFired, request, method, path, status);
                 if (watch != null) {
                     watch.arm();
                 }
@@ -996,7 +1005,7 @@ final class HttpCalls {
                 } catch (IOException ex) {
                     if (pastDeadline(deadlineNanos, deadlineFired)) {
                         request.cancel();
-                        throw new DeadlineExceeded(-1, "request", List.of());
+                        throw new DeadlineExceeded(-1, "request", List.of()).withRequest(method, path, status, null);
                     }
                     if (watch != null && watch.endedByIdle()) {
                         if (asFile) {
@@ -1018,7 +1027,7 @@ final class HttpCalls {
                 }
                 if (pastDeadline(deadlineNanos, deadlineFired)) {
                     request.cancel();
-                    throw new DeadlineExceeded(-1, "request", List.of());
+                    throw new DeadlineExceeded(-1, "request", List.of()).withRequest(method, path, status, null);
                 }
                 total += read;
                 if (total > limit) {
@@ -1104,10 +1113,17 @@ final class HttpCalls {
         return (deadlineFired != null && deadlineFired.get()) || System.nanoTime() - deadlineNanos >= 0;
     }
 
-    private static void ensureWithinDeadline(long deadlineNanos, AtomicBoolean deadlineFired, Cancellable request) {
+    private static void ensureWithinDeadline(
+            long deadlineNanos,
+            AtomicBoolean deadlineFired,
+            Cancellable request,
+            String method,
+            String path,
+            Integer status
+    ) {
         if (pastDeadline(deadlineNanos, deadlineFired)) {
             request.cancel();
-            throw new DeadlineExceeded(-1, "request", List.of());
+            throw new DeadlineExceeded(-1, "request", List.of()).withRequest(method, path, status, null);
         }
     }
 

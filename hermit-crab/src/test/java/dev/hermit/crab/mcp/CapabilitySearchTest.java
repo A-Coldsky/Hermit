@@ -343,6 +343,26 @@ class CapabilitySearchTest {
         assertThat((String) badGroup.get("hint"))
                 .contains("approval/leave")
                 .doesNotContain("approval/expense"); // 只读 Key 看不到全是写能力的 expense 组
+
+        // 6) 误把规则包名拼进 group（oa/approval 或 oa:approval/leave）时给出直接纠偏提示，且不泄露不可见包名
+        Map<String, Object> slashPrefix = catalog.search(ALL_KEY, null, null, "oa/approval", false, null, false);
+        assertThat(slashPrefix.get("total")).isEqualTo(0);
+        assertThat((String) slashPrefix.get("hint"))
+                .contains("不要带规则包名前缀")
+                .contains("conch=\"oa\"")
+                .contains("group=\"approval\"");
+
+        Map<String, Object> colonPrefix = catalog.search(ALL_KEY, null, null, "oa:approval/leave", false, null, false);
+        assertThat(colonPrefix.get("total")).isEqualTo(0);
+        assertThat((String) colonPrefix.get("hint"))
+                .contains("conch=\"oa\"")
+                .contains("group=\"approval/leave\"");
+
+        ApiKeyPrincipal erpOnly = new ApiKeyPrincipal(
+                "k-erp", "erp-only", ApiKeyScope.explicit(false, Set.of("erp"), Set.of(), Set.of(), false, false));
+        Map<String, Object> hiddenConchPrefix = catalog.search(erpOnly, null, null, "oa/approval", false, null, false);
+        assertThat(hiddenConchPrefix.get("total")).isEqualTo(0);
+        assertThat((String) hiddenConchPrefix.get("hint")).doesNotContain("conch=\"oa\"");
     }
 
     @Test

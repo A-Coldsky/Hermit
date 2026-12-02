@@ -78,10 +78,12 @@ final class CapabilitySearch {
         boolean conchVisible = false;
         boolean groupMatchedAnyVisible = false;
         LinkedHashSet<String> availableGroups = new LinkedHashSet<>();
+        LinkedHashSet<String> visibleConches = new LinkedHashSet<>();
         ArrayList<SearchDocument> filtered = new ArrayList<>();
 
         if (hasQuery || hasRawQuery || hasConch || hasGroup || ungrouped || hasKind) {
             for (SearchDocument doc : visibleDocs) {
+                visibleConches.add(doc.conch());
                 if (hasConch && !doc.conch().equals(conchFilter)) {
                     continue;
                 }
@@ -137,8 +139,8 @@ final class CapabilitySearch {
 
         if (total == 0) {
             result.put("hint", emptyHint(
-                    hasConch, conchVisible, hasGroup, groupMatchedAnyVisible,
-                    hasKind, kindFilter, readOnlyKey, availableGroups));
+                    hasConch, conchVisible, hasGroup, groupFilter, groupMatchedAnyVisible,
+                    hasKind, kindFilter, readOnlyKey, availableGroups, visibleConches));
         } else if (total > RESULT_LIMIT) {
             result.put("truncated", true);
             Map<String, Object> narrowBy = buildNarrowBy(ranked, hasConch, hasGroup, groupFilter, ungrouped, hasKind);
@@ -158,11 +160,13 @@ final class CapabilitySearch {
             boolean hasConch,
             boolean conchVisible,
             boolean hasGroup,
+            String groupFilter,
             boolean groupMatchedAnyVisible,
             boolean hasKind,
             CapabilityKind kindFilter,
             boolean readOnlyKey,
-            LinkedHashSet<String> availableGroups
+            LinkedHashSet<String> availableGroups,
+            LinkedHashSet<String> visibleConches
     ) {
         if (hasConch && !conchVisible) {
             return McpCatalog.SEARCH_NO_CONCH;
@@ -171,6 +175,7 @@ final class CapabilitySearch {
             return READ_ONLY_KIND_HINT;
         }
         if (hasGroup && !groupMatchedAnyVisible) {
+            String prefixCorrection = groupPrefixCorrection(groupFilter, visibleConches);
             if (!availableGroups.isEmpty()) {
                 ArrayList<String> shown = new ArrayList<>(MAX_FACET_BUCKETS);
                 for (String g : availableGroups) {
@@ -179,14 +184,38 @@ final class CapabilitySearch {
                     }
                 }
                 boolean more = availableGroups.size() > MAX_FACET_BUCKETS;
-                return "没有这个分组，或当前 Key 看不到该分组下的能力。当前可见分组：" + String.join("、", shown)
+                return "没有这个分组，或当前 Key 看不到该分组下的能力。"
+                        + prefixCorrection
+                        + "当前可见分组：" + String.join("、", shown)
                         + (more ? " 等" : "") + "。";
             }
             if (hasConch) {
                 return "该系统没有声明分组，可省略 group 或传 ungrouped: true 浏览。";
             }
+            if (!prefixCorrection.isEmpty()) {
+                return "没有这个分组。" + prefixCorrection;
+            }
         }
         return McpCatalog.SEARCH_EMPTY;
+    }
+
+    /** 检测常见误用：把规则包名拼在 group 前面（如 bos_mail/send 或 bos_mail:send）。 */
+    private static String groupPrefixCorrection(String groupFilter, LinkedHashSet<String> visibleConches) {
+        if (groupFilter == null || groupFilter.isBlank() || visibleConches == null || visibleConches.isEmpty()) {
+            return "";
+        }
+        int slash = groupFilter.indexOf('/');
+        int colon = groupFilter.indexOf(':');
+        int sep = slash >= 0 && colon >= 0 ? Math.min(slash, colon) : Math.max(slash, colon);
+        if (sep <= 0 || sep >= groupFilter.length() - 1) {
+            return "";
+        }
+        String prefix = groupFilter.substring(0, sep);
+        String rest = groupFilter.substring(sep + 1);
+        if (visibleConches.contains(prefix)) {
+            return "group 只填分组路径本身，不要带规则包名前缀（请改传 conch=\"" + prefix + "\"、group=\"" + rest + "\"）。";
+        }
+        return "";
     }
 
     private static Map<String, Object> buildNarrowBy(

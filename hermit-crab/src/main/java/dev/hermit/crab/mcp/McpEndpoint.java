@@ -504,7 +504,7 @@ public final class McpEndpoint {
                     params,
                     traceId,
                     Loopback.address(ctx.req().getRemoteAddr()));
-            writeResult(ctx, id, called.result(), session, called.traced());
+            writeResult(ctx, id, called.result(), session, called.traced(), called.traceId(), called.replayed());
         } catch (McpProtocolException ex) {
             writeRpcError(ctx, id, McpErrors.invalidParams(), session);
         }
@@ -527,10 +527,18 @@ public final class McpEndpoint {
 
     /** initialize、ping、各种 list/read：不执行能力，不留记录，响应头不带追踪编号。 */
     private static void writeResult(Context ctx, JsonNode id, Object result, McpSession session) {
-        writeResult(ctx, id, result, session, false);
+        writeResult(ctx, id, result, session, false, null, false);
     }
 
-    private static void writeResult(Context ctx, JsonNode id, Object result, McpSession session, boolean traced) {
+    private static void writeResult(
+            Context ctx,
+            JsonNode id,
+            Object result,
+            McpSession session,
+            boolean traced,
+            String responseTraceId,
+            boolean replayed
+    ) {
         ObjectNode envelope = McpJson.mapper().createObjectNode();
         envelope.put("jsonrpc", "2.0");
         if (id == null) {
@@ -540,7 +548,7 @@ public final class McpEndpoint {
         }
         JsonNode tree = McpJson.mapper().valueToTree(result);
         envelope.set("result", tree);
-        writeJson(ctx, 200, envelope, session, traced && !requestOnly(tree));
+        writeJson(ctx, 200, envelope, session, traced && !requestOnly(tree), responseTraceId, replayed);
     }
 
     private static void writeRpcError(Context ctx, JsonNode id, McpErrors.Failure failure, McpSession session) {
@@ -563,14 +571,26 @@ public final class McpEndpoint {
         data.put("requestNote", ApiEnvelope.REQUEST_NOTE);
         error.set("data", data);
         envelope.set("error", error);
-        writeJson(ctx, failure.status(), envelope, session, false);
+        writeJson(ctx, failure.status(), envelope, session, false, null, false);
     }
 
-    private static void writeJson(Context ctx, int status, ObjectNode envelope, McpSession session, boolean includeTrace) {
+    private static void writeJson(
+            Context ctx,
+            int status,
+            ObjectNode envelope,
+            McpSession session,
+            boolean includeTrace,
+            String responseTraceId,
+            boolean replayed
+    ) {
         ctx.status(status);
         ctx.contentType("application/json; charset=utf-8");
         if (includeTrace) {
-            ctx.header("X-Hermit-Trace", trace(ctx));
+            ctx.header("X-Hermit-Trace",
+                    responseTraceId != null && !responseTraceId.isBlank() ? responseTraceId : trace(ctx));
+        }
+        if (replayed) {
+            ctx.header("Idempotent-Replayed", "true");
         }
         if (session != null) {
             ctx.header(SESSION_HEADER, session.id);

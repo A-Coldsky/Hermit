@@ -109,7 +109,7 @@ public class IssueReportService {
         }
 
         Instant now = clock.instant();
-        if (!rateLimiter.allowed(instanceId, reporterUserId, now)) {
+        if (!rateLimiter.tryAcquire(instanceId, reporterUserId, now)) {
             throw new ApiException(429, ReefErrorCode.CONFLICT, IssueReportRateLimiter.LIMITED);
         }
         String normalizedReporter = reporterUsername == null || reporterUsername.isBlank() ? null : reporterUsername;
@@ -140,9 +140,12 @@ public class IssueReportService {
         try {
             id = repository.insert(row);
         } catch (DuplicateKeyException ex) {
+            rateLimiter.release(instanceId, reporterUserId, now);
             throw new ApiException(409, ReefErrorCode.CONFLICT, DUPLICATE_REPORT);
+        } catch (RuntimeException ex) {
+            rateLimiter.release(instanceId, reporterUserId, now);
+            throw ex;
         }
-        rateLimiter.record(instanceId, reporterUserId, now);
         return new SubmittedIssueReportResponse(id, conch, conchVersion, action, traceId, "OPEN", now);
     }
 

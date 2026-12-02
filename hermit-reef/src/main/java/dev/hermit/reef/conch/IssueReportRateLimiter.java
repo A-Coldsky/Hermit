@@ -20,18 +20,18 @@ final class IssueReportRateLimiter {
 
     private final Map<String, ArrayDeque<Instant>> windows = new HashMap<>();
 
-    /** 三个额度都还有余量时返回 true；不占用额度，入库成功后再调 {@link #record}。 */
-    synchronized boolean allowed(String instanceId, Long reporterUserId, Instant now) {
-        return count(instanceKey(instanceId), now) < PER_INSTANCE
-                && (reporterUserId == null
-                        ? count(UNOWNED_KEY, now) < UNOWNED_TOTAL
-                        : count(reporterKey(reporterUserId), now) < PER_REPORTER);
-    }
-
-    synchronized void record(String instanceId, Long reporterUserId, Instant now) {
+    /**
+     * 三个额度都还有余量时占一个名额并返回 true。检查和占用在同一把锁里，并发的请求不会一起越过上限；
+     * 没有入库（重复提交等）时用 {@link #release} 退回。
+     */
+    synchronized boolean tryAcquire(String instanceId, Long reporterUserId, Instant now) {
+        String ownerKey = ownerKey(reporterUserId);
+        if (count(instanceKey(instanceId), now) >= PER_INSTANCE
+                || count(ownerKey, now) >= (reporterUserId == null ? UNOWNED_TOTAL : PER_REPORTER)) {
+            return false;
+        }
         windows.computeIfAbsent(instanceKey(instanceId), key -> new ArrayDeque<>()).addLast(now);
-        windows.computeIfAbsent(reporterUserId == null ? UNOWNED_KEY : reporterKey(reporterUserId),
-                key -> new ArrayDeque<>()).addLast(now);
+        windows.computeIfAbsent(ownerKey, key -> new ArrayDeque<>()).addLast(now);
         Iterator<Map.Entry<String, ArrayDeque<Instant>>> it = windows.entrySet().iterator();
         while (it.hasNext()) {
             ArrayDeque<Instant> window = it.next().getValue();
@@ -40,6 +40,20 @@ final class IssueReportRateLimiter {
                 it.remove();
             }
         }
+        return true;
+    }
+
+    synchronized void release(String instanceId, Long reporterUserId, Instant now) {
+        for (String key : new String[] {instanceKey(instanceId), ownerKey(reporterUserId)}) {
+            ArrayDeque<Instant> window = windows.get(key);
+            if (window != null && window.removeLastOccurrence(now) && window.isEmpty()) {
+                windows.remove(key);
+            }
+        }
+    }
+
+    private static String ownerKey(Long reporterUserId) {
+        return reporterUserId == null ? UNOWNED_KEY : reporterKey(reporterUserId);
     }
 
     synchronized void reset() {

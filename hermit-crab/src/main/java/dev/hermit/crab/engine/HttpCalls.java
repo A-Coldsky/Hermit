@@ -181,6 +181,7 @@ final class HttpCalls {
         if (FileSteps.downloads(spec)) {
             mode.bodyLimit = FileSteps.scope().stage().settings().maxFileBytes();
             mode.fallbackTextTypes = FileSteps.fallbackTextTypes(spec);
+            mode.jsonDownload = FileSteps.jsonDownload(spec);
         }
         FILE_MODE.set(mode);
         HttpResult result = null;
@@ -205,6 +206,7 @@ final class HttpCalls {
         /** 大于 0 时是 download：响应正文按文件收，不解码成文本。 */
         long bodyLimit;
         List<String> fallbackTextTypes = List.of();
+        JsonDownloadStream.Config jsonDownload;
         String wireBody;
         /** 这次请求里开始收的文件，包括跟随跳转时前几跳的。 */
         final ArrayList<dev.hermit.crab.files.FileStage.Spool> spools = new ArrayList<>();
@@ -687,26 +689,59 @@ final class HttpCalls {
                                 fileMode.fallbackTextTypes,
                                 headerMap.get("content-disposition"),
                                 headerMap.get("content-type"));
-                BodyBytes read = readBody(
-                        response.getEntity(),
-                        method,
-                        path,
-                        status,
-                        deadlineNanos,
-                        deadlineFired,
-                        cancellable,
-                        bodyIdle,
-                        persistent(response),
-                        file);
+                boolean jsonFileMode = file && fileMode.jsonDownload != null;
+                String decoded;
+                byte[] bodyBytes;
+                boolean endedByIdle;
+                dev.hermit.crab.files.FileStage.Spool spool;
+                boolean downloaded;
+                JsonFileMeta jsonFileMeta = null;
+                if (jsonFileMode) {
+                    JsonRead read = readJsonDownloadBody(
+                            response.getEntity(),
+                            headerMap.get("content-type"),
+                            responseCharset,
+                            fileMode,
+                            method,
+                            path,
+                            status,
+                            deadlineNanos,
+                            deadlineFired,
+                            cancellable,
+                            bodyIdle,
+                            persistent(response));
+                    decoded = read.body();
+                    bodyBytes = read.bytes();
+                    endedByIdle = read.endedByIdle();
+                    spool = read.spool();
+                    downloaded = spool != null;
+                    jsonFileMeta = read.meta();
+                } else {
+                    BodyBytes read = readBody(
+                            response.getEntity(),
+                            method,
+                            path,
+                            status,
+                            deadlineNanos,
+                            deadlineFired,
+                            cancellable,
+                            bodyIdle,
+                            persistent(response),
+                            file);
+                    // 文件正文不解码：response.body 留空，追踪里也就没有文件内容。
+                    decoded = file ? "" : decode(read.bytes(), headerMap.get("content-type"), responseCharset);
+                    bodyBytes = read.bytes();
+                    endedByIdle = read.endedByIdle();
+                    spool = read.spool();
+                    downloaded = file;
+                }
                 String location = normalizeLocation(headerMap.get("location"));
                 if (location != null) {
                     headerMap.put("location", location);
                 }
                 String redirect = isRedirect(status) && location != null && !location.isBlank() ? location : null;
-                // 文件正文不解码：response.body 留空，追踪里也就没有文件内容。
-                String decoded = file ? "" : decode(read.bytes(), headerMap.get("content-type"), responseCharset);
                 ArrayList<TraceWarning> stepWarnings = new ArrayList<>(warningsOf(notices));
-                if (read.endedByIdle()) {
+                if (endedByIdle) {
                     logIdleCutoff(method, target);
                     stepWarnings.add(new TraceWarning(
                             TraceWarning.BODY_ENDED_BY_IDLE, OutboundHttp.BODY_ENDED_BY_IDLE_MESSAGE));
@@ -719,12 +754,13 @@ final class HttpCalls {
                         headerMap,
                         decoded,
                         redirect,
-                        read.bytes(),
+                        bodyBytes,
                         stepWarnings,
                         captured.get(),
-                        read.spool(),
-                        file);
-                if (read.endedByIdle()) {
+                        spool,
+                        downloaded,
+                        jsonFileMeta);
+                if (endedByIdle) {
                     kept.set(built);
                 }
                 return built;
@@ -1107,6 +1143,201 @@ final class HttpCalls {
     }
 
     private record BodyBytes(byte[] bytes, boolean endedByIdle, dev.hermit.crab.files.FileStage.Spool spool) {
+    }
+
+    private record JsonRead(
+            String body,
+            byte[] bytes,
+            boolean endedByIdle,
+            dev.hermit.crab.files.FileStage.Spool spool,
+            JsonFileMeta meta
+    ) {
+    }
+
+    private static long jsonWireLimit(long maxFileBytes) {
+        long base64Bytes = maxFileBytes <= 0L ? 0L : ((maxFileBytes / 3L) + 2L) * 4L;
+        long overhead = (long) MAX_BODY_BYTES + 2L * 1024L * 1024L;
+        return Long.MAX_VALUE - overhead < base64Bytes ? Long.MAX_VALUE : base64Bytes + overhead;
+    }
+
+    /**
+     * 单遍流式读取 JSON 包装文件响应：保留 deadline、空闲读保护与总报文上限，
+     * 命中 {@code from_json} 时把 Base64 / Data URI 边读边解进 {@link dev.hermit.crab.files.FileStage.Spool}，
+     * 同时产出不含大字段的紧凑 JSON 文本供 {@code auth.expired_when} 与后续步骤使用。
+     */
+    private static JsonRead readJsonDownloadBody(
+            HttpEntity entity,
+            String headerContentType,
+            Charset responseCharset,
+            FileMode mode,
+            String method,
+            String path,
+            int status,
+            long deadlineNanos,
+            AtomicBoolean deadlineFired,
+            Cancellable request,
+            Duration bodyIdle,
+            boolean persistent
+    ) throws IOException {
+        if (entity == null) {
+            ensureWithinDeadline(deadlineNanos, deadlineFired, request, method, path, status);
+            return new JsonRead("", new byte[0], false, null, null);
+        }
+        long wireLimit = jsonWireLimit(mode.bodyLimit);
+        long declared = entity.getContentLength();
+        if (declared > wireLimit) {
+            throw new RuleProblem(ErrorCode.UPSTREAM_ERROR, dev.hermit.crab.files.FileStage.TOO_LARGE, method, path, status);
+        }
+        boolean indefinite = persistent && declared < 0 && !entity.isChunked();
+        IdleWatch watch = indefinite ? new IdleWatch(bodyIdle, request) : null;
+        Charset charset = responseCharset != null ? responseCharset : charsetFromContentType(headerContentType);
+        if (charset == null) {
+            charset = StandardCharsets.UTF_8;
+        }
+        AtomicBoolean endedByIdle = new AtomicBoolean();
+        AtomicBoolean openedSpool = new AtomicBoolean();
+        InputStream raw = entity.getContent();
+        try {
+            GuardedBodyStream guarded = new GuardedBodyStream(
+                    raw, wireLimit, method, path, status, deadlineNanos, deadlineFired, request, watch, endedByIdle);
+            java.io.InputStreamReader reader = new java.io.InputStreamReader(guarded, charset);
+            JsonDownloadStream.Result parsed;
+            try {
+                parsed = JsonDownloadStream.parse(
+                        reader,
+                        mode.jsonDownload,
+                        () -> {
+                            dev.hermit.crab.files.FileStage.Spool s = FileSteps.scope().stage().spool();
+                            mode.spools.add(s);
+                            openedSpool.set(true);
+                            return s;
+                        },
+                        MAX_BODY_BYTES,
+                        method,
+                        path,
+                        status);
+            } catch (RuleProblem ex) {
+                if (endedByIdle.get() && openedSpool.get()) {
+                    throw new RuleProblem(
+                            ErrorCode.UPSTREAM_ERROR,
+                            "文件没有收完：上游没有给出长度，传到一半停住了",
+                            method, path, status);
+                }
+                throw ex;
+            }
+            if (endedByIdle.get() && parsed.spool() != null) {
+                throw new RuleProblem(
+                        ErrorCode.UPSTREAM_ERROR,
+                        "文件没有收完：上游没有给出长度，传到一半停住了",
+                        method, path, status);
+            }
+            String compact = parsed.compactBody() == null ? "" : parsed.compactBody();
+            JsonFileMeta meta = parsed.spool() != null
+                    ? new JsonFileMeta(
+                            parsed.filenameFromJson(),
+                            parsed.contentTypeFromJson(),
+                            parsed.dataUriFilename(),
+                            parsed.dataUriContentType())
+                    : null;
+            return new JsonRead(
+                    compact,
+                    compact.getBytes(StandardCharsets.UTF_8),
+                    endedByIdle.get(),
+                    parsed.spool(),
+                    meta);
+        } finally {
+            if (watch != null) {
+                watch.close();
+            }
+            try {
+                raw.close();
+            } catch (IOException ignored) {
+                // 空闲截断后关闭流不能覆盖已拿到的结果。
+            }
+        }
+    }
+
+    private static final class GuardedBodyStream extends InputStream {
+        private final InputStream delegate;
+        private final long wireLimit;
+        private final String method;
+        private final String path;
+        private final int status;
+        private final long deadlineNanos;
+        private final AtomicBoolean deadlineFired;
+        private final Cancellable request;
+        private final IdleWatch watch;
+        private final AtomicBoolean endedByIdle;
+        private long total;
+
+        private GuardedBodyStream(
+                InputStream delegate,
+                long wireLimit,
+                String method,
+                String path,
+                int status,
+                long deadlineNanos,
+                AtomicBoolean deadlineFired,
+                Cancellable request,
+                IdleWatch watch,
+                AtomicBoolean endedByIdle
+        ) {
+            this.delegate = delegate;
+            this.wireLimit = wireLimit;
+            this.method = method;
+            this.path = path;
+            this.status = status;
+            this.deadlineNanos = deadlineNanos;
+            this.deadlineFired = deadlineFired;
+            this.request = request;
+            this.watch = watch;
+            this.endedByIdle = endedByIdle;
+        }
+
+        @Override
+        public int read() throws IOException {
+            byte[] single = new byte[1];
+            int n = read(single, 0, 1);
+            return n < 0 ? -1 : (single[0] & 0xFF);
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            ensureWithinDeadline(deadlineNanos, deadlineFired, request, method, path, status);
+            if (watch != null) {
+                watch.arm();
+            }
+            int read;
+            try {
+                read = delegate.read(b, off, len);
+            } catch (IOException ex) {
+                if (pastDeadline(deadlineNanos, deadlineFired)) {
+                    request.cancel();
+                    throw new DeadlineExceeded(-1, "request", List.of()).withRequest(method, path, status, null);
+                }
+                if (watch != null && watch.endedByIdle()) {
+                    endedByIdle.set(true);
+                    return -1;
+                }
+                throw ex;
+            }
+            if (watch != null) {
+                watch.disarm();
+            }
+            if (read < 0) {
+                return -1;
+            }
+            if (pastDeadline(deadlineNanos, deadlineFired)) {
+                request.cancel();
+                throw new DeadlineExceeded(-1, "request", List.of()).withRequest(method, path, status, null);
+            }
+            total += read;
+            if (total > wireLimit) {
+                throw new RuleProblem(
+                        ErrorCode.UPSTREAM_ERROR, dev.hermit.crab.files.FileStage.TOO_LARGE, method, path, status);
+            }
+            return read;
+        }
     }
 
     private static boolean pastDeadline(long deadlineNanos, AtomicBoolean deadlineFired) {
@@ -1670,7 +1901,8 @@ final class HttpCalls {
             List<TraceWarning> warnings,
             Map<String, Object> wire,
             dev.hermit.crab.files.FileStage.Spool spool,
-            boolean downloaded
+            boolean downloaded,
+            JsonFileMeta jsonFileMeta
     ) {
         private HttpResult toResult(boolean sessionLost, List<TraceWarning> all) {
             return new HttpResult(
@@ -1686,9 +1918,18 @@ final class HttpCalls {
                     List.copyOf(all),
                     wire,
                     spool,
-                    downloaded);
+                    downloaded,
+                    jsonFileMeta);
         }
     }
+}
+
+record JsonFileMeta(
+        String filenameFromJson,
+        String contentTypeFromJson,
+        String dataUriFilename,
+        String dataUriContentType
+) {
 }
 
 record HttpResult(
@@ -1705,8 +1946,10 @@ record HttpResult(
         Map<String, Object> wire,
         /** download 收到的文件，还没有提交进暂存区；不是 download 或没有正文时为 null。 */
         dev.hermit.crab.files.FileStage.Spool spool,
-        /** 本次 2xx 响应按 download 处理（未解码为文本；即使 204 无实体时 spool 为 null 也为 true）。 */
-        boolean downloaded
+        /** 本次 2xx 响应按 download 处理（二进制下载即使 204 无实体也为 true；from_json 仅在提取到文件时为 true）。 */
+        boolean downloaded,
+        /** {@code download.from_json} 从 JSON 与 Data URI 中提取的文件名和 MIME 元数据；非 from_json 为 null。 */
+        JsonFileMeta jsonFileMeta
 ) {
     HttpResult(
             int status,
@@ -1723,7 +1966,26 @@ record HttpResult(
             dev.hermit.crab.files.FileStage.Spool spool
     ) {
         this(status, url, method, path, headers, body, redirect, sessionLost, bodyBytes, warnings, wire, spool,
-                spool != null);
+                spool != null, null);
+    }
+
+    HttpResult(
+            int status,
+            String url,
+            String method,
+            String path,
+            Map<String, String> headers,
+            String body,
+            String redirect,
+            boolean sessionLost,
+            byte[] bodyBytes,
+            List<TraceWarning> warnings,
+            Map<String, Object> wire,
+            dev.hermit.crab.files.FileStage.Spool spool,
+            boolean downloaded
+    ) {
+        this(status, url, method, path, headers, body, redirect, sessionLost, bodyBytes, warnings, wire, spool,
+                downloaded, null);
     }
 
     Map<String, Object> view() {

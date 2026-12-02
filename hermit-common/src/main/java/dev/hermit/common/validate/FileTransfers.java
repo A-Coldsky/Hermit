@@ -10,19 +10,22 @@ import dev.hermit.common.version.SemVer;
 
 /**
  * 文件入参（{@code type: file}）、request 的 {@code multipart} 和 {@code download} 从 1.8.0 起可以保存；
- * {@code body_file}、{@code input_files} 和 {@code download.fallback_text_types} 从 1.16.0 起可以保存。
+ * {@code body_file}、{@code input_files} 和 {@code download.fallback_text_types} 从 1.16.0 起可以保存；
+ * {@code download.from_json}、{@code filename_json} 和 {@code content_type_json} 从 1.17.0 起可以保存。
  * 文件本身放在 Crab 的暂存区，规则和调用方之间只传 fileId。
  */
 public final class FileTransfers {
 
     public static final SemVer MIN_CRAB_VERSION = SemVer.parse("1.8.0");
     public static final SemVer V1_16 = SemVer.parse("1.16.0");
+    public static final SemVer V1_17 = SemVer.parse("1.17.0");
     public static final String PARAM_TYPE = dev.hermit.common.model.ParamSpec.FILE_TYPE;
     public static final String INPUT_FILES_VAR = "input_files";
     public static final Set<String> INPUT_FILE_FIELDS = Set.of("id", "name", "size", "mime", "sha256");
     public static final Set<String> PART_KEYS = Set.of("file", "filename", "content_type");
     public static final Set<String> BODY_FILE_KEYS = Set.of("file", "content_type");
-    public static final Set<String> DOWNLOAD_KEYS = Set.of("filename", "fallback_text_types");
+    public static final Set<String> DOWNLOAD_KEYS = Set.of(
+            "filename", "fallback_text_types", "from_json", "filename_json", "content_type_json");
     private static final Pattern MIME_PATTERN = Pattern.compile(
             "^[a-z0-9!#$&^_.+-]+/(?:\\*|[a-z0-9!#$&^_.+-]+)$");
 
@@ -33,6 +36,8 @@ public final class FileTransfers {
     public static final String INPUT_FILES_VERSION = "使用 input_files 时 min_crab_version 必须不低于 1.16.0";
     public static final String FALLBACK_TEXT_TYPES_VERSION =
             "使用 download.fallback_text_types 时 min_crab_version 必须不低于 1.16.0";
+    public static final String FROM_JSON_VERSION =
+            "使用 download.from_json 时 min_crab_version 必须不低于 1.17.0";
     public static final String EXCLUSIVE = "multipart 与 body、form、json 互斥";
     public static final String BODY_FILE_EXCLUSIVE = "body_file 与 body、form、json、multipart 互斥";
     public static final String MULTIPART_TYPE = "multipart 必须是「字段名: 值」的映射";
@@ -41,9 +46,13 @@ public final class FileTransfers {
     public static final String PART_TYPE =
             "multipart 的字段要么是文本，要么是带 file 的映射（可选 filename、content_type）";
     public static final String DOWNLOAD_TYPE =
-            "download 只能是 true、false，或只带 filename、fallback_text_types 的映射";
+            "download 只能是 true、false，或只带 filename、fallback_text_types、from_json、filename_json、content_type_json 的映射";
     public static final String FALLBACK_TEXT_TYPES_TYPE =
             "download.fallback_text_types 必须是非空 MIME 类型列表（如 application/json、text/html 或 text/*）";
+    public static final String FROM_JSON_PATH_TYPE =
+            "必须是以 $ 开头的确定性 JSON 路径（支持 .field、['field'] 和 [0]，不支持通配符、.. 或过滤表达式）";
+    public static final String FROM_JSON_META_REQUIRES_SOURCE =
+            "download.filename_json 和 download.content_type_json 只能与 download.from_json 一起使用";
     public static final String AUTH_STEPS = "登录步骤和 alive_check 不支持 multipart、body_file 和 download，只能写在能力的步骤里";
     public static final String MCP_DRIVER = "driver: mcp 的规则包不支持 type: file、multipart、body_file、input_files 和 download";
     public static final String INPUT_FILES_AUTH = "input_files 只能在能力步骤和返回值里使用";
@@ -88,7 +97,22 @@ public final class FileTransfers {
         return MIME_PATTERN.matcher(normalized).matches();
     }
 
+    public static boolean validJsonFilePath(Object value) {
+        return value instanceof String text && JsonFilePath.parse(text) != null;
+    }
+
     public static boolean hasFallbackTextTypes(Object download) {
         return download instanceof Map<?, ?> options && options.get("fallback_text_types") != null;
+    }
+
+    public static boolean hasFromJson(Object download) {
+        return download instanceof Map<?, ?> options && options.get("from_json") != null;
+    }
+
+    public static boolean usesV17Download(Object download) {
+        return download instanceof Map<?, ?> options
+                && (options.get("from_json") != null
+                || options.get("filename_json") != null
+                || options.get("content_type_json") != null);
     }
 }

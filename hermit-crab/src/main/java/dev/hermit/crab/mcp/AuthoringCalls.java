@@ -109,7 +109,7 @@ final class AuthoringCalls {
     static final String NEXT_CAPTURE_MULTI_ORIGIN =
             "检测到抓包跨越多个源站（如统一认证 SSO 与业务系统分离）：落盘前请先询问用户该登录是否会被多个内部系统共用——若多系统共用，建议拆分为可复用授权器（driver: auth）+ 业务包（auth.use）；若仅当前单一系统使用，直接在业务包配置 auth.origins 即可。";
     static final String NEXT_CAPTURE_FILES =
-            "检测到抓包包含文件上传或下载请求（hasUploads / hasDownloads）：编写前请调用 hermit_dev__guide(section=\"上传和下载文件\") 查阅选型与最佳实践（区分是否走暂存区、拆分上传普通写与正式发送敏感能力、用 input_files 读元数据、用 body_file 传原始二进制，以及给易吐 200 报错的下载接口配 fallback_text_types），并和用户确认导出结果是要作为文件下载/转发还是直接解析文本。";
+            "检测到抓包包含文件上传或下载请求（hasUploads / hasDownloads）：编写前请调用 hermit_dev__guide(section=\"上传和下载文件\") 查阅选型与最佳实践（区分是否走暂存区、拆分上传普通写与正式发送敏感能力、用 input_files 读元数据、用 body_file 传原始二进制、用 download.from_json 流式解码 JSON 包装的 Base64/Data URI 文件，以及给易吐 200 报错的下载接口配 fallback_text_types），并和用户确认导出结果是要作为文件下载/转发还是直接解析文本。";
     static final String GUIDE_OVERVIEW_NOTE =
             "写规则按 workflow 的顺序做。建议直接复制 starterTemplate（或按 section 传 starter_auth / starter_auth_use / starter_mcp 获取授权器、引用授权器、MCP 起始模板）按抓包或接口结构修改，并对照 pitfalls 避坑；传 section（章节 id、章节标题、子标题，或 all 获取全文）按需阅读；也可传 query 按关键词定位章节。同源资源 URI 为 hermit://conches/hermit_dev/guide。";
     static final String REEF_READ_ONLY_NOTE =
@@ -1826,7 +1826,9 @@ final class AuthoringCalls {
             boolean fileRelated = path.contains("multipart") || path.contains("body_file") || path.contains("download")
                     || msg.contains("input_files") || msg.contains("type: file")
                     || msg.contains("multipart") || msg.contains("body_file")
-                    || msg.contains("download") || msg.contains("fallback_text_types");
+                    || msg.contains("download") || msg.contains("fallback_text_types")
+                    || msg.contains("from_json") || msg.contains("filename_json")
+                    || msg.contains("content_type_json");
             switch (code) {
                 case "PARSE" -> {
                     if (path.endsWith(".mcp.confirm") || path.endsWith(".mcp.readOnly")) {
@@ -1961,7 +1963,7 @@ final class AuthoringCalls {
                     sections.add("steps");
                 }
                 case ValidationCodes.REQUEST_BODY, ValidationCodes.QUERY_STYLE -> {
-                    hints.add("request 中 body、form、json、multipart、body_file 五选一互斥，body 必须是字符串模板，download.fallback_text_types 需是非空 MIME 列表；query_style 只允许 url 或 form。");
+                    hints.add("request 中 body、form、json、multipart、body_file 五选一互斥，body 必须是字符串模板，download.fallback_text_types 需是非空 MIME 列表，download.from_json（及可选 filename_json、content_type_json）需是以 $ 开头的确定性 JSON 路径；query_style 只允许 url 或 form。");
                     if (fileRelated) {
                         sections.add("上传和下载文件");
                     }

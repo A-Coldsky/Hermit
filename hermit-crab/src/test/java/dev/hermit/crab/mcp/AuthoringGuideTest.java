@@ -281,6 +281,12 @@ class AuthoringGuideTest {
                 .contains("credentials")
                 .contains("config")
                 .contains("default");
+
+        assertThat(AuthoringCalls.recoveryFor(List.of(new ValidationIssue(
+                dev.hermit.common.validate.ValidationCodes.REQUEST_BODY,
+                "actions.exp.steps[0].request.download.from_json",
+                "download.from_json 必须是以 $ 开头的确定性 JSON 路径"))).suggestedSections())
+                .contains("上传和下载文件");
     }
 
     /** 盲测：多个关键词曾被当成一个词，必然 0 条；必填入参和输出改名只在 AI 不一定读的章节里。 */

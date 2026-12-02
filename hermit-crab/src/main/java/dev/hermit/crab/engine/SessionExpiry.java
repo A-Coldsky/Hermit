@@ -369,7 +369,8 @@ final class SessionExpiry {
         }
 
         private boolean hasTextBody() {
-            return !result.downloaded() && result.spool() == null;
+            return (!result.downloaded() && result.spool() == null)
+                    || (result.body() != null && !result.body().isEmpty());
         }
 
         private String body() {

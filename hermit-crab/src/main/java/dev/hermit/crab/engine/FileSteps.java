@@ -72,6 +72,43 @@ final class FileSteps {
         return List.copyOf(out);
     }
 
+    static JsonDownloadStream.Config jsonDownload(Map<String, Object> spec) {
+        if (!(spec.get("download") instanceof Map<?, ?> options)) {
+            return null;
+        }
+        Object rawFrom = options.get("from_json");
+        if (!(rawFrom instanceof String fromText) || fromText.isBlank()) {
+            return null;
+        }
+        dev.hermit.common.validate.JsonFilePath fromPath = dev.hermit.common.validate.JsonFilePath.parse(fromText);
+        if (fromPath == null) {
+            throw new RuleProblem(
+                    ErrorCode.RULE_MISMATCH, "download.from_json " + FileTransfers.FROM_JSON_PATH_TYPE, null, null, null);
+        }
+        dev.hermit.common.validate.JsonFilePath filenamePath = parseOptionalJsonPath(
+                options.get("filename_json"), "download.filename_json");
+        dev.hermit.common.validate.JsonFilePath contentTypePath = parseOptionalJsonPath(
+                options.get("content_type_json"), "download.content_type_json");
+        return new JsonDownloadStream.Config(fromPath, filenamePath, contentTypePath);
+    }
+
+    private static dev.hermit.common.validate.JsonFilePath parseOptionalJsonPath(Object raw, String field) {
+        if (raw == null) {
+            return null;
+        }
+        if (!(raw instanceof String text)) {
+            throw new RuleProblem(ErrorCode.RULE_MISMATCH, field + " " + FileTransfers.FROM_JSON_PATH_TYPE, null, null, null);
+        }
+        if (text.isBlank()) {
+            return null;
+        }
+        dev.hermit.common.validate.JsonFilePath parsed = dev.hermit.common.validate.JsonFilePath.parse(text);
+        if (parsed == null) {
+            throw new RuleProblem(ErrorCode.RULE_MISMATCH, field + " " + FileTransfers.FROM_JSON_PATH_TYPE, null, null, null);
+        }
+        return parsed;
+    }
+
     /**
      * 2xx 响应若没有 {@code Content-Disposition: attachment} 且 {@code Content-Type} 命中
      * {@code download.fallback_text_types}，则不写进暂存区，改按普通文本读取（供 expired_when 与 business_error 使用）。
@@ -243,10 +280,18 @@ final class FileSteps {
             if (result.downloaded() && result.spool() == null) {
                 return null;
             }
+            JsonFileMeta jsonMeta = result.jsonFileMeta();
             String name = null;
-            if (spec.get("download") instanceof Map<?, ?> options
+            if (jsonMeta != null && jsonMeta.filenameFromJson() != null && !jsonMeta.filenameFromJson().isBlank()) {
+                name = jsonMeta.filenameFromJson();
+            }
+            if (name == null && spec.get("download") instanceof Map<?, ?> options
                     && options.get("filename") instanceof String given && !given.isBlank()) {
                 name = given;
+            }
+            if (name == null && jsonMeta != null && jsonMeta.dataUriFilename() != null
+                    && !jsonMeta.dataUriFilename().isBlank()) {
+                name = jsonMeta.dataUriFilename();
             }
             if (name == null) {
                 name = dispositionName(result.headers().get("content-disposition"));
@@ -254,7 +299,19 @@ final class FileSteps {
             if (name == null) {
                 name = pathName(result.url());
             }
-            String type = result.headers().get("content-type");
+            String type;
+            if (jsonMeta != null) {
+                if (jsonMeta.contentTypeFromJson() != null && !jsonMeta.contentTypeFromJson().isBlank()) {
+                    type = jsonMeta.contentTypeFromJson();
+                } else if (jsonMeta.dataUriContentType() != null && !jsonMeta.dataUriContentType().isBlank()) {
+                    type = jsonMeta.dataUriContentType();
+                } else {
+                    // JSON 外壳的 Content-Type（application/json）不是内嵌文件类型，省略时交给暂存区默认 application/octet-stream。
+                    type = null;
+                }
+            } else {
+                type = result.headers().get("content-type");
+            }
             FileScope current = scope();
             StagedFile saved = result.spool() != null
                     ? current.commit(result.spool(), name, type)

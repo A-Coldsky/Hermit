@@ -234,6 +234,89 @@ class FileTransferValidationTest {
                 .noneMatch(m -> m.contains("download 请求不扫描"));
     }
 
+    @Test
+    void downloadFromJsonValidationVersionGatePathsAndRestrictions() {
+        String fromJsonSteps = """
+                      - request:
+                          method: POST
+                          path: /export-json
+                          download:
+                            from_json: "$.data.items[0]['raw.file']"
+                            filename_json: "$.data.name"
+                            content_type_json: "$['content-type']"
+                            filename: fallback.xlsx
+                            fallback_text_types: ["text/html"]
+                """;
+        // Version gate: 1.16.0 rejected, 1.17.0 accepted
+        assertThat(messages(validate17(http("1.16.0", "", fromJsonSteps))))
+                .containsExactly(FileTransfers.FROM_JSON_VERSION);
+        assertThat(validate17(http("1.17.0", "", fromJsonSteps)).errors()).isEmpty();
+
+        // filename_json / content_type_json without from_json rejected
+        assertThat(messages(validate17(http("1.17.0", "", """
+                      - request:
+                          method: GET
+                          path: /export
+                          download: {filename_json: "$.name"}
+                """))))
+                .containsExactly(FileTransfers.FROM_JSON_META_REQUIRES_SOURCE);
+        assertThat(messages(validate17(http("1.16.0", "", """
+                      - request:
+                          method: GET
+                          path: /export
+                          download: {content_type_json: "$.mime"}
+                """))))
+                .containsExactlyInAnyOrder(FileTransfers.FROM_JSON_META_REQUIRES_SOURCE, FileTransfers.FROM_JSON_VERSION);
+
+        // Invalid JSON path syntax rejected (wildcards, recursive descent, filters, missing $, leading zero, non-string)
+        for (String bad : java.util.List.of(
+                "\"\"", "\"data.file\"", "\"$\"", "\"$..file\"", "\"$.data.*\"",
+                "\"$.items[?(@.id==1)].file\"", "\"$.items[-1]\"", "\"$.items[01]\"", "123")) {
+            assertThat(messages(validate17(http("1.17.0", "", """
+                          - request:
+                              method: GET
+                              path: /export
+                              download: {from_json: %s}
+                    """.formatted(bad)))))
+                    .as("bad from_json=%s", bad)
+                    .containsExactly("download.from_json " + FileTransfers.FROM_JSON_PATH_TYPE);
+        }
+
+        // Disallowed in auth.steps & alive_check
+        assertThat(messages(validate17(http("1.17.0", """
+                auth:
+                  steps:
+                    - request: {method: GET, path: /login, download: {from_json: "$.file"}}
+                """, "- request: {method: GET, path: /list}"))))
+                .contains(FileTransfers.AUTH_STEPS);
+        assertThat(messages(validate17(http("1.17.0", """
+                auth:
+                  alive_check:
+                    request: {method: GET, path: /me, download: {from_json: "$.file"}}
+                """, "- request: {method: GET, path: /list}"))))
+                .contains(FileTransfers.AUTH_STEPS);
+
+        // Body-only expired_when warning suppressed when download.from_json is configured
+        String authExpiredBody = """
+                auth:
+                  expired_when:
+                    - {status: 200, json_equals: {"$.code": 40100}}
+                """;
+        ValidationResult withFromJson = validate17(http("1.17.0", authExpiredBody, fromJsonSteps));
+        assertThat(withFromJson.errors()).isEmpty();
+        assertThat(withFromJson.warnings()).extracting(ValidationIssue::message)
+                .noneMatch(m -> m.contains("download 请求不扫描"));
+
+        // JsonFilePath parser unit sanity
+        assertThat(JsonFilePath.parse("$.data.files[0]['a.b'][\"c\\\"d\"]").segments())
+                .containsExactly(
+                        new JsonFilePath.Field("data"),
+                        new JsonFilePath.Field("files"),
+                        new JsonFilePath.Index(0),
+                        new JsonFilePath.Field("a.b"),
+                        new JsonFilePath.Field("c\"d"));
+    }
+
     private static String fileParam(String yaml) {
         return yaml.replace("fid: {type: integer, description: 文件夹}", "fid: {type: file, description: 文件夹}")
                 .replace("input: {fid: 1, order: receiveDate}", "input: {fid: f_1, order: receiveDate}");
@@ -245,6 +328,10 @@ class FileTransferValidationTest {
 
     private static ValidationResult validate16(String yaml) {
         return ConchValidator.validate(ConchParser.parse(yaml), ConchValidator.Context.of(SemVer.parse("1.16.0")));
+    }
+
+    private static ValidationResult validate17(String yaml) {
+        return ConchValidator.validate(ConchParser.parse(yaml), ConchValidator.Context.of(SemVer.parse("1.17.0")));
     }
 
     private static java.util.List<String> messages(ValidationResult result) {

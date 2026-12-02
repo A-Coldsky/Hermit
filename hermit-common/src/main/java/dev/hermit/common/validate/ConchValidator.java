@@ -1009,12 +1009,40 @@ public final class ConchValidator {
             if (!ok) {
                 errors.add(issue(ValidationCodes.REQUEST_BODY, path + ".download", FileTransfers.DOWNLOAD_TYPE));
             } else {
-                Object fallback = ((Map<?, ?>) download).get("fallback_text_types");
+                Map<?, ?> options = (Map<?, ?>) download;
+                Object fallback = options.get("fallback_text_types");
                 if (fallback != null && !FileTransfers.validFallbackTextTypes(fallback)) {
                     errors.add(issue(
                             ValidationCodes.REQUEST_BODY,
                             path + ".download.fallback_text_types",
                             FileTransfers.FALLBACK_TEXT_TYPES_TYPE));
+                }
+                Object fromJson = options.get("from_json");
+                Object filenameJson = options.get("filename_json");
+                Object contentTypeJson = options.get("content_type_json");
+                if (fromJson != null && !FileTransfers.validJsonFilePath(fromJson)) {
+                    errors.add(issue(
+                            ValidationCodes.REQUEST_BODY,
+                            path + ".download.from_json",
+                            "download.from_json " + FileTransfers.FROM_JSON_PATH_TYPE));
+                }
+                if (filenameJson != null && !FileTransfers.validJsonFilePath(filenameJson)) {
+                    errors.add(issue(
+                            ValidationCodes.REQUEST_BODY,
+                            path + ".download.filename_json",
+                            "download.filename_json " + FileTransfers.FROM_JSON_PATH_TYPE));
+                }
+                if (contentTypeJson != null && !FileTransfers.validJsonFilePath(contentTypeJson)) {
+                    errors.add(issue(
+                            ValidationCodes.REQUEST_BODY,
+                            path + ".download.content_type_json",
+                            "download.content_type_json " + FileTransfers.FROM_JSON_PATH_TYPE));
+                }
+                if (fromJson == null && (filenameJson != null || contentTypeJson != null)) {
+                    errors.add(issue(
+                            ValidationCodes.REQUEST_BODY,
+                            path + ".download",
+                            FileTransfers.FROM_JSON_META_REQUIRES_SOURCE));
                 }
             }
         }
@@ -2552,6 +2580,7 @@ public final class ConchValidator {
         boolean bodyFile = usesRequestKey(doc, "body_file");
         boolean download = usesRequestKey(doc, "download");
         boolean fallbackText = usesDownloadFallbackTextTypes(doc);
+        boolean fromJson = usesDownloadFromJson(doc);
         if (doc.auth() != null) {
             AliveCheck alive = doc.auth().aliveCheck();
             boolean inAuth = stepsUseKey(doc.auth().steps(), "multipart")
@@ -2595,6 +2624,9 @@ public final class ConchValidator {
                         FileTransfers.FALLBACK_TEXT_TYPES_VERSION));
             }
         }
+        if (fromJson && doc.minCrabVersion().compareTo(FileTransfers.V1_17) < 0) {
+            errors.add(issue(ValidationCodes.MIN_CRAB_VERSION, "min_crab_version", FileTransfers.FROM_JSON_VERSION));
+        }
     }
 
     static boolean usesRequestKey(ConchDoc doc, String key) {
@@ -2623,7 +2655,8 @@ public final class ConchValidator {
             for (Step step : FlowSteps.flat(action.steps())) {
                 if ("request".equals(step.type())
                         && used(step.def().get("download"))
-                        && !FileTransfers.hasFallbackTextTypes(step.def().get("download"))) {
+                        && !FileTransfers.hasFallbackTextTypes(step.def().get("download"))
+                        && !FileTransfers.hasFromJson(step.def().get("download"))) {
                     return true;
                 }
             }
@@ -2656,6 +2689,37 @@ public final class ConchValidator {
         }
         for (Step step : FlowSteps.flat(steps)) {
             if ("request".equals(step.type()) && FileTransfers.hasFallbackTextTypes(step.def().get("download"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean usesDownloadFromJson(ConchDoc doc) {
+        if (doc.auth() != null) {
+            if (stepsUseDownloadFromJson(doc.auth().steps()) || stepsUseDownloadFromJson(doc.auth().exchange())) {
+                return true;
+            }
+            AliveCheck alive = doc.auth().aliveCheck();
+            if (alive != null && alive.request() != null
+                    && FileTransfers.usesV17Download(alive.request().get("download"))) {
+                return true;
+            }
+        }
+        for (Action action : doc.actions().values()) {
+            if (action != null && stepsUseDownloadFromJson(action.steps())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean stepsUseDownloadFromJson(List<Step> steps) {
+        if (steps == null) {
+            return false;
+        }
+        for (Step step : FlowSteps.flat(steps)) {
+            if ("request".equals(step.type()) && FileTransfers.usesV17Download(step.def().get("download"))) {
                 return true;
             }
         }

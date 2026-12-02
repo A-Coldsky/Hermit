@@ -22,8 +22,10 @@ public final class CrabVersion {
      * 1.15.0 起可以载入能力步骤 {@code assert} 的 {@code on_fail: business_error} 和 {@code message}。
      * 1.16.0 起可以载入入参文件元数据 {@code input_files}、原始二进制上传 {@code request.body_file}
      * 以及 {@code request.download.fallback_text_types}。
+     * 1.17.0 起可以载入 {@code request.download.from_json}（及可选 {@code filename_json}、{@code content_type_json}），
+     * 支持从 JSON 响应的 Base64 或 Data URI 字段单遍流式解码存进文件暂存区。
      */
-    public static final SemVer CURRENT = SemVer.parse("1.16.0");
+    public static final SemVer CURRENT = SemVer.parse("1.17.0");
 
     private CrabVersion() {
     }

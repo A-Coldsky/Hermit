@@ -1183,7 +1183,7 @@ steps:
 
 ### 保留变量与作用域
 
-- **保留变量**：`input`、`input_files`、`credential`、`config`、`response`、`now`、`login`、`auth`、`loop` 是保留变量，不能通过 `set`/`extract`/`script.into`/`ask.into`/`collect` 覆盖；写入 `login`、`auth`、`loop` 或 `input_files` 的 message 分别是「不能写入保留变量 login」「不能写入保留变量 auth」「不能写入保留变量 loop」「不能写入保留变量 input_files」。
+- **保留变量**：`input`、`input_files`、`credential`、`config`、`response`、`now`、`login`、`auth`、`loop` 是保留变量，不能通过 `set`/`extract`/`script.into`/`ask.into`/`collect` 覆盖；写入 `login`、`auth`、`loop` 或 `input_files` 的 message 分别是「不能写入保留变量 login」「不能写入保留变量 auth」「不能写入保留变量 loop」「不能写入保留变量 input_files」。 `input_files` 只在声明 `min_crab_version` 不低于 1.16.0 的包里是保留变量：更低版本、自己写过这个变量的旧包继续把它当普通变量，升级 Crab 后照常载入。
 - **步骤内传递与入参校验**：`request` 更新 `response`，`extract`/`set`/`script.into` 产生同一步骤列表内后续步骤可用的变量（如登录里先提取 `viewstate` 再写 `{{viewstate}}`）。`{{input.page}}` 须在该能力的 `input` 中声明，否则报 `UNDECLARED_INPUT` 并带行号；登录步骤里的 `{{input.字段}}` 要求每个能力都声明该字段。
 - **未声明检查与 `default`**：`{{name | default(...)}}` 中未先声明的名字不算 `UNDECLARED_VARIABLE`（例如 `{{token | default('')}}`），但没加 `default` 的未声明名字（如 `{{vars.token}}`、`{{token}}`、`{{auth.token}}`）会在 `hermit_dev__validate` 报错并带行号；能力步骤直接引用只在登录步骤里声明、又没有 `default` 的名字，错误是「能力不能引用登录步骤里的变量。」（跨登录应改写 `{{login.名字}}`）。`credential.*` 和 `config.*` 不会因为加了 `default` 就放过未声明的凭证或配置。试跑遇到未定义变量时会点名该变量，不会报成上游故障。
 

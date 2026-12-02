@@ -133,7 +133,8 @@ public final class DevTraceStore {
     }
 
     /**
-     * Lists recent developer trace summaries ordered newest-first without loading full trace bodies.
+     * Lists recent developer trace summaries ordered newest-first, extracting lightweight outcome metadata
+     * (ok, errorCode, timedOut, durationMs) from stored trace bodies without returning full step logs.
      * Callers must filter results through their own authorization checks.
      */
     public List<TraceSummary> listRecent(String conch, String action, int limit) {
@@ -142,7 +143,7 @@ public final class DevTraceStore {
         String cleanAction = action == null || action.isBlank() ? null : action.trim();
         return Db.transaction(dataSource, connection -> {
             StringBuilder sql = new StringBuilder("""
-                    SELECT trace_id, origin, conch, account, action, created_at, expires_at
+                    SELECT trace_id, origin, conch, account, action, created_at, expires_at, body
                     FROM dev_traces
                     WHERE origin = 'LOCAL'
                     """);
@@ -165,6 +166,7 @@ public final class DevTraceStore {
                 ArrayList<TraceSummary> rows = new ArrayList<>();
                 try (ResultSet resultSet = statement.executeQuery()) {
                     while (resultSet.next()) {
+                        OutcomeSummary meta = parseOutcomeSummary(resultSet.getString("body"));
                         rows.add(new TraceSummary(
                                 resultSet.getString("trace_id"),
                                 Origin.valueOf(resultSet.getString("origin")),
@@ -172,12 +174,67 @@ public final class DevTraceStore {
                                 resultSet.getString("account"),
                                 resultSet.getString("action"),
                                 Db.instant(resultSet, "created_at"),
-                                Db.instant(resultSet, "expires_at")));
+                                Db.instant(resultSet, "expires_at"),
+                                meta.ok(),
+                                meta.errorCode(),
+                                meta.timedOut(),
+                                meta.durationMs()));
                     }
                 }
                 return List.copyOf(rows);
             }
         });
+    }
+
+    private record OutcomeSummary(Boolean ok, String errorCode, Boolean timedOut, Long durationMs) {
+        static final OutcomeSummary EMPTY = new OutcomeSummary(null, null, null, null);
+    }
+
+    private static OutcomeSummary parseOutcomeSummary(String body) {
+        if (body == null || body.isBlank()) {
+            return OutcomeSummary.EMPTY;
+        }
+        try {
+            com.fasterxml.jackson.databind.JsonNode root = dev.hermit.crab.runtime.ApiJson.tree(body);
+            if (!root.isObject()) {
+                return OutcomeSummary.EMPTY;
+            }
+            com.fasterxml.jackson.databind.JsonNode outcome = root.get("outcome");
+            if (outcome != null && outcome.isObject()) {
+                Boolean ok = outcome.has("ok") && outcome.get("ok").isBoolean() ? outcome.get("ok").asBoolean() : null;
+                String errorCode = outcome.has("errorCode") && outcome.get("errorCode").isTextual()
+                        ? outcome.get("errorCode").asText()
+                        : null;
+                Boolean timedOut = outcome.has("timedOut") && outcome.get("timedOut").isBoolean()
+                        ? outcome.get("timedOut").asBoolean()
+                        : (root.has("timeout") && root.get("timeout").isObject() ? Boolean.TRUE : null);
+                Long durationMs = outcome.has("durationMs") && outcome.get("durationMs").isNumber()
+                        ? outcome.get("durationMs").asLong()
+                        : null;
+                return new OutcomeSummary(ok, errorCode, timedOut, durationMs);
+            }
+            if (root.has("timeout") && root.get("timeout").isObject()) {
+                com.fasterxml.jackson.databind.JsonNode timeout = root.get("timeout");
+                Long elapsed = timeout.has("elapsedMs") && timeout.get("elapsedMs").isNumber()
+                        ? timeout.get("elapsedMs").asLong()
+                        : null;
+                return new OutcomeSummary(Boolean.FALSE, "TIMEOUT", Boolean.TRUE, elapsed);
+            }
+            if ("jsonrpc".equals(root.path("kind").asText())) {
+                com.fasterxml.jackson.databind.JsonNode err = root.get("error");
+                boolean hasErr = err != null && !err.isNull();
+                String errorCode = hasErr && err.isObject() && err.has("code") && err.get("code").isTextual()
+                        ? err.get("code").asText()
+                        : null;
+                Long durationMs = root.has("durationMs") && root.get("durationMs").isNumber()
+                        ? root.get("durationMs").asLong()
+                        : null;
+                return new OutcomeSummary(!hasErr, errorCode, "TIMEOUT".equals(errorCode), durationMs);
+            }
+        } catch (RuntimeException ignored) {
+            // 损坏或旧格式追踪体忽略摘要提取，不影响列表返回。
+        }
+        return OutcomeSummary.EMPTY;
     }
 
     public int count() {
@@ -349,8 +406,23 @@ public final class DevTraceStore {
             String account,
             String action,
             Instant createdAt,
-            Instant expiresAt
+            Instant expiresAt,
+            Boolean ok,
+            String errorCode,
+            Boolean timedOut,
+            Long durationMs
     ) {
+        public TraceSummary(
+                String traceId,
+                Origin origin,
+                String conch,
+                String account,
+                String action,
+                Instant createdAt,
+                Instant expiresAt
+        ) {
+            this(traceId, origin, conch, account, action, createdAt, expiresAt, null, null, null, null);
+        }
     }
 
     /**

@@ -589,8 +589,9 @@ final class McpCatalog {
         body.put("readOnly", CapabilityHttp.readOnly(action));
         putKind(body, action.kind());
         body.put("idempotent", action.idempotent());
+        body.put("supportsIdempotencyKey", directSupportsIdempotency(action));
         body.put("inputSchema", action.inputJsonSchema());
-        body.put("output", action.output());
+        body.put("output", publicOutput(action.output()));
         if (action.tool() != null && action.tool().outputSchema() != null) {
             // 转发的 MCP 工具没有 output 字段表，返回结构在上游声明的 outputSchema 里。
             body.put("outputSchema", stripDialect(action.tool().outputSchema()));
@@ -604,6 +605,33 @@ final class McpCatalog {
         }
         body.put("examples", examples);
         return Optional.of(body);
+    }
+
+    /** 剥离规则内部用于渲染返回值的 value 模板字段（如 value: "{{var}}"），只给外部调用方返回字段类型与说明。 */
+    private static Map<String, Object> publicOutput(Map<String, Object> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return Map.of();
+        }
+        LinkedHashMap<String, Object> cleaned = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : raw.entrySet()) {
+            cleaned.put(entry.getKey(), stripInternalOutputValue(entry.getValue(), 0));
+        }
+        return cleaned;
+    }
+
+    private static Object stripInternalOutputValue(Object node, int depth) {
+        if (depth > 8 || !(node instanceof Map<?, ?> map)) {
+            return node;
+        }
+        LinkedHashMap<String, Object> copy = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            String key = String.valueOf(entry.getKey());
+            if ("value".equals(key)) {
+                continue;
+            }
+            copy.put(key, stripInternalOutputValue(entry.getValue(), depth + 1));
+        }
+        return copy;
     }
 
     private static List<ConchRegistry.Active> conches(List<CapabilityRef> visible) {
@@ -886,6 +914,10 @@ final class McpCatalog {
         itemProps.put("action", Map.of("type", "string"));
         itemProps.put("createdAt", Map.of("type", "string"));
         itemProps.put("expiresAt", Map.of());
+        itemProps.put("ok", Map.of("type", "boolean"));
+        itemProps.put("errorCode", Map.of("type", "string"));
+        itemProps.put("timedOut", Map.of("type", "boolean"));
+        itemProps.put("durationMs", Map.of("type", "integer"));
         LinkedHashMap<String, Object> activeProps = new LinkedHashMap<>();
         activeProps.put("origin", Map.of("type", "string"));
         activeProps.put("conch", Map.of("type", "string"));
@@ -894,6 +926,7 @@ final class McpCatalog {
         activeProps.put("phase", Map.of("type", "string"));
         activeProps.put("exclusive", Map.of("type", "boolean"));
         activeProps.put("elapsedMs", Map.of("type", "integer"));
+        activeProps.put("waitingCount", Map.of("type", "integer"));
         activeProps.put("traceId", Map.of("type", "string"));
         LinkedHashMap<String, Object> engineProps = new LinkedHashMap<>();
         engineProps.put("capabilityTimeoutSeconds", Map.of("type", "integer"));
@@ -1510,6 +1543,7 @@ final class McpCatalog {
         properties.put("readOnly", Map.of("type", "boolean"));
         putKindSchema(properties);
         properties.put("idempotent", Map.of("type", "boolean"));
+        properties.put("supportsIdempotencyKey", Map.of("type", "boolean"));
         properties.put("inputSchema", Map.of("type", "object"));
         properties.put("output", Map.of("type", "object"));
         properties.put("outputSchema", Map.of("type", "object"));
@@ -1706,7 +1740,8 @@ final class McpCatalog {
         schema.put("minLength", 1);
         schema.put("maxLength", dev.hermit.crab.runtime.IdempotencyKeys.MAX_LENGTH);
         schema.put("description",
-                "可选（仅对 POST 写操作生效）。1–128 个可见 ASCII 字符的幂等键，用于超时或断连重试时防止重复提交："
+                "可选（仅对支持幂等键的写操作生效，详见 describe_capability 的 supportsIdempotencyKey）。"
+                        + "1–128 个可见 ASCII 字符的幂等键，用于超时或断连重试时防止重复提交："
                         + "重试同一笔操作必须复用同一个随机键，不同操作换新键或省略。");
         return schema;
     }

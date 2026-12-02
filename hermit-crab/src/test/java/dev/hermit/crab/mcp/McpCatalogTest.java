@@ -257,6 +257,23 @@ class McpCatalogTest {
         List<java.util.Map<String, Object>> byShortTitle = (List<java.util.Map<String, Object>>)
                 catalog.search(devKey, "生成测试用文件", null, null, false, true).get("matches");
         assertThat(byShortTitle).extracting(row -> (String) row.get("name")).contains("hermit_dev__stage_text_file");
+
+        McpSchema.Tool describeTool = catalog.tools(ALL_KEY, "2025-11-25").stream()
+                .filter(t -> McpCatalog.DESCRIBE.equals(t.name()))
+                .findFirst().orElseThrow();
+        java.util.Map<String, Object> describeProps = (java.util.Map<String, Object>) describeTool.outputSchema().get("properties");
+        assertThat(describeProps).containsKey("supportsIdempotencyKey");
+
+        McpSchema.Tool debugTraceList = catalog.devTools(devKey, true, true).stream()
+                .filter(t -> McpCatalog.DEBUG_TRACE_LIST.equals(t.name()))
+                .findFirst().orElseThrow();
+        java.util.Map<String, Object> listOutProps = (java.util.Map<String, Object>) debugTraceList.outputSchema().get("properties");
+        java.util.Map<String, Object> traceItemProps = (java.util.Map<String, Object>)
+                ((java.util.Map<String, Object>) ((java.util.Map<String, Object>) listOutProps.get("traces")).get("items")).get("properties");
+        assertThat(traceItemProps).containsKeys("ok", "errorCode", "timedOut", "durationMs");
+        java.util.Map<String, Object> activeItemProps = (java.util.Map<String, Object>)
+                ((java.util.Map<String, Object>) ((java.util.Map<String, Object>) listOutProps.get("activeCalls")).get("items")).get("properties");
+        assertThat(activeItemProps).containsKey("waitingCount");
     }
 
     private static String groupedYaml(String conch, int ungroupedCount) {

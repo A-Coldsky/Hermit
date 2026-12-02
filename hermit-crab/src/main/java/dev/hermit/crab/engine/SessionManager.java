@@ -16,6 +16,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
@@ -814,7 +815,14 @@ public final class SessionManager implements AutoCloseable {
             if (wait <= 0) {
                 return false;
             }
-            if (!state.lock.tryLock(wait, TimeUnit.NANOSECONDS)) {
+            boolean acquired;
+            state.jar.waiters.incrementAndGet();
+            try {
+                acquired = state.lock.tryLock(wait, TimeUnit.NANOSECONDS);
+            } finally {
+                state.jar.waiters.decrementAndGet();
+            }
+            if (!acquired) {
                 return false;
             }
             if (closed) {
@@ -1066,7 +1074,14 @@ public final class SessionManager implements AutoCloseable {
             if (wait <= 0) {
                 return false;
             }
-            if (!state.gate.readLock().tryLock(wait, TimeUnit.NANOSECONDS)) {
+            boolean acquiredRead;
+            state.jar.waiters.incrementAndGet();
+            try {
+                acquiredRead = state.gate.readLock().tryLock(wait, TimeUnit.NANOSECONDS);
+            } finally {
+                state.jar.waiters.decrementAndGet();
+            }
+            if (!acquiredRead) {
                 return false;
             }
             if (closed) {
@@ -1088,7 +1103,14 @@ public final class SessionManager implements AutoCloseable {
             if (wait <= 0) {
                 return false;
             }
-            if (!state.lock.tryLock(wait, TimeUnit.NANOSECONDS)) {
+            boolean acquiredWrite;
+            state.jar.waiters.incrementAndGet();
+            try {
+                acquiredWrite = state.lock.tryLock(wait, TimeUnit.NANOSECONDS);
+            } finally {
+                state.jar.waiters.decrementAndGet();
+            }
+            if (!acquiredWrite) {
                 return false;
             }
             if (closed) {
@@ -1570,7 +1592,8 @@ public final class SessionManager implements AutoCloseable {
             boolean exclusive,
             String action,
             String phase,
-            String traceId
+            String traceId,
+            int waitingCount
     ) {
     }
 
@@ -1664,11 +1687,12 @@ public final class SessionManager implements AutoCloseable {
             return LockSnapshot.IDLE;
         }
         long nowNanos = System.nanoTime();
+        int waiting = Math.max(jar.waiters.get(), jar.gate.getQueueLength());
         ActiveEntry exclusive = jar.exclusiveHolder;
-        InFlight holder = exclusive == null ? null : exclusive.snapshot(nowNanos);
+        InFlight holder = exclusive == null ? null : exclusive.snapshot(nowNanos, waiting);
         ArrayList<InFlight> sharedList = new ArrayList<>();
         for (ActiveEntry item : jar.sharedHolders.values()) {
-            sharedList.add(item.snapshot(nowNanos));
+            sharedList.add(item.snapshot(nowNanos, waiting));
         }
         boolean writeLocked = holder != null || jar.gate.isWriteLocked();
         int readCount = Math.max(sharedList.size(), jar.gate.getReadLockCount());
@@ -1677,7 +1701,7 @@ public final class SessionManager implements AutoCloseable {
                 busy,
                 writeLocked,
                 readCount,
-                jar.gate.getQueueLength(),
+                waiting,
                 holder,
                 List.copyOf(sharedList));
     }
@@ -1706,12 +1730,13 @@ public final class SessionManager implements AutoCloseable {
         if (jar == null || visited.put(jar, Boolean.TRUE) != null) {
             return;
         }
+        int waiting = Math.max(jar.waiters.get(), jar.gate.getQueueLength());
         ActiveEntry exclusive = jar.exclusiveHolder;
         if (exclusive != null) {
-            out.add(exclusive.snapshot(nowNanos));
+            out.add(exclusive.snapshot(nowNanos, waiting));
         }
         for (ActiveEntry sharedEntry : jar.sharedHolders.values()) {
-            out.add(sharedEntry.snapshot(nowNanos));
+            out.add(sharedEntry.snapshot(nowNanos, waiting));
         }
     }
 
@@ -1742,9 +1767,9 @@ public final class SessionManager implements AutoCloseable {
             this.traceId = traceId;
         }
 
-        InFlight snapshot(long nowNanos) {
+        InFlight snapshot(long nowNanos, int waitingCount) {
             long elapsedMs = Math.max(0L, TimeUnit.NANOSECONDS.toMillis(nowNanos - startedNanos));
-            return new InFlight(key, startedAt, elapsedMs, exclusive, action, phase, traceId);
+            return new InFlight(key, startedAt, elapsedMs, exclusive, action, phase, traceId, Math.max(0, waitingCount));
         }
     }
 
@@ -1754,6 +1779,8 @@ public final class SessionManager implements AutoCloseable {
         final String identity;
         /** 写锁是原来的账号锁。读锁只给打开 concurrent_reads 的只读能力，持有期间不登录、不清会话。 */
         final ReentrantReadWriteLock gate = new ReentrantReadWriteLock(true);
+        /** 正在排队等待该罐锁的调用数（无锁读取，供 activeCalls 排障展示）。 */
+        final AtomicInteger waiters = new AtomicInteger();
         /** 并行的只读调用会同时写它。 */
         final Set<String> seenCookieValues = java.util.Collections.synchronizedSet(new LinkedHashSet<>());
         volatile ActiveEntry exclusiveHolder;

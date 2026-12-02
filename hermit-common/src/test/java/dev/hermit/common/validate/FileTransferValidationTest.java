@@ -245,12 +245,22 @@ class FileTransferValidationTest {
                             filename_json: "$.data.name"
                             content_type_json: "$['content-type']"
                             filename: fallback.xlsx
-                            fallback_text_types: ["text/html"]
                 """;
         // Version gate: 1.16.0 rejected, 1.17.0 accepted
         assertThat(messages(validate17(http("1.16.0", "", fromJsonSteps))))
                 .containsExactly(FileTransfers.FROM_JSON_VERSION);
         assertThat(validate17(http("1.17.0", "", fromJsonSteps)).errors()).isEmpty();
+
+        // from_json and fallback_text_types are mutually exclusive
+        assertThat(messages(validate17(http("1.17.0", "", """
+                      - request:
+                          method: POST
+                          path: /export
+                          download:
+                            from_json: "$.data.file"
+                            fallback_text_types: ["application/json", "text/html"]
+                """))))
+                .containsExactly(FileTransfers.FROM_JSON_EXCLUSIVE);
 
         // filename_json / content_type_json without from_json rejected
         assertThat(messages(validate17(http("1.17.0", "", """

@@ -469,6 +469,242 @@ class TimeoutDiagnosticsTest {
         }
     }
 
+    @Test
+    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    void mixedLockWaitReportsLockWaitMsWaitingCountAndExchangePhaseTimeout() throws Exception {
+        CountDownLatch holdEntered = new CountDownLatch(1);
+        CountDownLatch releaseHold = new CountDownLatch(1);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        ExecutorService executor = daemonPool("timeout-mixed");
+        server.setExecutor(executor);
+        server.createContext("/hold", exchange -> {
+            holdEntered.countDown();
+            try {
+                releaseHold.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+            reply(exchange, 200, "{\"ok\":\"done\"}");
+        });
+        server.createContext("/slow", exchange -> {
+            try (exchange) {
+                exchange.sendResponseHeaders(200, 0);
+                OutputStream out = exchange.getResponseBody();
+                for (int i = 0; i < 40; i++) {
+                    out.write('x');
+                    out.flush();
+                    Thread.sleep(60);
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        server.createContext("/sso-ok", exchange -> {
+            exchange.getResponseHeaders().add("Set-Cookie", "SSO=ok-1234; Path=/");
+            reply(exchange, 200, "{\"ok\":true}");
+        });
+        server.createContext("/exchange-slow", exchange -> {
+            try (exchange) {
+                exchange.sendResponseHeaders(200, 0);
+                OutputStream out = exchange.getResponseBody();
+                for (int i = 0; i < 40; i++) {
+                    out.write('e');
+                    out.flush();
+                    Thread.sleep(60);
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        server.start();
+        try {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            ConchDoc holdDoc = ConchParser.parse("""
+                    conch: mixed_oa
+                    version: 1.0.0
+                    driver: http
+                    min_crab_version: 1.17.0
+                    base_url: %s
+                    title: 混合超时测试
+                    description: 验证等锁后步骤超时拆分 lockWaitMs
+                    credentials: {}
+                    actions:
+                      hold:
+                        title: 占锁
+                        description: 占锁测试
+                        steps:
+                          - request: { method: GET, path: /hold }
+                          - set: { ok: "yes" }
+                        output: { ok: { type: string, description: 结果 } }
+                        examples: [{ input: {}, output: { ok: yes } }]
+                        notes: 测试
+                        related: []
+                      slow:
+                        title: 慢步
+                        description: 慢步骤
+                        steps:
+                          - request: { method: GET, path: /slow }
+                          - set: { ok: "yes" }
+                        output: { ok: { type: string, description: 结果 } }
+                        examples: [{ input: {}, output: { ok: yes } }]
+                        notes: 测试
+                        related: []
+                    """.formatted(base));
+            ConchDoc authDoc = ConchParser.parse("""
+                    conch: fast_sso
+                    version: 1.0.0
+                    driver: auth
+                    min_crab_version: 1.17.0
+                    title: 授权器
+                    description: 快速登录授权器
+                    credentials: {}
+                    auth:
+                      origins: ["%s"]
+                      allow_hosts: ["%s"]
+                      exports:
+                        tok: { description: 票据 }
+                      steps:
+                        - request: { method: GET, url: "%s/sso-ok" }
+                        - set: { tok: "sso-tok-1234" }
+                      alive_check:
+                        request: { method: GET, url: "%s/sso-ok" }
+                    """.formatted(base, base, base, base));
+            ConchDoc exchangeBizDoc = ConchParser.parse("""
+                    conch: exchange_biz
+                    version: 1.0.0
+                    driver: http
+                    min_crab_version: 1.17.0
+                    base_url: %s
+                    title: 慢换票业务包
+                    description: 验证 auth.exchange 超时报换票阶段
+                    credentials: {}
+                    auth:
+                      use: fast_sso
+                      min_version: 1.0.0
+                      exchange:
+                        - request: { method: GET, path: /exchange-slow }
+                    actions:
+                      run:
+                        title: 执行
+                        description: 执行接口
+                        steps:
+                          - set: { ok: "yes" }
+                        output: { ok: { type: string, description: 结果 } }
+                        examples: [{ input: {}, output: { ok: yes } }]
+                        notes: 测试
+                        related: []
+                    """.formatted(base));
+            SessionKey ssoKey = new SessionKey(Origin.LOCAL, "fast_sso", "sso_u");
+            SessionKey bizKey = new SessionKey(Origin.LOCAL, "exchange_biz", "biz_u");
+            Map<SessionKey, String> sharedMap = new ConcurrentHashMap<>();
+            sharedMap.put(ssoKey, "auth:fast_sso");
+            sharedMap.put(bizKey, "auth:fast_sso");
+            SharedSessions shared = new SharedSessions() {
+                @Override
+                public String identityOf(SessionKey key) {
+                    return sharedMap.get(key);
+                }
+
+                @Override
+                public boolean borrows(SessionKey key) {
+                    return bizKey.equals(key);
+                }
+
+                @Override
+                public List<SessionKey> members(String identity) {
+                    return sharedMap.entrySet().stream()
+                            .filter(e -> identity.equals(e.getValue()))
+                            .map(Map.Entry::getKey)
+                            .toList();
+                }
+
+                @Override
+                public List<StoredCookie> load(String identity) {
+                    return List.of();
+                }
+
+                @Override
+                public void save(String identity, List<StoredCookie> cookies) {
+                }
+
+                @Override
+                public void delete(String identity) {
+                }
+            };
+            EngineSettings settings = new EngineSettings(Duration.ofSeconds(4), Duration.ofMinutes(10), 3);
+            AtomicReference<String> traceRef = new AtomicReference<>();
+            try (SessionManager sessions = new SessionManager(
+                    new NopSessionPersistence(), new NopLoginSnapshotStore(), shared, settings, Clock.systemUTC())) {
+                ConchRegistry registry = new ConchRegistry();
+                registry.put(holdDoc, Origin.LOCAL);
+                registry.put(authDoc, Origin.LOCAL);
+                registry.put(exchangeBizDoc, Origin.LOCAL);
+                RuleEngine engine = new RuleEngine(registry, sessions, settings);
+                engine.bindDevTraceSink(capturingSink(traceRef));
+                engine.useAuthBindings((key, conch, site) -> bizKey.equals(key)
+                        ? new AuthBindings.BoundAuth(ssoKey, authDoc, Map.of(), Map.of(), Set.of())
+                        : null);
+
+                // 1) first 占锁，second 等锁 600ms 后放行 first，second 拿到锁再进入 /slow 撞 900ms deadline
+                Future<ExecutionResult> first = executor.submit(() -> engine.execute(EngineTestSupport.request(
+                        Origin.LOCAL, "mixed_oa", "hold", "alice", Map.of(),
+                        new EngineTestSupport.MapAccount(Map.of(), Map.of()))));
+                assertThat(holdEntered.await(5, TimeUnit.SECONDS)).isTrue();
+
+                engine.setCapabilityTimeout(Duration.ofMillis(900));
+                Future<ExecutionResult> second = executor.submit(() -> engine.execute(EngineTestSupport.request(
+                        Origin.LOCAL, "mixed_oa", "slow", "alice", Map.of(),
+                        new EngineTestSupport.MapAccount(Map.of(), Map.of()))));
+
+                // 轮询等待 second 排队并验证 activeCalls.waitingCount >= 1
+                long waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+                int seenWaiting = 0;
+                while (System.nanoTime() < waitDeadline) {
+                    List<SessionManager.InFlight> active = sessions.activeCalls();
+                    if (!active.isEmpty() && active.get(0).waitingCount() > 0) {
+                        seenWaiting = active.get(0).waitingCount();
+                        break;
+                    }
+                    Thread.sleep(20);
+                }
+                assertThat(seenWaiting).isGreaterThanOrEqualTo(1);
+                Thread.sleep(600);
+                releaseHold.countDown();
+                assertThat(first.get(5, TimeUnit.SECONDS).success()).isTrue();
+
+                ExecutionResult secondRes = second.get(5, TimeUnit.SECONDS);
+                assertThat(secondRes.success()).isFalse();
+                assertThat(secondRes.error().code()).isEqualTo(ErrorCode.TIMEOUT);
+                assertThat(secondRes.error().message())
+                        .startsWith("执行超时：停在第 0 步 request")
+                        .contains("其中等待账号锁");
+                JsonNode mixedTrace = ApiJson.tree(traceRef.get());
+                assertThat(mixedTrace.path("lockWaitMs").asLong()).isGreaterThanOrEqualTo(500L);
+                assertThat(mixedTrace.path("timeout").path("lockWaitMs").asLong()).isGreaterThanOrEqualTo(500L);
+                assertThat(mixedTrace.path("outcome").path("ok").asBoolean()).isFalse();
+                assertThat(mixedTrace.path("outcome").path("timedOut").asBoolean()).isTrue();
+                assertThat(mixedTrace.path("outcome").path("errorCode").asText()).isEqualTo("TIMEOUT");
+
+                // 2) 授权器快速登录成功、业务包 auth.exchange 慢超时 -> 报「换票第 0 步 request」与 phase=exchange
+                engine.setCapabilityTimeout(Duration.ofMillis(350));
+                traceRef.set(null);
+                ExecutionResult exchangeTimeout = engine.execute(EngineTestSupport.request(
+                        Origin.LOCAL, "exchange_biz", "run", "biz_u", Map.of(),
+                        new EngineTestSupport.MapAccount(Map.of(), Map.of())));
+                assertThat(exchangeTimeout.success()).isFalse();
+                assertThat(exchangeTimeout.error().code()).isEqualTo(ErrorCode.TIMEOUT);
+                assertThat(exchangeTimeout.error().message())
+                        .startsWith("执行超时：停在换票第 0 步 request");
+                JsonNode exTrace = ApiJson.tree(traceRef.get());
+                assertThat(exTrace.path("timeout").path("phase").asText()).isEqualTo("exchange");
+            }
+        } finally {
+            releaseHold.countDown();
+            server.stop(0);
+            executor.shutdownNow();
+        }
+    }
+
     private static String simpleConch(String name, String base, String path) {
         return """
                 conch: %s

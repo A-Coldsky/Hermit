@@ -1044,6 +1044,12 @@ public final class ConchValidator {
                             path + ".download",
                             FileTransfers.FROM_JSON_META_REQUIRES_SOURCE));
                 }
+                if (fromJson != null && fallback != null) {
+                    errors.add(issue(
+                            ValidationCodes.REQUEST_BODY,
+                            path + ".download",
+                            FileTransfers.FROM_JSON_EXCLUSIVE));
+                }
             }
         }
         if (warnings != null

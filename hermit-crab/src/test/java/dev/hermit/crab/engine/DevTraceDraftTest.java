@@ -473,6 +473,76 @@ class DevTraceDraftTest {
         }
     }
 
+    @Test
+    void preservesComputedFileSha256OutcomeLockWaitMsAndMasksUploadTokensWithoutFilesSegment() throws Exception {
+        String sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        DevTraceDraft draft = new DevTraceDraft(Instant.parse("2026-12-02T00:00:00Z"));
+        draft.outcome(true, null, 123L, false);
+        draft.lockWaitMs(640L);
+        draft.timeout("step_deadline", "action", 0, "request", 5000L, 5000L, 640L);
+        LinkedHashMap<String, Object> req = new LinkedHashMap<>(DevTraceDraft.requestPiece(
+                Map.of("method", "POST", "path", "/export"), "POST", "/export", 200, Map.of(),
+                "{\"sha\":\"" + sha + "\"}"));
+        req.put("credentialBearing", Boolean.TRUE);
+        LinkedHashMap<String, Object> fileMeta = new LinkedHashMap<>();
+        fileMeta.put("fileId", "f_keep_1");
+        fileMeta.put("name", "report.bin");
+        fileMeta.put("size", 1024);
+        fileMeta.put("mime", "application/octet-stream");
+        fileMeta.put("sha256", sha);
+        req.put("file", fileMeta);
+        draft.add("action", 0, 50, req);
+
+        // Even if sha was collected as a derived secret from a credential-bearing response, Crab's computed file.sha256 stays readable.
+        String rendered = draft.render(Redactor.of(Set.of(sha)), List.of(), false);
+        JsonNode root = ApiJson.tree(rendered);
+        assertThat(root.path("outcome").path("ok").asBoolean()).isTrue();
+        assertThat(root.path("outcome").path("timedOut").asBoolean()).isFalse();
+        assertThat(root.path("outcome").path("durationMs").asLong()).isEqualTo(123L);
+        assertThat(root.path("lockWaitMs").asLong()).isEqualTo(640L);
+        assertThat(root.path("timeout").path("lockWaitMs").asLong()).isEqualTo(640L);
+        assertThat(root.path("steps").get(0).path("file").path("sha256").asText()).isEqualTo(sha);
+
+        // RuleEngine log/error scrubber must redact /api/-/uploads/<token> even when "files" is absent from text.
+        String uploadToken = "uploadTicketSecretToken987654321";
+        String yaml = """
+                conch: upload_mask_check
+                version: 1.0.0
+                driver: http
+                min_crab_version: 1.15.0
+                title: 掩码检查
+                description: 校验错误信息中的上传票据脱敏
+                credentials: {}
+                actions:
+                  fail_with_upload_url:
+                    title: 触发业务错误
+                    description: 错误消息包含上传链接
+                    steps:
+                      - set: { msg: "bad http://127.0.0.1:7777/api/-/uploads/%s" }
+                      - assert:
+                          equals: { msg: "ok" }
+                          on_fail: business_error
+                          message: "{{msg}}"
+                    output: { ok: { type: string, description: 结果 } }
+                    examples: [{ input: {}, output: { ok: yes } }]
+                    notes: 测试
+                    related: []
+                """.formatted(uploadToken);
+        ConchDoc doc = ConchParser.parse(yaml);
+        try (SessionManager sessions = new SessionManager()) {
+            ConchRegistry registry = new ConchRegistry();
+            registry.put(doc, Origin.LOCAL);
+            RuleEngine engine = new RuleEngine(registry, sessions);
+            ExecutionResult res = engine.execute(EngineTestSupport.request(
+                    Origin.LOCAL, "upload_mask_check", "fail_with_upload_url", "alice", Map.of(),
+                    new EngineTestSupport.MapAccount(Map.of(), Map.of("base_url", "http://127.0.0.1:9"))));
+            assertThat(res.success()).isFalse();
+            assertThat(res.error().message())
+                    .contains("/api/-/uploads/***")
+                    .doesNotContain(uploadToken);
+        }
+    }
+
     private static String shaped(int length, int separatorAt, char separator) {
         StringBuilder raw = new StringBuilder(length);
         String alphabet = "Qq9Z";

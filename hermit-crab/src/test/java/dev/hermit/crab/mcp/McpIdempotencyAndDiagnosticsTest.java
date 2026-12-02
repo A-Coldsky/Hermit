@@ -88,11 +88,24 @@ class McpIdempotencyAndDiagnosticsTest {
             assertThat(tool(tools, McpCatalog.SEARCH).path("inputSchema").path("properties").path("group").path("description").asText())
                     .contains("不要带规则包名前缀");
 
-            // 2) call_capability 传 idempotencyKey 作为未知字段直接拒绝。
+            // 1.5) describe_capability 暴露 supportsIdempotencyKey 并剥离内部 output.*.value 模板。
+            JsonNode sendDesc = structured(server.rpc(devKey.plaintext(), session, 201, "tools/call", Map.of(
+                    "name", McpCatalog.DESCRIBE,
+                    "arguments", Map.of("name", "mail_sys__send"))));
+            assertThat(sendDesc.path("supportsIdempotencyKey").asBoolean()).isTrue();
+            assertThat(sendDesc.path("output").path("seq").has("value")).isFalse();
+            assertThat(sendDesc.path("output").path("seq").path("type").asText()).isEqualTo("integer");
+            JsonNode pingDesc = structured(server.rpc(devKey.plaintext(), session, 202, "tools/call", Map.of(
+                    "name", McpCatalog.DESCRIBE,
+                    "arguments", Map.of("name", "mail_sys__ping"))));
+            assertThat(pingDesc.path("supportsIdempotencyKey").asBoolean()).isFalse();
+
+            // 2) call_capability 传 idempotencyKey 给出专用中文提示直接拒绝。
             JsonNode readReject = toolError(server.rpc(devKey.plaintext(), session, 3, "tools/call", Map.of(
                     "name", McpCatalog.CALL,
                     "arguments", Map.of("name", "mail_sys__ping", "idempotencyKey", "k-read-1"))));
             assertThat(readReject.path("code").asText()).isEqualTo("INVALID_INPUT");
+            assertThat(readReject.path("message").asText()).contains("只读调用").contains("idempotencyKey");
 
             // 3) 首次写调用执行一次，无 Idempotent-Replayed 头。
             LinkedHashMap<String, Object> args1 = new LinkedHashMap<>();
@@ -130,7 +143,7 @@ class McpIdempotencyAndDiagnosticsTest {
             assertThat(replayResult.path("content")).hasSize(2);
             assertThat(replayResult.path("content").get(1).path("text").asText()).contains("幂等回放");
 
-            // 5) 同一 idempotencyKey + 不同 arguments → IDEMPOTENCY_CONFLICT，且不打上游。
+            // 5) 同一 idempotencyKey + 不同 arguments → IDEMPOTENCY_CONFLICT（中文主消息），且不打上游。
             JsonNode conflict = toolError(server.rpc(devKey.plaintext(), session, 6, "tools/call", Map.of(
                     "name", McpCatalog.CALL_WRITE,
                     "arguments", Map.of(
@@ -139,6 +152,7 @@ class McpIdempotencyAndDiagnosticsTest {
                             "idempotencyKey", "mail-key-001"))));
             assertThat(sendHits.get()).isEqualTo(1);
             assertThat(conflict.path("code").asText()).isEqualTo("IDEMPOTENCY_CONFLICT");
+            assertThat(conflict.path("message").asText()).contains("同一个 idempotencyKey");
             assertThat(conflict.path("hint").asText()).contains("idempotencyKey");
 
             // 6) call_sensitive_capability 同样支持幂等键并安全回放。
@@ -358,15 +372,26 @@ class McpIdempotencyAndDiagnosticsTest {
             assertThat(guide.path("engine").path("capabilityTimeoutSeconds").asInt()).isEqualTo(42);
             assertThat(guide.path("engine").path("capabilityTimeoutSource").asText()).isEqualTo("override");
 
-            // 2) 发起阻塞调用，期间 fullDev 的 hermit_dev__debug_trace_list 看到 slow_oa 在途调用，
+            // 2) 发起阻塞调用并排起第 2 个等待调用，验证 activeCalls.waitingCount >= 1，
             //    而只授权了 other_oa 的 scopedDev 看不到 slow_oa（但仍能看到 engine 配置）。
             Future<HttpResponse<String>> running = pool.submit(() -> server.rpc(fullDev.plaintext(), fullSession, 3, "tools/call",
                     Map.of("name", McpCatalog.CALL, "arguments", Map.of("name", "slow_oa__slow_op", "arguments", Map.of()))));
             assertThat(slowEntered.await(5, TimeUnit.SECONDS)).isTrue();
+            Future<HttpResponse<String>> queued = pool.submit(() -> server.rpc(fullDev.plaintext(), fullSession, 31, "tools/call",
+                    Map.of("name", McpCatalog.CALL, "arguments", Map.of("name", "slow_oa__slow_op", "arguments", Map.of()))));
 
-            JsonNode fullList = structured(server.rpc(fullDev.plaintext(), fullSession, 4, "tools/call", Map.of(
-                    "name", McpCatalog.CALL,
-                    "arguments", Map.of("name", "hermit_dev__debug_trace_list", "arguments", Map.of()))));
+            JsonNode fullList = null;
+            long waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (System.nanoTime() < waitDeadline) {
+                fullList = structured(server.rpc(fullDev.plaintext(), fullSession, 4, "tools/call", Map.of(
+                        "name", McpCatalog.CALL,
+                        "arguments", Map.of("name", "hermit_dev__debug_trace_list", "arguments", Map.of()))));
+                if (fullList.path("activeCalls").size() == 1
+                        && fullList.path("activeCalls").get(0).path("waitingCount").asInt() >= 1) {
+                    break;
+                }
+                Thread.sleep(30);
+            }
             assertThat(fullList.path("engine").path("capabilityTimeoutSeconds").asInt()).isEqualTo(42);
             assertThat(fullList.path("activeCalls")).hasSize(1);
             JsonNode active = fullList.path("activeCalls").get(0);
@@ -375,6 +400,7 @@ class McpIdempotencyAndDiagnosticsTest {
             assertThat(active.path("account").asText()).isEqualTo("alice");
             assertThat(active.path("phase").asText()).isEqualTo("action");
             assertThat(active.path("exclusive").asBoolean()).isTrue();
+            assertThat(active.path("waitingCount").asInt()).isGreaterThanOrEqualTo(1);
 
             JsonNode scopedList = structured(server.rpc(scopedDev.plaintext(), scopedSession, 5, "tools/call", Map.of(
                     "name", McpCatalog.CALL,
@@ -384,10 +410,180 @@ class McpIdempotencyAndDiagnosticsTest {
 
             releaseSlow.countDown();
             assertThat(running.get(5, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+            assertThat(queued.get(5, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+
+            // 3) 完成后 debug_trace_list 摘要包含 ok / timedOut / durationMs
+            JsonNode afterList = structured(server.rpc(fullDev.plaintext(), fullSession, 6, "tools/call", Map.of(
+                    "name", McpCatalog.CALL,
+                    "arguments", Map.of("name", "hermit_dev__debug_trace_list", "arguments", Map.of("conch", "slow_oa")))));
+            assertThat(afterList.path("traces").size()).isGreaterThanOrEqualTo(2);
+            JsonNode latestTrace = afterList.path("traces").get(0);
+            assertThat(latestTrace.path("ok").asBoolean()).isTrue();
+            assertThat(latestTrace.path("timedOut").asBoolean()).isFalse();
+            assertThat(latestTrace.path("durationMs").asLong()).isGreaterThanOrEqualTo(0L);
         } finally {
             releaseSlow.countDown();
             upstream.stop(0);
             pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @Timeout(value = 20, unit = TimeUnit.SECONDS)
+    void mcpDriverWriteToolIdempotencyReplayPreservesRawContentAndUpstreamToolError() throws Exception {
+        AtomicInteger createHits = new AtomicInteger();
+        AtomicInteger failHits = new AtomicInteger();
+        HttpServer upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        upstream.createContext("/mcp", exchange -> {
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            JsonNode req = ApiJson.tree(body);
+            String method = req.path("method").asText();
+            JsonNode id = req.get("id");
+            exchange.getResponseHeaders().add("Content-Type", "application/json; charset=utf-8");
+            if ("initialize".equals(method)) {
+                exchange.getResponseHeaders().add("Mcp-Session-Id", "up-sess-1");
+                reply(exchange, 200, ApiJson.write(Map.of(
+                        "jsonrpc", "2.0",
+                        "id", id,
+                        "result", Map.of(
+                                "protocolVersion", "2025-11-25",
+                                "capabilities", Map.of("tools", Map.of()),
+                                "serverInfo", Map.of("name", "mock-up", "version", "1.0")))));
+                return;
+            }
+            if ("notifications/initialized".equals(method)) {
+                exchange.sendResponseHeaders(202, -1);
+                exchange.close();
+                return;
+            }
+            if ("tools/call".equals(method)) {
+                String toolName = req.path("params").path("name").asText();
+                if ("create_ticket".equals(toolName)) {
+                    int n = createHits.incrementAndGet();
+                    reply(exchange, 200, ApiJson.write(Map.of(
+                            "jsonrpc", "2.0",
+                            "id", id,
+                            "result", Map.of(
+                                    "content", List.of(Map.of("type", "text", "text", "ticket #" + n)),
+                                    "isError", false))));
+                    return;
+                }
+                if ("bad_ticket".equals(toolName)) {
+                    int n = failHits.incrementAndGet();
+                    reply(exchange, 200, ApiJson.write(Map.of(
+                            "jsonrpc", "2.0",
+                            "id", id,
+                            "result", Map.of(
+                                    "content", List.of(Map.of("type", "text", "text", "invalid dept #" + n)),
+                                    "isError", true))));
+                    return;
+                }
+            }
+            reply(exchange, 404, "{}");
+        });
+        upstream.start();
+        try (Server server = Server.open(temp.resolve("mcp-driver-idem"), 0)) {
+            int port = upstream.getAddress().getPort();
+            String mcpYaml = """
+                    conch: ticket_mcp
+                    version: 1.0.0
+                    driver: mcp
+                    min_crab_version: 1.17.0
+                    title: 工单 MCP
+                    description: 上游 MCP 幂等回放测试
+                    upstream:
+                      url: http://127.0.0.1:%d/mcp
+                      transport: streamable_http
+                      auth: { type: headers }
+                      headers: {}
+                    credentials: {}
+                    actions:
+                      create_ticket:
+                        tool: create_ticket
+                        title: 创建工单
+                        description: 创建一张工单
+                        mcp: { expose: true, destructive: false }
+                        input_schema:
+                          type: object
+                          properties:
+                            title: { type: string }
+                          required: [title]
+                        notes: 测试
+                        related: []
+                      bad_ticket:
+                        tool: bad_ticket
+                        title: 失败工单
+                        description: 触发上游工具错误
+                        mcp: { expose: true, destructive: false }
+                        input_schema:
+                          type: object
+                          properties:
+                            dept: { type: string }
+                          required: [dept]
+                        notes: 测试
+                        related: []
+                    """.formatted(port);
+            server.importConch(mcpYaml);
+            server.runtime.admin().createAccount("ticket_mcp", "alice", Actors.CONSOLE);
+            CreatedApiKey key = server.runtime.admin().createApiKey(
+                    "caller", new ApiKeyScope(Set.of(), Set.of(), false), Actors.CONSOLE);
+            String session = server.initialize(key.plaintext());
+
+            // 1) 成功无 structuredContent 的 MCP 工具首次与回放：保持 content 原形态 + 回放附注，不伪造 structuredContent
+            HttpResponse<String> r1 = server.rpc(key.plaintext(), session, 2, "tools/call", Map.of(
+                    "name", McpCatalog.CALL_WRITE,
+                    "arguments", Map.of(
+                            "name", "ticket_mcp__create_ticket",
+                            "arguments", Map.of("title", "hello"),
+                            "idempotencyKey", "mcp-k-1")));
+            JsonNode res1 = ApiJson.tree(r1.body()).path("result");
+            assertThat(res1.path("isError").asBoolean()).isFalse();
+            assertThat(res1.path("content").get(0).path("text").asText()).isEqualTo("ticket #1");
+            assertThat(res1.has("structuredContent")).isFalse();
+
+            HttpResponse<String> r2 = server.rpc(key.plaintext(), session, 3, "tools/call", Map.of(
+                    "name", McpCatalog.CALL_WRITE,
+                    "arguments", Map.of(
+                            "name", "ticket_mcp__create_ticket",
+                            "arguments", Map.of("title", "hello"),
+                            "idempotencyKey", "mcp-k-1")));
+            assertThat(createHits.get()).isEqualTo(1);
+            assertThat(r2.headers().firstValue("Idempotent-Replayed")).contains("true");
+            JsonNode res2 = ApiJson.tree(r2.body()).path("result");
+            assertThat(res2.path("isError").asBoolean()).isFalse();
+            assertThat(res2.has("structuredContent")).isFalse();
+            assertThat(res2.path("content")).hasSize(2);
+            assertThat(res2.path("content").get(0).path("text").asText()).isEqualTo("ticket #1");
+            assertThat(res2.path("content").get(1).path("text").asText()).contains("幂等回放");
+
+            // 2) 上游工具级错误（isError=true）回放：保持 upstreamToolError=true、replayed=true 与原始 content
+            HttpResponse<String> e1 = server.rpc(key.plaintext(), session, 4, "tools/call", Map.of(
+                    "name", McpCatalog.CALL_WRITE,
+                    "arguments", Map.of(
+                            "name", "ticket_mcp__bad_ticket",
+                            "arguments", Map.of("dept", "unknown"),
+                            "idempotencyKey", "mcp-err-1")));
+            JsonNode errRes1 = ApiJson.tree(e1.body()).path("result");
+            assertThat(errRes1.path("isError").asBoolean()).isTrue();
+            assertThat(errRes1.path("structuredContent").path("error").path("upstreamToolError").asBoolean()).isTrue();
+            assertThat(errRes1.path("content").get(0).path("text").asText()).isEqualTo("invalid dept #1");
+
+            HttpResponse<String> e2 = server.rpc(key.plaintext(), session, 5, "tools/call", Map.of(
+                    "name", McpCatalog.CALL_WRITE,
+                    "arguments", Map.of(
+                            "name", "ticket_mcp__bad_ticket",
+                            "arguments", Map.of("dept", "unknown"),
+                            "idempotencyKey", "mcp-err-1")));
+            assertThat(failHits.get()).isEqualTo(1);
+            assertThat(e2.headers().firstValue("Idempotent-Replayed")).contains("true");
+            JsonNode errRes2 = ApiJson.tree(e2.body()).path("result");
+            assertThat(errRes2.path("isError").asBoolean()).isTrue();
+            assertThat(errRes2.path("structuredContent").path("error").path("upstreamToolError").asBoolean()).isTrue();
+            assertThat(errRes2.path("structuredContent").path("error").path("replayed").asBoolean()).isTrue();
+            assertThat(errRes2.path("content").get(0).path("text").asText()).isEqualTo("invalid dept #1");
+            assertThat(errRes2.path("content").get(1).path("text").asText()).contains("更换新的 idempotencyKey");
+        } finally {
+            upstream.stop(0);
         }
     }
 
@@ -423,7 +619,7 @@ class McpIdempotencyAndDiagnosticsTest {
                       - request: { method: POST, path: /send, json: { to: "{{input.to}}", subject: "{{input.subject}}" } }
                       - extract: { seq: { jsonpath: "$.seq" }, echo: { jsonpath: "$.echo" } }
                     output:
-                      seq: { type: integer, description: 序号 }
+                      seq: { type: integer, description: 序号, value: "{{seq}}" }
                       echo: { type: string, description: 回显 }
                     examples: [{ input: { to: a@b.c, subject: hi }, output: { seq: 1, echo: "{}" } }]
                     notes: 测试

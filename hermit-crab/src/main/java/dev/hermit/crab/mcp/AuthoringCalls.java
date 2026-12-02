@@ -1931,7 +1931,7 @@ final class AuthoringCalls {
                     sections.add("templates_scripts");
                 }
                 case ValidationCodes.RESERVED_VARIABLE -> {
-                    hints.add("input、input_files、credential、config、response、now、login、loop 是保留变量名，不能用 set/extract/script.into/ask.into/collect 写入，请改用其他业务变量名。");
+                    hints.add("input、input_files、credential、config、response、now、login、auth、loop 是保留变量名，不能用 set/extract/script.into/ask.into/collect 写入，请改用其他业务变量名。");
                     sections.add("templates_scripts");
                     if (fileRelated) {
                         sections.add("上传和下载文件");

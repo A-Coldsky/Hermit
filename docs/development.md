@@ -34,15 +34,24 @@ Maven 前端插件固定 Node 22.14.0，本地前端开发可使用相同版本�
 ./mvnw -B -pl hermit-crab -am test -Dhermit.web.skip=true \
   -Dtest=GatewayHttpTest -Dsurefire.failIfNoSpecifiedTests=false
 
+# 分段与并行全量回归（适合单条命令有时长限制的环境，效果等价于全量 verify）
+# 1) 先打前端静态资源 jar（改动 hermit-web 或干净目录时执行）
+./mvnw -B -pl hermit-web install -Dhermit.web.skipTests=true
+# 2) 以下两条可并行执行（Node/jsdom 与 Java target 互不冲突）：
+#    终端 A：cd hermit-web && npm test
+#    终端 B：./mvnw -B -pl hermit-common,hermit-crab install -Dhermit.web.skip=true
+# 3) 待第 2 步完成（已安装 Crab test-jar 与 -all.jar）后跑下游与跨进程验收：
+./mvnw -B -pl hermit-reef,hermit-it verify -Dhermit.web.skip=true
+
 # Crab 运行 classpath：先把本项目依赖安装到本地仓库
 ./mvnw -B -pl hermit-crab -am install -DskipTests
 ./mvnw -q -pl hermit-crab dependency:build-classpath \
   -DincludeScope=runtime -Dmdep.outputFile=target/classpath.txt
 ```
 
-`hermit-it` 用 Surefire 执行，但依赖上游 package 阶段生成的 Reef 可执行 jar 和 Crab test-jar；干净仓库全量测试入口是 `verify`，不能以根目录 `test` 替代。该模块没有主代码，`package` 仍生成不含 class 的 jar，供根目录 `install`（含 `-DskipTests`）写入本地仓库。
+`hermit-it` 用 Surefire 执行，但依赖上游 package 阶段生成的 Reef 可执行 jar 和 Crab test-jar；干净仓库单命令全量测试入口是 `verify`，不能以根目录 `test` 替代；按上方分段方式执行时，由第 2 步的 `install` 将 `hermit-common`/`hermit-crab` 产物（含 `test-jar` 与 `-all.jar`）写入本地仓库供第 3 步使用。`hermit-it` 没有主代码，`package` 仍生成不含 class 的 jar，供根目录 `install`（含 `-DskipTests`）写入本地仓库。
 
-`-DskipTests` 跳过 Java 测试执行，并通过 Maven profile 跳过前端测试，仍可能编译 Java 测试。`-Dhermit.web.skip=true` 跳过 npm/前端测试/页面资源复制，并清掉旧的 classpath 页面资源；缺页面时有占位页。仅跳过 Vitest 可用 `-Dhermit.web.skipTests=true`。完整发布验证不要带这些跳过参数。跳过前端不等于离线模式。
+`-DskipTests` 跳过 Java 测试执行，并通过 Maven profile 跳过前端测试，仍可能编译 Java 测试。`-Dhermit.web.skip=true` 跳过 npm/前端测试/页面资源复制，并清掉旧的 classpath 页面资源；缺页面时有占位页。仅跳过 Vitest 可用 `-Dhermit.web.skipTests=true`。完整发布验证不要只靠跳过参数漏测前端；若按分段方式运行，确认已独立执行 `cd hermit-web && npm test` 且前端资源已通过第 1 步打包。跳过前端不等于离线模式。
 
 注意 `skip-web-tests` profile 按 `skipTests` 属性是否存在激活，所以 `-DskipTests=false` 也会跳过 Vitest，即使 Java 测试正常执行。全量验证最直接的方式是不传 `skipTests`；必须保留此参数时，同时显式设置 `-Dhermit.web.skipTests=false`，并检查构建日志确实执行了 Vitest。
 

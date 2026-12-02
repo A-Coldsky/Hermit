@@ -24,32 +24,32 @@ import dev.hermit.common.parse.ConchParser;
 import dev.hermit.crab.store.Origin;
 
 /**
- * 能力 deadline 60 秒。上游 40 秒后才返回时，没写 timeout_ms 应成功，
- * 不能在 15 秒变成「上游读取超时」。写了 timeout_ms: 15000 时仍在 15 秒失败。
+ * 能力 deadline 30 秒。上游 16.5 秒后才返回（严格大于历史 15 秒默认读超时）时，没写 timeout_ms 应成功，
+ * 不能在 15 秒变成「上游读取超时」。显式写了 timeout_ms: 1000 时仍在 1 秒失败。
  */
 class StepTimeoutTest {
 
-    private static final long UPSTREAM_DELAY_MS = 40_000;
+    private static final long UPSTREAM_DELAY_MS = 16_500;
 
     @Test
-    @Timeout(value = 90, unit = TimeUnit.SECONDS)
-    void defaultReadTimeoutWaitsOutAFortySecondUpstream() throws Exception {
+    @Timeout(value = 45, unit = TimeUnit.SECONDS)
+    void defaultReadTimeoutWaitsPastHistoricalFifteenSecondLimit() throws Exception {
         ExecutionResult result = execute(null);
         assertThat(result.success()).as(result.error() == null ? "" : result.error().message()).isTrue();
         assertThat(result.error()).isNull();
-        assertThat(result.durationMillis()).isBetween(35_000L, 55_000L);
+        assertThat(result.durationMillis()).isBetween(15_500L, 26_000L);
     }
 
     @Test
-    @Timeout(value = 50, unit = TimeUnit.SECONDS)
-    void explicitTimeoutMsStillFailsAtFifteenSeconds() throws Exception {
-        ExecutionResult result = execute(15_000);
+    @Timeout(value = 20, unit = TimeUnit.SECONDS)
+    void explicitTimeoutMsStillFailsAtConfiguredLimit() throws Exception {
+        ExecutionResult result = execute(1_000);
         assertThat(result.success()).isFalse();
         assertThat(result.data()).isNull();
         assertThat(result.error().code()).isEqualTo(ErrorCode.UPSTREAM_ERROR);
         assertThat(result.error().message()).isEqualTo(HttpCalls.STEP_TIMEOUT);
         assertThat(result.error().failedStepType()).isEqualTo("request");
-        assertThat(result.durationMillis()).isBetween(12_000L, 22_000L);
+        assertThat(result.durationMillis()).isBetween(600L, 4_000L);
     }
 
     private static ExecutionResult execute(Integer timeoutMs) throws Exception {
@@ -71,7 +71,7 @@ class StepTimeoutTest {
                     : """
                         - request: { method: GET, path: /slow, timeout_ms: %d }
                         """.formatted(timeoutMs);
-            EngineSettings settings = new EngineSettings(Duration.ofSeconds(60), Duration.ofMinutes(10), 3);
+            EngineSettings settings = new EngineSettings(Duration.ofSeconds(30), Duration.ofMinutes(10), 3);
             try (SessionManager sessions = new SessionManager(new NopSessionPersistence(), settings, Clock.systemUTC())) {
                 ConchRegistry registry = new ConchRegistry();
                 registry.put(ConchParser.parse(EngineTestSupport.actionConch("slow_conch", "slow", steps, true)));

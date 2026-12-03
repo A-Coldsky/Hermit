@@ -703,7 +703,7 @@ auth:
 
 第 4 行的「接手」指这次 `request` 之后、下一个 `request` 之前有下面任意一种：
 
-- `assert` 的 `status` 包含这个状态码（数字或数字列表；写成模板时不预判，也算接手）。
+- 和这次 `request` 写在同一层的 `assert`，`status` 包含这个状态码（数字或数字列表；写成模板时不预判，也算接手）。只写 `status`、没写 `on_fail` 的 `assert` 放在 `if` 的分支里不算，调用按第 5 行失败。
 - `if` 或外层 `repeat.until` 写了 `status`。
 - 带 `on_fail` 的 `assert`。它写在 `if` 的分支里时，只有实际走到的分支里执行了带 `on_fail` 或 `status` 的 `assert` 才算；走了另一个分支，调用在下一个 `request` 之前（或步骤结束时）按第 5 行失败。
 

@@ -505,7 +505,11 @@ public final class Invoker {
                     if (!sameBody(stored.get().bodySha256(), bodySha256)) {
                         return requestOnly(traceId, ErrorCode.IDEMPOTENCY_CONFLICT, IDEMPOTENCY_CONFLICT);
                     }
-                    return replay(stored.get().envelope(), lockId, "mcp".equals(doc.driver()));
+                    return replay(
+                            stored.get().envelope(),
+                            stored.get().mcpPayload(),
+                            lockId,
+                            "mcp".equals(doc.driver()));
                 }
             }
             Map<String, Object> staged;
@@ -517,6 +521,7 @@ public final class Invoker {
             InvokeOutcome outcome = execute(
                     principal, doc, origin, action, staged, account, secrets, merged, Optional.of(key), channel, traceId);
             if (!notReplayable(outcome, AuthenticatorChecks.uses(doc))) {
+                String envelopeJson = new String(outcome.body(), java.nio.charset.StandardCharsets.UTF_8);
                 idempotency.save(
                         origin,
                         doc.conch(),
@@ -524,8 +529,9 @@ public final class Invoker {
                         action,
                         apiKeyId,
                         key,
-                        new String(outcome.body(), java.nio.charset.StandardCharsets.UTF_8),
-                        bodySha256);
+                        envelopeJson,
+                        bodySha256,
+                        persistedMcpPayload(envelopeJson, outcome.mcpCall()));
                 if (outcome.mcpCall() != null) {
                     mcpReplayPayloads.put(lockId, outcome.mcpCall(), maxAge);
                 }
@@ -751,11 +757,14 @@ public final class Invoker {
         return stored.equals(incoming);
     }
 
-    private InvokeOutcome replay(String envelope, String lockId, boolean mcpDriver) {
+    private InvokeOutcome replay(String envelope, String storedMcpPayload, String lockId, boolean mcpDriver) {
         JsonNode node = ApiJson.tree(envelope);
         McpCallPayload payload = null;
         if (mcpDriver) {
             payload = mcpReplayPayloads.get(lockId);
+            if (payload == null) {
+                payload = parseMcpPayload(storedMcpPayload);
+            }
             if (payload == null) {
                 payload = reconstructMcpPayload(node);
             }
@@ -768,7 +777,52 @@ public final class Invoker {
                 payload);
     }
 
-    /** 进程重启后内存缓存为空时，从持久化 HTTP 信封无损或平滑还原 driver: mcp 的回放载荷。 */
+    /**
+     * 要随幂等记录落库的完整 MCP 结果（JSON）。HTTP 信封自己就能原样还原时返回 null，不多存一份。
+     */
+    static String persistedMcpPayload(String envelopeJson, McpCallPayload payload) {
+        if (payload == null) {
+            return null;
+        }
+        JsonNode full = mcpPayloadNode(payload);
+        McpCallPayload rebuilt = reconstructMcpPayload(ApiJson.tree(envelopeJson));
+        if (rebuilt != null && full.equals(mcpPayloadNode(rebuilt))) {
+            return null;
+        }
+        return ApiJson.write(full);
+    }
+
+    private static JsonNode mcpPayloadNode(McpCallPayload payload) {
+        java.util.LinkedHashMap<String, Object> map = new java.util.LinkedHashMap<>();
+        map.put("content", payload.content());
+        map.put("structuredContent", payload.structuredContent());
+        map.put("isError", payload.upstreamToolError());
+        return ApiJson.tree(ApiJson.write(map));
+    }
+
+    /** 读回 {@link #persistedMcpPayload} 写下的 JSON；为空或读不出来时返回 null，由调用方按信封还原。 */
+    static McpCallPayload parseMcpPayload(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode node = ApiJson.tree(json);
+            if (!node.isObject() || !node.path("content").isArray()) {
+                return null;
+            }
+            @SuppressWarnings("unchecked")
+            List<Object> content = ApiJson.convert(node.get("content"), List.class);
+            JsonNode structured = node.get("structuredContent");
+            return new McpCallPayload(
+                    content,
+                    structured == null || structured.isNull() ? null : ApiJson.convert(structured, Object.class),
+                    node.path("isError").asBoolean(false));
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    /** 没有落库的完整结果（旧记录，或信封本身足够）时，从持久化 HTTP 信封无损或平滑还原 driver: mcp 的回放载荷。 */
     static McpCallPayload reconstructMcpPayload(JsonNode envelope) {
         if (envelope == null || !envelope.isObject()) {
             return null;

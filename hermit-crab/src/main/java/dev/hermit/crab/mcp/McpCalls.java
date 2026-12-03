@@ -83,9 +83,9 @@ final class McpCalls {
         this.authoring = new AuthoringCalls(runtime);
     }
 
-    /** 带幂等键的调用这一次失败、结果已按键存下时，接在按错误码推出的提示后面。 */
+    /** 带幂等键的调用这一次失败、结果已按键存下时，接在按错误码推出的提示后面。不写字段名：直接工具里它可能叫 _idempotency_key。 */
     static final String FAILURE_SAVED_UNDER_KEY_HINT =
-            "这次失败已按本次的 idempotencyKey 存下，再用同一个键只会拿回这次的失败；确认要重新执行时请换新的 idempotencyKey。";
+            "这次失败已按本次传的幂等键存下，再用同一个键只会拿回这次的失败；确认要重新执行时请换一个新的幂等键。";
 
     /** 调用记录、响应头和失败体共用的这一次编号。目录模式决定未知工具的 hint。 */
     /**

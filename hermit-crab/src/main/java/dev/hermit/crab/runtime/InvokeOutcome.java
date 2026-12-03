@@ -10,6 +10,7 @@ public final class InvokeOutcome {
     private final McpCallPayload mcpCall;
     private final boolean requestOnly;
     private final String allowMethod;
+    private final boolean savedUnderKey;
 
     public InvokeOutcome(int status, byte[] body, String traceId, boolean replayed) {
         this(status, body, traceId, replayed, null);
@@ -39,6 +40,19 @@ public final class InvokeOutcome {
             boolean requestOnly,
             String allowMethod
     ) {
+        this(status, body, traceId, replayed, mcpCall, requestOnly, allowMethod, false);
+    }
+
+    private InvokeOutcome(
+            int status,
+            byte[] body,
+            String traceId,
+            boolean replayed,
+            McpCallPayload mcpCall,
+            boolean requestOnly,
+            String allowMethod,
+            boolean savedUnderKey
+    ) {
         this.status = status;
         this.body = body;
         this.traceId = traceId;
@@ -46,6 +60,16 @@ public final class InvokeOutcome {
         this.mcpCall = mcpCall;
         this.requestOnly = requestOnly;
         this.allowMethod = allowMethod;
+        this.savedUnderKey = savedUnderKey;
+    }
+
+    /** 同一份结果，标记为已按幂等键存下：再用同一个键调用会回放它，不会重新执行。 */
+    public InvokeOutcome savedUnderKey() {
+        return new InvokeOutcome(status, body, traceId, replayed, mcpCall, requestOnly, allowMethod, true);
+    }
+
+    public boolean isSavedUnderKey() {
+        return savedUnderKey;
     }
 
     public int status() {

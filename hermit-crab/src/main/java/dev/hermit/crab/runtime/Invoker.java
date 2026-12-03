@@ -529,6 +529,7 @@ public final class Invoker {
                 if (outcome.mcpCall() != null) {
                     mcpReplayPayloads.put(lockId, outcome.mcpCall(), maxAge);
                 }
+                return outcome.savedUnderKey();
             }
             return outcome;
         } finally {

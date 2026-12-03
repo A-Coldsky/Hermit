@@ -225,6 +225,15 @@ class McpIdempotencyAndDiagnosticsTest {
             assertThat(sendHits.get()).isEqualTo(2);
             assertThat(toolError(fail1).path("code").asText()).isEqualTo("UPSTREAM_ERROR");
             assertThat(toolError(fail1).path("replayed").asBoolean(false)).isFalse();
+            // 第一次失败就要说明结果已按键存下：照「没生效再重试」沿用同一个键只会拿回这次的失败。
+            assertThat(toolError(fail1).path("hint").asText()).endsWith(McpCalls.FAILURE_SAVED_UNDER_KEY_HINT);
+            assertThat(ApiJson.tree(fail1.body()).path("result").path("content").get(0).path("text").asText())
+                    .contains("换一个新的幂等键");
+            HttpResponse<String> failNoKey = server.rpc(devKey.plaintext(), session, 120, "tools/call", Map.of(
+                    "name", McpCatalog.CALL_WRITE,
+                    "arguments", Map.of("name", "mail_sys__send", "arguments", args1)));
+            assertThat(sendHits.get()).isEqualTo(3);
+            assertThat(toolError(failNoKey).path("hint").asText()).doesNotContain("幂等键");
 
             HttpResponse<String> failReplay = server.rpc(devKey.plaintext(), session, 13, "tools/call", Map.of(
                     "name", McpCatalog.CALL_WRITE,
@@ -232,7 +241,7 @@ class McpIdempotencyAndDiagnosticsTest {
                             "name", "mail_sys__send",
                             "arguments", args1,
                             "idempotencyKey", "mail-fail-001")));
-            assertThat(sendHits.get()).isEqualTo(2);
+            assertThat(sendHits.get()).isEqualTo(3);
             assertThat(failReplay.headers().firstValue("Idempotent-Replayed")).contains("true");
             JsonNode failReplayErr = toolError(failReplay);
             assertThat(failReplayErr.path("code").asText()).isEqualTo("UPSTREAM_ERROR");
@@ -583,6 +592,8 @@ class McpIdempotencyAndDiagnosticsTest {
             assertThat(errRes1.path("isError").asBoolean()).isTrue();
             assertThat(errRes1.path("structuredContent").path("error").path("upstreamToolError").asBoolean()).isTrue();
             assertThat(errRes1.path("content").get(0).path("text").asText()).isEqualTo("invalid dept #1");
+            assertThat(errRes1.path("content").get(1).path("text").asText())
+                    .isEqualTo(McpCalls.FAILURE_SAVED_UNDER_KEY_HINT);
 
             HttpResponse<String> e2 = server.rpc(key.plaintext(), session, 5, "tools/call", Map.of(
                     "name", McpCatalog.CALL_WRITE,

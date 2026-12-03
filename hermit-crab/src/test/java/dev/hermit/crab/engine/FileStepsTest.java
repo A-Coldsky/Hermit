@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.util.LinkedHashMap;
 import java.util.List;
+import dev.hermit.common.validate.ValidationIssue;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -585,6 +586,74 @@ class FileStepsTest {
             } finally {
                 FileScope.restore(prev);
             }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    /**
+     * 回归：1.16.0 把 input_files 设成保留名时没看包声明的版本，旧包里把它当普通变量用的规则升级后载入失败。
+     * 声明更低版本、自己写这个变量的包照旧校验通过、载入并运行；声明 1.16.0 及以上的包仍然不能写它。
+     */
+    @Test
+    void olderPackagesKeepInputFilesAsAnOrdinaryVariable() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> reply(exchange, 200, "application/json",
+                "{\"data\":{\"list\":[{\"name\":\"a.txt\"},{\"name\":\"b.txt\"}]}}".getBytes(StandardCharsets.UTF_8)));
+        server.start();
+        String base = "http://127.0.0.1:" + server.getAddress().getPort();
+        String yaml = """
+                conch: legacy_files
+                version: 1.0.0
+                driver: http
+                min_crab_version: %s
+                base_url: %s
+                title: 文件列表
+                description: 用一个叫 input_files 的普通变量保存接口返回的文件列表。
+                credentials:
+                  username: {type: text, label: 用户名, required: true, description: 登录账号}
+                actions:
+                  list_files:
+                    title: 查询文件列表
+                    description: 查询当前账号可见的文件列表并返回第一个文件名，只读不修改数据。
+                    method: GET
+                    idempotent: true
+                    mcp: {expose: true, read_only: true}
+                    steps:
+                      - request: {method: GET, path: /api/files}
+                      - assert: {status: 200}
+                      - extract:
+                          input_files: {jsonpath: "$.data.list"}
+                      - set:
+                          copied: "{{input_files}}"
+                    output:
+                      files: {type: array, description: 文件列表, value: "{{input_files}}"}
+                    examples:
+                      - input: {}
+                        output: {files: []}
+                    notes: 只读接口。
+                    related: []
+                """;
+        try (SessionManager sessions = new SessionManager()) {
+            ConchDoc legacy = ConchParser.parse(yaml.formatted("1.15.0", base));
+            assertThat(ConchValidator.validate(legacy, ConchValidator.Context.of(CrabVersion.CURRENT)).errors())
+                    .isEmpty();
+            ConchRegistry registry = new ConchRegistry();
+            registry.put(legacy, Origin.LOCAL);
+            RuleEngine engine = new RuleEngine(registry, sessions);
+            ExecutionResult res = engine.execute(EngineTestSupport.request(
+                    Origin.LOCAL, "legacy_files", "list_files", "alice", Map.of(),
+                    new EngineTestSupport.MapAccount(Map.of("username", "u"), Map.of())));
+            assertThat(res.success()).as(String.valueOf(res.error())).isTrue();
+            assertThat(res.data()).isEqualTo(Map.of(
+                    "files", List.of(Map.of("name", "a.txt"), Map.of("name", "b.txt"))));
+
+            ConchDoc current = ConchParser.parse(yaml.formatted("1.16.0", base));
+            assertThat(ConchValidator.validate(current, ConchValidator.Context.of(CrabVersion.CURRENT)).errors())
+                    .extracting(ValidationIssue::code)
+                    .contains("RESERVED_VARIABLE");
+            assertThatThrownBy(() -> new ConchRegistry().put(current, Origin.LOCAL))
+                    .hasMessageContaining("RESERVED_VARIABLE");
         } finally {
             server.stop(0);
         }

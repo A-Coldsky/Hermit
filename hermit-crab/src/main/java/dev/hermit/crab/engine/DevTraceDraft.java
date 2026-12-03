@@ -1099,7 +1099,7 @@ public final class DevTraceDraft {
             return rows;
         }
         for (Map.Entry<String, Object> entry : values.entrySet()) {
-            if (ConchRegistry.RESERVED.contains(entry.getKey())) {
+            if (ConchRegistry.reservedIn(entry.getKey(), values)) {
                 continue;
             }
             LinkedHashMap<String, Object> row = new LinkedHashMap<>();

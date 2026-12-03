@@ -438,7 +438,7 @@ final class StepRunner {
         boolean authReserved = vars.get(ConchRegistry.AUTH_VAR) instanceof HttpCalls.SecretSource;
         for (Map.Entry<String, Object> entry : spec.entrySet()) {
             String key = entry.getKey();
-            if (ConchRegistry.RESERVED.contains(key) || (authReserved && ConchRegistry.AUTH_VAR.equals(key))) {
+            if (ConchRegistry.reservedIn(key, vars) || (authReserved && ConchRegistry.AUTH_VAR.equals(key))) {
                 throw new RuleProblem(ErrorCode.RULE_MISMATCH, "不能写入保留变量", null, null, null);
             }
             Set<String> currentTaint = withAuthView(taintedVars, vars);
@@ -611,7 +611,7 @@ final class StepRunner {
             return changed;
         }
         for (Map.Entry<String, Object> entry : after.entrySet()) {
-            if (ConchRegistry.RESERVED.contains(entry.getKey())) {
+            if (ConchRegistry.reservedIn(entry.getKey(), after)) {
                 continue;
             }
             if (before == null || !before.containsKey(entry.getKey())

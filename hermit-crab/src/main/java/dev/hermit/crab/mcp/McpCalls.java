@@ -40,6 +40,9 @@ final class McpCalls {
     static final String DIRECT_MODE_HINT = "当前是直接模式，工具列表里的每个工具就是一个能力，直接调用。";
     private static final List<String> SEARCH_FIELDS = List.of("query", "conch", "group", "ungrouped", "kind");
     private static final List<String> READ_CALL_FIELDS = List.of("name", "arguments", "account");
+    static final String IDEMPOTENCY_UNSUPPORTED =
+            "这个能力不支持 idempotencyKey（describe_capability 的 supportsIdempotencyKey 为 false），本次没有执行。"
+                    + "请去掉该参数再调用；调用超时或断连后，先查询确认上一次是否已生效再重试。";
     private static final List<String> WRITE_CALL_FIELDS = List.of("name", "arguments", "account", "idempotencyKey");
     private static final List<String> CREATE_UPLOAD_FIELDS = List.of("filename", "mimeType");
     private static final com.fasterxml.jackson.databind.ObjectMapper CANONICAL_JSON =
@@ -534,6 +537,10 @@ final class McpCalls {
                 return fail(attempt, "FORBIDDEN", READ_ONLY_KEY);
             }
             return wrongEntry(attempt, text, kind);
+        }
+        if (idempotencyKey.isPresent() && !McpCatalog.directSupportsIdempotency(found.get().action())) {
+            // 不能接受了却不生效：调用方会以为带着同一个键重试是安全的。
+            return failAsRequest(attempt, "INVALID_INPUT", IDEMPOTENCY_UNSUPPORTED, "idempotencyKey");
         }
         return invoke(principal, found.get(), input, account, idempotencyKey, attempt);
     }

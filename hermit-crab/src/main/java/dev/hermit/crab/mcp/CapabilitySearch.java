@@ -24,13 +24,35 @@ final class CapabilitySearch {
 
     private final CapabilityScorer scorer;
     private final Object cacheLock = new Object();
-    private final LinkedHashMap<ConchDoc, Map<String, SearchDocument>> docCache =
+    /**
+     * 按对象身份做键：ConchDoc 是 record，equals/hashCode 会遍历整个规则包，
+     * 每个能力查一次缓存就要把整个包算一遍哈希，能力多的包搜索会明显变慢。
+     */
+    private final LinkedHashMap<ConchIdentity, Map<String, SearchDocument>> docCache =
             new LinkedHashMap<>(32, 0.75f, true) {
                 @Override
-                protected boolean removeEldestEntry(Map.Entry<ConchDoc, Map<String, SearchDocument>> eldest) {
+                protected boolean removeEldestEntry(Map.Entry<ConchIdentity, Map<String, SearchDocument>> eldest) {
                     return size() > MAX_CACHED_CONCHES;
                 }
             };
+
+    private record ConchIdentity(ConchDoc doc) {
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof ConchIdentity that && that.doc == doc;
+        }
+
+        @Override
+        public int hashCode() {
+            return System.identityHashCode(doc);
+        }
+    }
+
+    int cachedConches() {
+        synchronized (cacheLock) {
+            return docCache.size();
+        }
+    }
 
     CapabilitySearch() {
         this(new Bm25fCapabilityScorer());
@@ -42,14 +64,15 @@ final class CapabilitySearch {
 
     /** 取出或构建某不可变 ConchDoc 下的能力词法文档；规则包热更新换了新 ConchDoc 自动失效。 */
     SearchDocument documentFor(ConchDoc conch, Action action) {
+        ConchIdentity key = new ConchIdentity(conch);
         Map<String, SearchDocument> byAction;
         synchronized (cacheLock) {
-            byAction = docCache.get(conch);
+            byAction = docCache.get(key);
         }
         if (byAction == null) {
             Map<String, SearchDocument> built = buildConchDocuments(conch);
             synchronized (cacheLock) {
-                docCache.put(conch, built);
+                docCache.put(key, built);
             }
             byAction = built;
         }

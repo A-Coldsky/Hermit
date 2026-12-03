@@ -27,8 +27,42 @@ import dev.hermit.crab.store.Origin;
 public final class ConchRegistry {
     private static final Logger LOG = Logger.getLogger(ConchRegistry.class.getName());
 
-    static final Set<String> RESERVED = Set.of(
-            "input", "credential", "config", "response", "now", "login", "loop", "input_files");
+    static final Set<String> RESERVED = Set.of("input", "credential", "config", "response", "now", "login", "loop");
+    /**
+     * 1.16.0 起是只读的文件元数据。声明更低版本、自己写过这个变量的旧包继续当普通变量用，所以不放进 {@link #RESERVED}：
+     * 载入时按包判断，运行时以引擎放进去的 {@link InputFilesView} 为准。
+     */
+    static final String INPUT_FILES_VAR = dev.hermit.common.validate.FileTransfers.INPUT_FILES_VAR;
+
+    /** 运行时能不能写这个变量名：固定保留名，或者 vars 里它是引擎注入的文件元数据视图。 */
+    static boolean reservedIn(String name, Map<String, Object> vars) {
+        return RESERVED.contains(name)
+                || (INPUT_FILES_VAR.equals(name) && vars != null && vars.get(name) instanceof InputFilesView);
+    }
+
+    /** 引擎给 1.16.0 及以上的包注入的 input_files 只读视图。 */
+    static final class InputFilesView extends java.util.AbstractMap<String, Object> {
+        private final Map<String, Object> files;
+
+        InputFilesView(Map<String, Object> files) {
+            this.files = java.util.Collections.unmodifiableMap(files);
+        }
+
+        @Override
+        public Set<Entry<String, Object>> entrySet() {
+            return files.entrySet();
+        }
+
+        @Override
+        public Object get(Object key) {
+            return files.get(key);
+        }
+
+        @Override
+        public boolean containsKey(Object key) {
+            return files.containsKey(key);
+        }
+    }
     /** 业务包里另外保留。没写 {@code auth.use} 的旧包可以继续把 auth 当普通变量名。 */
     static final String AUTH_VAR = "auth";
     private static final Set<String> STEP_TYPES = Set.of(
@@ -441,16 +475,23 @@ public final class ConchRegistry {
     }
 
     private static void reserved(ConchDoc doc, List<ValidationIssue> issues) {
+        Set<String> names = RESERVED;
+        if (!dev.hermit.common.validate.FileTransfers.legacyInputFilesVariable(doc)) {
+            java.util.LinkedHashSet<String> withFiles = new java.util.LinkedHashSet<>(RESERVED);
+            withFiles.add(INPUT_FILES_VAR);
+            names = withFiles;
+        }
         Auth auth = doc.auth();
         if (auth != null) {
-            reservedSteps(auth.steps(), "auth.steps", issues, 0);
+            reservedSteps(auth.steps(), "auth.steps", issues, 0, names);
         }
         for (Map.Entry<String, Action> entry : doc.actions().entrySet()) {
-            reservedSteps(entry.getValue().steps(), "actions." + entry.getKey() + ".steps", issues, 0);
+            reservedSteps(entry.getValue().steps(), "actions." + entry.getKey() + ".steps", issues, 0, names);
         }
     }
 
-    private static void reservedSteps(List<Step> steps, String path, List<ValidationIssue> issues, int depth) {
+    private static void reservedSteps(
+            List<Step> steps, String path, List<ValidationIssue> issues, int depth, Set<String> names) {
         if (steps == null || depth > FlowSteps.MAX_DEPTH + 2) {
             return;
         }
@@ -458,11 +499,11 @@ public final class ConchRegistry {
             Step step = steps.get(i);
             for (String branch : FlowSteps.branchKeys(step)) {
                 reservedSteps(FlowSteps.branch(step, branch),
-                        path + "[" + i + "]." + step.type() + "." + branch, issues, depth + 1);
+                        path + "[" + i + "]." + step.type() + "." + branch, issues, depth + 1, names);
             }
             if ("script".equals(step.type())) {
                 Object into = step.def().get("into");
-                if (into instanceof String name && RESERVED.contains(name)) {
+                if (into instanceof String name && names.contains(name)) {
                     issues.add(new ValidationIssue(
                             "RESERVED_VARIABLE",
                             path + "[" + i + "].into",
@@ -472,7 +513,7 @@ public final class ConchRegistry {
             }
             if ("ask".equals(step.type())) {
                 Object into = step.def().get("into");
-                if (into instanceof String name && RESERVED.contains(name)) {
+                if (into instanceof String name && names.contains(name)) {
                     issues.add(new ValidationIssue(
                             "RESERVED_VARIABLE",
                             path + "[" + i + "].ask.into",
@@ -484,7 +525,7 @@ public final class ConchRegistry {
                 continue;
             }
             for (String name : step.def().keySet()) {
-                if (RESERVED.contains(name)) {
+                if (names.contains(name)) {
                     issues.add(new ValidationIssue(
                             "RESERVED_VARIABLE",
                             path + "[" + i + "]." + name,

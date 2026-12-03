@@ -73,8 +73,12 @@ class IssueReportAndStoreMetricsTest {
     private String maintainerJwt;
     private String bystanderJwt;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private IssueReportService issueReports;
+
     @BeforeEach
     void reset() throws Exception {
+        issueReports.resetRateLimits();
         jdbc.update("DELETE FROM hermit_issue_reports");
         jdbc.update("DELETE FROM hermit_conch_pull_instances");
         jdbc.update("DELETE FROM hermit_hourly_counts");
@@ -305,6 +309,58 @@ class IssueReportAndStoreMetricsTest {
                 "SELECT COUNT(*) FROM hermit_audit_log WHERE action = 'ISSUE_REPORT_STATUS_UPDATED' AND conch = 'oa'",
                 Integer.class);
         assertThat(auditCount).isEqualTo(3);
+    }
+
+    /**
+     * 回归：故障上报以前没有限速，持有连接令牌的客户端可以不停写表。
+     * 现在每个实例每小时 20 条；换实例编号绕不过提交人的每小时 60 条；超限返回 429，不入库。
+     */
+    @Test
+    void issueReportsAreRateLimitedPerInstanceAndPerReporter() throws Exception {
+        uploadAndPublish("oa", "1.0.0", adminJwt);
+        String token = issueAgentToken(reporterJwt, "reporter-crab");
+        int sent = 0;
+        for (int i = 0; i < IssueReportRateLimiter.PER_INSTANCE; i++) {
+            submitReport(INSTANCE_A, token, "trace-limit-" + sent++).andExpect(status().isOk());
+        }
+        submitReport(INSTANCE_A, token, "trace-limit-over")
+                .andExpect(status().is(429))
+                .andExpect(jsonPath("$.error.message").value(IssueReportRateLimiter.LIMITED));
+        // 重复提交照旧是 409，不占额度。
+        submitReport(INSTANCE_B, token, "trace-limit-0").andExpect(status().isOk());
+        sent++;
+        submitReport(INSTANCE_B, token, "trace-limit-0").andExpect(status().isConflict());
+
+        // 不停更换实例编号：到提交人的额度为止。
+        while (sent < IssueReportRateLimiter.PER_REPORTER) {
+            submitReport(java.util.UUID.randomUUID().toString(), token, "trace-limit-" + sent++)
+                    .andExpect(status().isOk());
+        }
+        submitReport(java.util.UUID.randomUUID().toString(), token, "trace-limit-user-over")
+                .andExpect(status().is(429));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM hermit_issue_reports", Integer.class))
+                .isEqualTo(IssueReportRateLimiter.PER_REPORTER);
+
+        // 别的提交方不受影响。
+        submitReport(java.util.UUID.randomUUID().toString(), CONFIG_TOKEN, "trace-limit-config")
+                .andExpect(status().isOk());
+    }
+
+    private org.springframework.test.web.servlet.ResultActions submitReport(
+            String instanceId, String token, String traceId) throws Exception {
+        Map<String, Object> body = Map.of(
+                "traceId", traceId,
+                "conch", "oa",
+                "conchVersion", "1.0.0",
+                "action", "list_tasks",
+                "crabVersion", "1.17.0",
+                "errorCode", "RULE_MISMATCH",
+                "occurredAt", clock.instant().minus(5, ChronoUnit.MINUTES).toString());
+        return mockMvc.perform(post("/agent/issue-reports")
+                .header(AgentAccessFilter.INSTANCE_HEADER, instanceId)
+                .header(AgentAccessFilter.TOKEN_HEADER, token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(body)));
     }
 
     private void uploadAndPublish(String conch, String version, String jwt) throws Exception {

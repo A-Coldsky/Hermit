@@ -60,6 +60,12 @@ public class IssueReportService {
     private final AuditService audit;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    private final IssueReportRateLimiter rateLimiter = new IssueReportRateLimiter();
+
+    /** 仅供测试清空限速计数。 */
+    void resetRateLimits() {
+        rateLimiter.reset();
+    }
 
     public IssueReportService(
             IssueReportRepository repository,
@@ -103,6 +109,9 @@ public class IssueReportService {
         }
 
         Instant now = clock.instant();
+        if (!rateLimiter.tryAcquire(instanceId, reporterUserId, now)) {
+            throw new ApiException(429, ReefErrorCode.CONFLICT, IssueReportRateLimiter.LIMITED);
+        }
         String normalizedReporter = reporterUsername == null || reporterUsername.isBlank() ? null : reporterUsername;
         IssueReportRow row = new IssueReportRow(
                 0L,
@@ -131,7 +140,11 @@ public class IssueReportService {
         try {
             id = repository.insert(row);
         } catch (DuplicateKeyException ex) {
+            rateLimiter.release(instanceId, reporterUserId, now);
             throw new ApiException(409, ReefErrorCode.CONFLICT, DUPLICATE_REPORT);
+        } catch (RuntimeException ex) {
+            rateLimiter.release(instanceId, reporterUserId, now);
+            throw ex;
         }
         return new SubmittedIssueReportResponse(id, conch, conchVersion, action, traceId, "OPEN", now);
     }

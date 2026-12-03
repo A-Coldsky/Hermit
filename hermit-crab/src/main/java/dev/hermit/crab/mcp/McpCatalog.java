@@ -101,7 +101,7 @@ final class McpCatalog {
                     + "describe_capability 看参数和类别，最后用它返回的 callWith 指明的工具调用："
                     + "只读用 call_capability，会修改数据用 call_write_capability，敏感操作用 call_sensitive_capability。"
                     + "调用敏感操作前，先向用户说明要做什么和参数，得到明确同意。"
-                    + "describe_capability 返回 supportsIdempotencyKey 为 true 的写操作或敏感操作可传可选 idempotencyKey（同一笔操作超时或断连重试时复用同一个随机键以防重复提交，新操作换新键或省略）；为 false 的不要传。"
+                    + "describe_capability 返回 supportsIdempotencyKey 为 true 的写操作或敏感操作可传可选 idempotencyKey（没收到结果就超时或断连时，用同一个随机键重试以防重复提交；已经收到失败结果后要重新执行就换新键；新操作换新键或省略）；为 false 的不要传。"
                     + "没有 list_systems 时，工具列表里的每个工具就是一个能力，名字是「系统__能力」，直接调用。\n"
                     + "文件收发约定：能力返回带 url 和 fileId 的暂存文件时，"
                     + "交给用户查看或保存请直接把 url 发给用户点击下载（有效期内免 API Key），"
@@ -1742,8 +1742,8 @@ final class McpCatalog {
         schema.put("maxLength", dev.hermit.crab.runtime.IdempotencyKeys.MAX_LENGTH);
         schema.put("description",
                 "可选。只有 describe_capability 返回 supportsIdempotencyKey 为 true 的能力才能传，其它能力传了返回 INVALID_INPUT。"
-                        + "1–128 个可见 ASCII 字符的幂等键，用于超时或断连重试时防止重复提交："
-                        + "重试同一笔操作必须复用同一个随机键，不同操作换新键或省略。");
+                        + "1–128 个可见 ASCII 字符的幂等键，用于没收到结果就超时或断连时防止重复提交："
+                        + "这时重试同一笔操作复用同一个随机键；已经收到失败结果后要重新执行就换新键，不同操作换新键或省略。");
         return schema;
     }
 

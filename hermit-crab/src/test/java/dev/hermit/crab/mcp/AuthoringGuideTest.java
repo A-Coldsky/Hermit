@@ -309,6 +309,20 @@ class AuthoringGuideTest {
         }
     }
 
+    /** 指南里推荐的 assert 键和引用的报错文字要和校验器一致；幂等键的说法要和失败回放一致。 */
+    @Test
+    void guideNamesRealAssertKeysAndIdempotencyRetryMatchesFailureReplay() {
+        String guide = AuthoringGuide.text();
+        assertThat(guide).doesNotContain("body_not_contains");
+        assertThat(guide).contains("`assert` 不认 `json_equals`");
+        assertThat(guide).contains("「使用 groups 或能力 group 时 min_crab_version 必须不低于 1.10.0」");
+        assertThat(guide).contains("「mcp 包还没有 action，刷新工具列表后才能调用」");
+        assertThat(McpCatalog.INSTRUCTIONS)
+                .contains("没收到结果就超时或断连时，用同一个随机键重试")
+                .contains("已经收到失败结果后要重新执行就换新键")
+                .doesNotContain("重试时复用同一个随机键");
+    }
+
     /** 同一条规则只写一处：给 AI 的文字不手写版本号，引用的章节要存在，响应判定只在「判定顺序」里讲。 */
     @Test
     void agentFacingTextKeepsOneSourceOfTruth() throws Exception {

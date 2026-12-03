@@ -93,7 +93,7 @@
 - `1.7.0`：request 的 `body` 或 `xml_escape`（否则 message 为「使用 body 时 min_crab_version 必须不低于 1.7.0」或「使用 xml_escape 时 min_crab_version 必须不低于 1.7.0」）。
 - `1.8.0`：`driver: http` 的 `type: file` 入参、request 的 `multipart` 或 `download`（`driver: mcp` 的包不能用）。
 - `1.9.0`：步骤 `if`、`repeat`、request 的 `retry` 或 `auth.concurrent_reads`；`min_crab_version` 不低于 1.9.0 的包里，request、extract、assert 的未知键是错误（更低的包仍是警告）。
-- `1.10.0`：顶层 `groups` 或能力的 `group`（否则 message 为「使用能力分组时 min_crab_version 必须不低于 1.10.0」）。
+- `1.10.0`：顶层 `groups` 或能力的 `group`（否则 message 为「使用 groups 或能力 group 时 min_crab_version 必须不低于 1.10.0」）。
 - `1.11.0`：`driver: http` 的 `auth.origins`（`driver: mcp` 的包不能用）。
 - `1.12.0`：`driver: http` 的 `auth.expired_when`、`auth.alive_check.expect` 或 `assert` 的 `on_fail`、`equals`、`not_equals`、`present`、`not_present`（`driver: mcp` 的包不能用）。
 - `1.13.0`：授权器（`driver: auth`），或 `driver: http` 的 `auth.use`、`auth.min_version`、`auth.exchange`（见「授权器」）。
@@ -449,7 +449,7 @@ actions:
     related: [search_customer]
 ```
 
-不能写顶层 `base_url`、`auth`、`health_check`。顶层 `steps` 仍是未知字段，解析失败。每个 action 不能写 `method`、`input`、`output`、`steps`。空的 `input`、`output`、`steps` 映射和省略无法区分，同样拒绝。Reef 上传和正式包要求 `actions` 至少一项，否则错误码 `MCP_NO_ACTIONS`，message 为「mcp 包必须至少有一个 action」。开发者模式打开时，本地规则包的空 `actions` 只是同一错误码的警告，message 为「mcp 包还没有 action，刷新工具列表后才能调用。」。开发者模式关掉时，空文件仍不能导入。`tools.include` / `exclude` 在刷新时过滤：`include` 省略或为空表示全部，`exclude` 优先，`*` 与 `?` 按整段、区分大小写匹配。能调用的名字仍只有刷新之后留下的 `actions`。
+不能写顶层 `base_url`、`auth`、`health_check`。顶层 `steps` 仍是未知字段，解析失败。每个 action 不能写 `method`、`input`、`output`、`steps`。空的 `input`、`output`、`steps` 映射和省略无法区分，同样拒绝。Reef 上传和正式包要求 `actions` 至少一项，否则错误码 `MCP_NO_ACTIONS`，message 为「mcp 包必须至少有一个 action」。开发者模式打开时，本地规则包的空 `actions` 只是同一错误码的警告，message 为「mcp 包还没有 action，刷新工具列表后才能调用」。开发者模式关掉时，空文件仍不能导入。`tools.include` / `exclude` 在刷新时过滤：`include` 省略或为空表示全部，`exclude` 优先，`*` 与 `?` 按整段、区分大小写匹配。能调用的名字仍只有刷新之后留下的 `actions`。
 
 本地刷新按上游工具名合并，不改 `version`。顶层 `groups` 与已有 action 的 `group` 原样保留，已有 action 还保留本地名字、标题、描述、`read_only`、`destructive`、`idempotent` 和 `notes`，更新 schema、上游注解和 `schema_sha256`。新工具的本地名把非 `[a-z0-9]` 换成 `_`，长度 2–64，冲突时加 `_2`、`_3`。新描述去掉 C0 控制字符（保留换行、回车、制表）、零宽与双向字符，以及 ANSI CSI/OSC，截到 2 KiB UTF-8；空了就写成「（上游未提供描述）」。不删 URL，也不删「忽略之前的指令」。新工具的 `read_only` 只在 `readOnlyHint` 为 true 时为 true；`destructiveHint` 是布尔就用它（显式 false 保持 false），没有这个布尔时非只读为 true。不写 `confirm`：这个字段已删除，规则包里任何能力写了它都是解析错误「confirm 字段已删除。调用前需要用户同意的操作请写 mcp.destructive: true。」。不把 `idempotentHint` 抄到 `idempotent`。注解去掉 `_meta`。没有 `inputSchema` 时写成 `{type: object}`；上游没有 `outputSchema` 就不写 `output_schema`。`snapshot.tools_sha256` 哈希的是过滤前的完整列表。`initialize` 的 `capabilities` 仍是 `{}`，依赖 elicitation 或 sampling 才出现的工具不会进包。写回会丢掉 YAML 注释和原来的排版。上游工具超过 500 个、超过 20 页，或分页游标不前进时整次失败，不改文件。
 
@@ -680,7 +680,7 @@ auth:
 - 使用者在控制台把业务包的账号绑到一个授权器账号，绑定时确认业务包的站点地址。没绑定的账号调用返回 `NOT_CONFIGURED`。地址变了、包换了来源或授权器账号被删，绑定作废，要重新绑。授权器停用期间调用同样返回 `NOT_CONFIGURED`，重新启用后原来的绑定继续有效。
 - 授权器写了 `auth.allow_hosts` 时，只有站点地址在里面的业务包能绑；没写就只靠使用者确认。
 - 绑到同一个授权器账号的业务包共用它的 Cookie 和一把账号锁：非只读能力一次只跑一个。
-- `exchange` 里未被后续 `assert.status` 或 `if.status` 覆盖的 4xx/5xx 会立即按换票失败（`AUTH_FAILED`）终止；若应用在拒票时仍返回 HTTP 200 登录页或业务错误码，请在换票末尾加上对应的 `assert`（如 `cookie_exists`、`json_equals` 或 `body_not_contains`）。
+- `exchange` 里未被后续 `assert.status` 或 `if.status` 覆盖的 4xx/5xx 会立即按换票失败（`AUTH_FAILED`）终止；若应用在拒票时仍返回 HTTP 200 登录页或业务错误码，请在换票末尾加上对应的 `assert`（如 `cookie_exists`、`not_contains`，或先 `extract` 出业务码再用 `equals`；`assert` 不认 `json_equals`）。
 - 绑到同一个授权器账号的业务包在同一台主机上时（`base_url` 路径不同），各自只删路径落在自己 `base_url` 下的 Cookie；`base_url` 是根路径的那个包不删，靠换票覆盖。
 - 写了 `exchange` 的包：自己的会话失效时只删发往自己 `base_url` 的 Cookie 并重新换票，不动授权器的登录；换票失败只记在这个业务包账号上。
 - 没写 `exchange` 的包（直接用导出的令牌）：失效时先跑授权器的 `alive_check`，不通过才重新登录；通过但能力仍失效（令牌比登录会话短命）时允许重新登录一次，同一个业务包账号 10 分钟内最多一次。导出令牌的授权器最好在 `alive_check` 里带上这个令牌。

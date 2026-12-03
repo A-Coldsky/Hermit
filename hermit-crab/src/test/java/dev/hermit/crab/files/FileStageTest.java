@@ -238,6 +238,50 @@ class FileStageTest {
         assertThat(stage.find(keyFile.fileId(), FileStage.CONSOLE_TRIAL_OWNER)).isEmpty();
     }
 
+    /** 回归：multipart 上传读正文前只查不占，同一张票据的并发请求可以各自把正文解析到磁盘。 */
+    @Test
+    void beginUploadTicketHoldsTheTicketUntilItIsFinishedOrFailed() {
+        FileStage stage = new FileStage(
+                temp.resolve("ticket-begin"), clock, new FileStageSettings(3600, 1024, 4096), 600, owner -> true);
+        FileStage.UploadTicket ticket = stage.createUploadTicket("key-1", "a.txt", "text/plain");
+
+        assertThat(stage.beginUploadTicket(ticket.token()).maxFileBytes()).isEqualTo(1024);
+        assertThatThrownBy(() -> stage.beginUploadTicket(ticket.token()))
+                .isInstanceOf(FileStageException.class)
+                .satisfies(ex -> assertThat(((FileStageException) ex).status()).isEqualTo(409));
+        assertThatThrownBy(() -> stage.completeUploadTicket(
+                ticket.token(), new java.io.ByteArrayInputStream(bytes("dup")), null, null))
+                .isInstanceOf(FileStageException.class)
+                .satisfies(ex -> assertThat(((FileStageException) ex).status()).isEqualTo(409));
+
+        stage.failUploadTicket(ticket.token());
+        // 没占住的票据不记失败。
+        stage.failUploadTicket(ticket.token());
+        assertThatThrownBy(() -> stage.finishUploadTicket(
+                ticket.token(), new java.io.ByteArrayInputStream(bytes("x")), null, null))
+                .isInstanceOf(FileStageException.class)
+                .satisfies(ex -> assertThat(((FileStageException) ex).status()).isEqualTo(404));
+
+        for (int i = 1; i < FileStage.MAX_TICKET_FAILURES - 1; i++) {
+            stage.beginUploadTicket(ticket.token());
+            stage.failUploadTicket(ticket.token());
+        }
+        stage.beginUploadTicket(ticket.token());
+        StagedFile saved = stage.finishUploadTicket(
+                ticket.token(), new java.io.ByteArrayInputStream(bytes("ok")), null, null);
+        assertThat(saved.fileId()).isEqualTo(ticket.fileId());
+        assertThat(stage.inspectUploadTicket(ticket.token())).isEmpty();
+
+        FileStage.UploadTicket spent = stage.createUploadTicket("key-1", null, null);
+        for (int i = 0; i < FileStage.MAX_TICKET_FAILURES; i++) {
+            stage.beginUploadTicket(spent.token());
+            stage.failUploadTicket(spent.token());
+        }
+        assertThatThrownBy(() -> stage.beginUploadTicket(spent.token()))
+                .isInstanceOf(FileStageException.class)
+                .satisfies(ex -> assertThat(((FileStageException) ex).status()).isEqualTo(404));
+    }
+
     @Test
     void uploadTicketLifecycleSupportsRetryBlocksConcurrencyAndBurnsOnCommit() throws Exception {
         FileStage stage = new FileStage(

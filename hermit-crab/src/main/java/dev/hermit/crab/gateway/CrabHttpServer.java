@@ -367,41 +367,51 @@ public final class CrabHttpServer implements AutoCloseable {
         try {
             StagedFile saved;
             if (contentType != null && contentType.toLowerCase(Locale.ROOT).startsWith("multipart/")) {
-                // multipart 要先整体解析到磁盘才拿得到文件：先核对票据，再按暂存区的单文件上限解析，
-                // 临时文件放在暂存区目录下。票据无效时不读正文。
-                Optional<FileStage.UploadTicket> ticket = runtime.fileStage().inspectUploadTicket(ticketToken);
-                if (ticket.isEmpty()) {
-                    ctx.header("Connection", "close");
-                    GatewayResponses.writeError(ctx, 404, ErrorCode.NOT_FOUND, "上传链接不存在、已使用或已过期");
-                    return;
-                }
-                long maxFile = ticket.get().maxFileBytes();
-                ctx.req().setAttribute("org.eclipse.jetty.multipartConfig", new jakarta.servlet.MultipartConfigElement(
-                        runtime.fileStage().multipartTempDir().toString(),
-                        maxFile,
-                        maxFile + MULTIPART_OVERHEAD_BYTES,
-                        MULTIPART_MEMORY_BYTES));
-                jakarta.servlet.http.Part uploaded;
+                // multipart 要先整体解析到磁盘才拿得到文件：先占住票据（无效 404、别的上传正在读 409，都不读正文），
+                // 再按暂存区的单文件上限解析，临时文件放在暂存区目录下。
+                FileStage.UploadTicket ticket;
                 try {
-                    uploaded = ctx.req().getPart("file");
-                } catch (IllegalStateException | jakarta.servlet.ServletException | IOException ex) {
-                    runtime.fileStage().failUploadTicket(ticketToken);
+                    ticket = runtime.fileStage().beginUploadTicket(ticketToken);
+                } catch (FileStageException ex) {
                     ctx.header("Connection", "close");
-                    GatewayResponses.writeError(ctx, 400, ErrorCode.INVALID_INPUT,
-                            "multipart 上传体无效或文件超过暂存区的单文件上限");
-                    return;
+                    throw ex;
                 }
-                if (uploaded == null) {
-                    runtime.fileStage().failUploadTicket(ticketToken);
-                    GatewayResponses.writeError(ctx, 400, ErrorCode.INVALID_INPUT, "multipart 请求缺少 file 字段");
-                    return;
-                }
-                String name = ctx.queryParam("name");
-                if (name == null || name.isBlank()) {
-                    name = uploaded.getSubmittedFileName();
-                }
-                try (java.io.InputStream in = uploaded.getInputStream()) {
-                    saved = runtime.fileStage().completeUploadTicket(ticketToken, in, name, uploaded.getContentType());
+                boolean handedOver = false;
+                try {
+                    long maxFile = ticket.maxFileBytes();
+                    ctx.req().setAttribute("org.eclipse.jetty.multipartConfig",
+                            new jakarta.servlet.MultipartConfigElement(
+                                    runtime.fileStage().multipartTempDir().toString(),
+                                    maxFile,
+                                    maxFile + MULTIPART_OVERHEAD_BYTES,
+                                    MULTIPART_MEMORY_BYTES));
+                    jakarta.servlet.http.Part uploaded;
+                    try {
+                        uploaded = ctx.req().getPart("file");
+                    } catch (RuntimeException | jakarta.servlet.ServletException | IOException ex) {
+                        // 字符集不认识之类的解析错误是运行时异常，同样算一次失败。
+                        ctx.header("Connection", "close");
+                        GatewayResponses.writeError(ctx, 400, ErrorCode.INVALID_INPUT,
+                                "multipart 上传体无效或文件超过暂存区的单文件上限");
+                        return;
+                    }
+                    if (uploaded == null) {
+                        GatewayResponses.writeError(ctx, 400, ErrorCode.INVALID_INPUT, "multipart 请求缺少 file 字段");
+                        return;
+                    }
+                    String name = ctx.queryParam("name");
+                    if (name == null || name.isBlank()) {
+                        name = uploaded.getSubmittedFileName();
+                    }
+                    try (java.io.InputStream in = uploaded.getInputStream()) {
+                        handedOver = true;
+                        saved = runtime.fileStage().finishUploadTicket(
+                                ticketToken, in, name, uploaded.getContentType());
+                    }
+                } finally {
+                    if (!handedOver) {
+                        runtime.fileStage().failUploadTicket(ticketToken);
+                    }
                 }
             } else {
                 saved = runtime.fileStage().completeUploadTicket(

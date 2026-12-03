@@ -76,7 +76,7 @@ final class Extractors {
         // 同一步骤里多个字段读同一份正文时共用一个来源，HTML、JSON 只解析一次。
         Sources sources = new Sources();
         for (Map.Entry<String, Object> entry : spec.entrySet()) {
-            if (ConchRegistry.RESERVED.contains(entry.getKey())) {
+            if (ConchRegistry.reservedIn(entry.getKey(), vars)) {
                 throw problem("不能写入保留变量");
             }
             Map<String, Object> child = Values.map(entry.getValue());

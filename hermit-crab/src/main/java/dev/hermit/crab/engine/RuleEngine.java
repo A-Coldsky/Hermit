@@ -71,7 +71,7 @@ public final class RuleEngine implements ConchExecutor {
 
     private static Map<String, Object> inputFilesView(Action action, Map<String, Object> input, FileScope fileScope) {
         if (action == null) {
-            return Map.of();
+            return new ConchRegistry.InputFilesView(Map.of());
         }
         LinkedHashMap<String, Object> view = new LinkedHashMap<>();
         for (Map.Entry<String, dev.hermit.common.model.ParamSpec> entry : action.input().entrySet()) {
@@ -85,7 +85,7 @@ public final class RuleEngine implements ConchExecutor {
             }
             view.put(entry.getKey(), fileScope.find(fileId).map(FileSteps::inputFileMetadata).orElse(null));
         }
-        return view.isEmpty() ? Map.of() : Collections.unmodifiableMap(view);
+        return new ConchRegistry.InputFilesView(view);
     }
 
     private final ConchRegistry registry;
@@ -1611,7 +1611,10 @@ public final class RuleEngine implements ConchExecutor {
         if (fileScope != null) {
             fileScope.beginAttempt();
         }
-        vars.put(dev.hermit.common.validate.FileTransfers.INPUT_FILES_VAR, inputFilesView(action, scope.input, fileScope));
+        // 1.16.0 之前 input_files 是普通变量名，旧包自己写它；只给声明 1.16.0 及以上的包注入只读视图。
+        if (scope.conch.minCrabVersion().compareTo(dev.hermit.common.validate.FileTransfers.V1_16) >= 0) {
+            vars.put(ConchRegistry.INPUT_FILES_VAR, inputFilesView(action, scope.input, fileScope));
+        }
         boolean committed = false;
         try {
             runSteps(action.steps(), vars, false, expectPrefix(scope.conch), logs, scope.key, scope.base,
@@ -1953,7 +1956,7 @@ public final class RuleEngine implements ConchExecutor {
         boolean authReserved = vars.get(ConchRegistry.AUTH_VAR) instanceof HttpCalls.SecretSource;
         if (collect != null) {
             for (String target : collect.keySet()) {
-                if (ConchRegistry.RESERVED.contains(target)
+                if (ConchRegistry.reservedIn(target, vars)
                         || (authReserved && ConchRegistry.AUTH_VAR.equals(target))) {
                     throw new RuleProblem(ErrorCode.RULE_MISMATCH, "不能写入保留变量", null, null, null);
                 }

@@ -48,8 +48,24 @@ public final class ConchValidator {
             "request", "extract", "assert", "set", "script", "ask", "if", "repeat");
     private static final Set<String> BUILTIN_ROOTS = Set.of("input", "response", "now");
     /** 与 {@code ConchRegistry.RESERVED} 一致。{@code set}/{@code extract}/{@code script.into}/{@code ask.into}/{@code repeat.collect} 均禁止写入。 */
-    static final Set<String> RESERVED_NAMES = Set.of(
+    private static final Set<String> RESERVED_NAMES = Set.of(
             "input", "credential", "config", "response", "now", "login", FlowSteps.LOOP, FileTransfers.INPUT_FILES_VAR);
+    /** 正在校验的包是否把 input_files 当普通变量用（见 {@link FileTransfers#legacyInputFilesVariable}）。 */
+    private static final ThreadLocal<Boolean> LEGACY_INPUT_FILES = ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+    static boolean reservedName(String name) {
+        if (FileTransfers.INPUT_FILES_VAR.equals(name) && LEGACY_INPUT_FILES.get()) {
+            return false;
+        }
+        return RESERVED_NAMES.contains(name);
+    }
+
+    private static boolean reservedBracket(String ref) {
+        if (LEGACY_INPUT_FILES.get() && ref != null && ref.startsWith(FileTransfers.INPUT_FILES_VAR + "[")) {
+            return false;
+        }
+        return QuotedSubscripts.reservedBracket(ref);
+    }
     private static final SemVer LOGIN_MIN_CRAB = SemVer.parse("1.3.0");
     private static final SemVer ASK_MIN_CRAB = SemVer.parse("1.4.0");
     private static final Set<String> ASK_KEYS = Set.of("into", "kind", "label", "hint", "timeout_s");
@@ -104,6 +120,16 @@ public final class ConchValidator {
     public static ValidationResult validate(ConchDoc doc, Context ctx) {
         Objects.requireNonNull(doc, "doc");
         Objects.requireNonNull(ctx, "ctx");
+        boolean outer = LEGACY_INPUT_FILES.get();
+        LEGACY_INPUT_FILES.set(FileTransfers.legacyInputFilesVariable(doc));
+        try {
+            return validateDoc(doc, ctx);
+        } finally {
+            LEGACY_INPUT_FILES.set(outer);
+        }
+    }
+
+    private static ValidationResult validateDoc(ConchDoc doc, Context ctx) {
         ArrayList<ValidationIssue> errors = new ArrayList<>();
         ArrayList<ValidationIssue> warnings = new ArrayList<>();
         if (!NAME.matcher(doc.conch()).matches()) {
@@ -1441,7 +1467,7 @@ public final class ConchValidator {
                 }
             }
         }
-        if (!touched) {
+        if (!touched || LEGACY_INPUT_FILES.get()) {
             return;
         }
         usesInputFiles.set(true);
@@ -1630,12 +1656,12 @@ public final class ConchValidator {
             Set<String> fileInputFields
     ) {
         noteQuotedSubscript(ref, doc, errors);
-        if (QuotedSubscripts.reservedBracket(ref)) {
+        if (reservedBracket(ref)) {
             // 后面的 credential. / login. 只认点号，根上的方括号在这里挡住。
             errors.add(issue(ValidationCodes.TEMPLATE_SYNTAX, path, QuotedSubscripts.USE_DOT));
             return;
         }
-        if (isInputFilesPath(ref)) {
+        if (isInputFilesPath(ref) && !LEGACY_INPUT_FILES.get()) {
             usesInputFiles.set(true);
             if (fileInputFields == null) {
                 errors.add(issue(ValidationCodes.UNDECLARED_VARIABLE, path, FileTransfers.INPUT_FILES_AUTH));
@@ -1893,7 +1919,7 @@ public final class ConchValidator {
             errors.add(issue(ValidationCodes.UNSUPPORTED_STEP, typed + ".into", "ask 缺少 into"));
         } else if (!templateIdentifier(name)) {
             errors.add(issue(ValidationCodes.UNSUPPORTED_STEP, typed + ".into", "ask into 必须是模板标识符"));
-        } else if (RESERVED_NAMES.contains(name)) {
+        } else if (reservedName(name)) {
             errors.add(issue(ValidationCodes.RESERVED_VARIABLE, typed + ".into", "不能写入保留变量 " + name));
         } else if (declared.contains(name)) {
             errors.add(issue(ValidationCodes.UNSUPPORTED_STEP, typed + ".into", "ask into 与已声明的名字重复"));
@@ -2014,7 +2040,7 @@ public final class ConchValidator {
             }
             if ("script".equals(step.type())) {
                 Object into = step.def().get("into");
-                if (into instanceof String name && RESERVED_NAMES.contains(name)) {
+                if (into instanceof String name && reservedName(name)) {
                     errors.add(issue(
                             ValidationCodes.RESERVED_VARIABLE,
                             path + "[" + i + "].into",
@@ -2026,7 +2052,7 @@ public final class ConchValidator {
                 continue;
             }
             for (String name : step.def().keySet()) {
-                if (RESERVED_NAMES.contains(name)) {
+                if (reservedName(name)) {
                     errors.add(issue(
                             ValidationCodes.RESERVED_VARIABLE,
                             path + "[" + i + "]." + name,
@@ -2305,7 +2331,7 @@ public final class ConchValidator {
         try {
             for (String ref : TEMPLATES.referencedPaths(value)) {
                 noteQuotedSubscript(ref, doc, errors);
-                if (QuotedSubscripts.reservedBracket(ref)) {
+                if (reservedBracket(ref)) {
                     errors.add(issue(ValidationCodes.TEMPLATE_SYNTAX, path, QuotedSubscripts.USE_DOT));
                     continue;
                 }

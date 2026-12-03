@@ -332,6 +332,30 @@ class FileTransferValidationTest {
                 .replace("input: {fid: 1, order: receiveDate}", "input: {fid: f_1, order: receiveDate}");
     }
 
+    /** 回归：没写过 input_files 的旧版本包引用它，仍然提示要升到 1.16.0；自己写过它的旧包当普通变量。 */
+    @Test
+    void inputFilesIsOnlyReservedFromOneSixteen() {
+        String steps = """
+                      - request: {method: GET, path: /files}
+                      - extract:
+                          input_files: {jsonpath: "$.data"}
+                      - set:
+                          first: "{{input_files.name}}"
+                """;
+        assertThat(validate16(http("1.15.0", "", steps)).errors()).isEmpty();
+        assertThat(validate16(http("1.16.0", "", steps)).errors())
+                .extracting(ValidationIssue::code)
+                .contains(ValidationCodes.RESERVED_VARIABLE);
+        String onlyReads = """
+                      - request: {method: GET, path: /files}
+                      - set:
+                          first: "{{input_files.doc.name}}"
+                """;
+        assertThat(validate16(http("1.15.0", "", onlyReads)).errors())
+                .extracting(ValidationIssue::message)
+                .contains(FileTransfers.INPUT_FILES_VERSION);
+    }
+
     private static ValidationResult validate(String yaml) {
         return ConchValidator.validate(ConchParser.parse(yaml), ConchValidator.Context.of(SemVer.parse("1.8.0")));
     }

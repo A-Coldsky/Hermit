@@ -100,8 +100,7 @@ public final class Invoker {
      */
     private final ConcurrentHashMap<String, CompletableFuture<Void>> idempotencyInFlight = new ConcurrentHashMap<>();
     /** 为 driver: mcp 的幂等回放保留原始 content/structuredContent/upstreamToolError（不改 DB 结构，重启后从信封降级还原）。 */
-    private static final int MAX_MCP_REPLAY_CACHE = 2048;
-    private final ConcurrentHashMap<String, CachedMcpPayload> mcpReplayPayloads = new ConcurrentHashMap<>();
+    private final McpReplayCache mcpReplayPayloads = new McpReplayCache(java.time.Clock.systemUTC());
     private volatile ReportQueue reportQueue;
     private volatile java.util.function.Predicate<String> officialReportFilter = conch -> true;
     private volatile KnownSecrets knownSecrets = KnownSecrets.empty();
@@ -528,7 +527,7 @@ public final class Invoker {
                         new String(outcome.body(), java.nio.charset.StandardCharsets.UTF_8),
                         bodySha256);
                 if (outcome.mcpCall() != null) {
-                    cacheMcpReplayPayload(lockId, outcome.mcpCall(), maxAge);
+                    mcpReplayPayloads.put(lockId, outcome.mcpCall(), maxAge);
                 }
             }
             return outcome;
@@ -755,10 +754,8 @@ public final class Invoker {
         JsonNode node = ApiJson.tree(envelope);
         McpCallPayload payload = null;
         if (mcpDriver) {
-            CachedMcpPayload cached = mcpReplayPayloads.get(lockId);
-            if (cached != null) {
-                payload = cached.payload();
-            } else {
+            payload = mcpReplayPayloads.get(lockId);
+            if (payload == null) {
                 payload = reconstructMcpPayload(node);
             }
         }
@@ -768,17 +765,6 @@ public final class Invoker {
                 ApiEnvelope.traceId(node),
                 true,
                 payload);
-    }
-
-    private void cacheMcpReplayPayload(String lockId, McpCallPayload payload, Duration ttl) {
-        Instant now = Instant.now();
-        if (mcpReplayPayloads.size() >= MAX_MCP_REPLAY_CACHE) {
-            mcpReplayPayloads.entrySet().removeIf(e -> !e.getValue().expiresAt().isAfter(now));
-            if (mcpReplayPayloads.size() >= MAX_MCP_REPLAY_CACHE) {
-                mcpReplayPayloads.clear();
-            }
-        }
-        mcpReplayPayloads.put(lockId, new CachedMcpPayload(payload, now.plus(ttl)));
     }
 
     /** 进程重启后内存缓存为空时，从持久化 HTTP 信封无损或平滑还原 driver: mcp 的回放载荷。 */
@@ -806,9 +792,6 @@ public final class Invoker {
                 : ApiJson.convert(data, Object.class);
         String text = data == null || data.isNull() ? "{}" : ApiJson.write(structured);
         return new McpCallPayload(List.of(Map.of("type", "text", "text", text)), structured, false);
-    }
-
-    private record CachedMcpPayload(McpCallPayload payload, Instant expiresAt) {
     }
 
     private InvokeOutcome execute(

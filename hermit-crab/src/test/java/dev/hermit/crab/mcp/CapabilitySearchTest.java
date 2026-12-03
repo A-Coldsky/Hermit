@@ -456,6 +456,47 @@ class CapabilitySearchTest {
                 .toList();
     }
 
+    /**
+     * 回归：缓存用整个 ConchDoc 做键时，每个能力查一次缓存都要把整个规则包算一遍哈希，
+     * 一个包 1000 个能力时每次搜索约 400 毫秒。改成按对象身份做键后与能力数成线性关系。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void searchStaysFastWhenOnePackageHasAThousandCapabilities() {
+        StringBuilder actions = new StringBuilder();
+        for (int a = 0; a < 1000; a++) {
+            boolean target = a == 777;
+            actions.append(simpleAction("act_" + a, null,
+                    target ? "差旅报销单提交" : "常规单据查询 " + a,
+                    target ? "员工提交出差差旅费报销申请" : "查询系统常规业务数据列表 " + a, !target, false));
+        }
+        ConchRegistry registry = new ConchRegistry();
+        registry.put(ConchParser.parse("""
+                conch: big_system
+                version: 1.0.0
+                driver: http
+                min_crab_version: 1.0.0
+                base_url: http://127.0.0.1:8080
+                title: 大系统
+                description: 能力很多的企业业务系统
+                credentials: {}
+                actions:
+                %s
+                """.formatted(actions)), Origin.OFFICIAL);
+        McpCatalog catalog = new McpCatalog(registry, (c, a) -> false, () -> false, 0);
+        catalog.search(ALL_KEY, "差旅报销", null, null, false);
+        long best = Long.MAX_VALUE;
+        Map<String, Object> res = null;
+        for (int i = 0; i < 3; i++) {
+            long startNs = System.nanoTime();
+            res = catalog.search(ALL_KEY, "差旅报销", null, null, false);
+            best = Math.min(best, (System.nanoTime() - startNs) / 1_000_000L);
+        }
+        List<Map<String, Object>> matches = (List<Map<String, Object>>) res.get("matches");
+        assertThat(matches.get(0).get("name")).isEqualTo("big_system__act_777");
+        assertThat(best).isLessThan(150L);
+    }
+
     private static String simpleAction(
             String name, String group, String title, String description, boolean readOnly, boolean destructive) {
         String groupLine = group == null ? "" : "    group: " + group + "\n";

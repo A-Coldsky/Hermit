@@ -357,29 +357,51 @@ public final class CrabHttpServer implements AutoCloseable {
      * 通过一次性免 Key 票据上传文件：兼容原始二进制请求体与 multipart/form-data（字段 file）。
      * 返回中不包含免密下载 url，仅回传 fileId 与元数据，文件归属签发票据的那把 API Key。
      */
+    /** multipart 除文件外的边界、表单字段允许的余量，以及解析时留在内存里的阈值。 */
+    private static final long MULTIPART_OVERHEAD_BYTES = 64 * 1024;
+    private static final int MULTIPART_MEMORY_BYTES = 64 * 1024;
+
     private void uploadByTicket(Context ctx) throws IOException {
         String ticketToken = ctx.pathParam("token");
         String contentType = ctx.header("Content-Type");
         try {
             StagedFile saved;
             if (contentType != null && contentType.toLowerCase(Locale.ROOT).startsWith("multipart/")) {
-                io.javalin.http.UploadedFile uploaded;
+                // multipart 要先整体解析到磁盘才拿得到文件：先核对票据，再按暂存区的单文件上限解析，
+                // 临时文件放在暂存区目录下。票据无效时不读正文。
+                Optional<FileStage.UploadTicket> ticket = runtime.fileStage().inspectUploadTicket(ticketToken);
+                if (ticket.isEmpty()) {
+                    ctx.header("Connection", "close");
+                    GatewayResponses.writeError(ctx, 404, ErrorCode.NOT_FOUND, "上传链接不存在、已使用或已过期");
+                    return;
+                }
+                long maxFile = ticket.get().maxFileBytes();
+                ctx.req().setAttribute("org.eclipse.jetty.multipartConfig", new jakarta.servlet.MultipartConfigElement(
+                        runtime.fileStage().multipartTempDir().toString(),
+                        maxFile,
+                        maxFile + MULTIPART_OVERHEAD_BYTES,
+                        MULTIPART_MEMORY_BYTES));
+                jakarta.servlet.http.Part uploaded;
                 try {
-                    uploaded = ctx.uploadedFile("file");
-                } catch (IllegalStateException ex) {
-                    GatewayResponses.writeError(ctx, 400, ErrorCode.INVALID_INPUT, "multipart 上传体无效或超过上限，请直接以原始二进制流上传");
+                    uploaded = ctx.req().getPart("file");
+                } catch (IllegalStateException | jakarta.servlet.ServletException | IOException ex) {
+                    runtime.fileStage().failUploadTicket(ticketToken);
+                    ctx.header("Connection", "close");
+                    GatewayResponses.writeError(ctx, 400, ErrorCode.INVALID_INPUT,
+                            "multipart 上传体无效或文件超过暂存区的单文件上限");
                     return;
                 }
                 if (uploaded == null) {
+                    runtime.fileStage().failUploadTicket(ticketToken);
                     GatewayResponses.writeError(ctx, 400, ErrorCode.INVALID_INPUT, "multipart 请求缺少 file 字段");
                     return;
                 }
                 String name = ctx.queryParam("name");
                 if (name == null || name.isBlank()) {
-                    name = uploaded.filename();
+                    name = uploaded.getSubmittedFileName();
                 }
-                try (java.io.InputStream in = uploaded.content()) {
-                    saved = runtime.fileStage().completeUploadTicket(ticketToken, in, name, uploaded.contentType());
+                try (java.io.InputStream in = uploaded.getInputStream()) {
+                    saved = runtime.fileStage().completeUploadTicket(ticketToken, in, name, uploaded.getContentType());
                 }
             } else {
                 saved = runtime.fileStage().completeUploadTicket(

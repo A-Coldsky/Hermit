@@ -57,6 +57,7 @@ public final class FileStage implements AutoCloseable {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final int NAME_LIMIT = 200;
 
+    private static final String MULTIPART_TMP = "multipart-tmp";
     private final Path dir;
     private final Clock clock;
     private final Map<String, StagedFile> byId = new ConcurrentHashMap<>();
@@ -316,6 +317,24 @@ public final class FileStage implements AutoCloseable {
             return Optional.empty();
         }
         return Optional.of(snapshot);
+    }
+
+    /**
+     * multipart 正文没能解析出文件（超限、格式错）时记一次失败，和 {@link #completeUploadTicket} 里的失败共用
+     * {@link #MAX_TICKET_FAILURES} 这个额度，免得同一张票据被反复拿来灌正文。
+     */
+    public void failUploadTicket(String token) {
+        synchronized (capacity) {
+            TicketEntry entry = ticketsByToken.get(token);
+            if (entry == null || entry.state != TicketState.PENDING) {
+                return;
+            }
+            entry.failures++;
+            if (entry.failures >= MAX_TICKET_FAILURES || !entry.expiresAt.isAfter(clock.instant())) {
+                entry.state = TicketState.CONSUMED;
+                removeTicketLocked(entry);
+            }
+        }
     }
 
     /**
@@ -666,14 +685,33 @@ public final class FileStage implements AutoCloseable {
     }
 
     private void clearDirectory() {
-        if (!Files.isDirectory(dir)) {
+        clearRegularFiles(dir);
+        clearRegularFiles(dir.resolve(MULTIPART_TMP));
+    }
+
+    private static void clearRegularFiles(Path target) {
+        if (!Files.isDirectory(target)) {
             return;
         }
-        try (Stream<Path> entries = Files.list(dir)) {
+        try (Stream<Path> entries = Files.list(target)) {
             entries.filter(Files::isRegularFile).forEach(FileStage::deleteQuietly);
         } catch (IOException ex) {
             throw new UncheckedIOException(ex);
         }
+    }
+
+    /**
+     * multipart 上传解析时的临时目录：放在暂存区目录下而不是系统临时目录，
+     * 半截文件随暂存区一起在启动时清空。
+     */
+    public Path multipartTempDir() {
+        Path target = dir.resolve(MULTIPART_TMP);
+        try {
+            Files.createDirectories(target);
+        } catch (IOException ex) {
+            throw new UncheckedIOException(ex);
+        }
+        return target;
     }
 
     private static void deleteQuietly(Path path) {

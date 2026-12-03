@@ -330,7 +330,7 @@ actions:
 | `driver` | `http`、`mcp` 或 `auth`。mcp 的字段见「MCP 上游包」；`auth` 为可复用授权器，见「授权器」。Crab 按 `headers` 转发，也做 `oauth` 的 PKCE 登录、令牌保存和刷新。开发者模式打开时，本地 MCP 包可以刷新 `tools/list` |
 | `title`、`description` | Conch/action 均需要；输入参数和输出说明也有描述要求。其它 AI 靠这些文字找到规则包和能力，写法见「让其他 AI 找得到」 |
 | `credentials` | 必须显式声明，无凭证时写 `{}`；遗漏会报错。写了 `auth.use` 的业务包不声明 `credentials`（凭证由绑定的授权器账号持有） |
-| `config` | 可选字段映射；字段支持默认值；不用于保存秘密 |
+| `config` | 可选字段映射；字段支持默认值；放属于系统或单位、所有账号都一样的值，不放个人秘密，见「配置项 `config`」 |
 | `auth.steps` | 登录步骤；`driver: auth` 必填，`driver: http` 可省略（写了 `auth.use` 时不能写） |
 | `auth.alive_check` | 请求及可选的 `expect_not_redirect`、`expect`（1.12.0 起），空闲超时（见「探活的时机」）或共享身份/授权器探活时检测会话；`driver: auth` 必填。`request` 可以引用 `{{login.名字}}` |
 | `auth.expired_when` | 可选规则列表（1.12.0 起，最多 16 条）。任意一条命中即按会话失效处理，用于识别 HTTP 200 业务错误码、JS/HTML 登录页、自定义响应头或 419/440/400 等非常规失效响应，见「上游响应怎么判」 |
@@ -355,6 +355,111 @@ actions:
 `description` 会原样显示在 Crab 控制台的账号凭证对话框里，是写给填表的人看的。只写要填什么，例如上面 `sample_oa` 的密码写「填原始密码」；md5、加密、明文提交这类处理细节由步骤模板的过滤器负责，不写进说明。
 
 凭证、配置、账号和能力开关会在 Crab 的 `config_audit` 追加一条记录。记录里是字段名和动作，不是凭证明文、密文或配置值。本机 `GET /console/api/audit` 和 CLI `audit list` 按时间倒序读取，结果同样只有操作者、动作、origin、Conch、账号、时间和字段名。detail 里其它键不会被读出来。
+
+### 配置项 `config`
+
+一个值放哪里，看它是谁的：
+
+| 这个值 | 放哪里 | 例子 |
+| --- | --- | --- |
+| 每次调用都可能不同 | 能力的 `input` | 页码、单号、关键词 |
+| 属于某个人，别人拿到就能冒充他 | `credentials` | 密码、个人令牌、个人密钥 |
+| 属于这个系统或这个单位，所有账号都一样 | `config` | 各单位不同的地址、单位编号、网站前端脚本里写死的加密常量（盐、固定密钥、偏移量） |
+
+- 网站前端里人人看得到的加密常量放 `config` 并写上 `default`，不要写死在步骤或脚本里：网站改了这个值、或另一个单位的值不同时，使用者在控制台改一项就行，不用改规则。
+- 拿不准一个固定值是不是公开的（例如它不在前端脚本里、是单位单独发的密钥），先问用户。`config` 的值明文存在本机，`default` 随规则包分发，出现在返回和追踪里不打码；不能公开的值放 `credentials`。
+- 引用：模板写 `{{config.名字}}`，脚本写 `vars.config.名字`（普通脚本和写了 `credential: true` 的脚本都能读）。值一律是字符串，`default: 20260815` 读到的是 `"20260815"`。
+- 填写：使用者在 Crab 控制台的规则包详情页填，一个规则包一份，所有账号共用，调用方不能在调用时传。取值顺序是控制台填的值、`default`；两者都没有时，`required: true` 的项让调用直接返回 `NOT_CONFIGURED`「缺少必填配置：名字」，不写 `required` 的项被步骤引用时，调用以 `RULE_MISMATCH`「引用了未定义的变量 config.名字」失败。所以会被步骤用到的项要么写 `default`，要么写 `required: true`。
+- `description` 显示在控制台的填写框旁边，写清填什么、去哪里找这个值。
+
+下面的包声明了两项：单位编号各单位不同、没有默认值，必须填；摘要用的盐来自登录页脚本，带默认值。
+
+```yaml
+conch: sample_config
+version: 1.0.0
+driver: http
+min_crab_version: 1.17.0
+base_url: http://127.0.0.1:8080
+title: 配置项示例
+description: 登录时用登录页脚本里的固定盐给密码做摘要，请求带单位编号，登录后查询待办。
+credentials:
+  username:
+    type: text
+    label: 用户名
+    required: true
+    description: 登录账号
+  password:
+    type: secret
+    label: 密码
+    required: true
+    description: 填原始密码
+config:
+  tenant_id:
+    type: text
+    label: 单位编号
+    required: true
+    description: 本单位在系统里的编号，登录页地址里 tenant= 后面的那一段
+  password_salt:
+    type: text
+    label: 密码摘要的盐
+    required: true
+    default: "20260815"
+    description: 登录页脚本里的固定值，网站没改就不用填
+auth:
+  steps:
+    - script:
+        credential: true
+        code: |
+          var salted = vars.config.password_salt + vars.credential.password;
+          return hermit.hex(hermit.sha256(hermit.utf8(salted)));
+        into: password_digest
+    - request:
+        method: POST
+        path: /login
+        headers: {X-Tenant: "{{config.tenant_id}}"}
+        form:
+          username: "{{credential.username}}"
+          password: "{{password_digest}}"
+    - assert: {cookie_exists: SESSIONID}
+  alive_check:
+    request:
+      method: GET
+      path: /home
+      headers: {X-Tenant: "{{config.tenant_id}}"}
+    expect_not_redirect: /login
+actions:
+  list_todo:
+    title: 查询待办
+    description: 查询当前账号在本单位的待办。
+    idempotent: true
+    mcp: {expose: true, read_only: true}
+    input:
+      page: {type: integer, default: 1, minimum: 1, description: 页码，从 1 开始}
+    steps:
+      - request:
+          method: GET
+          path: /todo/list
+          headers: {X-Tenant: "{{config.tenant_id}}"}
+          query: {p: "{{input.page}}"}
+      - extract:
+          items:
+            jsonpath: "$.items"
+      - assert: {status: 200}
+    output:
+      items:
+        type: array
+        description: 待办列表
+        items:
+          id: {type: string, description: 单号}
+          title: {type: string, description: 标题}
+    examples:
+      - input: {page: 1}
+        output:
+          items:
+            - {id: "A1", title: 示例待办}
+    notes: 空列表表示没有待办。
+    related: []
+```
 
 ### 能力与入参字段
 

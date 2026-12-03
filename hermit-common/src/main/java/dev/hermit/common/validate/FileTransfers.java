@@ -130,7 +130,8 @@ public final class FileTransfers {
         if (doc == null || doc.minCrabVersion() == null || doc.minCrabVersion().compareTo(V1_16) >= 0) {
             return false;
         }
-        if (doc.auth() != null && writesInputFiles(doc.auth().steps())) {
+        if (doc.auth() != null
+                && (writesInputFiles(doc.auth().steps()) || writesInputFiles(doc.auth().exchange()))) {
             return true;
         }
         for (Action action : doc.actions().values()) {

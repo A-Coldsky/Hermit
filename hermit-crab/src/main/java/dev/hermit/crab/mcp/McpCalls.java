@@ -83,6 +83,10 @@ final class McpCalls {
         this.authoring = new AuthoringCalls(runtime);
     }
 
+    /** 带幂等键的调用这一次失败、结果已按键存下时，接在按错误码推出的提示后面。 */
+    static final String FAILURE_SAVED_UNDER_KEY_HINT =
+            "这次失败已按本次的 idempotencyKey 存下，再用同一个键只会拿回这次的失败；确认要重新执行时请换新的 idempotencyKey。";
+
     /** 调用记录、响应头和失败体共用的这一次编号。目录模式决定未知工具的 hint。 */
     /**
      * {@code traceId} 在执行前被拒时就是请求编号。{@code stored} 在真正执行（写了调用记录或追踪）后置为 true，
@@ -1071,7 +1075,31 @@ final class McpCalls {
         if (outcome.replayed()) {
             attempt.effectiveTraceId().set(traceId);
         }
-        return toolError(code, message, null, attempt.directory(), traceId, true, outcome.replayed());
+        McpSchema.CallToolResult result =
+                toolError(code, message, null, attempt.directory(), traceId, true, outcome.replayed());
+        return outcome.isSavedUnderKey() && !outcome.replayed() ? withSavedUnderKeyHint(result) : result;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static McpSchema.CallToolResult withSavedUnderKeyHint(McpSchema.CallToolResult result) {
+        if (!(result.structuredContent() instanceof Map<?, ?> structured)
+                || !(structured.get("error") instanceof Map<?, ?> error)) {
+            return result;
+        }
+        LinkedHashMap<String, Object> patched = new LinkedHashMap<>((Map<String, Object>) error);
+        Object hint = patched.get("hint");
+        patched.put(
+                "hint",
+                hint == null || String.valueOf(hint).isBlank()
+                        ? FAILURE_SAVED_UNDER_KEY_HINT
+                        : hint + FAILURE_SAVED_UNDER_KEY_HINT);
+        LinkedHashMap<String, Object> body = new LinkedHashMap<>((Map<String, Object>) structured);
+        body.put("error", patched);
+        return McpSchema.CallToolResult.builder()
+                .addTextContent(ApiJson.write(patched))
+                .structuredContent(body)
+                .isError(true)
+                .build();
     }
 
     private static McpSchema.CallToolResult mcpPayload(InvokeOutcome outcome, JsonNode envelope, Attempt attempt) {
@@ -1103,6 +1131,11 @@ final class McpCalls {
             if (outcome.replayed()) {
                 java.util.ArrayList<Object> withNote = new java.util.ArrayList<>(content);
                 withNote.add(Map.of("type", "text", "text", REPLAYED_ERROR_HINT));
+                content = withNote;
+            }
+            if (outcome.isSavedUnderKey() && !outcome.replayed()) {
+                java.util.ArrayList<Object> withNote = new java.util.ArrayList<>(content);
+                withNote.add(Map.of("type", "text", "text", FAILURE_SAVED_UNDER_KEY_HINT));
                 content = withNote;
             }
             return mcpResult(content, structured, true);

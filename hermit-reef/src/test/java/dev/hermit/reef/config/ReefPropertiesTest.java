@@ -123,6 +123,12 @@ class ReefPropertiesTest {
         current.validate();
         assertThat(current.latestCrabVersionOrNull()).isEqualTo("1.2.3");
 
+        // 回归：首尾空格能过校验，取值时也要去掉，否则设置页会把它当成改过的值写进库。
+        ReefProperties padded = new ReefProperties();
+        padded.setLatestCrabVersion(" 1.2.3 ");
+        padded.validate();
+        assertThat(padded.latestCrabVersionOrNull()).isEqualTo("1.2.3");
+
         ReefProperties prerelease = new ReefProperties();
         prerelease.setLatestCrabVersion("1.2.3-alpha.1");
         prerelease.validate();

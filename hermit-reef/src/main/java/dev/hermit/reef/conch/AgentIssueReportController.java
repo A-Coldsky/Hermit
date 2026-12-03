@@ -40,8 +40,10 @@ public class AgentIssueReportController {
             throw new ApiException(400, ReefErrorCode.INVALID_INPUT, "请求体超出上限");
         }
         String instanceId = request.getHeader(AgentAccessFilter.INSTANCE_HEADER);
+        // 配置令牌是共用的，没有提交人：不记到初始管理员名下，也不占他的额度。
+        boolean owned = principal.tokenId() != null;
         SubmittedIssueReportResponse response = service.submit(
-                instanceId, principal.userId(), principal.username(), body);
+                instanceId, owned ? principal.userId() : null, owned ? principal.username() : null, body);
         return ApiResponse.ok(response, TraceIds.current(request));
     }
 }

@@ -64,7 +64,7 @@ public class ReefProperties {
     }
 
     public String latestCrabVersionOrNull() {
-        return blankToNull(latestCrabVersion);
+        return latestCrabVersion == null || latestCrabVersion.isBlank() ? null : latestCrabVersion.trim();
     }
 
     public String crabJarFileOrNull() {

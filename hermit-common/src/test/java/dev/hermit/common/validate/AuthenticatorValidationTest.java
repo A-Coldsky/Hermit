@@ -86,6 +86,20 @@ class AuthenticatorValidationTest {
                       headers: { X-Ticket: "{{login.ticket}}", Authorization: "Bearer {{auth.access_token}}" }
             """;
 
+    /** 回归：旧包只在换票步骤里写 input_files 时，也按普通变量处理。 */
+    @Test
+    void legacyInputFilesWrittenInExchangeStaysAPlainVariable() {
+        String legacy = CONSUMER
+                .replace("- extract: { ticket: \"$.ticket\" }", "- extract: { input_files: \"$.ticket\" }")
+                .replace("{{login.ticket}}", "{{login.input_files}}");
+        assertThat(legacy).isNotEqualTo(CONSUMER);
+        assertThat(FileTransfers.legacyInputFilesVariable(ConchParser.parse(legacy))).isTrue();
+        assertThat(validate(legacy).errors()).isEmpty();
+        assertThat(FileTransfers.legacyInputFilesVariable(
+                        ConchParser.parse(legacy.replace("min_crab_version: 1.13.0", "min_crab_version: 1.16.0"))))
+                .isFalse();
+    }
+
     @Test
     void authenticatorAndConsumerAreCleanOnOneThirteen() {
         ValidationResult authenticator = validate(AUTHENTICATOR);

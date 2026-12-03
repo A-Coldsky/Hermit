@@ -1605,7 +1605,7 @@ final class ConsoleApi {
                 case 401 -> ErrorCode.AUTH_FAILED;
                 case 403 -> ErrorCode.FORBIDDEN;
                 case 404 -> ErrorCode.NOT_FOUND;
-                case 409 -> ErrorCode.CONFLICT;
+                case 409, 429 -> ErrorCode.CONFLICT;
                 case 400, 422 -> ErrorCode.INVALID_INPUT;
                 default -> ErrorCode.UPSTREAM_ERROR;
             };

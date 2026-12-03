@@ -769,7 +769,7 @@ public final class Invoker {
     }
 
     /** 进程重启后内存缓存为空时，从持久化 HTTP 信封无损或平滑还原 driver: mcp 的回放载荷。 */
-    private static McpCallPayload reconstructMcpPayload(JsonNode envelope) {
+    static McpCallPayload reconstructMcpPayload(JsonNode envelope) {
         if (envelope == null || !envelope.isObject()) {
             return null;
         }
@@ -783,7 +783,7 @@ public final class Invoker {
             }
             return null;
         }
-        if (data != null && data.isObject() && data.size() == 1 && data.has("content") && data.get("content").isArray()) {
+        if (data != null && data.isObject() && data.size() == 1 && isMcpContent(data.get("content"))) {
             @SuppressWarnings("unchecked")
             List<Object> content = ApiJson.convert(data.get("content"), List.class);
             return new McpCallPayload(content, null, false);
@@ -793,6 +793,22 @@ public final class Invoker {
                 : ApiJson.convert(data, Object.class);
         String text = data == null || data.isNull() ? "{}" : ApiJson.write(structured);
         return new McpCallPayload(List.of(Map.of("type", "text", "text", text)), structured, false);
+    }
+
+    /**
+     * 没有 structuredContent 时存下的是 {@code {content: [...]}}；上游的 structuredContent 也可能恰好长这样，
+     * 所以只有每一项都是带 {@code type} 的对象才当成 MCP 的 content 块。
+     */
+    private static boolean isMcpContent(JsonNode content) {
+        if (content == null || !content.isArray()) {
+            return false;
+        }
+        for (JsonNode block : content) {
+            if (!block.isObject() || !block.path("type").isTextual()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private InvokeOutcome execute(

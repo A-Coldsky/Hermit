@@ -346,6 +346,21 @@ class IssueReportAndStoreMetricsTest {
                 .andExpect(status().isOk());
     }
 
+    /** 回归：配置令牌是共用的，报告不记到初始管理员名下，也不占他每小时 60 条的额度。 */
+    @Test
+    void configTokenReportsAreUnownedAndDoNotUseTheInitialAdminQuota() throws Exception {
+        uploadAndPublish("oa", "1.0.0", adminJwt);
+        for (int i = 0; i <= IssueReportRateLimiter.PER_REPORTER; i++) {
+            submitReport(java.util.UUID.randomUUID().toString(), CONFIG_TOKEN, "trace-config-" + i)
+                    .andExpect(status().isOk());
+        }
+        assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM hermit_issue_reports WHERE reporter_user_id IS NULL"
+                                + " AND reporter_username IS NULL",
+                        Integer.class))
+                .isEqualTo(IssueReportRateLimiter.PER_REPORTER + 1);
+    }
+
     private org.springframework.test.web.servlet.ResultActions submitReport(
             String instanceId, String token, String traceId) throws Exception {
         Map<String, Object> body = Map.of(

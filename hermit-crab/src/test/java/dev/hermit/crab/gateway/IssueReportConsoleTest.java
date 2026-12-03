@@ -61,10 +61,15 @@ class IssueReportConsoleTest {
                 resp = """
                         {"success":true,"data":{"id":901,"conch":"legacy_oa","conchVersion":"1.0.0","action":"list_todo","traceId":"trace-fail-001","status":"OPEN","createdAt":"2026-06-01T00:05:00Z"}}
                         """.getBytes(StandardCharsets.UTF_8);
-            } else {
+            } else if (n == 2) {
                 status = 409;
                 resp = """
                         {"success":false,"error":{"code":"CONFLICT","message":"这条调用记录已经上报过故障报告，无需重复提交。"}}
+                        """.getBytes(StandardCharsets.UTF_8);
+            } else {
+                status = 429;
+                resp = """
+                        {"success":false,"error":{"code":"RATE_LIMITED","message":"故障报告提交太频繁，请稍后再试。"}}
                         """.getBytes(StandardCharsets.UTF_8);
             }
             exchange.getResponseHeaders().add("Content-Type", "application/json");
@@ -215,6 +220,12 @@ class IssueReportConsoleTest {
                 assertThat(duplicate.status()).isEqualTo(409);
                 assertThat(duplicate.json().path("error").path("code").asText()).isEqualTo("CONFLICT");
                 assertThat(duplicate.json().path("error").path("message").asText()).contains("已经上报过故障报告");
+
+                // 7b. 回归：Reef 限速返回 429 时不能显示成「老系统错误」。
+                TestServer.Reply limited = server.console("POST", "/console/api/calls/trace-fail-001/report-issue", "{}", true);
+                assertThat(limited.status()).isEqualTo(429);
+                assertThat(limited.json().path("error").path("code").asText()).isEqualTo("CONFLICT");
+                assertThat(limited.json().path("error").path("message").asText()).contains("太频繁");
 
                 // 8. Strategy II: official conch recorded under a different Reef fingerprint is blocked.
                 try (Connection conn = server.runtime.dataSource().getConnection();

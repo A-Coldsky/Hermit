@@ -206,7 +206,7 @@ final class AuthoringCalls {
             }
             body.put("bytes", found.bytes());
             body.put("content", found.content());
-            return McpCalls.ok(body);
+            return guideResult(body);
         }
         if (query != null) {
             List<AuthoringGuide.SearchHit> hits = AuthoringGuide.search(query);
@@ -230,7 +230,7 @@ final class AuthoringCalls {
                     matches.isEmpty()
                             ? "没有章节包含这些关键词。换成 1–3 个短关键词（用空格分开，任意一个命中就返回），或不带参数看章节目录。"
                             : GUIDE_OVERVIEW_NOTE);
-            return McpCalls.ok(body);
+            return guideResult(body);
         }
         AuthoringGuide.Section quick = AuthoringGuide.quickReference();
         ArrayList<Map<String, Object>> catalog = new ArrayList<>();
@@ -252,7 +252,18 @@ final class AuthoringCalls {
         body.put("pitfalls", AuthoringGuide.pitfalls());
         body.put("sections", catalog);
         body.put("note", GUIDE_OVERVIEW_NOTE);
-        return McpCalls.ok(body);
+        return guideResult(body);
+    }
+
+    /**
+     * 指南正文只放在 content 的文本里（JSON），不再同时放进 structuredContent：
+     * 两份都交给模型的客户端会多占一倍上下文。所以这个工具不声明 outputSchema。
+     */
+    private static McpSchema.CallToolResult guideResult(Map<String, Object> body) {
+        return McpSchema.CallToolResult.builder()
+                .addTextContent(ApiJson.write(body))
+                .isError(false)
+                .build();
     }
 
     Map<String, Object> engineSummary() {

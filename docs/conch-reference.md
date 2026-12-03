@@ -321,6 +321,8 @@ actions:
 
 ## 字段与语义
 
+### 顶层字段
+
 | 字段 | 当前规则 |
 | --- | --- |
 | `conch`、action 名、分组名 | `^[a-z][a-z0-9_]{1,63}$` |
@@ -342,6 +344,8 @@ actions:
 | `health_check` | 目前仅解析/保存，没有自动执行器 |
 | `owner`、`tags`、`changelog` | 管理元数据 |
 
+### 别名、凭证与配置字段
+
 兼容别名：`connector` → `conch`、`min_agent_version` → `min_crab_version`。新旧键同时出现且值不一致会拒绝。解析器对各已定义层的未知键较严格，步骤内部的完整语义则部分留到运行时校验，不能假定“可上传”就等于能正确执行。
 
 `credentials`/`config` 字段接受 `type`、`label`、`required`、`description`、`options`；config 额外支持 `default`。类型有 text/secret/select/url。校验会拒绝 `config` 的 `type: secret`，秘密必须放在 `credentials`。mcp 包还拒绝 `config` 的 `type: url`。配置值优先级为用户值 → 声明 default → 顶层 base_url（仅 base_url 字段）；引擎也可直接回退顶层 base_url。
@@ -351,6 +355,8 @@ actions:
 `description` 会原样显示在 Crab 控制台的账号凭证对话框里，是写给填表的人看的。只写要填什么，例如上面 `sample_oa` 的密码写「填原始密码」；md5、加密、明文提交这类处理细节由步骤模板的过滤器负责，不写进说明。
 
 凭证、配置、账号和能力开关会在 Crab 的 `config_audit` 追加一条记录。记录里是字段名和动作，不是凭证明文、密文或配置值。本机 `GET /console/api/audit` 和 CLI `audit list` 按时间倒序读取，结果同样只有操作者、动作、origin、Conch、账号、时间和字段名。detail 里其它键不会被读出来。
+
+### 能力与入参字段
 
 Action 还支持 `group`、`method`、`input`、`output`、`steps`、`idempotent`、`examples`、`notes`、`related`、`mcp`。HTTP 包缺 examples 是校验错误。mcp 包缺 examples 改为警告，见「MCP 上游包」。notes/related 等说明质量问题可能产生警告。不写 related 键时警告是「缺少 related」；写成 `related: []` 表示没有关联能力，不产生这条警告。`related: null` 与省略相同，仍是「缺少 related」。related 指向包内没有的能力时警告是「related 指向不存在的能力 …」，发布仍然可以通过。Crab 把 related 交给 Agent：直接工具说明末尾多一行「相关能力：conch__action、…」，`describe_capability` 返回 `related` 数组，使用指南里每个能力多一行「相关能力」。只写出同一规则包里当前 Key 看得到的能力；指向自己、不存在、未暴露、已停用或没有权限的名字不写。上面的 `sample_oa` 只有 `list_todo`，所以 `related` 写成 `[]`。
 
@@ -449,9 +455,13 @@ actions:
     related: [search_customer]
 ```
 
+### MCP 包的字段限制与本地刷新
+
 不能写顶层 `base_url`、`auth`、`health_check`。顶层 `steps` 仍是未知字段，解析失败。每个 action 不能写 `method`、`input`、`output`、`steps`。空的 `input`、`output`、`steps` 映射和省略无法区分，同样拒绝。Reef 上传和正式包要求 `actions` 至少一项，否则错误码 `MCP_NO_ACTIONS`，message 为「mcp 包必须至少有一个 action」。开发者模式打开时，本地规则包的空 `actions` 只是同一错误码的警告，message 为「mcp 包还没有 action，刷新工具列表后才能调用」。开发者模式关掉时，空文件仍不能导入。`tools.include` / `exclude` 在刷新时过滤：`include` 省略或为空表示全部，`exclude` 优先，`*` 与 `?` 按整段、区分大小写匹配。能调用的名字仍只有刷新之后留下的 `actions`。
 
 本地刷新按上游工具名合并，不改 `version`。顶层 `groups` 与已有 action 的 `group` 原样保留，已有 action 还保留本地名字、标题、描述、`read_only`、`destructive`、`idempotent` 和 `notes`，更新 schema、上游注解和 `schema_sha256`。新工具的本地名把非 `[a-z0-9]` 换成 `_`，长度 2–64，冲突时加 `_2`、`_3`。新描述去掉 C0 控制字符（保留换行、回车、制表）、零宽与双向字符，以及 ANSI CSI/OSC，截到 2 KiB UTF-8；空了就写成「（上游未提供描述）」。不删 URL，也不删「忽略之前的指令」。新工具的 `read_only` 只在 `readOnlyHint` 为 true 时为 true；`destructiveHint` 是布尔就用它（显式 false 保持 false），没有这个布尔时非只读为 true。不写 `confirm`：这个字段已删除，规则包里任何能力写了它都是解析错误「confirm 字段已删除。调用前需要用户同意的操作请写 mcp.destructive: true。」。不把 `idempotentHint` 抄到 `idempotent`。注解去掉 `_meta`。没有 `inputSchema` 时写成 `{type: object}`；上游没有 `outputSchema` 就不写 `output_schema`。`snapshot.tools_sha256` 哈希的是过滤前的完整列表。`initialize` 的 `capabilities` 仍是 `{}`，依赖 elicitation 或 sampling 才出现的工具不会进包。写回会丢掉 YAML 注释和原来的排版。上游工具超过 500 个、超过 20 页，或分页游标不前进时整次失败，不改文件。
+
+### 上游认证：headers 与 oauth
 
 `upstream.auth.type` 是 `headers` 或 `oauth`。`headers` 的请求头模板只能引用 `{{credential.*}}` 和 `{{config.*}}`，不能引用 `input`。HTTP 包允许模板里出现未声明的 `config.base_url`，mcp 请求头没有这项豁免。`oauth` 必须写 `client_id`。`scopes` 里不能有空字符串。`authorization_endpoint` 和 `token_endpoint` 可以省略。省略时 Crab 先看 MCP 地址返回 401 时 `WWW-Authenticate` 里的 `resource_metadata`，再按 RFC 9728 请求路径感知和根上的 `/.well-known/oauth-protected-resource`，然后按 RFC 8414 读取授权服务器元数据；没有再试 `/.well-known/openid-configuration`。每个 URL 都要过 `allowed_hosts` 和地址检查，不跟随重定向，也不做动态客户端注册。写了的端点必须是不带模板、用户信息和片段的 http 或 https URL。https 的主机要落在 `allowed_hosts`。http 还要和 `upstream.url` 同一源（协议、主机、端口；省略端口时 https 为 443、http 为 80）。`oauth` 不能再设置 `Authorization`。
 
@@ -459,9 +469,13 @@ actions:
 
 禁止的请求头不区分大小写：`Host`、`Content-Length`、`Cookie`、`Mcp-Session-Id`、`MCP-Protocol-Version`、`Accept`、`Content-Type`。头的值若是字面凭证，仍走原来的明文凭证检查。请求头模板渲染失败时，`NOT_CONFIGURED` 的 message 带模板路径和过滤器名，例如 `credential.optional: 路径不存在: credential.optional`，不再只说「上游请求头无法渲染。」。渲染结果不是文本时 message 是「请求头 {名字} 的渲染结果不是文本」，不把对象写成 `{meta=note}`，也不写出数字默认值。字面量头和只从 `config` 渲染出来的值不进入打码名单。模板只要引用了 `credential`，渲染结果达到 4 个字符就整段登记，不限过滤器：`upper` 这类不在旧名单里的过滤器，以及以后新加的，都算。同一条模板里 `default` 的字面量也会登记。`timeout_ms` 若写了必须是正整数。
 
+### 上游错误与地址限制
+
 上游 JSON-RPC `error` 不说成 HTTP 200。未知工具（`-32602` 且 message 匹配 `Tool <name> not found`）仍是 `RULE_MISMATCH`「上游没有这个工具。」。其它 `-32602` 仍是 `INVALID_INPUT`，其余数字码仍是 `UPSTREAM_ERROR`。message 是「上游 JSON-RPC {数字码}」；有 `error.message` 时加上冒号和打码后的那段文字，与工具 `isError` 文本一样截到 500 字。先打码再截断，秘密压在 500 字上不会留下前半段。不附原始 body，也不附 `error.data`。`isError` 文本仍原样返回，只做同一条打码和截断。
 
 `allowed_hosts` 省略时，解析器填入 `upstream.url` 主机的小写形式。显式列表按原文保存，比对时忽略大小写，并去掉末尾的点；写成空列表不会再从 URL 补。每一项是主机名、IPv6 字面量，或 `*.后缀`。`*.后缀` 只匹配多出来的下级，不匹配后缀自己。`::1` 与 `[::1]` 是同一主机。带点分十进制的地址（如 `::ffff:127.0.0.1`）含有 `.`，不当作 IPv6 字面量。校验不做 DNS。
+
+### MCP 包的校验规则
 
 `credentials` 必须出现，可以是 `{}`。`config` 的 `type: secret` 仍是 `CONFIG_SECRET`。mcp 的 `config` 若 `type: url`，错误码是 `MCP_UPSTREAM`，不是新的错误码。
 

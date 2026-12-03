@@ -957,7 +957,8 @@ final class McpCatalog {
                         + "传 section 按 starter / starter_auth / starter_auth_use / starter_mcp、章节 id、标题或子标题读取（传 all 获取全文）；传 query 按关键词定位章节（1–3 个短关键词，空格分开，任意一个命中就返回）。"
                         + "写或改规则包 YAML 之前应先调用此工具。",
                 guideSchema(),
-                outputSchema ? guideOutputSchema() : null,
+                // 指南只在 content 里返回一份正文（见 AuthoringCalls.guideResult），不声明 outputSchema。
+                null,
                 true,
                 true,
                 false));
@@ -1175,42 +1176,6 @@ final class McpCatalog {
         return schema;
     }
 
-    private static Map<String, Object> guideOutputSchema() {
-        LinkedHashMap<String, Object> section = new LinkedHashMap<>();
-        section.put("id", Map.of("type", "string"));
-        section.put("title", Map.of("type", "string"));
-        section.put("bytes", Map.of("type", "integer"));
-        section.put("subsections", arraySchema(Map.of("type", "string")));
-        LinkedHashMap<String, Object> starterSection = new LinkedHashMap<>();
-        starterSection.put("id", Map.of("type", "string"));
-        starterSection.put("driver", Map.of("type", "string"));
-        starterSection.put("title", Map.of("type", "string"));
-        LinkedHashMap<String, Object> match = new LinkedHashMap<>(section);
-        match.put("excerpts", arraySchema(Map.of("type", "string")));
-        LinkedHashMap<String, Object> engineProps = new LinkedHashMap<>();
-        engineProps.put("capabilityTimeoutSeconds", Map.of("type", "integer"));
-        engineProps.put("capabilityTimeoutSource", Map.of("type", "string"));
-        LinkedHashMap<String, Object> properties = new LinkedHashMap<>();
-        properties.put("crabVersion", Map.of("type", "string"));
-        properties.put("engine", objectSchema(engineProps));
-        properties.put("workflow", arraySchema(Map.of("type", "string")));
-        properties.put("quickReference", Map.of("type", "string"));
-        properties.put("starterTemplate", Map.of("type", "string"));
-        properties.put("starterSections", arraySchema(objectSchema(starterSection)));
-        properties.put("pitfalls", arraySchema(Map.of("type", "string")));
-        properties.put("sections", arraySchema(objectSchema(section)));
-        properties.put("id", Map.of("type", "string"));
-        properties.put("title", Map.of("type", "string"));
-        properties.put("parentId", Map.of("type", "string"));
-        properties.put("subsections", arraySchema(Map.of("type", "string")));
-        properties.put("content", Map.of("type", "string"));
-        properties.put("bytes", Map.of("type", "integer"));
-        properties.put("query", Map.of("type", "string"));
-        properties.put("matches", arraySchema(objectSchema(match)));
-        properties.put("total", Map.of("type", "integer"));
-        properties.put("note", Map.of("type", "string"));
-        return objectSchema(properties);
-    }
 
     private static Map<String, Object> readYamlSchema() {
         LinkedHashMap<String, Object> properties = new LinkedHashMap<>();

@@ -391,9 +391,12 @@ class McpIdempotencyAndDiagnosticsTest {
             String scopedSession = server.initialize(scopedDev.plaintext());
 
             // 1) hermit_dev__guide 概览暴露生效中的 engine.capabilityTimeoutSeconds=42 和 source=override
-            JsonNode guide = structured(server.rpc(fullDev.plaintext(), fullSession, 2, "tools/call", Map.of(
+            // 指南正文只在 content 的文本里，没有 structuredContent。
+            JsonNode guideResult = ApiJson.tree(server.rpc(fullDev.plaintext(), fullSession, 2, "tools/call", Map.of(
                     "name", McpCatalog.CALL,
-                    "arguments", Map.of("name", "hermit_dev__guide", "arguments", Map.of()))));
+                    "arguments", Map.of("name", "hermit_dev__guide", "arguments", Map.of()))).body()).path("result");
+            assertThat(guideResult.has("structuredContent")).isFalse();
+            JsonNode guide = ApiJson.tree(guideResult.path("content").get(0).path("text").asText());
             assertThat(guide.path("engine").path("capabilityTimeoutSeconds").asInt()).isEqualTo(42);
             assertThat(guide.path("engine").path("capabilityTimeoutSource").asText()).isEqualTo("override");
 

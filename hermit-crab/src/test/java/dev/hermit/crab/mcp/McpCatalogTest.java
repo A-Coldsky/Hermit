@@ -264,6 +264,12 @@ class McpCatalogTest {
         java.util.Map<String, Object> describeProps = (java.util.Map<String, Object>) describeTool.outputSchema().get("properties");
         assertThat(describeProps).containsKey("supportsIdempotencyKey");
 
+        // 指南只在 content 里返回一份正文，不声明 outputSchema（声明了就必须再带一份 structuredContent）。
+        McpSchema.Tool guideTool = catalog.devTools(devKey, true, true).stream()
+                .filter(t -> McpCatalog.GUIDE.equals(t.name()))
+                .findFirst().orElseThrow();
+        assertThat(guideTool.outputSchema()).isNull();
+
         McpSchema.Tool debugTraceList = catalog.devTools(devKey, true, true).stream()
                 .filter(t -> McpCatalog.DEBUG_TRACE_LIST.equals(t.name()))
                 .findFirst().orElseThrow();

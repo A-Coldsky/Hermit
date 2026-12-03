@@ -1263,6 +1263,15 @@ class AuthoringMcpTest {
         return response.path("result").path("structuredContent");
     }
 
+    /** hermit_dev__guide 的正文只在 content 的文本里（JSON），没有 structuredContent。 */
+    private static JsonNode guideBody(JsonNode response) {
+        assertThat(response.path("result").has("structuredContent"))
+                .as("hermit_dev__guide 不应再带 structuredContent").isFalse();
+        JsonNode content = response.path("result").path("content");
+        assertThat(content).hasSize(1);
+        return ApiJson.tree(content.get(0).path("text").asText());
+    }
+
     private static JsonNode toolError(JsonNode response) {
         return structured(response).path("error");
     }
@@ -2024,7 +2033,7 @@ class AuthoringMcpTest {
             JsonNode overview = server.rpc(readOnly.plaintext(), session, 3, "tools/call",
                     Map.of("name", "hermit_dev__guide", "arguments", Map.of()));
             assertThat(overview.path("result").path("isError").asBoolean()).isFalse();
-            JsonNode overData = structured(overview);
+            JsonNode overData = guideBody(overview);
             assertThat(overData.path("crabVersion").asText()).isEqualTo(dev.hermit.crab.engine.CrabVersion.CURRENT.toString());
             assertThat(overData.path("quickReference").asText()).contains("- if:").contains("- repeat:");
             assertThat(overData.path("starterTemplate").asText())
@@ -2043,35 +2052,60 @@ class AuthoringMcpTest {
 
             JsonNode starterSec = server.rpc(readOnly.plaintext(), session, 31, "tools/call",
                     Map.of("name", "hermit_dev__guide", "arguments", Map.of("section", "starter")));
-            assertThat(structured(starterSec).path("id").asText()).isEqualTo("starter");
-            assertThat(structured(starterSec).path("content").asText()).contains("conch: my_system").contains("❌");
+            assertThat(guideBody(starterSec).path("id").asText()).isEqualTo("starter");
+            assertThat(guideBody(starterSec).path("content").asText()).contains("conch: my_system").contains("❌");
 
             JsonNode byId = server.rpc(readOnly.plaintext(), session, 4, "tools/call",
                     Map.of("name", "hermit_dev__guide", "arguments", Map.of("section", "session_expiry")));
-            assertThat(structured(byId).path("id").asText()).isEqualTo("session_expiry");
-            assertThat(structured(byId).path("content").asText()).contains("expired_when").doesNotContain("](");
+            assertThat(guideBody(byId).path("id").asText()).isEqualTo("session_expiry");
+            assertThat(guideBody(byId).path("content").asText()).contains("expired_when").doesNotContain("](");
 
             JsonNode bySub = server.rpc(readOnly.plaintext(), session, 5, "tools/call",
                     Map.of("name", "hermit_dev__guide", "arguments", Map.of("section", "上传和下载文件")));
-            assertThat(structured(bySub).path("parentId").asText()).isEqualTo("steps");
-            assertThat(structured(bySub).path("content").asText()).contains("multipart").contains("download");
+            assertThat(guideBody(bySub).path("parentId").asText()).isEqualTo("steps");
+            assertThat(guideBody(bySub).path("content").asText()).contains("multipart").contains("download");
 
             JsonNode full = server.rpc(readOnly.plaintext(), session, 6, "tools/call",
                     Map.of("name", "hermit_dev__guide", "arguments", Map.of("section", "all")));
-            assertThat(structured(full).path("content").asText()).isEqualTo(AuthoringGuide.text());
+            assertThat(guideBody(full).path("content").asText()).isEqualTo(AuthoringGuide.text());
+
+            // 「字段与语义」「MCP 上游包」有子标题，可以只读其中一小节，不用整章读进来。
+            for (JsonNode row : overData.path("sections")) {
+                String id = row.path("id").asText();
+                if (id.equals("fields")) {
+                    assertThat(row.path("subsections").toString())
+                            .contains("顶层字段", "别名、凭证与配置字段", "能力与入参字段");
+                }
+                if (id.equals("mcp_upstream")) {
+                    assertThat(row.path("subsections").toString()).contains(
+                            "MCP 包的字段限制与本地刷新", "上游认证：headers 与 oauth",
+                            "上游错误与地址限制", "MCP 包的校验规则");
+                }
+            }
+            JsonNode wholeMcp = guideBody(server.rpc(readOnly.plaintext(), session, 44, "tools/call",
+                    Map.of("name", "hermit_dev__guide", "arguments", Map.of("section", "mcp_upstream"))));
+            JsonNode mcpAuth = guideBody(server.rpc(readOnly.plaintext(), session, 45, "tools/call",
+                    Map.of("name", "hermit_dev__guide", "arguments", Map.of("section", "上游认证：headers 与 oauth"))));
+            assertThat(mcpAuth.path("parentId").asText()).isEqualTo("mcp_upstream");
+            assertThat(mcpAuth.path("content").asText()).contains("PKCE").doesNotContain("schema_sha256");
+            assertThat(mcpAuth.path("bytes").asInt()).isLessThan(wholeMcp.path("bytes").asInt() / 2);
+            JsonNode actionFields = guideBody(server.rpc(readOnly.plaintext(), session, 46, "tools/call",
+                    Map.of("name", "hermit_dev__guide", "arguments", Map.of("section", "能力与入参字段"))));
+            assertThat(actionFields.path("parentId").asText()).isEqualTo("fields");
+            assertThat(actionFields.path("content").asText()).contains("idempotent").doesNotContain("auth.alive_check");
 
             JsonNode search = server.rpc(readOnly.plaintext(), session, 7, "tools/call",
                     Map.of("name", "hermit_dev__guide", "arguments", Map.of("query", "expired_when")));
-            assertThat(structured(search).path("total").asInt()).isPositive();
-            assertThat(structured(search).path("matches").get(0).path("id").asText()).isEqualTo("session_expiry");
+            assertThat(guideBody(search).path("total").asInt()).isPositive();
+            assertThat(guideBody(search).path("matches").get(0).path("id").asText()).isEqualTo("session_expiry");
 
             JsonNode none = server.rpc(readOnly.plaintext(), session, 70, "tools/call",
                     Map.of("name", "hermit_dev__guide", "arguments", Map.of("query", "不存在的词xyz 另一个不存在qwe")));
-            assertThat(structured(none).path("total").asInt()).isZero();
-            assertThat(structured(none).path("note").asText()).contains("1–3 个短关键词");
+            assertThat(guideBody(none).path("total").asInt()).isZero();
+            assertThat(guideBody(none).path("note").asText()).contains("1–3 个短关键词");
             JsonNode many = server.rpc(readOnly.plaintext(), session, 71, "tools/call",
                     Map.of("name", "hermit_dev__guide", "arguments", Map.of("query", "可选 入参 省略")));
-            assertThat(structured(many).path("total").asInt()).isPositive();
+            assertThat(guideBody(many).path("total").asInt()).isPositive();
 
             JsonNode both = server.rpc(readOnly.plaintext(), session, 8, "tools/call",
                     Map.of("name", "hermit_dev__guide", "arguments", Map.of("section", "steps", "query", "repeat")));
@@ -2433,10 +2467,10 @@ class AuthoringMcpTest {
             String session = server.initialize(false);
 
             // 0. 指南概览包含多驱动起始模板索引，且可按 section 读出各驱动骨架
-            JsonNode guideOverview = structured(server.call(session, "hermit_dev__guide", Map.of()));
+            JsonNode guideOverview = guideBody(server.call(session, "hermit_dev__guide", Map.of()));
             assertThat(guideOverview.path("starterSections")).hasSize(4);
             for (String sec : List.of("starter_auth", "starter_auth_use", "starter_mcp")) {
-                JsonNode matched = structured(server.call(session, "hermit_dev__guide", Map.of("section", sec)));
+                JsonNode matched = guideBody(server.call(session, "hermit_dev__guide", Map.of("section", sec)));
                 assertThat(matched.path("id").asText()).isEqualTo(sec);
                 assertThat(matched.path("content").asText()).contains("conch:");
             }
@@ -3025,11 +3059,11 @@ class AuthoringMcpTest {
             String session = server.initialize(false);
 
             // 1. 指南正文无旧版本残留且精确说明 Uint8Array 返回值与 4 参数 AES
-            JsonNode guideFields = structured(server.call(session, "hermit_dev__guide", Map.of("section", "fields")));
+            JsonNode guideFields = guideBody(server.call(session, "hermit_dev__guide", Map.of("section", "fields")));
             assertThat(guideFields.path("content").asText())
                     .contains("写当前 Crab 兼容版本 " + dev.hermit.crab.engine.CrabVersion.CURRENT)
                     .doesNotContain("当前 Crab 兼容版本为 1.14.0");
-            JsonNode guideScripts = structured(server.call(session, "hermit_dev__guide", Map.of("section", "templates_scripts")));
+            JsonNode guideScripts = guideBody(server.call(session, "hermit_dev__guide", Map.of("section", "templates_scripts")));
             assertThat(guideScripts.path("content").asText())
                     .contains("统一返回 `Uint8Array`")
                     .contains("(mode, key, iv, data)");

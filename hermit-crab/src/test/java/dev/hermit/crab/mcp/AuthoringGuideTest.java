@@ -185,6 +185,49 @@ class AuthoringGuideTest {
         assertThat(synthetic.get(0).subsectionTitles()).containsExactly("真实子章节");
     }
 
+    /**
+     * AI 一次读到的最小一段不能太大：没有子标题的章节按整章算，有子标题的章节按章节开头和每个小节算。
+     * 超了就在 docs/conch-reference.md 里给这一段加 {@code ###} 子标题拆开，不要调大上限。
+     */
+    @Test
+    void everyReadableUnitOfTheGuideStaysUnderTenKilobytes() {
+        int limit = 10 * 1024;
+        ArrayList<String> tooBig = new ArrayList<>();
+        for (AuthoringGuide.Section section : AuthoringGuide.sections()) {
+            if (section.subsections().isEmpty()) {
+                if (section.bytes() > limit) {
+                    tooBig.add(section.id() + "（整章，没有子标题）" + section.bytes());
+                }
+                continue;
+            }
+            int first = section.content().indexOf(section.subsections().get(0).content());
+            assertThat(first).as("章节 %s 的第一个小节应能在章节正文里找到", section.id()).isNotNegative();
+            int intro = section.content().substring(0, first).getBytes(StandardCharsets.UTF_8).length;
+            if (intro > limit) {
+                tooBig.add(section.id() + "（第一个子标题之前）" + intro);
+            }
+            for (AuthoringGuide.Subsection sub : section.subsections()) {
+                if (sub.bytes() > limit) {
+                    tooBig.add(section.id() + " / " + sub.title() + " " + sub.bytes());
+                }
+            }
+        }
+        assertThat(tooBig)
+                .as("这些段超过 %d 字节，请在 docs/conch-reference.md 里加 ### 子标题拆开", limit)
+                .isEmpty();
+
+        // 「上传和下载文件」拆成四小节后，报错和抓包提示指向的这一节要能把人带到后面三节。
+        AuthoringGuide.SectionMatch files = AuthoringGuide.findSection("上传和下载文件").orElseThrow();
+        assertThat(files.content()).contains(
+                "上传下载：规则示例", "上传下载：规则编写与选型边界", "上传下载：调用方与 AI 传输约定");
+        assertThat(AuthoringGuide.findSection("上传下载：规则示例").orElseThrow().content())
+                .contains("body_file").contains("from_json");
+        assertThat(AuthoringGuide.findSection("上传下载：规则编写与选型边界").orElseThrow().parentId())
+                .isEqualTo("steps");
+        assertThat(AuthoringGuide.findSection("上传下载：调用方与 AI 传输约定").orElseThrow().content())
+                .contains("_hermit__create_upload");
+    }
+
     @Test
     void starterTemplateValidatesCleanlyWithZeroWarningsAndAllRecoverySectionsExist() {
         assertThat(AuthoringGuide.pitfalls()).hasSize(10);

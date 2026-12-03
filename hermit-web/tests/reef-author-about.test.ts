@@ -177,6 +177,30 @@ describe('Reef 作者署名、客户端版本提示与介绍文案', () => {
     userSettings.unmount()
   })
 
+  it('站点设置读取失败时禁止提交保存，重试加载成功后恢复可编辑状态', async () => {
+    resetSiteMetaForTest()
+    vi.clearAllMocks()
+    setRole('ADMIN')
+    reef.signingKey.mockResolvedValue({ publicKey: '-----BEGIN PUBLIC KEY-----\nabc\n-----END PUBLIC KEY-----' })
+    reef.siteSettings.mockRejectedValueOnce(new Error('network down'))
+
+    const settings = await mountPage(SettingsView)
+    await flushPromises()
+
+    expect(settings.find('[data-test="site-settings-load-failed"]').exists()).toBe(true)
+    expect(settings.find('form.settings-form').exists()).toBe(false)
+    expect(reef.updateSiteSettings).not.toHaveBeenCalled()
+
+    // 点击重试成功后恢复表单，原有 latestCrabVersion 完整保留
+    reef.siteSettings.mockResolvedValueOnce({ author: 'Team', latestCrabVersion: '1.17.0' })
+    await settings.get('[data-test="site-settings-load-failed"] button').trigger('click')
+    await flushPromises()
+
+    expect(settings.find('[data-test="site-settings-load-failed"]').exists()).toBe(false)
+    expect((settings.get('input[data-test="latest-version-input"]').element as HTMLInputElement).value).toBe('1.17.0')
+    settings.unmount()
+  })
+
   it('元数据接口失败时静默降级不阻塞登录页', async () => {
     reef.meta.mockRejectedValueOnce(new Error('offline'))
     const wrapper = await mountPage(LoginView)

@@ -1637,6 +1637,7 @@ final class ConsoleApi {
                 .orElse("");
         long durationMs = 0L;
         Boolean inferredSuccess = null;
+        String errorCode = null;
         String firstError = null;
         Object rawSession = devTrace.get("session");
         if (rawSession instanceof Map<?, ?> session && session.get("loginOk") instanceof Boolean loginOk) {
@@ -1649,7 +1650,8 @@ final class ConsoleApi {
                     if (step.get("durationMs") instanceof Number num) {
                         durationMs += Math.max(0L, num.longValue());
                     }
-                    if (Boolean.FALSE.equals(step.get("passed")) || step.get("transport") != null) {
+                    if (Boolean.FALSE.equals(step.get("passed")) || Boolean.TRUE.equals(step.get("timedOut"))
+                            || step.get("transport") != null) {
                         inferredSuccess = false;
                     }
                     if (firstError == null && step.get("error") instanceof String err && !err.isBlank()) {
@@ -1672,6 +1674,38 @@ final class ConsoleApi {
                 }
             }
         }
+        if (devTrace.get("lockWaitMs") instanceof Number lockWait && lockWait.longValue() > 0L) {
+            durationMs += lockWait.longValue();
+        }
+        Object rawOutcome = devTrace.get("outcome");
+        if (rawOutcome instanceof Map<?, ?> outcome) {
+            if (outcome.get("ok") instanceof Boolean ok) {
+                inferredSuccess = ok;
+            }
+            if (outcome.get("errorCode") instanceof String code && !code.isBlank()) {
+                errorCode = code;
+                inferredSuccess = false;
+            }
+            if (outcome.get("durationMs") instanceof Number totalDur && totalDur.longValue() >= 0L) {
+                durationMs = totalDur.longValue();
+            }
+            if (Boolean.TRUE.equals(outcome.get("timedOut"))) {
+                inferredSuccess = false;
+                if (errorCode == null) {
+                    errorCode = ErrorCode.TIMEOUT.name();
+                }
+            }
+        }
+        Object rawTimeout = devTrace.get("timeout");
+        if (rawTimeout instanceof Map<?, ?> timeout) {
+            inferredSuccess = false;
+            if (errorCode == null) {
+                errorCode = ErrorCode.TIMEOUT.name();
+            }
+            if (firstError == null) {
+                firstError = "account_lock".equals(timeout.get("reason")) ? "等待账号锁超时" : "执行超时";
+            }
+        }
         LinkedHashMap<String, Object> body = new LinkedHashMap<>();
         body.put("traceId", trace.traceId());
         body.put("at", trace.createdAt() == null ? null : trace.createdAt().toString());
@@ -1681,11 +1715,11 @@ final class ConsoleApi {
         body.put("account", trace.account() == null || trace.account().isBlank() ? null : trace.account());
         body.put("conchVersion", version);
         body.put("success", inferredSuccess == null || inferredSuccess);
-        body.put("errorCode", null);
+        body.put("errorCode", errorCode);
         body.put("errorMessage", firstError);
         body.put("durationMs", durationMs);
         body.put("apiKeyId", null);
-        body.put("source", trace.origin().name());
+        body.put("source", CallLogStore.sourceOf(trace.origin()));
         body.put("channel", "CONSOLE");
         body.put("steps", List.of());
         body.put("devTrace", devTrace);

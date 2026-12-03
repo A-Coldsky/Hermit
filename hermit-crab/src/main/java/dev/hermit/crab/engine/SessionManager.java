@@ -1356,89 +1356,111 @@ public final class SessionManager implements AutoCloseable {
         if (existing != null) {
             return existing;
         }
-        synchronized (keyGate(key)) {
-            existing = states.get(key);
-            if (existing != null) {
-                return existing;
-            }
-            Failures kept = carried.get(key);
-            AccountState created = newState(key, kept);
-            states.put(key, created);
-            if (kept != null) {
-                carried.remove(key, kept);
-            }
-            if (closed) {
-                created.lock.lock();
-                try {
-                    if (created.jar.identity == null) {
-                        states.remove(key, created);
-                        closeClient(created.jar);
-                    } else {
-                        for (Map.Entry<SessionKey, AccountState> member : states.entrySet()) {
-                            if (member.getValue().jar == created.jar) {
-                                states.remove(member.getKey(), member.getValue());
-                            }
-                        }
-                        if (jars.remove(created.jar.identity, created.jar)) {
-                            closeClient(created.jar);
-                        }
-                    }
-                } finally {
-                    created.lock.unlock();
-                }
-                throw new IllegalStateException("会话管理器已关闭");
-            }
-            return created;
-        }
-    }
-
-    private AccountState newState(SessionKey key, Failures kept) {
         while (true) {
-            if (closed) {
-                throw new IllegalStateException("会话管理器已关闭");
-            }
-            String identity = shared.identityOf(key);
-            Jar jar = identity == null ? privateJar(key) : jars.computeIfAbsent(identity, this::sharedJar);
-            if (identity != null && (closed || !identity.equals(shared.identityOf(key)))) {
-                dropOrphanJar(identity, jar);
+            String orphanIdentity = null;
+            Jar orphanJar = null;
+            AccountState closedCreated = null;
+            RuntimeException loadFailure = null;
+            synchronized (keyGate(key)) {
+                existing = states.get(key);
+                if (existing != null) {
+                    return existing;
+                }
                 if (closed) {
                     throw new IllegalStateException("会话管理器已关闭");
                 }
-                continue;
-            }
-            AccountState state = new AccountState(jar, epochSeq.incrementAndGet());
-            // 绑了身份的成员总是从「未登录」开始：罐里的 Cookie 是不是对它有效，要探活或登录一次才知道。
-            if (identity == null && !jar.cookies.getCookies().isEmpty()) {
-                state.loggedIn = true;
-                state.lastActive = Instant.EPOCH;
-            }
-            Map<String, String> snapshot;
-            try {
-                snapshot = loginSnapshots.load(key);
-            } catch (RuntimeException ex) {
-                if (identity == null) {
-                    closeClient(jar);
-                } else if (closed || !identity.equals(shared.identityOf(key))) {
-                    dropOrphanJar(identity, jar);
-                }
-                throw ex;
-            }
-            if (closed) {
-                if (identity == null) {
-                    closeClient(jar);
+                String identity = shared.identityOf(key);
+                Jar jar = identity == null ? privateJar(key) : jars.computeIfAbsent(identity, this::sharedJar);
+                if (identity != null && (closed || !identity.equals(shared.identityOf(key)))) {
+                    orphanIdentity = identity;
+                    orphanJar = jar;
                 } else {
-                    dropOrphanJar(identity, jar);
+                    Failures kept = carried.get(key);
+                    AccountState created = new AccountState(jar, epochSeq.incrementAndGet());
+                    // 绑了身份的成员总是从「未登录」开始：罐里的 Cookie 是不是对它有效，要探活或登录一次才知道。
+                    if (identity == null && !jar.cookies.getCookies().isEmpty()) {
+                        created.loggedIn = true;
+                        created.lastActive = Instant.EPOCH;
+                    }
+                    Map<String, String> snapshot = null;
+                    try {
+                        snapshot = loginSnapshots.load(key);
+                    } catch (RuntimeException ex) {
+                        if (identity == null) {
+                            closeClient(jar);
+                        } else if (closed || !identity.equals(shared.identityOf(key))) {
+                            orphanIdentity = identity;
+                            orphanJar = jar;
+                        }
+                        loadFailure = ex;
+                    }
+                    if (loadFailure == null) {
+                        if (closed) {
+                            if (identity == null) {
+                                closeClient(jar);
+                            } else {
+                                orphanIdentity = identity;
+                                orphanJar = jar;
+                            }
+                            closedCreated = created;
+                        } else {
+                            if (snapshot != null) {
+                                created.loginSnapshot.putAll(snapshot);
+                            }
+                            if (kept != null) {
+                                created.authFailures = kept.count();
+                                created.loginPaused = kept.paused();
+                            }
+                            states.put(key, created);
+                            if (kept != null) {
+                                carried.remove(key, kept);
+                            }
+                            if (closed) {
+                                closedCreated = created;
+                            } else {
+                                return created;
+                            }
+                        }
+                    }
+                }
+            }
+            // 所有需要 jar.gate.writeLock() 的清理都放到 keyGate 之外执行，严守全局唯一锁序：jar.gate -> keyGate。
+            if (orphanIdentity != null && orphanJar != null) {
+                dropOrphanJar(orphanIdentity, orphanJar);
+            }
+            if (loadFailure != null) {
+                throw loadFailure;
+            }
+            if (closedCreated != null) {
+                if (states.get(key) == closedCreated) {
+                    cleanupClosedState(key, closedCreated);
                 }
                 throw new IllegalStateException("会话管理器已关闭");
             }
-            if (snapshot != null) {
-                state.loginSnapshot.putAll(snapshot);
+            if (closed) {
+                throw new IllegalStateException("会话管理器已关闭");
             }
-            if (kept != null) {
-                state.authFailures = kept.count();
-                state.loginPaused = kept.paused();
+        }
+    }
+
+    private void cleanupClosedState(SessionKey key, AccountState created) {
+        created.lock.lock();
+        try {
+            if (created.jar.identity == null) {
+                states.remove(key, created);
+                closeClient(created.jar);
+            } else {
+                for (Map.Entry<SessionKey, AccountState> member : states.entrySet()) {
+                    if (member.getValue().jar == created.jar) {
+                        states.remove(member.getKey(), member.getValue());
+                    }
+                }
+                if (jars.remove(created.jar.identity, created.jar)) {
+                    closeClient(created.jar);
+                }
             }
-            return state;
+        } finally {
+            created.lock.unlock();
         }
     }
 
@@ -1593,8 +1615,21 @@ public final class SessionManager implements AutoCloseable {
             String action,
             String phase,
             String traceId,
-            int waitingCount
+            int waitingCount,
+            String apiKeyId
     ) {
+        public InFlight(
+                SessionKey key,
+                Instant startedAt,
+                long elapsedMs,
+                boolean exclusive,
+                String action,
+                String phase,
+                String traceId,
+                int waitingCount
+        ) {
+            this(key, startedAt, elapsedMs, exclusive, action, phase, traceId, waitingCount, null);
+        }
     }
 
     /** 无锁读取的锁状态快照，供等锁超时诊断使用。 */
@@ -1654,6 +1689,18 @@ public final class SessionManager implements AutoCloseable {
             String phase,
             String traceId
     ) {
+        return enterInFlight(key, exclusive, action, phase, traceId, null);
+    }
+
+    /** 拿到账号独占锁或共享读锁后登记当前在途调用及发起 API Key；不额外加锁。 */
+    public InFlightHandle enterInFlight(
+            SessionKey key,
+            boolean exclusive,
+            String action,
+            String phase,
+            String traceId,
+            String apiKeyId
+    ) {
         AccountState state = states.get(key);
         if (state == null) {
             return InFlightHandle.NOOP;
@@ -1661,7 +1708,7 @@ public final class SessionManager implements AutoCloseable {
         Jar jar = state.jar;
         long id = inFlightSeq.incrementAndGet();
         ActiveEntry entry = new ActiveEntry(
-                key, clock.instant(), System.nanoTime(), exclusive, action, phase, traceId);
+                key, clock.instant(), System.nanoTime(), exclusive, action, phase, traceId, apiKeyId);
         if (exclusive) {
             jar.exclusiveHolder = entry;
         } else {
@@ -1748,6 +1795,7 @@ public final class SessionManager implements AutoCloseable {
         final String action;
         volatile String phase;
         final String traceId;
+        final String apiKeyId;
 
         ActiveEntry(
                 SessionKey key,
@@ -1756,7 +1804,8 @@ public final class SessionManager implements AutoCloseable {
                 boolean exclusive,
                 String action,
                 String phase,
-                String traceId
+                String traceId,
+                String apiKeyId
         ) {
             this.key = key;
             this.startedAt = startedAt;
@@ -1765,11 +1814,13 @@ public final class SessionManager implements AutoCloseable {
             this.action = action;
             this.phase = phase;
             this.traceId = traceId;
+            this.apiKeyId = apiKeyId;
         }
 
         InFlight snapshot(long nowNanos, int waitingCount) {
             long elapsedMs = Math.max(0L, TimeUnit.NANOSECONDS.toMillis(nowNanos - startedNanos));
-            return new InFlight(key, startedAt, elapsedMs, exclusive, action, phase, traceId, Math.max(0, waitingCount));
+            return new InFlight(key, startedAt, elapsedMs, exclusive, action, phase, traceId, Math.max(0, waitingCount),
+                    apiKeyId);
         }
     }
 

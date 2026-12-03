@@ -889,7 +889,8 @@ public final class Invoker {
                 action,
                 input,
                 account.account(),
-                new MappedAccount(secrets, merged));
+                new MappedAccount(secrets, merged),
+                principal == null ? null : principal.id());
         ExecutionResult result = executeAuthorized(request, doc, traceId);
         Invocation invocation = new Invocation(
                 traceId,

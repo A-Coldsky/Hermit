@@ -497,6 +497,43 @@ class ScriptStepTest {
                 EngineTestSupport.account("alice", EngineTestSupport.PASSWORD, "http://127.0.0.1")));
     }
 
+    @Test
+    void actionSetAndExtractReadingCredentialAreTaintedAndRedacted() {
+        String encoded = java.util.Base64.getEncoder()
+                .encodeToString(EngineTestSupport.PASSWORD.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        ExecutionResult viaSet = run("""
+                - set:
+                    copied: "{{credential.password | base64}}"
+                - script:
+                    code: |
+                      return typeof vars.copied + ":" + String(vars.copied);
+                    into: seen
+                """, """
+                seen: { type: string, description: 普通脚本看到的变量 }
+                copied: { type: string, description: 派生值 }
+                """);
+        assertThat(viaSet.success()).as(String.valueOf(viaSet.error())).isTrue();
+        Map<String, Object> setData = data(viaSet);
+        assertThat(setData.get("seen")).isEqualTo("undefined:undefined");
+        assertThat(String.valueOf(setData.get("copied"))).doesNotContain(encoded).isEqualTo("***");
+
+        ExecutionResult viaExtract = run("""
+                - extract:
+                    copied: { from: credential, jsonpath: "$.password", filter: "base64" }
+                - script:
+                    code: |
+                      return typeof vars.copied + ":" + String(vars.copied);
+                    into: seen
+                """, """
+                seen: { type: string, description: 普通脚本看到的变量 }
+                copied: { type: string, description: 派生值 }
+                """);
+        assertThat(viaExtract.success()).as(String.valueOf(viaExtract.error())).isTrue();
+        Map<String, Object> extractData = data(viaExtract);
+        assertThat(extractData.get("seen")).isEqualTo("undefined:undefined");
+        assertThat(String.valueOf(extractData.get("copied"))).doesNotContain(encoded).isEqualTo("***");
+    }
+
     private static String conch(String steps, String output) {
         String indentedSteps = steps.stripIndent().indent(6).stripTrailing();
         String indentedOutput = output.stripIndent().indent(6).stripTrailing();

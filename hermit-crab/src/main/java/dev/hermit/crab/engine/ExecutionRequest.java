@@ -14,8 +14,21 @@ public record ExecutionRequest(
         String action,
         Map<String, Object> rawInput,
         String account,
-        AccountContext accountContext
+        AccountContext accountContext,
+        String apiKeyId
 ) {
+    public ExecutionRequest(
+            String traceId,
+            Origin origin,
+            String conch,
+            String action,
+            Map<String, Object> rawInput,
+            String account,
+            AccountContext accountContext
+    ) {
+        this(traceId, origin, conch, action, rawInput, account, accountContext, null);
+    }
+
     public ExecutionRequest {
         Objects.requireNonNull(origin, "origin");
         Objects.requireNonNull(conch, "conch");
@@ -27,5 +40,8 @@ public record ExecutionRequest(
             copy.putAll(rawInput);
         }
         rawInput = Collections.unmodifiableMap(copy);
+        if (apiKeyId != null && apiKeyId.isBlank()) {
+            apiKeyId = null;
+        }
     }
 }

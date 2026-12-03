@@ -269,12 +269,52 @@ class SessionExpiryValidationTest {
                         + "  - assert: {status: 200, on_fail: business_error, message: \"{{login.tok}}\"}\n",
                 "  - request: {method: POST, path: /a}\n"
                         + "  - assert: {status: 200, on_fail: business_error, message: \"{{msg | default(credential.pw)}}\"}\n",
+                "  - request: {method: POST, path: /a}\n"
+                        + "  - assert: {status: 200, on_fail: business_error, message: \"{{msg | default('}') | default(credential.pw) | base64}}\"}\n",
+                "  - request: {method: POST, path: /a}\n"
+                        + "  - assert: {status: 200, on_fail: business_error, message: \"{{credential}}\"}\n",
+                "  - request: {method: POST, path: /a}\n"
+                        + "  - assert: {status: 200, on_fail: business_error, message: \"{{login}}\"}\n",
                 "  - request: {method: POST, path: /a}\n  - assert: {on_fail: business_error}\n")) {
             assertThat(ConchValidator.validate(ConchParser.parse(conch("1.15.0", "", bad)),
                     ConchValidator.Context.of(v115)).errors())
                     .as(bad)
                     .anyMatch(i -> ValidationCodes.SESSION_EXPIRY.equals(i.code()));
         }
+
+        // auth.use 业务包里 message 也禁止引用 auth.*（含带引号 '}' 的过滤链）。
+        String authUsePack = """
+                conch: biz_msg_auth
+                version: 1.0.0
+                driver: http
+                min_crab_version: 1.15.0
+                title: 业务包
+                description: 验证 assert.message 禁止引用 auth.*
+                base_url: http://oa.internal
+                credentials: {}
+                auth:
+                  use: sso_auth
+                actions:
+                  submit:
+                    title: 提交
+                    description: 提交单据
+                    method: POST
+                    input: {}
+                    steps:
+                      - request: {method: POST, path: /submit}
+                      - assert:
+                          status: 200
+                          on_fail: business_error
+                          message: "{{msg | default('}') | default(auth.secret) | base64}}"
+                    output: {ok: {type: string, description: 结果, value: ok}}
+                    examples: [{input: {}, output: {ok: ok}}]
+                    notes: 测试
+                    related: []
+                """;
+        assertThat(ConchValidator.validate(ConchParser.parse(authUsePack),
+                ConchValidator.Context.of(v115)).errors())
+                .anyMatch(i -> ValidationCodes.SESSION_EXPIRY.equals(i.code())
+                        && i.message().contains("auth"));
     }
 
     @Test

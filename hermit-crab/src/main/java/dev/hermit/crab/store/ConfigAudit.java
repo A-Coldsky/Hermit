@@ -33,7 +33,8 @@ final class ConfigAudit {
                 OR (kind IN (
                         'ACCOUNT_CREATED', 'ACCOUNT_DELETED', 'DEFAULT_CHANGED',
                         'CREDENTIALS_WRITTEN', 'TEST_LOGIN',
-                        'IDENTITY_BOUND', 'IDENTITY_UNBOUND')
+                        'IDENTITY_BOUND', 'IDENTITY_UNBOUND',
+                        'AUTH_BOUND', 'AUTH_UNBOUND')
                     AND (LENGTH(target) - LENGTH(REPLACE(target, '/', ''))) = 2
                     AND RIGHT(target, LENGTH('/' || ?)) = ('/' || ?)
                     AND (LEFT(target, LENGTH('OFFICIAL/')) = 'OFFICIAL/'
@@ -177,7 +178,10 @@ final class ConfigAudit {
                 view.origin(),
                 view.conch(),
                 view.account(),
-                fieldNames(resultSet.getString("detail"), view.capability(), kind != null && kind.startsWith("IDENTITY_")));
+                fieldNames(
+                        resultSet.getString("detail"),
+                        view.capability(),
+                        kind != null && (kind.startsWith("IDENTITY_") || kind.startsWith("AUTH_"))));
     }
 
     /**
@@ -295,7 +299,9 @@ final class ConfigAudit {
                 || AuditKind.CREDENTIALS_WRITTEN.name().equals(kind)
                 || AuditKind.TEST_LOGIN.name().equals(kind)
                 || AuditKind.IDENTITY_BOUND.name().equals(kind)
-                || AuditKind.IDENTITY_UNBOUND.name().equals(kind);
+                || AuditKind.IDENTITY_UNBOUND.name().equals(kind)
+                || AuditKind.AUTH_BOUND.name().equals(kind)
+                || AuditKind.AUTH_UNBOUND.name().equals(kind);
     }
 
     private static boolean capabilityKind(String kind) {

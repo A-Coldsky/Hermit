@@ -258,7 +258,7 @@ public final class RuleEngine implements ConchExecutor {
                 }
                 ExecutionResult result;
                 SessionManager.InFlightHandle inFlight = sessions.enterInFlight(
-                        key, false, request.action(), "action", request.traceId());
+                        key, false, request.action(), "action", request.traceId(), request.apiKeyId());
                 try {
                     result = locked(request, conch, action, input, credentials, config, key, version, start,
                             deadline, timeout, handoff, true, inFlight, sharedWaitMs);
@@ -289,7 +289,7 @@ public final class RuleEngine implements ConchExecutor {
                 traceDraft.lockWaitMs(lockWaitMs);
             }
             SessionManager.InFlightHandle inFlight = sessions.enterInFlight(
-                    key, true, request.action(), "session", request.traceId());
+                    key, true, request.action(), "session", request.traceId(), request.apiKeyId());
             try {
                 return locked(request, conch, action, input, credentials, config, key, version, start, deadline,
                         timeout, handoff, false, inFlight, lockWaitMs);
@@ -1740,7 +1740,7 @@ public final class RuleEngine implements ConchExecutor {
         Runnable persist = () -> sessions.persist(key);
         DevTraceDraft draft = DevTraceScope.current();
         boolean capture = draft != null;
-        boolean loginPhase = "login".equals(phase);
+        boolean loginPhase = "login".equals(phase) || "exchange".equals(phase);
         try {
         for (int i = 0; i < definitions.size(); i++) {
             Step step = definitions.get(i);

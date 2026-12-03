@@ -441,6 +441,47 @@ class ConchSubmissionApiTest {
                 .andExpect(jsonPath("$.data.status").value("APPROVED"));
     }
 
+    /** 回归：chunked 传输（Content-Length=-1）且实际字节超过提交上限时，必须在反序列化前流式拒绝。 */
+    @Test
+    void chunkedOversizedSubmissionIsRejectedBeforeParsing() throws Exception {
+        String instanceId = "123e4567-e89b-12d3-a456-426614174009";
+        MvcResult issuedRes = mockMvc.perform(post("/api/admin/tokens")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"alice-chunked-crab\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String aliceAgentSecret = objectMapper.readTree(issuedRes.getResponse().getContentAsString())
+                .path("data").path("secret").asText();
+
+        byte[] oversized = ("{\"yaml\":\"" + "x".repeat(AgentSubmissionController.MAX_BODY_BYTES + 1024) + "\"}")
+                .getBytes(StandardCharsets.UTF_8);
+        mockMvc.perform(servletContext -> {
+                    org.springframework.mock.web.MockHttpServletRequest req =
+                            new org.springframework.mock.web.MockHttpServletRequest(
+                                    servletContext, "POST", "/agent/submissions") {
+                                @Override
+                                public long getContentLengthLong() {
+                                    return -1L;
+                                }
+
+                                @Override
+                                public int getContentLength() {
+                                    return -1;
+                                }
+                            };
+                    req.setContentType(MediaType.APPLICATION_JSON_VALUE);
+                    req.addHeader(AgentAccessFilter.INSTANCE_HEADER, instanceId);
+                    req.addHeader(AgentAccessFilter.TOKEN_HEADER, aliceAgentSecret);
+                    req.setContent(oversized);
+                    return req;
+                })
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.error.message").value("请求体超出上限"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM hermit_conch_submissions", Integer.class)).isZero();
+    }
+
     private static String sampleYaml(String conch, String version, String actionName) {
         return """
                 conch: %s

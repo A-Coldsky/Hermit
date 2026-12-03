@@ -469,6 +469,39 @@ class FileStageTest {
         assertThat(savedExplicit.mime()).isEqualTo("image/png");
     }
 
+    @Test
+    void beginUploadTicketPreChecksCapacityAndValidatesTokenFirst() {
+        FileStageSettings tight = new FileStageSettings(3600, 1024, 1024);
+        FileStage stage = new FileStage(temp.resolve("ticket-cap"), clock, tight);
+        FileStage.UploadTicket ticket = stage.createUploadTicket("key-1", "a.bin", null);
+
+        // 先占去 600 字节 -> beginUploadTicket 返回的 maxFileBytes 应收窄到剩余 424 字节。
+        StagedFile first = stage.store(new byte[600], "used.bin", "application/octet-stream", "key-1");
+        FileStage.UploadTicket started = stage.beginUploadTicket(ticket.token());
+        assertThat(started.maxFileBytes()).isEqualTo(424L);
+        stage.failUploadTicket(ticket.token());
+
+        // 再占满剩余 424 字节（总计 1024/1024）：
+        StagedFile second = stage.store(new byte[424], "rest.bin", "application/octet-stream", "key-1");
+        // 未授权无效票据必须仍返回 404，不能泄露暂存区已满状态。
+        assertThatThrownBy(() -> stage.beginUploadTicket("bogus-token"))
+                .isInstanceOf(FileStageException.class)
+                .satisfies(ex -> assertThat(((FileStageException) ex).status()).isEqualTo(404));
+        // 合法票据在满仓时直接拒收 FULL，且票据回到 PENDING 供清理后重试。
+        assertThatThrownBy(() -> stage.beginUploadTicket(ticket.token()))
+                .isInstanceOf(FileStageException.class)
+                .hasMessage(FileStage.FULL);
+        assertThat(stage.inspectUploadTicket(ticket.token())).isPresent();
+
+        stage.delete(first.fileId());
+        stage.delete(second.fileId());
+        FileStage.UploadTicket afterFree = stage.beginUploadTicket(ticket.token());
+        assertThat(afterFree.maxFileBytes()).isEqualTo(1024L);
+        StagedFile saved = stage.finishUploadTicket(
+                ticket.token(), new java.io.ByteArrayInputStream(bytes("ok")), null, null);
+        assertThat(saved.size()).isEqualTo(2);
+    }
+
     private static byte[] bytes(String text) {
         return text.getBytes(StandardCharsets.UTF_8);
     }

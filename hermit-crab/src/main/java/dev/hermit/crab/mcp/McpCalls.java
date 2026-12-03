@@ -882,10 +882,35 @@ final class McpCalls {
             row.put("exclusive", call.exclusive());
             row.put("elapsedMs", call.elapsedMs());
             row.put("waitingCount", call.waitingCount());
-            row.put("traceId", call.traceId());
+            if (exposeActiveTraceId(principal, call, fullLocalDev)) {
+                row.put("traceId", call.traceId());
+            }
             out.add(row);
         }
         return out;
+    }
+
+    private static boolean exposeActiveTraceId(
+            ApiKeyPrincipal principal,
+            dev.hermit.crab.engine.SessionManager.InFlight call,
+            boolean fullLocalDev
+    ) {
+        if (call.traceId() == null || call.traceId().isBlank()) {
+            return false;
+        }
+        if (call.apiKeyId() != null) {
+            return call.apiKeyId().equals(principal.id());
+        }
+        // 控制台/内部触发的本地登录类诊断（test_login / login_input），仅对具备整包读写开发权限的 Key 暴露追踪编号。
+        return call.key().origin() == Origin.LOCAL
+                && (fullLocalDev || fullPackageReadWrite(principal, call.key().conch()));
+    }
+
+    private static boolean fullPackageReadWrite(ApiKeyPrincipal principal, String conch) {
+        return !principal.scope().readOnlyOnly()
+                && principal.scope().conches().contains(conch)
+                && principal.scope().groups().isEmpty()
+                && principal.scope().actions().isEmpty();
     }
 
     private boolean activeCallVisible(
@@ -904,16 +929,11 @@ final class McpCalls {
         if (origin == Origin.LOCAL && !principal.scope().allowsLocal(conch)) {
             return false;
         }
-        if (origin == Origin.OFFICIAL
-                && !principal.scope().grantsAllOfficial()
-                && !principal.scope().conches().contains(conch)) {
-            return false;
-        }
         Action action = doc == null || call.action() == null ? null : doc.actions().get(call.action());
         if (action != null) {
             return principal.permits(conch, call.action(), action.group(), CapabilityHttp.readOnly(action));
         }
-        return fullLocalDev || principal.scope().conches().contains(conch);
+        return fullLocalDev || fullPackageReadWrite(principal, conch);
     }
 
     /**

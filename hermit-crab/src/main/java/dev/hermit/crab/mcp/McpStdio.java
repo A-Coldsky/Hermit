@@ -33,7 +33,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  */
 public final class McpStdio {
     private static final Duration CONNECT = Duration.ofSeconds(2);
-    private static final Duration REQUEST = Duration.ofSeconds(60);
+    /** 略高于控制台可配置的单能力超时上限（3600 秒），避免长查询/导出被桥接层提前掐断。 */
+    private static final Duration REQUEST = Duration.ofSeconds(3660);
     static final String HELP = """
             mcp-stdio [--url http://127.0.0.1:7777/mcp] [--account NAME]
 
@@ -50,10 +51,19 @@ public final class McpStdio {
     static final String CRAB_NOT_RUNNING = "Crab 没有运行。请先启动 Crab，再连接 MCP。";
     static final String URL_INVALID = "URL 不合法。请使用 http 或 https 地址，例如 http://127.0.0.1:7777/mcp。";
 
+    private final Duration requestTimeout;
     private final Object stdoutLock = new Object();
     private final AtomicInteger exit = new AtomicInteger();
     private final AtomicReference<String> session = new AtomicReference<>();
     private volatile boolean sseStarted;
+
+    public McpStdio() {
+        this(REQUEST);
+    }
+
+    McpStdio(Duration requestTimeout) {
+        this.requestTimeout = requestTimeout == null ? REQUEST : requestTimeout;
+    }
 
     public int run(String[] args, Function<String, String> env, InputStream in, PrintStream out, PrintStream err) {
         if (helpRequested(args)) {
@@ -179,7 +189,7 @@ public final class McpStdio {
             PrintStream err
     ) {
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
-                .timeout(REQUEST)
+                .timeout(requestTimeout)
                 .header("Authorization", "Bearer " + key)
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json, text/event-stream")
@@ -215,6 +225,11 @@ public final class McpStdio {
             if (connectFailure(ex)) {
                 err.println(CRAB_NOT_RUNNING);
                 exit.compareAndSet(0, 2);
+                return;
+            }
+            if (readTimeout(ex)) {
+                emit(out, timeoutStdout(line));
+                err.println("request timed out waiting for Crab response");
                 return;
             }
             err.println(ex.getClass().getName());
@@ -311,13 +326,30 @@ public final class McpStdio {
         while (current != null) {
             if (current instanceof ConnectException
                     || current instanceof UnknownHostException
-                    || current instanceof HttpConnectTimeoutException
-                    || current instanceof HttpTimeoutException) {
+                    || current instanceof HttpConnectTimeoutException) {
                 return true;
             }
             current = current.getCause();
         }
         return false;
+    }
+
+    private static boolean readTimeout(Throwable failure) {
+        Throwable current = failure;
+        while (current != null) {
+            if (current instanceof HttpTimeoutException && !(current instanceof HttpConnectTimeoutException)) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    static String timeoutStdout(String requestLine) {
+        JsonNode id = requestId(requestLine);
+        String idJson = id == null || id.isNull() ? "null" : McpJson.write(id);
+        return "{\"jsonrpc\":\"2.0\",\"id\":" + idJson
+                + ",\"error\":{\"code\":-32000,\"message\":\"等待 Crab 响应超时，请稍后重试或在 Crab 控制台检查运行参数\"}}";
     }
 
     /**

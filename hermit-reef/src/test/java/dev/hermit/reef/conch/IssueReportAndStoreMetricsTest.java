@@ -361,6 +361,38 @@ class IssueReportAndStoreMetricsTest {
                 .isEqualTo(IssueReportRateLimiter.PER_REPORTER + 1);
     }
 
+    /** 回归：chunked 传输（Content-Length=-1）且实际字节超过 64 KiB 时，必须在反序列化前流式拒绝。 */
+    @Test
+    void chunkedOversizedIssueReportIsRejectedBeforeParsing() throws Exception {
+        uploadAndPublish("oa", "1.0.0", adminJwt);
+        byte[] oversized = ("{\"userNote\":\"" + "a".repeat(IssueReportService.MAX_BODY_BYTES + 1024) + "\"}")
+                .getBytes(StandardCharsets.UTF_8);
+        mockMvc.perform(servletContext -> {
+                    org.springframework.mock.web.MockHttpServletRequest req =
+                            new org.springframework.mock.web.MockHttpServletRequest(
+                                    servletContext, "POST", "/agent/issue-reports") {
+                                @Override
+                                public long getContentLengthLong() {
+                                    return -1L;
+                                }
+
+                                @Override
+                                public int getContentLength() {
+                                    return -1;
+                                }
+                            };
+                    req.setContentType(MediaType.APPLICATION_JSON_VALUE);
+                    req.addHeader(AgentAccessFilter.INSTANCE_HEADER, INSTANCE_A);
+                    req.addHeader(AgentAccessFilter.TOKEN_HEADER, CONFIG_TOKEN);
+                    req.setContent(oversized);
+                    return req;
+                })
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.error.message").value("请求体超出上限"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM hermit_issue_reports", Integer.class)).isZero();
+    }
+
     private org.springframework.test.web.servlet.ResultActions submitReport(
             String instanceId, String token, String traceId) throws Exception {
         Map<String, Object> body = Map.of(

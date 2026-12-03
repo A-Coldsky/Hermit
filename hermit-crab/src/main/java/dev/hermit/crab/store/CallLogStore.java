@@ -244,7 +244,7 @@ public final class CallLogStore {
     }
 
     /** Console and Tide use {@code LOCAL} or {@code REEF}. Official calls are {@code REEF}. */
-    static String sourceOf(Origin origin) {
+    public static String sourceOf(Origin origin) {
         return origin == Origin.LOCAL ? "LOCAL" : "REEF";
     }
 

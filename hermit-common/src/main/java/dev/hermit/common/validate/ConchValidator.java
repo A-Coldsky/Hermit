@@ -1243,6 +1243,7 @@ public final class ConchValidator {
             String path,
             Map<String, Object> spec,
             boolean inAuth,
+            boolean usesAuth,
             List<ValidationIssue> warnings,
             List<ValidationIssue> unknown,
             List<ValidationIssue> errors
@@ -1263,7 +1264,7 @@ public final class ConchValidator {
                 checkStatusLiteral(path + ".status", entry.getValue(), warnings);
             }
         }
-        SessionExpiryChecks.checkAssertExtras(path, spec, inAuth, errors);
+        SessionExpiryChecks.checkAssertExtras(path, spec, inAuth, usesAuth, errors);
     }
 
     static void checkStatusLiteral(String path, Object value, List<ValidationIssue> issues) {
@@ -1393,7 +1394,7 @@ public final class ConchValidator {
                 checkExtractShape(typed, step.def(), warnings, unknown);
             }
             if ("assert".equals(step.type())) {
-                checkAssertShape(typed, step.def(), nest.inAuth(), warnings, unknown, errors);
+                checkAssertShape(typed, step.def(), nest.inAuth(), AuthenticatorChecks.uses(doc), warnings, unknown, errors);
             }
             boolean declareAsk = false;
             if ("ask".equals(step.type())) {

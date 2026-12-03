@@ -63,4 +63,72 @@ class McpReplayReconstructTest {
         assertThat(back.structuredContent()).isNull();
         assertThat(back.content()).isEqualTo(content);
     }
+
+    /** 落库的完整结果：重启后回放要和第一次一样，包括信封还原不了的三种情况。 */
+    private static McpCallPayload persistedRoundTrip(McpCallPayload payload, boolean success) {
+        java.util.LinkedHashMap<String, Object> envelope = new java.util.LinkedHashMap<>();
+        envelope.put("success", success);
+        envelope.put("data", payload.httpData());
+        String envelopeJson = ApiJson.write(envelope);
+        String stored = Invoker.persistedMcpPayload(envelopeJson, payload);
+        McpCallPayload back = Invoker.parseMcpPayload(stored);
+        return back != null ? back : Invoker.reconstructMcpPayload(ApiJson.tree(envelopeJson));
+    }
+
+    @Test
+    void contentPlusStructuredContentSurvivesViaPersistedPayload() {
+        McpCallPayload original = new McpCallPayload(
+                List.of(Map.of("type", "text", "text", "订单 A-1 已创建，预计明天发货。")),
+                Map.of("orderId", "A-1", "status", "created"), false);
+        McpCallPayload back = persistedRoundTrip(original, true);
+        assertThat(back.content()).isEqualTo(original.content());
+        assertThat(back.structuredContent()).isEqualTo(original.structuredContent());
+        assertThat(back.upstreamToolError()).isFalse();
+    }
+
+    @Test
+    void structuredContentShapedLikeMcpContentSurvivesViaPersistedPayload() {
+        Map<String, Object> structured = Map.of("content", List.of(
+                Map.of("type", "text", "text", "第一条"),
+                Map.of("type", "image", "data", "AAAA", "mimeType", "image/png")));
+        McpCallPayload original = new McpCallPayload(
+                List.of(Map.of("type", "text", "text", "已创建 2 条消息")), structured, false);
+        McpCallPayload back = persistedRoundTrip(original, true);
+        assertThat(back.content()).isEqualTo(original.content());
+        assertThat(back.structuredContent()).isEqualTo(structured);
+    }
+
+    @Test
+    void upstreamToolErrorKeepsItsStructuredContentViaPersistedPayload() {
+        McpCallPayload original = new McpCallPayload(
+                List.of(Map.of("type", "text", "text", "库存不足")),
+                Map.of("code", "OUT_OF_STOCK", "left", 0), true);
+        McpCallPayload back = persistedRoundTrip(original, false);
+        assertThat(back.content()).isEqualTo(original.content());
+        assertThat(back.structuredContent()).isEqualTo(original.structuredContent());
+        assertThat(back.upstreamToolError()).isTrue();
+    }
+
+    /** 信封自己能原样还原时不多存一份。 */
+    @Test
+    void nothingExtraIsPersistedWhenTheEnvelopeAlreadyRebuildsTheResult() {
+        McpCallPayload contentOnly = new McpCallPayload(
+                List.of(Map.of("type", "text", "text", "hi")), null, false);
+        assertThat(Invoker.persistedMcpPayload(
+                ApiJson.write(Map.of("success", true, "data", contentOnly.httpData())), contentOnly)).isNull();
+        McpCallPayload plainError = new McpCallPayload(
+                List.of(Map.of("type", "text", "text", "失败")), null, true);
+        assertThat(Invoker.persistedMcpPayload(
+                ApiJson.write(Map.of("success", false, "data", plainError.httpData())), plainError)).isNull();
+        assertThat(Invoker.persistedMcpPayload("{\"success\":true,\"data\":{}}", null)).isNull();
+    }
+
+    /** 旧记录没有这一列，或内容读不出来：返回 null，由调用方按信封还原。 */
+    @Test
+    void missingOrUnreadablePersistedPayloadFallsBackToTheEnvelope() {
+        assertThat(Invoker.parseMcpPayload(null)).isNull();
+        assertThat(Invoker.parseMcpPayload("")).isNull();
+        assertThat(Invoker.parseMcpPayload("not json")).isNull();
+        assertThat(Invoker.parseMcpPayload("{\"structuredContent\":{}}")).isNull();
+    }
 }

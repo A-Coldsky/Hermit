@@ -101,6 +101,10 @@ import dev.hermit.common.validate.ConchValidator;
  * {@code capability_timeout_seconds}). It runs when its own row is missing and starts empty with no
  * backfill; an empty table means {@code config.yml} values continue to apply. Later versions must
  * not edit {@link #applyV25}.
+ * Version 26 adds nullable {@code idempotency.mcp_payload} (ciphertext of the full upstream
+ * {@code tools/call} result of a {@code driver: mcp} capability, written only when the HTTP envelope
+ * cannot rebuild it). Existing rows keep NULL and are replayed from the envelope as before until
+ * they expire; nothing is backfilled. Later versions must not edit {@link #applyV26}.
  * Version 2 is applied when its own row is missing, not when {@code MAX(version)} is below 2:
  * a database that already recorded version 3 still receives version 2. Version 2 does not read
  * or create later tables. Crab has been released with versions 1–15. Version 16 is
@@ -291,6 +295,11 @@ public final class CrabDatabase implements AutoCloseable {
             if (!applied(connection, 25)) {
                 applyV25(connection);
                 insertVersion(connection, 25);
+            }
+            // Do not gate version 26 on MAX(version), and do not rewrite applyV25. No backfill.
+            if (!applied(connection, 26)) {
+                applyV26(connection);
+                insertVersion(connection, 26);
             }
             return null;
         });
@@ -892,6 +901,15 @@ public final class CrabDatabase implements AutoCloseable {
                     updated_at TIMESTAMP WITH TIME ZONE NOT NULL
                 )
                 """);
+    }
+
+    /**
+     * {@code driver: mcp} 的幂等回放：给 {@code idempotency} 增加可空的 {@code mcp_payload}，
+     * 存上游 {@code tools/call} 的完整结果（密文）。存量行是 NULL、不回填，回放时仍按 HTTP 信封还原，
+     * 按原 TTL 过期。
+     */
+    private static void applyV26(Connection connection) throws SQLException {
+        execute(connection, "ALTER TABLE idempotency ADD COLUMN IF NOT EXISTS mcp_payload BLOB");
     }
 
     /**

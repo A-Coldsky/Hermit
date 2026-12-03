@@ -84,7 +84,7 @@ class AuthoringGuideTest {
                         .isEmpty();
                 assertThat(codes(checked.warnings())).doesNotContain("LITERAL_CREDENTIAL");
                 if (yaml.contains("conch: demo_status") || yaml.contains("conch: sample_oa")
-                        || yaml.contains("conch: sample_csrf")) {
+                        || yaml.contains("conch: sample_csrf") || yaml.contains("conch: sample_config")) {
                     assertThat(checked.warnings()).isEmpty();
                     // 给 AI 照抄的完整示例：版本要和避坑清单要求的一致，否则照抄后用新语法会报错
                     assertThat(yaml).contains("min_crab_version: " + CrabVersion.CURRENT + "\n");
@@ -92,7 +92,7 @@ class AuthoringGuideTest {
                 }
             }
             assertThat(packages).isGreaterThanOrEqualTo(4);
-            assertThat(starters).isEqualTo(3);
+            assertThat(starters).isEqualTo(4);
             assertThat(AuthoringGuide.search("csrf").toString()).contains("X-CSRF-Token");
             // 按章节取时看不到别的章节
             assertThat(prose).doesNotContain("上一节").doesNotContain("上面的例子").doesNotContain("文首");
@@ -230,7 +230,7 @@ class AuthoringGuideTest {
 
     @Test
     void starterTemplateValidatesCleanlyWithZeroWarningsAndAllRecoverySectionsExist() {
-        assertThat(AuthoringGuide.pitfalls()).hasSize(10);
+        assertThat(AuthoringGuide.pitfalls()).hasSize(11);
         assertThat(AuthoringGuide.pitfalls()).allSatisfy(item -> assertThat(item).contains("❌").contains("✅"));
 
         CrabRuntime runtime = CrabRuntime.open(new CrabPaths(temp.resolve("starter")), CrabConfig.defaults());
@@ -353,6 +353,20 @@ class AuthoringGuideTest {
     }
 
     /** 指南里推荐的 assert 键和引用的报错文字要和校验器一致；幂等键的说法要和失败回放一致。 */
+    @Test
+    void authenticatorNotesSayExportsAreOptionalAndConfigHasItsOwnSection() {
+        String auth = AuthoringGuide.findSection("starter_auth").orElseThrow().content();
+        // 只靠共享 Cookie 的授权器不写 exports；一次性票据不导出
+        assertThat(auth).contains("`auth.exports` 可以不写").contains("`auth.exchange`")
+                .contains("声明了的 `auth.exports` 全部非空")
+                .doesNotContain("导出的令牌或票据在 `auth.exports` 声明");
+
+        String config = AuthoringGuide.findSection("配置项 `config`").orElseThrow().content();
+        assertThat(config).contains("conch: sample_config").contains("vars.config.password_salt")
+                .contains("{{config.tenant_id}}").contains("缺少必填配置").contains("先问用户");
+        assertThat(String.join("\n", AuthoringGuide.pitfalls())).contains("section=配置项 `config`");
+    }
+
     @Test
     void guideNamesRealAssertKeysAndIdempotencyRetryMatchesFailureReplay() {
         String guide = AuthoringGuide.text();

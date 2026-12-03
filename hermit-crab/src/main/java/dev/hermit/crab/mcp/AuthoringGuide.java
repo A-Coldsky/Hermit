@@ -258,6 +258,7 @@ final class AuthoringGuide {
     private static final List<String> PITFALLS = List.of(
             "❌ 省略 min_crab_version，或照旧例子写更低的版本（新语法会报错） → ✅ 新规则包统一写 min_crab_version: " + CrabVersion.CURRENT + "。",
             "❌ 省略 credentials、把密钥放进 config(type: secret) 或把抓包里的密码/Cookie/Bearer 原文写进 YAML → ✅ 无登录写 credentials: {}；有秘密放 credentials(type: secret)，步骤里写 {{credential.xxx}}，绝不把真值写进 YAML。",
+            "❌ 把各单位不同的地址、单位编号，或网站前端脚本里的加密常量（盐、固定密钥）写死在步骤或脚本里，或做成入参 → ✅ 属于系统或单位、所有账号都一样的值声明在 config（公开的常量写上 default），模板写 {{config.xxx}}，脚本写 vars.config.xxx；写法见 section=配置项 `config`。",
             "❌ 在能力步骤里直接写 {{token}} 引用登录提取值，或手写 Cookie/Host/Content-Length 请求头 → ✅ 跨登录读取一律写 {{login.token}}（带连字符 Cookie 先在 auth.cookies 映射）；Cookie 由 Crab 自动管理，不要写 Cookie/Host/Content-Length 头。",
             "❌ 写成 assert: {status: \"200\"}（带引号）或 if: \"{{count}} > 0\" / while / elif → ✅ status 写数字（200 或 [200, 302]）；分支和循环用 if / repeat + until，比较大小先用 script 算成变量再用 equals 判断。",
             "❌ 在 if/until/assert 的 equals/not_equals/present/not_present 里写 {{var}}（如 present: \"{{next}}\"） → ✅ 变量判断键直接写变量名，不加双花括号：present: next、equals: {code: \"0\"}；repeat 的 collect 也写变量名：collect: {all_rows: rows}。",
@@ -686,8 +687,8 @@ final class AuthoringGuide {
         sb.append("```\n\n");
         sb.append("## 授权器开发与验收要点\n\n");
         sb.append("1. 授权器只负责登录：必须写 `auth.origins`、`auth.steps`、`auth.alive_check`（请求写完整 `url`），**不能**写 `base_url`、`actions`、`groups`、`auth.expired_when`。\n");
-        sb.append("2. 导出的令牌或票据在 `auth.exports` 声明，并且建议在 `auth.alive_check.request` 中引用至少一个 `{{login.导出名}}`，避免令牌早于会话过期时探活误判通过。\n");
-        sb.append("3. 用 `hermit_dev__save_local` 保存后，让用户在 Crab 控制台「授权器」新建账号并填写凭证，随后调用 `hermit_dev__test_login`（或在控制台点「测试登录」）：Crab 会依次验证 `auth.steps`、`auth.alive_check` 和 `auth.exports` 全部非空。\n");
+        sb.append("2. `auth.exports` 可以不写。业务站点只靠登录后的 Cookie 就能用时，删掉模板里的 `exports`、提取 `access_token` 的 `extract` 和 `alive_check` 里的 `Authorization` 头：绑到这个授权器的业务包自动共用它的 Cookie。业务包的请求要带令牌（如 `Authorization` 头）时才写 `exports`，并在 `auth.alive_check.request` 中引用至少一个 `{{login.导出名}}`，避免令牌早于会话过期时探活误判通过。只能用一次的票据（如 CAS 的 ticket）不导出，由业务包在自己的 `auth.exchange` 里带着授权器的 Cookie 去换。\n");
+        sb.append("3. 用 `hermit_dev__save_local` 保存后，让用户在 Crab 控制台「授权器」新建账号并填写凭证，随后调用 `hermit_dev__test_login`（或在控制台点「测试登录」）：Crab 会依次验证 `auth.steps`、`auth.alive_check`，以及声明了的 `auth.exports` 全部非空。\n");
         sb.append("4. 编写和调试 `driver: auth` 需要勾选了「开发者工具」的全部权限 API Key。\n");
         return sb.toString().stripTrailing();
     }

@@ -84,6 +84,29 @@ class SiteMetaApiTest {
         userToken = login("member");
     }
 
+    /** 只改一项时不把另一项写进库：没改的那一项继续跟随启动配置（以前两项一起写，改个署名就把版本号固定住了）。 */
+    @Test
+    void savingOneSettingLeavesTheOtherFollowingStartupConfig() throws Exception {
+        mockMvc.perform(put("/api/admin/settings")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new SiteSettingsRequest("New Author", "1.14.0"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.author").value("New Author"))
+                .andExpect(jsonPath("$.data.latestCrabVersion").value("1.14.0"));
+        assertThat(jdbc.queryForList("SELECT setting_key FROM hermit_site_settings", String.class))
+                .containsExactly("author");
+
+        mockMvc.perform(put("/api/admin/settings")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new SiteSettingsRequest("New Author", ""))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.latestCrabVersion").value(nullValue()));
+        assertThat(jdbc.queryForList("SELECT setting_key FROM hermit_site_settings", String.class))
+                .containsExactlyInAnyOrder("author", "latest_crab_version");
+    }
+
     @Test
     void settingsFallbackToPropertiesAndAdminUpdatesApplyToMetaDownloadAndAgentVersion() throws Exception {
         // 匿名 GET /meta 仅返回作者署名，不暴露客户端版本等内部信息

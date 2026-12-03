@@ -40,7 +40,7 @@ Reef 的 4xx 与 5xx 会在服务端日志写一条含同一 `traceId` 的 `requ
 | 方法 | 路径 | 输入/用途 |
 | --- | --- | --- |
 | GET | `/meta` | 公开只读，无需认证。返回 `{author}`（优先读取管理端页面保存在 `hermit_site_settings` 的值，未配置过时回退到 `hermit.reef.author` / `HERMIT_REEF_AUTHOR`；留空或未设置时为 `null`），仅用于公开页署名展示，不暴露客户端版本等内部信息 |
-| GET / PUT | `/settings` | 仅 `ADMIN`（未登录 401，`USER` 403）。读写站点与升级设置 `{author, latestCrabVersion}`（均优先读取库内 `hermit_site_settings`，未写入时分别回退 `hermit.reef.author` 与 `hermit.reef.latest-crab-version`）。`PUT` 校验 `author`（去掉首尾空白后 ≤ 64 字符、无控制字符）与 `latestCrabVersion`（留空或合法 semver，如 `1.15.0` / `1.15.0-alpha.1`），非法返回 400 `INVALID_INPUT`；保存空白或 `null` 显式关闭对应展示/升级提示，立即生效无需重启。写审计 `SITE_SETTINGS_UPDATED` |
+| GET / PUT | `/settings` | 仅 `ADMIN`（未登录 401，`USER` 403）。读写站点与升级设置 `{author, latestCrabVersion}`（均优先读取库内 `hermit_site_settings`，未写入时分别回退 `hermit.reef.author` 与 `hermit.reef.latest-crab-version`）。`PUT` 只把和当前生效值不同的那一项写库，没改的一项继续跟随启动配置。`PUT` 校验 `author`（去掉首尾空白后 ≤ 64 字符、无控制字符）与 `latestCrabVersion`（留空或合法 semver，如 `1.15.0` / `1.15.0-alpha.1`），非法返回 400 `INVALID_INPUT`；保存空白或 `null` 显式关闭对应展示/升级提示，立即生效无需重启。写审计 `SITE_SETTINGS_UPDATED` |
 | POST | `/login` | `{username,password}`；失败锁定窗口 15 分钟，阈值 10 次。前 4 次失败返回 `authentication failed`（`data` 为 null）；第 5–9 次失败提醒最后 5 次剩余机会（`data: {remainingAttempts: 5..1, locked: false}`）；满 10 次进入锁定并返回 `data: {remainingAttempts: 0, locked: true}`，锁定期间不再追加失败行。同一失败次数下，未知用户、密码错误与已禁用用户响应一致。登录成功后清除该用户历史失败记录。同一用户名的尝试在本进程内排队执行，并发的错误口令也只记到第 10 次 |
 | GET | `/me` | `{username, role}`。`role` 为 `ADMIN` 或 `USER` |
 | POST | `/me/password` | `{oldPassword, newPassword}`。旧口令不对是 400，message 为 `当前密码不正确`。`Cache-Control: no-store`。成功后该用户的 `token_version` 加一并清除其登录失败记录，之前签出的 JWT（包括这次请求用的）全部 401；管理端随即退出并回到登录页，提示用新密码重新登录 |

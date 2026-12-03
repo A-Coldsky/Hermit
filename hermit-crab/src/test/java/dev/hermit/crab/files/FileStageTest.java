@@ -282,6 +282,35 @@ class FileStageTest {
                 .satisfies(ex -> assertThat(((FileStageException) ex).status()).isEqualTo(404));
     }
 
+    /** 回归：正文解析跨过票据有效期时，中途查一次状态会把占住的票据删掉，随后的写入变成 404。 */
+    @Test
+    void ticketHeldByAnUploadIsNotDroppedWhenItExpiresMidway() {
+        FileStage stage = new FileStage(
+                temp.resolve("ticket-expiry"), clock, new FileStageSettings(3600, 1024, 4096), 600, owner -> true);
+        FileStage.UploadTicket ticket = stage.createUploadTicket("key-1", "a.txt", "text/plain");
+        stage.beginUploadTicket(ticket.token());
+        now.set(START.plusSeconds(601));
+
+        assertThat(stage.inspectUploadTicket(ticket.token())).isPresent();
+        assertThatThrownBy(() -> stage.beginUploadTicket(ticket.token()))
+                .isInstanceOf(FileStageException.class)
+                .satisfies(ex -> assertThat(((FileStageException) ex).status()).isEqualTo(409));
+        assertThatThrownBy(() -> stage.require(ticket.fileId(), "key-1"))
+                .isInstanceOf(FileStageException.class)
+                .hasMessage(FileStage.PENDING_UPLOAD);
+        StagedFile saved = stage.finishUploadTicket(
+                ticket.token(), new java.io.ByteArrayInputStream(bytes("ok")), null, null);
+        assertThat(saved.fileId()).isEqualTo(ticket.fileId());
+
+        // 过期后失败的上传不放回，票据直接作废。
+        now.set(START);
+        FileStage.UploadTicket late = stage.createUploadTicket("key-1", null, null);
+        stage.beginUploadTicket(late.token());
+        now.set(START.plusSeconds(601));
+        stage.failUploadTicket(late.token());
+        assertThat(stage.inspectUploadTicket(late.token())).isEmpty();
+    }
+
     @Test
     void uploadTicketLifecycleSupportsRetryBlocksConcurrencyAndBurnsOnCommit() throws Exception {
         FileStage stage = new FileStage(

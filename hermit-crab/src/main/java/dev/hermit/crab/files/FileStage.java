@@ -302,7 +302,7 @@ public final class FileStage implements AutoCloseable {
         UploadTicket snapshot;
         synchronized (capacity) {
             found = ticketsByToken.get(token);
-            if (found == null || found.state == TicketState.CONSUMED || !found.expiresAt.isAfter(now)) {
+            if (found == null || goneLocked(found, now)) {
                 if (found != null) {
                     removeTicketLocked(found);
                 }
@@ -370,7 +370,7 @@ public final class FileStage implements AutoCloseable {
         TicketEntry entry;
         synchronized (capacity) {
             entry = ticketsByToken.get(token);
-            if (entry == null || entry.state == TicketState.CONSUMED || !entry.expiresAt.isAfter(now)) {
+            if (entry == null || goneLocked(entry, now)) {
                 if (entry != null) {
                     removeTicketLocked(entry);
                 }
@@ -467,7 +467,7 @@ public final class FileStage implements AutoCloseable {
             synchronized (capacity) {
                 TicketEntry ticket = ticketsByFileId.get(fileId);
                 if (ticket != null) {
-                    if (ticket.state == TicketState.CONSUMED || !ticket.expiresAt.isAfter(now)) {
+                    if (goneLocked(ticket, now)) {
                         removeTicketLocked(ticket);
                     } else if (Objects.equals(ticket.owner, owner)) {
                         pendingOwned = true;
@@ -566,6 +566,12 @@ public final class FileStage implements AutoCloseable {
             ticketsByToken.clear();
             ticketsByFileId.clear();
         }
+    }
+
+    /** 正在上传的票据不按过期处理：正文读到一半跨过有效期时照常收完，和清扫的口径一致。 */
+    private static boolean goneLocked(TicketEntry entry, Instant now) {
+        return entry.state == TicketState.CONSUMED
+                || (entry.state != TicketState.UPLOADING && !entry.expiresAt.isAfter(now));
     }
 
     private void removeTicketLocked(TicketEntry entry) {

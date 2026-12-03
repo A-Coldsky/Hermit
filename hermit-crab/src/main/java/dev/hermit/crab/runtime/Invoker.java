@@ -795,16 +795,20 @@ public final class Invoker {
         return new McpCallPayload(List.of(Map.of("type", "text", "text", text)), structured, false);
     }
 
+    private static final java.util.Set<String> MCP_CONTENT_TYPES =
+            java.util.Set.of("text", "image", "audio", "resource", "resource_link");
+
     /**
      * 没有 structuredContent 时存下的是 {@code {content: [...]}}；上游的 structuredContent 也可能恰好长这样，
-     * 所以只有每一项都是带 {@code type} 的对象才当成 MCP 的 content 块。
+     * 所以只有每一项的 {@code type} 都是 MCP 定义的那几种才当成 content 块，别的值（业务对象自己的 type）转不成
+     * MCP 结果。type 恰好撞上这几种的业务对象仍然分不开。
      */
     private static boolean isMcpContent(JsonNode content) {
         if (content == null || !content.isArray()) {
             return false;
         }
         for (JsonNode block : content) {
-            if (!block.isObject() || !block.path("type").isTextual()) {
+            if (!block.isObject() || !MCP_CONTENT_TYPES.contains(block.path("type").asText(""))) {
                 return false;
             }
         }

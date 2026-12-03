@@ -302,7 +302,7 @@ public final class FileStage implements AutoCloseable {
         UploadTicket snapshot;
         synchronized (capacity) {
             found = ticketsByToken.get(token);
-            if (found == null || found.state == TicketState.CONSUMED || !found.expiresAt.isAfter(now)) {
+            if (found == null || goneLocked(found, now)) {
                 if (found != null) {
                     removeTicketLocked(found);
                 }
@@ -320,21 +320,37 @@ public final class FileStage implements AutoCloseable {
     }
 
     /**
-     * multipart 正文没能解析出文件（超限、格式错）时记一次失败，和 {@link #completeUploadTicket} 里的失败共用
+     * multipart 要先把正文整体解析出来才拿得到文件：解析前先占住票据，同一张票据同时只有一个上传在读正文，
+     * 其余返回 409。占住后必须以 {@link #finishUploadTicket} 或 {@link #failUploadTicket} 收尾。
+     */
+    public UploadTicket beginUploadTicket(String token) {
+        return begin(token).snapshot(settings.maxFileBytes());
+    }
+
+    /**
+     * 已占住的票据没能解析出文件（超限、格式错）时记一次失败并放回，和 {@link #completeUploadTicket} 里的失败共用
      * {@link #MAX_TICKET_FAILURES} 这个额度，免得同一张票据被反复拿来灌正文。
      */
     public void failUploadTicket(String token) {
         synchronized (capacity) {
             TicketEntry entry = ticketsByToken.get(token);
-            if (entry == null || entry.state != TicketState.PENDING) {
+            if (entry == null || entry.state != TicketState.UPLOADING) {
                 return;
             }
-            entry.failures++;
-            if (entry.failures >= MAX_TICKET_FAILURES || !entry.expiresAt.isAfter(clock.instant())) {
-                entry.state = TicketState.CONSUMED;
-                removeTicketLocked(entry);
+            releaseFailedLocked(entry);
+        }
+    }
+
+    /** 接着 {@link #beginUploadTicket} 写入文件；失败时的清理和计数与 {@link #completeUploadTicket} 相同。 */
+    public StagedFile finishUploadTicket(String token, InputStream in, String overrideName, String overrideMime) {
+        TicketEntry entry;
+        synchronized (capacity) {
+            entry = ticketsByToken.get(token);
+            if (entry == null || entry.state != TicketState.UPLOADING) {
+                throw new FileStageException(404, TICKET_MISSING);
             }
         }
+        return write(entry, in, overrideName, overrideMime);
     }
 
     /**
@@ -342,6 +358,10 @@ public final class FileStage implements AutoCloseable {
      * 并允许在有效期内重试（最多 {@link #MAX_TICKET_FAILURES} 次）。并发双写返回 409。
      */
     public StagedFile completeUploadTicket(String token, InputStream in, String overrideName, String overrideMime) {
+        return write(begin(token), in, overrideName, overrideMime);
+    }
+
+    private TicketEntry begin(String token) {
         if (token == null || token.isBlank()) {
             throw new FileStageException(404, TICKET_MISSING);
         }
@@ -350,7 +370,7 @@ public final class FileStage implements AutoCloseable {
         TicketEntry entry;
         synchronized (capacity) {
             entry = ticketsByToken.get(token);
-            if (entry == null || entry.state == TicketState.CONSUMED || !entry.expiresAt.isAfter(now)) {
+            if (entry == null || goneLocked(entry, now)) {
                 if (entry != null) {
                     removeTicketLocked(entry);
                 }
@@ -368,6 +388,20 @@ public final class FileStage implements AutoCloseable {
             }
             throw new FileStageException(404, TICKET_MISSING);
         }
+        return entry;
+    }
+
+    private void releaseFailedLocked(TicketEntry entry) {
+        entry.failures++;
+        if (entry.failures >= MAX_TICKET_FAILURES || !entry.expiresAt.isAfter(clock.instant())) {
+            entry.state = TicketState.CONSUMED;
+            removeTicketLocked(entry);
+        } else {
+            entry.state = TicketState.PENDING;
+        }
+    }
+
+    private StagedFile write(TicketEntry entry, InputStream in, String overrideName, String overrideMime) {
         boolean committed = false;
         Spool spool = null;
         try {
@@ -414,13 +448,7 @@ public final class FileStage implements AutoCloseable {
             if (!committed) {
                 synchronized (capacity) {
                     if (entry.state == TicketState.UPLOADING) {
-                        entry.failures++;
-                        if (entry.failures >= MAX_TICKET_FAILURES || !entry.expiresAt.isAfter(clock.instant())) {
-                            entry.state = TicketState.CONSUMED;
-                            removeTicketLocked(entry);
-                        } else {
-                            entry.state = TicketState.PENDING;
-                        }
+                        releaseFailedLocked(entry);
                     }
                 }
             }
@@ -439,7 +467,7 @@ public final class FileStage implements AutoCloseable {
             synchronized (capacity) {
                 TicketEntry ticket = ticketsByFileId.get(fileId);
                 if (ticket != null) {
-                    if (ticket.state == TicketState.CONSUMED || !ticket.expiresAt.isAfter(now)) {
+                    if (goneLocked(ticket, now)) {
                         removeTicketLocked(ticket);
                     } else if (Objects.equals(ticket.owner, owner)) {
                         pendingOwned = true;
@@ -538,6 +566,12 @@ public final class FileStage implements AutoCloseable {
             ticketsByToken.clear();
             ticketsByFileId.clear();
         }
+    }
+
+    /** 正在上传的票据不按过期处理：正文读到一半跨过有效期时照常收完，和清扫的口径一致。 */
+    private static boolean goneLocked(TicketEntry entry, Instant now) {
+        return entry.state == TicketState.CONSUMED
+                || (entry.state != TicketState.UPLOADING && !entry.expiresAt.isAfter(now));
     }
 
     private void removeTicketLocked(TicketEntry entry) {

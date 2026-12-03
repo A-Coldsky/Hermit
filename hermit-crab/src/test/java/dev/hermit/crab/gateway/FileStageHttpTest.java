@@ -465,6 +465,28 @@ class FileStageHttpTest {
         }
     }
 
+    /**
+     * 回归：multipart 解析抛运行时异常（例如 Content-Type 里的字符集不认识）时曾返回 500 且不记失败次数，
+     * 同一张票据可以无限次拿来灌正文。
+     */
+    @Test
+    void multipartParseErrorsAreRejectedAsBadInputAndCountAgainstTheTicket() throws Exception {
+        Path home = temp.resolve("multipart-charset-home");
+        try (TestServer server = TestServer.open(home, PASSWORD, CrabConfig.defaults().withListen("127.0.0.1", 0))) {
+            HttpClient client = HttpClient.newHttpClient();
+            String token = server.runtime.fileStage().createUploadTicket(null, null, null).token();
+            String url = server.base() + "/api/-/uploads/" + token;
+            String type = "multipart/form-data; boundary=BBB; charset=bogus-cs";
+            for (int i = 0; i < dev.hermit.crab.files.FileStage.MAX_TICKET_FAILURES; i++) {
+                HttpResponse<String> bad = postMultipart(client, url, type, "BBB", "x");
+                assertThat(bad.statusCode()).as(bad.body()).isEqualTo(400);
+                assertThat(bad.body()).contains("INVALID_INPUT");
+            }
+            assertThat(postMultipart(client, url, "y").statusCode()).isEqualTo(404);
+            assertThat(listFiles(server.runtime.fileStage().multipartTempDir())).isEmpty();
+        }
+    }
+
     private static List<Path> listFiles(Path dir) throws Exception {
         try (java.util.stream.Stream<Path> entries = java.nio.file.Files.list(dir)) {
             return entries.toList();
@@ -473,6 +495,11 @@ class FileStageHttpTest {
 
     private static HttpResponse<String> postMultipart(HttpClient client, String url, String content) throws Exception {
         String boundary = "----HermitTicketBoundary77";
+        return postMultipart(client, url, "multipart/form-data; boundary=" + boundary, boundary, content);
+    }
+
+    private static HttpResponse<String> postMultipart(
+            HttpClient client, String url, String contentType, String boundary, String content) throws Exception {
         String body = "--" + boundary + "\r\n"
                 + "Content-Disposition: form-data; name=\"file\"; filename=\"mp.txt\"\r\n"
                 + "Content-Type: text/plain\r\n\r\n"
@@ -480,7 +507,7 @@ class FileStageHttpTest {
                 + "--" + boundary + "--\r\n";
         return client.send(
                 HttpRequest.newBuilder(URI.create(url))
-                        .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                        .header("Content-Type", contentType)
                         .POST(HttpRequest.BodyPublishers.ofString(body))
                         .build(),
                 HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));

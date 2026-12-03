@@ -178,7 +178,7 @@ curl -X POST "http://127.0.0.1:7777/api/-/files?name=a.pdf" \
 
 通过 MCP `_hermit__create_upload` 签发的一次性上传票据只在进程内存中保存（默认 10 分钟过期，由 `config.yml` 的 `files.upload_ticket_ttl_seconds` 配置；每把 Key 最多 20 张、单实例最多 2000 张；重启清空；所属 Key 吊销后立刻失效），预分配 `fileId` 并绑定签发该票据的 API Key：
 - `GET /api/-/uploads/{token}`：返回独立的极简单文件上传页（按请求随机 nonce CSP，无控制台脚本和 Cookie，直接以原始二进制流上传并支持失败后原地重试，完成后无需复制 `fileId`）。
-- `POST /api/-/uploads/{token}`：同时接受原始二进制体（`?name=` 与 `Content-Type`）或 `multipart/form-data`（字段 `file`），成功返回 `{fileId, name, size, mime, expiresAt}`（**不返回免密下载 `url`**）。`multipart/form-data` 先核对票据再解析正文：票据无效直接 404、不读正文；按暂存区的单文件上限解析，超限返回 400；解析用的临时文件放在暂存区目录下的 `multipart-tmp/`，不占系统临时目录，启动时清空。仅在成功提交后才作废票据；超限或传输中断会清理半截文件并允许在有效期内重试（单张票据最多失败 5 次）；并发双写返回 409 `CONFLICT`；不存在、过期或已消费返回 404 `NOT_FOUND`。在上传完成前就用预分配的 `fileId` 调用业务能力时，同一把 Key 会收到明确的未上传完成提示，其它 Key 仍收到不透明的「文件不存在、已过期，或不属于这个 API Key」。
+- `POST /api/-/uploads/{token}`：同时接受原始二进制体（`?name=` 与 `Content-Type`）或 `multipart/form-data`（字段 `file`），成功返回 `{fileId, name, size, mime, expiresAt}`（**不返回免密下载 `url`**）。`multipart/form-data` 先占住票据再解析正文：票据无效直接 404、同一张票据已有上传在进行直接 409，都不读正文；按暂存区的单文件上限解析，超限或正文解析不了（含 `Content-Type` 里的字符集不认识）返回 400 并记一次失败；解析用的临时文件放在暂存区目录下的 `multipart-tmp/`，不占系统临时目录，启动时清空。仅在成功提交后才作废票据；超限或传输中断会清理半截文件并允许在有效期内重试（单张票据最多失败 5 次）；并发双写返回 409 `CONFLICT`；不存在、过期或已消费返回 404 `NOT_FOUND`。在上传完成前就用预分配的 `fileId` 调用业务能力时，同一把 Key 会收到明确的未上传完成提示，其它 Key 仍收到不透明的「文件不存在、已过期，或不属于这个 API Key」。
 
 `url` 指向下载接口，路径里是随机令牌，不是 `fileId`；有效期内可以反复下载，过期或不存在是 404。响应带 `Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'none'; sandbox` 和 `Referrer-Policy: no-referrer`。`config.yml` 的 `server.public_url` 优先作为链接基址；未配置时仅接受与监听主机或本机回环匹配的 `Host` 头，防止任意外部 `Host` 投毒下载链接。
 

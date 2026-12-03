@@ -96,7 +96,8 @@ class McpErrorsTest {
                 .contains("排队拿锁后剩余时间不足")
                 .contains("单个能力执行超时上限")
                 .contains("hermit_dev__debug_trace_list")
-                .contains("idempotencyKey")
+                .contains("先确认上次是否已生效")
+                .doesNotContain("idempotencyKey")
                 .doesNotContain("等锁超时");
 
         String stepTimeout = McpErrors.toolHint("TIMEOUT",
@@ -104,7 +105,9 @@ class McpErrorsTest {
         assertThat(stepTimeout)
                 .contains("系统设置")
                 .contains("单个能力执行超时上限")
-                .contains("idempotencyKey")
+                .contains("先确认上次是否已生效")
+                // 带幂等键的超时会按键存下，同键重试只回放这次失败，所以这里不能再劝人复用同一个键。
+                .doesNotContain("idempotencyKey")
                 .doesNotContain("排队");
     }
 

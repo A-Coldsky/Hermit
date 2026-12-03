@@ -99,7 +99,7 @@ npm run dev:reef
 | 执行 | `FlowStepsEngineTest`、`FlowStepValidationTest` | `if`、`repeat`、`retry`：分支、汇总与截断、再试的条件和追踪；1.9.0 门槛、未知键报错与提示 |
 | 写规则测验 | [RuleQuizTest](../hermit-it/src/test/java/dev/hermit/it/quiz/RuleQuizTest.java) | 9 道题的参考答案在本机模拟站点上得满分，典型写错能被校验或试跑判出来 |
 
-Java 结果位于各模块 `target/surefire-reports/`。2026-10-16 同步到 `48daca7` 后完整 verify：common 41、Reef 97、Crab 170、验收 1，共 309 项 Java 测试，以及 4 个前端测试文件中的 18 项 Vitest 测试均通过，无失败或跳过。没有 JaCoCo 配置，测试条数不是行/分支覆盖率。
+Java 结果位于各模块 `target/surefire-reports/`，前端测试由 Vitest 产出；历次回归验证结果与覆盖边界见[验证记录](verification-log.md)。没有 JaCoCo 配置，测试条数不是行/分支覆盖率。
 
 ## 写规则测验
 
@@ -117,7 +117,7 @@ Java 结果位于各模块 `target/surefire-reports/`。2026-10-16 同步到 `48
 ## 维护方式
 
 - 使用 `@TempDir`、`LegacyOaFixture`、`FakeReef`、`MutableClock`，不要对真实数据执行验收。
-- Reef 表、索引、唯一约束和检查约束使用 `hermit_` 前缀，Flyway 历史表是 `hermit_flyway_schema_history`。发布前 V1–V4 已就地改写，没有数据迁移；投产前的开发库要重建，见配置文档。Reef 生产执行过 V1–V7，之后只新增迁移（V8 起），改了已合入的迁移 `MigrationHistoryTest` 会失败。Crab 的 `CrabDatabase` 保持原表名。schema 10 起新增版本，不改已经生效的迁移：10 是幂等请求体摘要，11 是调用记录 `channel`。已发布客户端在 15，`CrabSchemaHistoryTest` 从冻结的 15 版结构升级并与全新安装比对。
+- Reef 表、索引、唯一约束和检查约束使用 `hermit_` 前缀，Flyway 历史表是 `hermit_flyway_schema_history`。发布前 V1–V4 已就地改写，没有数据迁移；投产前的开发库要重建，见配置文档。Reef 生产执行过 V1–V7，之后只新增迁移（当前至 V12），改了已合入的迁移 `MigrationHistoryTest` 会失败。Crab 的 `CrabDatabase` 保持原表名，升级步骤只追加（当前至 schema 26）；`CrabSchemaHistoryTest` 从冻结的 `schema/crab-v15.sql` 升级并与全新安装比对。
 - 缺陷修复添加行为回归测试，特别关注权限、失败与并发交错。
 - DTO/Schema 修改检查双方；HTTP 响应修改同步两套前端 `api.ts`。
 - 涉及包格式/同步/发布/网关的改动，定点测试后再跑完整 verify。

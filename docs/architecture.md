@@ -1,6 +1,6 @@
 # 架构与代码地图
 
-初次梳理基于 `0c1bbcf`，文档已同步到 `48daca7` 的部署与前端变更。缺陷见[审计报告](audits/2026-10-16.md)，支持范围见[功能状态](feature-status.md)。
+模块边界、核心流程与源码入口说明；缺陷与复查见[审计报告](audits/2026-10-16.md)与后续复查，当前支持范围见[功能状态](feature-status.md)。
 
 ## 概念与边界
 
@@ -19,33 +19,38 @@ Reef 不代理老系统请求。Crab 主动拉取规则并上报，无需 Reef �
 
 ```mermaid
 flowchart LR
-  common[hermit-common] --> reef[hermit-reef]
-  common --> crab[hermit-crab]
-  web[hermit-web 静态资源 jar] --> reef
-  web --> crab
-  reef --> it[hermit-it]
-  crab --> it
+  common[hermit-common] --> crab[hermit-crab]
+  common --> reef[hermit-reef]
+  web[hermit-web 静态资源 jar] --> crab
+  web --> reef
+  crab -.->|构建期内嵌 -all.jar| reef
+  crab --> it[hermit-it]
+  reef --> it
 ```
 
-箭头表示被右侧依赖。Maven 顺序为 web → common → reef → crab → it。web 调用 npm，将两套 `dist` 放入 classpath 的 `hermit-web/`。Reef 是 Spring Boot 可执行 jar，Crab 是普通 jar。
+箭头表示被右侧依赖。Maven 模块构建顺序为 `hermit-web → hermit-common → hermit-crab → hermit-reef → hermit-it`。`hermit-web` 调用 npm，将两套 `dist` 放入 classpath 的 `hermit-web/`。`hermit-crab` 产出普通 jar（供 `hermit-it` 与开发 classpath 使用）、`test-jar` 以及通过 `maven-shade-plugin` 打包的独立可执行 fat JAR `hermit-crab-<version>-all.jar`（排除 `hermit-web/reef-admin/**`，仅需 JDK 17 即可运行）。`hermit-reef` 是 Spring Boot 可执行 jar，通过 `pom` 依赖控制 Reactor 顺序（不引入 Crab 类到 Reef 运行时 classpath），并在 `prepare-package` 阶段将同版本 `hermit-crab-<version>-all.jar` 内置进 `BOOT-INF/classes/bundled-crab/`，开箱供「下载 Crab」页直接下载。
 
 ## 源码地图
 
 | 路径 | 核心职责/入口 |
 | --- | --- |
 | [common/model](../hermit-common/src/main/java/dev/hermit/common/model) | `ConchDoc`、`Action`、`McpUpstream`、`McpTool`、`Step`、深层不可变 `Frozen`、输出投影 `OutputShapes` |
-| [common/parse](../hermit-common/src/main/java/dev/hermit/common/parse) / [validate](../hermit-common/src/main/java/dev/hermit/common/validate) | 形状/未知字段/别名解析，语义校验，`ConchDiff`（含 MCP `toolChanges` 和脚本库名字差异） |
+| [common/parse](../hermit-common/src/main/java/dev/hermit/common/parse) / [validate](../hermit-common/src/main/java/dev/hermit/common/validate) | 形状/未知字段/别名解析，语义校验，`ConchDiff`（含 MCP `toolChanges`、脚本库、分组与授权变化） |
 | [common/mcp](../hermit-common/src/main/java/dev/hermit/common/mcp) | `ToolSnapshots` 摘要、`McpAddresses` 主机字面量、`McpLimits` |
 | [common/template](../hermit-common/src/main/java/dev/hermit/common/template) / [pkg](../hermit-common/src/main/java/dev/hermit/common/pkg) | 表达式/过滤器，ZIP/SHA-256/Ed25519 |
-| [reef](../hermit-reef/src/main/java/dev/hermit/reef) | `ReefApplication` 启动；`security` 三条安全链；`admin` 登录/初始化 |
-| [reef/conch](../hermit-reef/src/main/java/dev/hermit/reef/conch) | 上传/发布/停用/分发，存储、数据库行锁和本地锁 |
+| [reef](../hermit-reef/src/main/java/dev/hermit/reef) | `ReefApplication` 启动；`security` 三条安全链；`admin` 登录/初始化/用户/站点设置 |
+| [reef/conch](../hermit-reef/src/main/java/dev/hermit/reef/conch) | 上传/发布/停用/分发、独立审批单、主动故障反馈与独立客户端统计，存储、数据库行锁和本地锁 |
+| [reef/download](../hermit-reef/src/main/java/dev/hermit/reef/download) | Crab fat JAR 下载分发（内置包、本地文件、管理员在线上传覆盖/回退与外部链接） |
+| [reef/notice](../hermit-reef/src/main/java/dev/hermit/reef/notice) | 公共公告管理与展示 |
 | [reef/tide](../hermit-reef/src/main/java/dev/hermit/reef/tide) / [retention](../hermit-reef/src/main/java/dev/hermit/reef/retention) | 报告入库、聚合、告警/Webhook、过期清理 |
 | [crab/cli](../hermit-crab/src/main/java/dev/hermit/crab/cli) | `CrabMain` 经 `CrabCommand` 分派命令 |
 | [crab/runtime](../hermit-crab/src/main/java/dev/hermit/crab/runtime) | `CrabRuntime` 装配；`CrabServer` 生命周期；`Invoker` 调用层；`ConchAdmin` 管理操作 |
-| [crab/engine](../hermit-crab/src/main/java/dev/hermit/crab/engine) | 输入校验、规则注册、账号锁/会话、步骤、Rhino 沙箱、输出脱敏。`ConchExecutor` 由 `RuleEngine` 实现 |
+| [crab/engine](../hermit-crab/src/main/java/dev/hermit/crab/engine) | 输入校验、规则注册、账号锁/会话、步骤、Rhino 沙箱、离线试炼 `ResponseDryRunner`、输出脱敏。`ConchExecutor` 由 `RuleEngine` 实现 |
+| [crab/files](../hermit-crab/src/main/java/dev/hermit/crab/files) | 文件暂存区 `FileStage`、按 API Key 隔离与一次性免 Key 上传票据、`FileRoutes`、`FileStageSettings` |
+| [crab/tls](../hermit-crab/src/main/java/dev/hermit/crab/tls) | 出站 HTTPS 信任上下文 `OutboundTls`、系统信任库、CA 目录、按主机指纹 `TlsHostStore` 与诊断 |
 | [crab/upstream](../hermit-crab/src/main/java/dev/hermit/crab/upstream) | `driver: mcp` 的 Streamable HTTP 转发。`headers` 用请求头模板；`oauth` 走 PKCE，令牌在凭证库，调用前刷新。本地刷新的 `tools/list` 走同一条令牌路径。OAuth 使用单独的 HTTP 客户端，不跟随重定向。账号锁只包住会话创建 |
 | [crab/store](../hermit-crab/src/main/java/dev/hermit/crab/store) / [secure](../hermit-crab/src/main/java/dev/hermit/crab/secure) | H2、账户、配置、凭证/会话/幂等响应加密、API Key、日志 |
-| [crab/gateway](../hermit-crab/src/main/java/dev/hermit/crab/gateway) / [mcp](../hermit-crab/src/main/java/dev/hermit/crab/mcp) | HTTP API、本机控制台、OpenAPI、MCP HTTP/SSE、stdio 桥接 |
+| [crab/gateway](../hermit-crab/src/main/java/dev/hermit/crab/gateway) / [mcp](../hermit-crab/src/main/java/dev/hermit/crab/mcp) | HTTP API、本机控制台、OpenAPI、MCP HTTP/SSE、stdio 桥接、内置开发者工具 `hermit_dev` |
 | [crab/recorder](../hermit-crab/src/main/java/dev/hermit/crab/recorder) | 开发者模式浏览器 CDP 录制（独立 Chrome/Edge 与本机调试附着）、HAR 1.2 导入/导出、结构化强脱敏与纯内存抓包快照 |
 | [crab/sync](../hermit-crab/src/main/java/dev/hermit/crab/sync) / [report](../hermit-crab/src/main/java/dev/hermit/crab/report) | ETag/安装/手动更新/版本保留；失败队列、小时计数与发送重试 |
 | [web/apps](../hermit-web/apps) / [shared](../hermit-web/shared) | Vue 3 + TypeScript + Element Plus（按需引入）；两套路由/API 类型/共享组件、明暗主题 |
@@ -86,9 +91,9 @@ sequenceDiagram
   I-->>C: API envelope / MCP result
 ```
 
-HTTP 包的同一 `(origin, conch, account)` 由公平锁串行执行；不同账号可并行。账号绑到身份后（控制台「身份」页，`Identities`、`IdentityStore`、`SharedSessions`），同一个身份的成员共用一个 Cookie 罐、一个 HTTP 客户端和这把锁；凭证、登录变量、验证码等待、登录失败计数、探活和空闲计时仍按账号。成员会话失效时先带着现有 Cookie 跑它自己的登录步骤，登录失败才清空整个身份的 Cookie 重来；登录成功而同一次调用里能力又失效时也清空，但同一个成员 10 分钟内只清一次（`SessionManager.clearSharedAfterRelapse`，只在内存里），窗口内只让它自己登出。规则包写了 `auth.concurrent_reads: true` 时，`mcp.read_only` 的能力在会话可直接使用时拿这把锁的读锁，彼此并行；登录、探活、会话失效后的处理和其它能力仍拿写锁。mcp 包只在创建或替换上游会话时拿这把锁，`tools/call` 的并发由 `engine.mcp_max_concurrency_per_account` 限制。执行 HTTP 能力前，没有会话或 alive_check 判定失效时会登录，不要求能力幂等。能力步骤执行中，重定向到登录页或上游返回 401/403 都视为会话失效：只有 `idempotent: true` 会重新登录并重放一次，其他返回 `SESSION_EXPIRED`；后续新请求仍可重新登录。上游 HTTP 400 是 `INVALID_INPUT`，不是 `RULE_MISMATCH`。500 及以上是 `UPSTREAM_ERROR`。其它非 2xx 在后续 `assert.status` 覆盖实际状态码时放行；非 GET 的 3xx 且不是登录重定向也放行。没有这种期望的 GET 404 等在提取前是 `UPSTREAM_ERROR`，message 带状态码。未写 `timeout_ms` 的空闲读停在能力 deadline，到点是 `TIMEOUT`；步骤自己的 `timeout_ms` 更短时是 `UPSTREAM_ERROR`「步骤超时」。规则引擎和 MCP 转发只在 GET、HEAD、OPTIONS 复用已经完成过请求的连接，并且第一次遇到对端没有响应或连接被重置时，换一条连接再试一次；新连接上的失败不重试。POST 和其他方法不重试，503 和超时也不重试。OAuth 的发现和令牌请求不重试。同源检查防止请求/重定向把会话发到其他源。mcp 转发不跟随重定向，不把客户端的 API Key 或 `Mcp-Session-Id` 交给上游。开发者模式打开时，本地 MCP 的 JSON-RPC 与 HTTP 步骤共用 `dev_traces`；刷新把过滤后的工具写回 `local-conches/{conch}.yaml`，不改版本，也不写调用记录。
+HTTP 包的同一 `(origin, conch, account)` 由公平锁串行执行；不同账号可并行。账号绑到身份后（控制台「授权与身份」页，`Identities`、`IdentityStore`、`SharedSessions`），同一个身份的成员共用一个 Cookie 罐、一个 HTTP 客户端和这把锁；凭证、登录变量、验证码等待、登录失败计数、探活和空闲计时仍按账号。成员会话失效时先带着现有 Cookie 跑它自己的登录步骤，登录失败才清空整个身份的 Cookie 重来；登录成功而同一次调用里能力又失效时也清空，但同一个成员 10 分钟内只清一次（`SessionManager.clearSharedAfterRelapse`，只在内存里），窗口内只让它自己登出。规则包写了 `auth.concurrent_reads: true` 时，`mcp.read_only` 的能力在会话可直接使用时拿这把锁的读锁，彼此并行；登录、探活、会话失效后的处理和其它能力仍拿写锁。mcp 包只在创建或替换上游会话时拿这把锁，`tools/call` 的并发由 `engine.mcp_max_concurrency_per_account` 限制。执行 HTTP 能力前，没有会话或 alive_check 判定失效时会登录，不要求能力幂等。能力步骤执行中，重定向到登录页或上游返回 401/403 都视为会话失效：只有 `idempotent: true` 会重新登录并重放一次，其他返回 `SESSION_EXPIRED`；后续新请求仍可重新登录。上游 HTTP 400 是 `INVALID_INPUT`，不是 `RULE_MISMATCH`。500 及以上是 `UPSTREAM_ERROR`。其它非 2xx 在后续 `assert.status` 覆盖实际状态码时放行；非 GET 的 3xx 且不是登录重定向也放行。没有这种期望的 GET 404 等在提取前是 `UPSTREAM_ERROR`，message 带状态码。未写 `timeout_ms` 的空闲读停在能力 deadline，到点是 `TIMEOUT`；步骤自己的 `timeout_ms` 更短时是 `UPSTREAM_ERROR`「步骤超时」。规则引擎和 MCP 转发只在 GET、HEAD、OPTIONS 复用已经完成过请求的连接，并且第一次遇到对端没有响应或连接被重置时，换一条连接再试一次；新连接上的失败不重试。POST 和其他方法不重试，503 和超时也不重试。OAuth 的发现和令牌请求不重试。同源检查防止请求/重定向把会话发到其他源。mcp 转发不跟随重定向，不把客户端的 API Key 或 `Mcp-Session-Id` 交给上游。开发者模式打开时，本地 MCP 的 JSON-RPC 与 HTTP 步骤共用 `dev_traces`；刷新把过滤后的工具写回 `local-conches/{conch}.yaml`，不改版本，也不写调用记录。
 
-不同规则包之间不共用会话。两个包访问同一网站（生效 `base_url` 的协议、主机、端口相同，`SiteAddress`）时，`CrabRuntime.sites()` 把它们标出来给控制台；`RuleEngine` 在登录成功和能力请求发现会话失效时通知 `SessionContention`，10 分钟内两个包轮流被对方的登录顶掉满 3 轮就在内存里记一条告警。这只是提示：不改调用结果，不共用 Cookie。`Invoker` 在 `SESSION_EXPIRED` 的说明后面加一句，只对能调用对方的 API Key 写出包名。
+未绑定共享身份或授权器时，不同规则包之间默认不共用会话。两个包访问同一网站（生效 `base_url` 的协议、主机、端口相同，`SiteAddress`）时，`CrabRuntime.sites()` 把它们标出来给控制台；`RuleEngine` 在登录成功和能力请求发现会话失效时通知 `SessionContention`，10 分钟内两个包轮流被对方的登录顶掉满 3 轮就在内存里记一条告警。这只是提示：不改调用结果，不共用 Cookie。`Invoker` 在 `SESSION_EXPIRED` 的说明后面加一句，只对能调用对方的 API Key 写出包名。
 
 ## 页面路由
 
@@ -100,7 +105,7 @@ Reef 与 Crab 的浏览器页面都是同一份静态 `index.html`，不用请�
 | --- | --- |
 | Reef 管理员、版本元数据、审计、报告、告警、Agent 令牌、公告、提交与故障报告 | H2 或 MySQL。业务表、索引、唯一约束、检查约束和 Flyway 历史表 `hermit_flyway_schema_history` 都以 `hermit_` 开头。[Flyway SQL](../hermit-reef/src/main/resources/db/migration) 的 V1–V4 在发布前就地改写，没有数据迁移。已有 `reef-data` 里的 H2 和 Compose MySQL 库必须重建。V5 增加 `pull_count`，V6 增加角色、令牌哈希和 Crab 实例，V7 增加 `hermit_voided_config_tokens`，V8 增加管理员的 `token_version`（改口令或重置口令后作废已签出的 JWT），V9 增加 `hermit_announcements` 与 `hermit_conch_submissions`（空表启动），V10 给 `hermit_conch_versions` 增加可空的 `auth_use` 与索引（存量行保持 NULL），V11 增加 `hermit_site_settings`，V12 增加 `hermit_conch_pull_instances` 与 `hermit_issue_reports`（两张空表启动）。这几次是新增迁移，升级不必重建库。生产执行过 V1–V7（V1 含登录失败表主键），之后只新增迁移，`MigrationHistoryTest` 钉住已合入迁移的哈希 |
 | Reef YAML/包/签名密钥/JWT 密钥 | `data-dir/conches/`、`data-dir/keys/` |
-| Crab 账号、配置、API Key、日志、队列、配置审计、控制台口令哈希 | `HERMIT_HOME/data/crab.mv.db`；`CrabDatabase` 内置建表/迁移。`config_audit` 可按 conch/account 分页读取，响应不含凭证和配置值。控制台口令只存 schema 14 的 PBKDF2 哈希，不进 `config.yml`。schema 15 的 `dev_traces` 是本地 HTTP 与本地 MCP 调试用的脱敏 JSON，同一条追踪可以累加多轮 JSON-RPC，不进 `config.yml`；关掉开发者模式或开关到期时整表删除。schema 16 的 `session_login` 按 `(origin, conch, account)` 存登录快照密文，AAD 字段是 `login`，升级不回填。schema 21 的 `identities`、`identity_members`、`identity_sessions` 存身份、账号绑定和身份的 Cookie 密文（AAD 是 `LOCAL` / `~identity` / 身份 ID / `identity_session`），三张表从空开始，没绑定的账号仍用 `sessions`。schema 22 给 `idempotency` 增加 `api_key_id` 纳入联合主键隔离不同 Key。schema 23 的 `auth_bindings` 存业务包账号到授权器账号的绑定与确认过的 `base_url`（空表不回填，共用 Cookie 存于 `identity_sessions` 的 `auth:...` 行） |
+| Crab 账号、配置、API Key、日志、队列、配置审计、控制台口令哈希 | `HERMIT_HOME/data/crab.mv.db`；`CrabDatabase` 内置建表/迁移（当前至 schema 26）。`config_audit` 可按 conch/account 分页读取，响应不含凭证和配置值。控制台口令只存 schema 14 的 PBKDF2 哈希，不进 `config.yml`。schema 15 的 `dev_traces` 是本地 HTTP 与本地 MCP 调试用的脱敏 JSON，同一条追踪可以累加多轮 JSON-RPC，不进 `config.yml`；关掉开发者模式或开关到期时整表删除。schema 16 的 `session_login` 按 `(origin, conch, account)` 存登录快照密文，AAD 字段是 `login`，升级不回填。schema 17–20 依次为 `tls_trusted_hosts`、`conch_switches`、`conch_active_origin`、`file_stage_settings`。schema 21 的 `identities`、`identity_members`、`identity_sessions` 存身份、账号绑定和身份的 Cookie 密文（AAD 是 `LOCAL` / `~identity` / 身份 ID / `identity_session`），三张表从空开始，没绑定的账号仍用 `sessions`。schema 22 给 `idempotency` 增加 `api_key_id` 纳入联合主键隔离不同 Key。schema 23 的 `auth_bindings` 存业务包账号到授权器账号的绑定与确认过的 `base_url`（空表不回填，共用 Cookie 存于 `identity_sessions` 的 `auth:...` 行）。schema 24 的 `reef_keys`、`reef_profiles`、`reef_connection_state` 与 `official_conch_sources` 存已信任 Reef 公钥、AES-256-GCM 加密的多 Reef 连接档案、显式断开状态与正式包来源公钥指纹（四张空表启动，运行时按已有引导文件或配置自动登记）。schema 25 的 `engine_settings` 为单行运行参数覆盖表（当前用于在线覆盖 `capability_timeout_seconds`，空表不回填）。schema 26 给 `idempotency` 增加可空的 `mcp_payload BLOB`（密文存 `driver: mcp` 上游 `tools/call` 完整结果以保真回放，存量行 NULL 不回填） |
 | Crab 凭证、Cookie 会话、幂等响应 | H2 中 AES-256-GCM 密文；主密钥在环境变量或本机文件 |
 | Crab 规则及当前版本 | `HERMIT_HOME/conches/<conch>/...` |
 | API Key | 创建时返回一次明文；后续前缀和哈希查验 |

@@ -221,7 +221,8 @@ final class HermitPrelude {
               var names = ["utf8", "fromUtf8", "hex", "unhex", "base64", "unbase64",
                 "base64url", "unbase64url", "randomBytes", "now", "gbk", "fromGbk",
                 "md5", "sha1", "sha256", "sha512", "hmacSha1", "hmacSha256",
-                "aesEncrypt", "aesDecrypt", "rsaEncrypt"];
+                "aesEncrypt", "aesDecrypt", "desEncrypt", "desDecrypt",
+                "des3Encrypt", "des3Decrypt", "rsaEncrypt"];
               for (var i = 0; i < names.length; i++) {
                 Object.freeze(hermit[names[i]]);
               }
@@ -249,6 +250,10 @@ final class HermitPrelude {
         ScriptableObject.putProperty(hermit, "hmacSha256", hmac(scope, "hmacSha256", "HmacSHA256", 64));
         ScriptableObject.putProperty(hermit, "aesEncrypt", aes(scope, "aesEncrypt", Cipher.ENCRYPT_MODE));
         ScriptableObject.putProperty(hermit, "aesDecrypt", aes(scope, "aesDecrypt", Cipher.DECRYPT_MODE));
+        ScriptableObject.putProperty(hermit, "desEncrypt", des(scope, "desEncrypt", "DES", 8, Cipher.ENCRYPT_MODE));
+        ScriptableObject.putProperty(hermit, "desDecrypt", des(scope, "desDecrypt", "DES", 8, Cipher.DECRYPT_MODE));
+        ScriptableObject.putProperty(hermit, "des3Encrypt", des(scope, "des3Encrypt", "DESede", 24, Cipher.ENCRYPT_MODE));
+        ScriptableObject.putProperty(hermit, "des3Decrypt", des(scope, "des3Decrypt", "DESede", 24, Cipher.DECRYPT_MODE));
         ScriptableObject.putProperty(hermit, "rsaEncrypt", rsaEncrypt(scope));
         ScriptableObject.defineProperty(
                 scope,
@@ -359,11 +364,31 @@ final class HermitPrelude {
                         cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
                         cipher.init(cipherMode, keySpec, new IvParameterSpec(iv));
                     }
+                    case "CBC-NOPADDING", "AES/CBC/NOPADDING" -> {
+                        if (iv == null || iv.length != 16) {
+                            throw ScriptRuntime.typeError(fnName + ": CBC requires a 16-byte iv");
+                        }
+                        if (input.length % 16 != 0) {
+                            throw ScriptRuntime.typeError(fnName + ": NoPadding requires input length to be a multiple of 16 bytes");
+                        }
+                        cipher = Cipher.getInstance("AES/CBC/NoPadding");
+                        cipher.init(cipherMode, keySpec, new IvParameterSpec(iv));
+                    }
                     case "ECB", "AES-ECB", "AES/ECB/PKCS5PADDING", "AES/ECB/PKCS7PADDING" -> {
                         if (iv != null && iv.length != 0) {
                             throw ScriptRuntime.typeError(fnName + ": ECB does not accept an iv");
                         }
                         cipher = Cipher.getInstance("AES/ECB/PKCS5Padding");
+                        cipher.init(cipherMode, keySpec);
+                    }
+                    case "ECB-NOPADDING", "AES/ECB/NOPADDING" -> {
+                        if (iv != null && iv.length != 0) {
+                            throw ScriptRuntime.typeError(fnName + ": ECB does not accept an iv");
+                        }
+                        if (input.length % 16 != 0) {
+                            throw ScriptRuntime.typeError(fnName + ": NoPadding requires input length to be a multiple of 16 bytes");
+                        }
+                        cipher = Cipher.getInstance("AES/ECB/NoPadding");
                         cipher.init(cipherMode, keySpec);
                     }
                     case "GCM", "AES-GCM", "AES/GCM/NOPADDING" -> {
@@ -374,6 +399,71 @@ final class HermitPrelude {
                         cipher.init(cipherMode, keySpec, new GCMParameterSpec(GCM_TAG_BITS, iv));
                     }
                     default -> throw ScriptRuntime.typeError(fnName + ": unsupported mode");
+                }
+                return uint8(context, scope, cipher.doFinal(input));
+            } catch (GeneralSecurityException ex) {
+                throw ScriptRuntime.typeError(fnName + " failed");
+            }
+        });
+    }
+
+    private static Scriptable des(Scriptable scope, String fnName, String jceAlgorithm, int keyBytes, int cipherMode) {
+        String upperAlgo = jceAlgorithm.toUpperCase(Locale.ROOT);
+        return new LambdaFunction(scope, fnName, 4, (context, callScope, thisObj, args) -> {
+            String modeRaw = requireText(args, 0, fnName + " mode").trim().toUpperCase(Locale.ROOT);
+            byte[] key = requireBytesOrUtf8(args, 1, fnName + " key");
+            if (key.length != keyBytes) {
+                throw ScriptRuntime.typeError(fnName + ": key must be " + keyBytes + " bytes");
+            }
+            byte[] iv = optionalBytesOrUtf8(args, 2, fnName + " iv");
+            byte[] input = cipherMode == Cipher.DECRYPT_MODE
+                    ? requireBytesOnly(args, 3, fnName + " ciphertext")
+                    : requireBytesOrUtf8(args, 3, fnName + " plaintext");
+            try {
+                Cipher cipher;
+                SecretKeySpec keySpec = new SecretKeySpec(key, jceAlgorithm);
+                if (modeRaw.equals("CBC")
+                        || modeRaw.equals(upperAlgo + "-CBC")
+                        || ("DESEDE".equals(upperAlgo) && modeRaw.equals("3DES-CBC"))
+                        || modeRaw.equals(upperAlgo + "/CBC/PKCS5PADDING")
+                        || modeRaw.equals(upperAlgo + "/CBC/PKCS7PADDING")) {
+                    if (iv == null || iv.length != 8) {
+                        throw ScriptRuntime.typeError(fnName + ": CBC requires an 8-byte iv");
+                    }
+                    cipher = Cipher.getInstance(jceAlgorithm + "/CBC/PKCS5Padding");
+                    cipher.init(cipherMode, keySpec, new IvParameterSpec(iv));
+                } else if (modeRaw.equals("CBC-NOPADDING")
+                        || modeRaw.equals(upperAlgo + "/CBC/NOPADDING")) {
+                    if (iv == null || iv.length != 8) {
+                        throw ScriptRuntime.typeError(fnName + ": CBC requires an 8-byte iv");
+                    }
+                    if (input.length % 8 != 0) {
+                        throw ScriptRuntime.typeError(fnName + ": NoPadding requires input length to be a multiple of 8 bytes");
+                    }
+                    cipher = Cipher.getInstance(jceAlgorithm + "/CBC/NoPadding");
+                    cipher.init(cipherMode, keySpec, new IvParameterSpec(iv));
+                } else if (modeRaw.equals("ECB")
+                        || modeRaw.equals(upperAlgo + "-ECB")
+                        || ("DESEDE".equals(upperAlgo) && modeRaw.equals("3DES-ECB"))
+                        || modeRaw.equals(upperAlgo + "/ECB/PKCS5PADDING")
+                        || modeRaw.equals(upperAlgo + "/ECB/PKCS7PADDING")) {
+                    if (iv != null && iv.length != 0) {
+                        throw ScriptRuntime.typeError(fnName + ": ECB does not accept an iv");
+                    }
+                    cipher = Cipher.getInstance(jceAlgorithm + "/ECB/PKCS5Padding");
+                    cipher.init(cipherMode, keySpec);
+                } else if (modeRaw.equals("ECB-NOPADDING")
+                        || modeRaw.equals(upperAlgo + "/ECB/NOPADDING")) {
+                    if (iv != null && iv.length != 0) {
+                        throw ScriptRuntime.typeError(fnName + ": ECB does not accept an iv");
+                    }
+                    if (input.length % 8 != 0) {
+                        throw ScriptRuntime.typeError(fnName + ": NoPadding requires input length to be a multiple of 8 bytes");
+                    }
+                    cipher = Cipher.getInstance(jceAlgorithm + "/ECB/NoPadding");
+                    cipher.init(cipherMode, keySpec);
+                } else {
+                    throw ScriptRuntime.typeError(fnName + ": unsupported mode");
                 }
                 return uint8(context, scope, cipher.doFinal(input));
             } catch (GeneralSecurityException ex) {

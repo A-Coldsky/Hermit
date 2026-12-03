@@ -125,7 +125,7 @@ public final class RuleEngine implements ConchExecutor {
         this.settings = settings;
         this.capabilityTimeout = settings.capabilityTimeout();
         this.knownSecrets = knownSecrets == null ? KnownSecrets.empty() : knownSecrets;
-        this.filters = FilterRegistry.defaults();
+        this.filters = FilterRegistry.defaults(sessions.clock());
         this.templates = new TemplateEngine(filters);
         this.steps = new StepRunner(templates, filters, sessions.clock(), settings.bodyIdleTimeout());
     }
@@ -1349,16 +1349,34 @@ public final class RuleEngine implements ConchExecutor {
         int timeout = askTimeout(step.def().get("timeout_s"));
         byte[] image = null;
         String media = null;
+        Object rawFrom = step.def().get("from");
+        boolean hasFrom = rawFrom instanceof String s && !s.isBlank();
         if ("image".equals(kind)) {
-            String reason = previousRequest ? CaptchaImages.reject(previousBytes) : CaptchaImages.UNSUPPORTED;
+            byte[] candidate;
+            String reason;
+            if (hasFrom) {
+                DecodedCaptcha decoded = decodeAskFromImage(((String) rawFrom).trim(), vars);
+                candidate = decoded.bytes();
+                reason = decoded.error() != null ? decoded.error() : CaptchaImages.reject(candidate);
+            } else {
+                candidate = previousBytes;
+                reason = previousRequest ? CaptchaImages.reject(candidate) : CaptchaImages.UNSUPPORTED;
+            }
             if (reason != null) {
                 logs.add(askLog(at, took));
                 traceAsk(at, took, kind, label, reason);
                 return new StepFailure(ErrorCode.AUTH_FAILED, reason, at, "ask", logs);
             }
-            CaptchaImages.Accepted accepted = CaptchaImages.accept(previousBytes);
+            CaptchaImages.Accepted accepted = CaptchaImages.accept(candidate);
             image = accepted.bytes();
             media = accepted.mediaType();
+        }
+        String dropAskFromVar = null;
+        if ("image".equals(kind) && hasFrom) {
+            String trimmedFrom = ((String) rawFrom).trim();
+            if (trimmedFrom.indexOf('.') < 0 && trimmedFrom.indexOf('[') < 0) {
+                dropAskFromVar = trimmedFrom;
+            }
         }
         sessions.pending().store(key, new PendingLogins.Draft(
                 conch.version().toString(),
@@ -1369,8 +1387,8 @@ public final class RuleEngine implements ConchExecutor {
                 label,
                 hint,
                 timeout,
-                previousRequest,
-                freezeVars(vars, "image".equals(kind)),
+                previousRequest && !hasFrom,
+                freezeVars(vars, "image".equals(kind), dropAskFromVar),
                 image,
                 media));
         logs.add(askLog(at, took));
@@ -1381,6 +1399,66 @@ public final class RuleEngine implements ConchExecutor {
                 at,
                 "ask",
                 logs);
+    }
+
+    private record DecodedCaptcha(byte[] bytes, String error) {
+    }
+
+    /**
+     * 从变量路径读取 Base64 或 {@code data:image/...;base64,...} 验证码图；
+     * 先按 Base64 字符上限截断防 OOM，再解码并交给 {@link CaptchaImages} 核对 512 KiB 与魔数。
+     */
+    private DecodedCaptcha decodeAskFromImage(String fromPath, Map<String, Object> vars) {
+        Object value;
+        if (vars.containsKey(fromPath)) {
+            value = vars.get(fromPath);
+        } else {
+            TemplateEngine.Lookup lookup = templates.lookupPath(fromPath, vars);
+            if (!lookup.found()) {
+                return new DecodedCaptcha(null, CaptchaImages.UNSUPPORTED);
+            }
+            value = lookup.value();
+        }
+        if (!(value instanceof String text) || text.isBlank()) {
+            return new DecodedCaptcha(null, CaptchaImages.UNSUPPORTED);
+        }
+        String payload = text.trim();
+        if (payload.regionMatches(true, 0, "data:", 0, 5)) {
+            int comma = payload.indexOf(',');
+            if (comma < 0) {
+                return new DecodedCaptcha(null, CaptchaImages.UNSUPPORTED);
+            }
+            String meta = payload.substring(5, comma).toLowerCase(java.util.Locale.ROOT);
+            if (!meta.contains(";base64")) {
+                return new DecodedCaptcha(null, CaptchaImages.UNSUPPORTED);
+            }
+            payload = payload.substring(comma + 1);
+        }
+        StringBuilder compact = new StringBuilder(Math.min(payload.length(), 700_000));
+        int maxBase64Chars = ((CaptchaImages.MAX_BYTES + 2) / 3) * 4;
+        for (int i = 0; i < payload.length(); i++) {
+            char c = payload.charAt(i);
+            if (Character.isWhitespace(c)) {
+                continue;
+            }
+            compact.append(c);
+            if (compact.length() > maxBase64Chars) {
+                return new DecodedCaptcha(null, CaptchaImages.TOO_LARGE);
+            }
+        }
+        if (compact.isEmpty()) {
+            return new DecodedCaptcha(null, CaptchaImages.UNSUPPORTED);
+        }
+        String cleaned = compact.toString();
+        boolean urlSafe = cleaned.indexOf('-') >= 0 || cleaned.indexOf('_') >= 0;
+        try {
+            byte[] decoded = urlSafe
+                    ? java.util.Base64.getUrlDecoder().decode(cleaned)
+                    : java.util.Base64.getDecoder().decode(cleaned);
+            return new DecodedCaptcha(decoded, null);
+        } catch (IllegalArgumentException ex) {
+            return new DecodedCaptcha(null, CaptchaImages.UNSUPPORTED);
+        }
     }
 
     private static int askTimeout(Object raw) {
@@ -1428,7 +1506,9 @@ public final class RuleEngine implements ConchExecutor {
             return false;
         }
         Step next = steps.get(index + 1);
-        return "ask".equals(next.type()) && "image".equals(next.def().get("kind"));
+        return "ask".equals(next.type())
+                && "image".equals(next.def().get("kind"))
+                && !next.def().containsKey("from");
     }
 
     private static void overlay(Map<String, Object> vars, Map<String, Object> saved) {
@@ -1442,10 +1522,12 @@ public final class RuleEngine implements ConchExecutor {
         }
     }
 
-    private static Map<String, Object> freezeVars(Map<String, Object> vars, boolean dropResponseBody) {
+    private static Map<String, Object> freezeVars(
+            Map<String, Object> vars, boolean dropResponseBody, String dropVar) {
         LinkedHashMap<String, Object> copy = new LinkedHashMap<>();
         for (Map.Entry<String, Object> entry : vars.entrySet()) {
-            if (EPHEMERAL_VARS.contains(entry.getKey())) {
+            if (EPHEMERAL_VARS.contains(entry.getKey())
+                    || (dropVar != null && dropVar.equals(entry.getKey()))) {
                 continue;
             }
             Object value = entry.getValue();
@@ -1949,6 +2031,7 @@ public final class RuleEngine implements ConchExecutor {
             throw new RuleProblem(ErrorCode.RULE_MISMATCH, "repeat 里不能再写 repeat", null, null, null);
         }
         int max = Math.max(1, Math.min(FlowSteps.REPEAT_MAX, Values.integer(step.def().get("max"), 1)));
+        long delayMillis = Math.max(0, Math.min(FlowSteps.REPEAT_DELAY_MAX, Values.integer(step.def().get("delay_ms"), 0)));
         List<Step> body = FlowSteps.branch(step, "steps");
         Map<String, Object> collect = Values.map(step.def().get("collect"));
         Map<String, Object> until = Values.map(step.def().get("until"));
@@ -2009,6 +2092,21 @@ public final class RuleEngine implements ConchExecutor {
                 if (until != null) {
                     stopped = steps.test(Values.map(templates.render(until, vars)), vars, sessions.cookies(key),
                             base, reach);
+                }
+                if (!stopped && rounds < max && delayMillis > 0) {
+                    long leftNanos = deadline - System.nanoTime();
+                    long needNanos = delayMillis * 1_000_000L;
+                    if (leftNanos <= needNanos) {
+                        recordTimeoutStep(phase, at, step, elapsed(started), null, "执行超时", false, rounds);
+                        throw new DeadlineExceeded(at, "repeat", logs, null, phase, null, null, null, null);
+                    }
+                    try {
+                        Thread.sleep(delayMillis);
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        recordTimeoutStep(phase, at, step, elapsed(started), null, "执行超时", false, rounds);
+                        throw new DeadlineExceeded(at, "repeat", logs, null, phase, null, null, null, null);
+                    }
                 }
             }
         } finally {
@@ -2092,6 +2190,19 @@ public final class RuleEngine implements ConchExecutor {
 
     private void collectLoginNames(Object node, Set<String> names) {
         if (node instanceof Step step) {
+            if ("script".equals(step.type())) {
+                // script 的 code、use、credential 是字面量（不是模板）；vars.login 引用由 ScriptCryptoChecks 扫描。
+                for (Map.Entry<String, Object> entry : step.def().entrySet()) {
+                    String key = entry.getKey();
+                    if (!"code".equals(key) && !"use".equals(key) && !"credential".equals(key)) {
+                        collectLoginNames(entry.getValue(), names);
+                    }
+                }
+                return;
+            }
+            if ("extract".equals(step.type())) {
+                collectExtractLoginNames(step.def(), names);
+            }
             collectLoginNames(step.def(), names);
             return;
         }
@@ -2111,6 +2222,39 @@ public final class RuleEngine implements ConchExecutor {
             String name = loginField(path);
             if (name != null) {
                 names.add(name);
+            }
+        }
+    }
+
+    private void collectExtractLoginNames(Map<String, Object> variables, Set<String> names) {
+        if (variables == null) {
+            return;
+        }
+        for (Object value : variables.values()) {
+            if (!(value instanceof Map<?, ?> raw)) {
+                continue;
+            }
+            if (raw.get("from") instanceof String from && !from.isBlank()) {
+                String name = loginField(from.trim());
+                if (name != null) {
+                    names.add(name);
+                }
+            }
+            if (raw.get("filter") instanceof String chain && !chain.isBlank()) {
+                try {
+                    for (dev.hermit.common.template.TemplateRef ref : templates.filterChainRefs(chain)) {
+                        String name = loginField(ref.path());
+                        if (name != null) {
+                            names.add(name);
+                        }
+                    }
+                } catch (RuntimeException ignored) {
+                }
+            }
+            if (raw.get("each") instanceof Map<?, ?> each) {
+                LinkedHashMap<String, Object> copy = new LinkedHashMap<>();
+                each.forEach((k, v) -> copy.put(String.valueOf(k), v));
+                collectExtractLoginNames(copy, names);
             }
         }
     }

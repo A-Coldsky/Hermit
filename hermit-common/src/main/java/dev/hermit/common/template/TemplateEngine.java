@@ -105,20 +105,52 @@ public final class TemplateEngine {
             throw new TemplateException(expr.path(), "路径不存在: " + expr.path());
         }
         Object value = resolved.missing ? null : resolved.value;
-        for (Expressions.FilterCall call : expr.filters()) {
+        return applyFilters(expr.path(), value, expr.filters(), vars);
+    }
+
+    /** 对已有值应用 {@code extract.filter} 链式过滤器，与模板共用同一套语法和惰性 {@code default} 语义。 */
+    public Object applyFilterChain(Object value, String chain, Map<String, Object> vars) {
+        Objects.requireNonNull(vars, "vars");
+        if (chain == null || chain.isBlank()) {
+            return value;
+        }
+        List<Expressions.FilterCall> calls = Expressions.parseFilterChain(chain);
+        return applyFilters(null, value, calls, vars);
+    }
+
+    private Object applyFilters(
+            String path,
+            Object initial,
+            List<Expressions.FilterCall> calls,
+            Map<String, Object> vars
+    ) {
+        Object value = initial;
+        for (int i = 0; i < calls.size(); i++) {
+            Expressions.FilterCall call = calls.get(i);
             Filter filter = registry.get(call.name());
             if (filter == null) {
-                throw new TemplateException(expr.path(), "未知过滤器: " + call.name());
+                throw new TemplateException(path, "未知过滤器: " + call.name());
+            }
+            if ("default".equals(call.name()) && call.args().size() == 1) {
+                boolean empty = value == null || (value instanceof String text && text.isEmpty());
+                if (!empty) {
+                    continue;
+                }
+                boolean allowMissing = hasLaterDefault(calls, i);
+                boolean allowNow = hasLaterDate(calls, i);
+                Object fallback = evalArg(call.args().get(0), vars, allowMissing, allowNow);
+                value = fallback;
+                continue;
             }
             ArrayList<Object> args = new ArrayList<>(call.args().size());
             for (Expressions.Arg arg : call.args()) {
-                args.add(evalArg(arg, vars));
+                args.add(evalArg(arg, vars, false, false));
             }
             try {
                 value = filter.apply(value, args);
             } catch (TemplateException ex) {
-                if (ex.path() == null || ex.path().isEmpty()) {
-                    throw new TemplateException(expr.path(), ex.getMessage(), ex);
+                if (path != null && (ex.path() == null || ex.path().isEmpty())) {
+                    throw new TemplateException(path, ex.getMessage(), ex);
                 }
                 throw ex;
             }
@@ -126,13 +158,34 @@ public final class TemplateEngine {
         return value;
     }
 
-    private Object evalArg(Expressions.Arg arg, Map<String, Object> vars) {
+    private static boolean hasLaterDefault(List<Expressions.FilterCall> calls, int afterIndex) {
+        for (int i = afterIndex + 1; i < calls.size(); i++) {
+            if ("default".equals(calls.get(i).name())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasLaterDate(List<Expressions.FilterCall> calls, int afterIndex) {
+        for (int i = afterIndex + 1; i < calls.size(); i++) {
+            if ("date".equals(calls.get(i).name())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Object evalArg(Expressions.Arg arg, Map<String, Object> vars, boolean allowMissing, boolean allowNow) {
         if (arg instanceof Expressions.Literal literal) {
             return literal.value();
         }
         Expressions.PathArg path = (Expressions.PathArg) arg;
-        Resolved resolved = resolve(path.path(), vars, false);
+        Resolved resolved = resolve(path.path(), vars, allowNow);
         if (resolved.missing) {
+            if (allowMissing) {
+                return null;
+            }
             throw new TemplateException(path.path(), "路径不存在: " + path.path());
         }
         return resolved.value;
@@ -140,7 +193,7 @@ public final class TemplateEngine {
 
     /**
      * Paths referenced by a template. A {@code default} filter marks that path handled.
-     * Arguments of any filter stay unhandled, so {@code {{ok | default(token)}}} still sees {@code token}.
+     * Arguments of a filter stay unhandled unless a later {@code default} in the same chain catches them.
      */
     public List<TemplateRef> templateRefs(String template) {
         if (template == null) {
@@ -153,19 +206,108 @@ public final class TemplateEngine {
                 continue;
             }
             boolean handled = false;
-            for (Expressions.FilterCall call : expr.filters()) {
-                if ("default".equals(call.name())) {
+            List<Expressions.FilterCall> calls = expr.filters();
+            for (int i = 0; i < calls.size(); i++) {
+                Expressions.FilterCall call = calls.get(i);
+                boolean isDefault = "default".equals(call.name());
+                if (isDefault) {
                     handled = true;
                 }
+                boolean argHandled = isDefault && hasLaterDefault(calls, i);
                 for (Expressions.Arg arg : call.args()) {
                     if (arg instanceof Expressions.PathArg path) {
-                        refs.add(new TemplateRef(path.path(), false));
+                        refs.add(new TemplateRef(path.path(), argHandled));
                     }
                 }
             }
             refs.add(new TemplateRef(expr.path(), handled));
         }
         return List.copyOf(refs);
+    }
+
+    /** {@code extract.filter} 链式写法中引用的变量路径。 */
+    public List<TemplateRef> filterChainRefs(String chain) {
+        if (chain == null || chain.isBlank()) {
+            return List.of();
+        }
+        ArrayList<TemplateRef> refs = new ArrayList<>();
+        List<Expressions.FilterCall> calls = Expressions.parseFilterChain(chain);
+        for (int i = 0; i < calls.size(); i++) {
+            Expressions.FilterCall call = calls.get(i);
+            boolean argHandled = "default".equals(call.name()) && hasLaterDefault(calls, i);
+            for (Expressions.Arg arg : call.args()) {
+                if (arg instanceof Expressions.PathArg path) {
+                    refs.add(new TemplateRef(path.path(), argHandled));
+                }
+            }
+        }
+        return List.copyOf(refs);
+    }
+
+    /** 模板中出现的所有过滤器调用（含名称、实参个数以及是否使用了布尔字面量参数）。 */
+    public List<FilterUse> templateFilters(String template) {
+        if (template == null) {
+            return List.of();
+        }
+        ArrayList<FilterUse> uses = new ArrayList<>();
+        Expressions.Parsed parsed = Expressions.parse(template);
+        for (Expressions.Segment segment : parsed.segments()) {
+            if (segment instanceof Expressions.Expr expr) {
+                collectFilterUses(expr.filters(), uses);
+            }
+        }
+        return List.copyOf(uses);
+    }
+
+    /** {@code extract.filter} 链式写法中出现的所有过滤器调用。 */
+    public List<FilterUse> filterChainFilters(String chain) {
+        if (chain == null || chain.isBlank()) {
+            return List.of();
+        }
+        ArrayList<FilterUse> uses = new ArrayList<>();
+        collectFilterUses(Expressions.parseFilterChain(chain), uses);
+        return List.copyOf(uses);
+    }
+
+    private static void collectFilterUses(List<Expressions.FilterCall> calls, List<FilterUse> out) {
+        for (Expressions.FilterCall call : calls) {
+            boolean hasBool = false;
+            for (Expressions.Arg arg : call.args()) {
+                if (arg instanceof Expressions.Literal lit && lit.value() instanceof Boolean) {
+                    hasBool = true;
+                    break;
+                }
+            }
+            out.add(new FilterUse(call.name(), call.args().size(), hasBool));
+        }
+    }
+
+    /** 校验独立变量路径（不含 {@code {{ }}} 与管道）的语法并返回规范化路径。 */
+    public static String validatePath(String rawPath) {
+        return Expressions.parsePathOnly(rawPath);
+    }
+
+    /** 按模板路径语义读取变量（支持点路径、数字下标、引号下标及 {@code response.headers} 忽略大小写）。 */
+    public Lookup lookupPath(String rawPath, Map<String, Object> vars) {
+        Objects.requireNonNull(vars, "vars");
+        if (rawPath == null || rawPath.isBlank()) {
+            return Lookup.MISSING;
+        }
+        String canonical;
+        try {
+            canonical = Expressions.parsePathOnly(rawPath);
+        } catch (TemplateException ex) {
+            return Lookup.MISSING;
+        }
+        Resolved resolved = resolve(canonical, vars, false);
+        return resolved.missing ? Lookup.MISSING : new Lookup(true, resolved.value);
+    }
+
+    public record FilterUse(String name, int argCount, boolean booleanLiteral) {
+    }
+
+    public record Lookup(boolean found, Object value) {
+        public static final Lookup MISSING = new Lookup(false, null);
     }
 
     /** True when any template under {@code node} applies a filter with this name. Invalid templates are false. */

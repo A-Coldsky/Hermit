@@ -35,6 +35,7 @@ import com.jayway.jsonpath.PathNotFoundException;
 import org.jsoup.Jsoup;
 import org.jsoup.helper.W3CDom;
 import org.jsoup.nodes.Element;
+import org.jsoup.parser.Parser;
 import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 
@@ -114,7 +115,7 @@ final class Extractors {
     ) {
         Source source = spec.get("from") == null
                 ? inherited
-                : sourceFrom(Values.text(spec.get("from")), vars, sources);
+                : sourceFrom(Values.text(spec.get("from")), vars, templates, sources);
         String kind = selectorKind(spec);
         String selector = Values.text(spec.get(kind));
         String where = label(kind) + " " + clip(selector);
@@ -202,16 +203,33 @@ final class Extractors {
             Source source,
             long deadlineNanos
     ) {
+        boolean xml = resolveXmlMode(spec, source);
+        boolean forEach = spec.get("each") != null;
         return switch (kind) {
-            case "css" -> css(selector, source);
-            case "xpath" -> xpath(selector, source);
-            case "jsonpath" -> jsonpath(selector, source);
+            case "css" -> css(selector, source, xml);
+            case "xpath" -> xpath(selector, source, xml);
+            case "jsonpath" -> jsonpath(selector, source, forEach);
             case "regex" -> regex(selector, spec, source, deadlineNanos);
             default -> throw problem("提取规格必须且只能有一种选择器");
         };
     }
 
-    private static List<Source> css(String selector, Source source) {
+    private static boolean resolveXmlMode(Map<String, Object> spec, Source source) {
+        Object parse = spec.get("parse");
+        if (parse == null) {
+            return source.xmlOrigin;
+        }
+        String mode = Values.text(parse);
+        if ("xml".equals(mode)) {
+            return true;
+        }
+        if ("html".equals(mode)) {
+            return false;
+        }
+        throw problem("parse 只允许 html 或 xml");
+    }
+
+    private static List<Source> css(String selector, Source source, boolean xml) {
         try {
             List<Element> elements;
             if (source.element != null) {
@@ -220,13 +238,14 @@ final class Extractors {
                 elements = target.select(selector);
             } else if (rewritesDocument(selector)) {
                 // :matchText 会往文档里插入合成元素，不能落在各字段共用的那一份上。
-                elements = Jsoup.parse(source.text()).select(selector);
+                elements = (xml ? Jsoup.parse(source.text(), "", Parser.xmlParser()) : Jsoup.parse(source.text()))
+                        .select(selector);
             } else {
-                elements = source.document().select(selector);
+                elements = (xml ? source.xmlDocument() : source.document()).select(selector);
             }
             ArrayList<Source> matches = new ArrayList<>();
             for (Element element : elements) {
-                matches.add(Source.element(element));
+                matches.add(Source.element(element, xml));
             }
             return matches;
         } catch (IllegalArgumentException | IllegalStateException ex) {
@@ -240,13 +259,14 @@ final class Extractors {
         return selector.toLowerCase(Locale.ROOT).contains(":matchtext");
     }
 
-    private static List<Source> xpath(String selector, Source source) {
+    private static List<Source> xpath(String selector, Source source, boolean xml) {
         try {
             XPath xpath = XPATH_FACTORY.get().newXPath();
-            NodeList nodes = (NodeList) xpath.evaluate(selector, source.dom(), XPathConstants.NODESET);
+            NodeList nodes = (NodeList) xpath.evaluate(
+                    selector, xml ? source.xmlDom() : source.dom(), XPathConstants.NODESET);
             ArrayList<Source> matches = new ArrayList<>();
             for (int i = 0; i < nodes.getLength(); i++) {
-                matches.add(Source.node(nodes.item(i)));
+                matches.add(Source.node(nodes.item(i), xml));
             }
             return matches;
         } catch (XPathExpressionException ex) {
@@ -254,20 +274,26 @@ final class Extractors {
         }
     }
 
-    private static List<Source> jsonpath(String selector, Source source) {
+    private static List<Source> jsonpath(String selector, Source source, boolean forEach) {
+        JsonPath compiled;
+        try {
+            compiled = JsonPath.compile(selector);
+        } catch (InvalidPathException ex) {
+            throw problem("JSON 路径无法解析");
+        }
         Object read;
         try {
             if (source.json != null) {
                 // 函数（append 等）会就地改对象或数组；带括号的表达式先序列化成独立副本，不动共享 JSON 和 vars。
                 if (selector.indexOf('(') >= 0 && (source.json instanceof Map<?, ?> || source.json instanceof List<?>)) {
-                    read = JsonPath.read(JSON.writeValueAsString(source.json), selector);
+                    read = compiled.read(JSON.writeValueAsString(source.json));
                 } else {
-                    read = JsonPath.read(source.json, selector);
+                    read = compiled.read(source.json);
                 }
             } else {
                 DocumentContext shared = source.jsonContext();
                 // 函数（append 等）会就地改数组，带括号的表达式各读各的一份。
-                read = selector.indexOf('(') < 0 ? shared.read(selector) : JsonPath.read(source.text(), selector);
+                read = selector.indexOf('(') < 0 ? shared.read(compiled) : compiled.read(source.text());
             }
         } catch (PathNotFoundException ex) {
             throw new PathMissing();
@@ -276,12 +302,9 @@ final class Extractors {
         } catch (JsonProcessingException | RuntimeException ex) {
             throw problem("响应不是 JSON");
         }
-        boolean indefinite = selector.contains("*")
-                || selector.contains("..")
-                || selector.contains("[?")
-                || selector.contains("[,");
-        if (indefinite && read instanceof List<?> list) {
-            ArrayList<Source> matches = new ArrayList<>();
+        boolean indefinite = !compiled.isDefinite();
+        if ((indefinite || forEach) && read instanceof List<?> list) {
+            ArrayList<Source> matches = new ArrayList<>(list.size());
             for (Object item : list) {
                 matches.add(Source.json(item));
             }
@@ -482,11 +505,19 @@ final class Extractors {
         return sources.text(body == null ? "" : String.valueOf(body));
     }
 
-    private static Source sourceFrom(String name, Map<String, Object> vars, Sources sources) {
-        if (!vars.containsKey(name)) {
+    private static Source sourceFrom(String name, Map<String, Object> vars, TemplateEngine templates, Sources sources) {
+        Object value;
+        if (vars.containsKey(name)) {
+            value = vars.get(name);
+        } else if (name != null && (name.indexOf('.') >= 0 || name.indexOf('[') >= 0)) {
+            TemplateEngine.Lookup lookup = templates.lookupPath(name, vars);
+            if (!lookup.found()) {
+                throw problem(missingSource(name));
+            }
+            value = lookup.value();
+        } else {
             throw problem(missingSource(name));
         }
-        Object value = vars.get(name);
         if (value == null) {
             return Source.text("");
         }
@@ -1017,9 +1048,12 @@ final class Extractors {
         private final Element element;
         private final Node node;
         private final Object json;
-        /** 下面三项是解析结果的缓存，只读不改；解析失败不缓存，下次照样报同一个错。 */
+        private final boolean xmlOrigin;
+        /** 下面几项是解析结果的缓存，只读不改；解析失败不缓存，下次照样报同一个错。 */
         private org.jsoup.nodes.Document document;
         private org.w3c.dom.Document dom;
+        private org.jsoup.nodes.Document xmlDocument;
+        private org.w3c.dom.Document xmlDom;
         private DocumentContext jsonContext;
 
         private org.jsoup.nodes.Document document() {
@@ -1036,6 +1070,20 @@ final class Extractors {
             return dom;
         }
 
+        private org.jsoup.nodes.Document xmlDocument() {
+            if (xmlDocument == null) {
+                xmlDocument = Jsoup.parse(element != null ? element.outerHtml() : text(), "", Parser.xmlParser());
+            }
+            return xmlDocument;
+        }
+
+        private org.w3c.dom.Document xmlDom() {
+            if (xmlDom == null) {
+                xmlDom = new W3CDom().namespaceAware(false).fromJsoup(xmlDocument());
+            }
+            return xmlDom;
+        }
+
         /** 先用 Jackson 判定是不是 JSON，再交给 JsonPath 自己解析，和逐字段解析时的结果一致。 */
         private DocumentContext jsonContext() {
             if (jsonContext == null) {
@@ -1050,27 +1098,28 @@ final class Extractors {
             return jsonContext;
         }
 
-        private Source(String text, Element element, Node node, Object json) {
+        private Source(String text, Element element, Node node, Object json, boolean xmlOrigin) {
             this.text = text;
             this.element = element;
             this.node = node;
             this.json = json;
+            this.xmlOrigin = xmlOrigin;
         }
 
         private static Source text(String text) {
-            return new Source(text, null, null, null);
+            return new Source(text, null, null, null, false);
         }
 
-        private static Source element(Element element) {
-            return new Source(null, element, null, null);
+        private static Source element(Element element, boolean xmlOrigin) {
+            return new Source(null, element, null, null, xmlOrigin);
         }
 
-        private static Source node(Node node) {
-            return new Source(null, null, node, null);
+        private static Source node(Node node, boolean xmlOrigin) {
+            return new Source(null, null, node, null, xmlOrigin);
         }
 
         private static Source json(Object json) {
-            return new Source(null, null, null, json);
+            return new Source(null, null, null, json, false);
         }
 
         private String text() {

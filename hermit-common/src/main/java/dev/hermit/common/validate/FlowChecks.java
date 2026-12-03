@@ -141,6 +141,10 @@ final class FlowChecks {
         } else {
             children(path + ".steps", def.get("steps"), errors);
         }
+        if (def.containsKey("delay_ms") && !integer(def.get("delay_ms"), 0, FlowSteps.REPEAT_DELAY_MAX)) {
+            errors.add(flow(path + ".delay_ms", "delay_ms 必须是 0 到 " + FlowSteps.REPEAT_DELAY_MAX
+                    + " 的整数，直接写数字，不能用模板"));
+        }
         if (def.containsKey("collect")) {
             collect(path + ".collect", def.get("collect"), errors);
         }
@@ -272,16 +276,16 @@ final class FlowChecks {
         if (retry.containsKey("on")) {
             Object on = retry.get("on");
             if (!(on instanceof List<?> list) || list.isEmpty()) {
-                errors.add(retryIssue(child + ".on", "on 必须是非空列表，例如 on: [timeout, connect, 502, 503, 504]"));
+                errors.add(retryIssue(child + ".on", "on 必须是非空列表，例如 on: [timeout, connect, 429, 502, 503, 504]"));
             } else {
                 for (int i = 0; i < list.size(); i++) {
                     Object item = list.get(i);
                     boolean ok = item instanceof String text
                             ? RETRY_ON.contains(text)
-                            : integer(item, 500, 599);
+                            : (integer(item, 500, 599) || integer(item, 429, 429));
                     if (!ok) {
                         errors.add(retryIssue(child + ".on[" + i + "]",
-                                "on 里只能写 timeout、connect 或 500 到 599 的状态码（数字，不加引号）"));
+                                "on 里只能写 timeout、connect、429 或 500 到 599 的状态码（数字，不加引号）"));
                     }
                 }
             }
@@ -290,7 +294,7 @@ final class FlowChecks {
         String name = method == null ? "GET" : String.valueOf(method).trim().toUpperCase(Locale.ROOT);
         if (!anyMethod && !"GET".equals(name) && !"HEAD".equals(name)) {
             errors.add(retryIssue(child, "retry 只能用在 GET、HEAD 请求上。"
-                    + "这个能力确实可以重复提交时，在能力上写 idempotent: true（登录步骤里不行）"));
+                    + "这个能力确实可以重复提交时，在能力上写 idempotent: true 或 mcp.read_only: true（登录步骤里不行）"));
         }
     }
 

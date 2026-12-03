@@ -82,7 +82,7 @@ class LegacyHttpCompatTest {
     }
 
     @Test
-    void stopsAtCrossOriginAndAfterFiveRedirects() throws Exception {
+    void stopsAtCrossOriginAndAfterTenRedirects() throws Exception {
         try (ScriptedLoopback loop = ScriptedLoopback.start(); CloseableHttpClient client = plainClient()) {
             loop.reply(redirect(302, "https://127.0.0.1:8443/secret-path?token=S3cret!pwd"));
             HttpResult cross = call(client, Map.of(
@@ -100,7 +100,7 @@ class LegacyHttpCompatTest {
             assertThat(ignored.status()).isEqualTo(302);
             assertThat(ignored.warnings()).isEmpty();
 
-            for (int i = 0; i < 6; i++) {
+            for (int i = 0; i < HttpCalls.MAX_REDIRECTS + 1; i++) {
                 loop.reply(redirect(302, "/loop"));
             }
             RuleProblem tooMany = failure(client, Map.of(
@@ -110,9 +110,9 @@ class LegacyHttpCompatTest {
             assertThat(tooMany.code).isEqualTo(ErrorCode.UPSTREAM_ERROR);
             assertThat(tooMany.summary).isEqualTo(HttpCalls.TOO_MANY_REDIRECTS);
             assertThat(tooMany.summary).doesNotContain("上游状态码");
-            assertThat(loop.hits()).hasSize(8);
+            assertThat(loop.hits()).hasSize(2 + HttpCalls.MAX_REDIRECTS + 1);
 
-            for (int i = 0; i < 5; i++) {
+            for (int i = 0; i < HttpCalls.MAX_REDIRECTS; i++) {
                 loop.reply(redirect(302, "/step"));
             }
             loop.reply(ScriptedLoopback.response(200, "text/plain", "done".getBytes(StandardCharsets.UTF_8)));
@@ -122,7 +122,7 @@ class LegacyHttpCompatTest {
                     "follow_redirects", true), loop.base());
             assertThat(done.status()).isEqualTo(200);
             assertThat(done.body()).isEqualTo("done");
-            assertThat(loop.hits()).hasSize(14);
+            assertThat(loop.hits()).hasSize(2 + (HttpCalls.MAX_REDIRECTS + 1) * 2);
         }
     }
 

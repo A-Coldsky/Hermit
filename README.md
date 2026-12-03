@@ -16,7 +16,7 @@ Hermit 用声明式 YAML 规则包（Conch）描述老系统的登录、请求�
 | 查配置、部署、备份和排障 | [配置与运维](docs/configuration.md) |
 | 编写 YAML 规则 | [规则包（Conch）参考](docs/conch-reference.md) |
 | 接入 HTTP、控制台或 MCP | [接口参考](docs/api.md) |
-| 了解已实现与未完成的能力 | [功能状态与测试证据](docs/feature-status.md) |
+| 了解已实现与未完成的能力 | [功能实现状态](docs/feature-status.md)；历史验证流水见[验证记录](docs/verification-log.md) |
 | 查看当前风险和修复顺序 | [2026-11-22 整体复查](docs/audits/2026-11-22.md)；[2026-11-12 代码复核](docs/audits/2026-11-12.md)；历史基线见 [2026-10-16 项目审计](docs/audits/2026-10-16.md) |
 
 ## 构建
@@ -29,7 +29,7 @@ Hermit 用声明式 YAML 规则包（Conch）描述老系统的登录、请求�
 
 Maven Wrapper 使用 Maven 3.9.16；前端插件会下载 Node 22.14.0，执行 `npm ci`、类型检查、两套页面构建及 Vitest 测试。首次构建需要网络访问 Maven Central、Node 和 npm 仓库。仅跳过前端可加 `-Dhermit.web.skip=true`，这不代表全部 Maven 依赖都能离线获取。
 
-初次审计基线 `0c1bbcf`，同步到 `48daca7` 后重新完整验证：**309 项 Java 测试和 18 项前端测试通过，0 失败、0 跳过**。额外审计探针仍复现了代码问题，详见审计报告。测试通过不等于没有缺陷。
+历次全量与专项回归验证结果及未覆盖边界见[验证记录](docs/verification-log.md)，代码审查与已知风险见上方审计与复查报告。测试通过不等于没有缺陷。
 
 ## 运行形态
 

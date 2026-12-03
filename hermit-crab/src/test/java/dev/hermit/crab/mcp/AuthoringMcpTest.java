@@ -2972,21 +2972,37 @@ class AuthoringMcpTest {
                     Map.of("captureId", snap.id(), "index", 2)));
             assertThat(capGet.path("next").asText()).contains("driver: auth").contains("auth.origins");
 
+            // 命中 expiredWhen 时与真实引擎一致立即短路，不再执行后续 extract/script/output
+            JsonNode dryExpired = structured(server.call(session, "hermit_dev__dry_run_response",
+                    Map.of(
+                            "captureId", snap.id(),
+                            "index", 2,
+                            "extract", Map.of("missing_field", Map.of("jsonpath", "$.never_exists")),
+                            "expiredWhen", List.of(Map.of("json_equals", Map.of("$.code", 40100))))));
+            assertThat(dryExpired.path("ok").asBoolean()).as(dryExpired.toString()).isTrue();
+            assertThat(dryExpired.path("expired").asBoolean()).isTrue();
+            assertThat(dryExpired.path("matchedExpiredRuleIndex").asInt()).isZero();
+            assertThat(dryExpired.path("extractCount").asInt()).isZero();
+
+            // 未命中 expiredWhen 时依次执行 extract -> script（含 scripts 库） -> assert -> output
             JsonNode dryFromSnap = structured(server.call(session, "hermit_dev__dry_run_response",
                     Map.of(
                             "captureId", snap.id(),
                             "index", 2,
                             "extract", Map.of("first_id", Map.of("jsonpath", "$.items[0].id"),
                                     "cents", Map.of("jsonpath", "$.items[0].cents")),
-                            "script", Map.of("code", "return { yuan: Number(vars.cents) / 100, sig: hermit.hex(hermit.md5(vars.first_id)) };"),
-                            "expiredWhen", List.of(Map.of("json_equals", Map.of("$.code", 40100))),
+                            "scripts", Map.of("money", "function toYuan(c) { return Number(c) / 100; }"),
+                            "script", Map.of("use", List.of("money"),
+                                    "code", "return { yuan: toYuan(vars.cents), sig: hermit.hex(hermit.md5(vars.first_id)) };"),
+                            "expiredWhen", List.of(Map.of("json_equals", Map.of("$.code", 40199))),
+                            "assert", Map.of("status", 200, "equals", Map.of("first_id", "A1")),
                             "output", Map.of(
                                     "orderId", Map.of("type", "string", "description", "单号", "value", "{{first_id}}"),
                                     "yuan", Map.of("type", "number", "description", "金额", "value", "{{yuan}}"),
                                     "sig", Map.of("type", "string", "description", "摘要", "value", "{{sig}}")))));
             assertThat(dryFromSnap.path("ok").asBoolean()).as(dryFromSnap.toString()).isTrue();
-            assertThat(dryFromSnap.path("expired").asBoolean()).isTrue();
-            assertThat(dryFromSnap.path("matchedExpiredRuleIndex").asInt()).isZero();
+            assertThat(dryFromSnap.path("expired").asBoolean()).isFalse();
+            assertThat(dryFromSnap.path("assert").path("passed").asBoolean()).isTrue();
             assertThat(dryFromSnap.path("output").path("orderId").asText()).isEqualTo("A1");
             assertThat(dryFromSnap.path("output").path("yuan").asDouble()).isEqualTo(25.0);
             assertThat(dryFromSnap.path("output").path("sig").asText()).hasSize(32);
@@ -2995,9 +3011,17 @@ class AuthoringMcpTest {
                     Map.of(
                             "response", Map.of("status", 200, "headers", Map.of("X-Rate", "7"), "body", "<div>Total: 42</div>"),
                             "extract", Map.of("total", Map.of("regex", "Total:\\s*(\\d+)", "group", 1)),
+                            "assert", List.of(
+                                    Map.of("status", 200),
+                                    Map.of("equals", Map.of("total", 99), "on_fail", "business_error", "message", "数量不符：{{total}}")),
                             "output", Map.of("count", Map.of("type", "integer", "description", "总数", "value", "{{total}}")))));
             assertThat(dryInline.path("ok").asBoolean()).as(dryInline.toString()).isTrue();
-            assertThat(dryInline.path("output").path("count").asInt()).isEqualTo(42);
+            assertThat(dryInline.path("assert").path("passed").asBoolean()).isFalse();
+            assertThat(dryInline.path("assert").path("businessError").asBoolean()).isTrue();
+            assertThat(dryInline.path("assert").path("errorCode").asText()).isEqualTo("INVALID_INPUT");
+            assertThat(dryInline.path("assert").path("failedIndex").asInt()).isEqualTo(1);
+            assertThat(dryInline.path("assert").path("message").asText()).contains("数量不符：42");
+            assertThat(dryInline.has("output")).isFalse();
         } finally {
             sso.stop(0);
             app.stop(0);

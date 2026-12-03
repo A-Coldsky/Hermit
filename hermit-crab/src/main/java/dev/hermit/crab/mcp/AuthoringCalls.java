@@ -111,7 +111,7 @@ final class AuthoringCalls {
     static final String NEXT_CAPTURE_FILES =
             "检测到抓包包含文件上传或下载请求（hasUploads / hasDownloads）：编写前请调用 hermit_dev__guide(section=\"上传和下载文件\") 查阅选型与最佳实践（区分是否走暂存区、拆分上传普通写与正式发送敏感能力、用 input_files 读元数据、用 body_file 传原始二进制、用 download.from_json 流式解码 JSON 包装的 Base64/Data URI 文件，以及给易吐 200 报错的下载接口配 fallback_text_types），并和用户确认导出结果是要作为文件下载/转发还是直接解析文本。";
     static final String GUIDE_OVERVIEW_NOTE =
-            "写规则按 workflow 的顺序做。建议直接复制 starterTemplate（或按 section 传 starter_auth / starter_auth_use / starter_mcp 获取授权器、引用授权器、MCP 起始模板）按抓包或接口结构修改，并对照 pitfalls 避坑；传 section（章节 id、章节标题、子标题，或 all 获取全文）按需阅读；也可传 query 按关键词定位章节。同源资源 URI 为 hermit://conches/hermit_dev/guide。";
+            "写规则按 workflow 的顺序做。建议直接复制 starterTemplate（或按 section 传 starter_auth / starter_auth_use / starter_mcp 获取授权器、引用授权器、MCP 起始模板）按抓包或接口结构修改，并对照 pitfalls 避坑；传 section（章节 id、章节标题、子标题，或 all 获取全文）按需阅读，大章节（如 steps、templates_scripts）建议直接按子标题或 matchedSubsections 精确读取以节省上下文；也可传 query 按关键词定位章节与子标题。同源资源 URI 为 hermit://conches/hermit_dev/guide。";
     static final String REEF_READ_ONLY_NOTE =
             "这是从 Reef 订阅的正式规则包，只读不可直接修改。如需改动，请基于这份 YAML 修改后用 hermit_dev__save_local 保存为本地规则包（可起新包名立即生效，或沿用同名保存为本地副本后再到控制台切换来源）。";
     static final String REEF_READ_ONLY_WITH_LOCAL_NOTE =
@@ -121,7 +121,7 @@ final class AuthoringCalls {
     static final String LOCAL_INACTIVE_NOTE =
             "这是本地规则包，但当前生效的是同名 Reef 正式包；修改保存不会影响 Reef 正式包，试跑前需先在 Crab 控制台将来源切换为本地规则包。";
     static final String OMIT_SCHEMAS_NOTE_SUFFIX =
-            "（已省略 MCP 工具 schema；修改分组或只读/确认等元数据请直接用 hermit_dev__mcp_configure 原地更新，切勿将省略了 schema 的 YAML 传给 hermit_dev__save_local。）";
+            "（已省略 MCP 工具 schema；修改分组或只读/敏感等元数据请直接用 hermit_dev__mcp_configure 原地更新，切勿将省略了 schema 的 YAML 传给 hermit_dev__save_local。）";
 
     private static final Pattern ACCOUNT = Pattern.compile(McpCatalog.ACCOUNT_PATTERN);
     private static final Pattern CONCH_NAME = Pattern.compile("^[a-z][a-z0-9_]{1,63}$");
@@ -131,7 +131,7 @@ final class AuthoringCalls {
     private static final Set<String> MCP_CONFIGURE_FIELDS = Set.of(
             "conch", "version", "groups", "tools", "defaults", "actions");
     private static final Set<String> DRY_RUN_FIELDS = Set.of(
-            "captureId", "index", "response", "vars", "extract", "script", "expiredWhen", "output");
+            "captureId", "index", "response", "vars", "extract", "script", "scripts", "assert", "expiredWhen", "output");
     private static final Set<String> STAGE_TEXT_FILE_FIELDS = Set.of("filename", "content", "mimeType");
     private static final int MAX_STAGED_TEXT_BYTES = 64 * 1024;
     private static final int MAX_CAPTURE_BATCH = 10;
@@ -217,6 +217,14 @@ final class AuthoringCalls {
                 row.put("title", hit.title());
                 row.put("bytes", hit.bytes());
                 row.put("subsections", hit.subsections());
+                ArrayList<Map<String, Object>> subRows = new ArrayList<>(hit.matchedSubsections().size());
+                for (AuthoringGuide.SubsectionHit sub : hit.matchedSubsections()) {
+                    LinkedHashMap<String, Object> subRow = new LinkedHashMap<>();
+                    subRow.put("title", sub.title());
+                    subRow.put("bytes", sub.bytes());
+                    subRows.add(subRow);
+                }
+                row.put("matchedSubsections", subRows);
                 row.put("excerpts", hit.excerpts());
                 matches.add(row);
             }
@@ -240,6 +248,16 @@ final class AuthoringCalls {
             row.put("title", item.title());
             row.put("bytes", item.bytes());
             row.put("subsections", item.subsectionTitles());
+            if (!item.subsections().isEmpty()) {
+                ArrayList<Map<String, Object>> details = new ArrayList<>(item.subsections().size());
+                for (AuthoringGuide.Subsection sub : item.subsections()) {
+                    LinkedHashMap<String, Object> detail = new LinkedHashMap<>();
+                    detail.put("title", sub.title());
+                    detail.put("bytes", sub.bytes());
+                    details.add(detail);
+                }
+                row.put("subsectionDetails", details);
+            }
             catalog.add(row);
         }
         LinkedHashMap<String, Object> body = new LinkedHashMap<>();
@@ -1268,9 +1286,10 @@ final class AuthoringCalls {
             }
             String body = respMap.get("body") == null ? "" : String.valueOf(respMap.get("body"));
             String url = respMap.get("url") instanceof String u ? u : "https://dry-run.local/";
+            String path = respMap.get("path") instanceof String p ? p : null;
             String redirect = respMap.get("redirect") instanceof String r ? r : null;
             mock = new dev.hermit.crab.engine.ResponseDryRunner.MockResponse(
-                    status, url, "GET", "/", hdrs, body, redirect);
+                    status, url, "GET", path, hdrs, body, redirect);
         }
 
         Map<String, Object> initialVars = null;
@@ -1293,6 +1312,38 @@ final class AuthoringCalls {
                 return McpCalls.failAsRequest(attempt, "INVALID_INPUT", "script 必须是对象。", "script");
             }
             scriptSpec = (Map<String, Object>) m;
+        }
+        Map<String, String> scriptLibraries = null;
+        if (arguments.get("scripts") != null) {
+            if (!(arguments.get("scripts") instanceof Map<?, ?> m)) {
+                return McpCalls.failAsRequest(attempt, "INVALID_INPUT", "scripts 必须是「库名: JS代码」的对象。", "scripts");
+            }
+            LinkedHashMap<String, String> libs = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : m.entrySet()) {
+                if (entry.getKey() == null || !(entry.getValue() instanceof String code)) {
+                    return McpCalls.failAsRequest(attempt, "INVALID_INPUT", "scripts 的每个值必须是字符串代码。", "scripts");
+                }
+                libs.put(String.valueOf(entry.getKey()), code);
+            }
+            scriptLibraries = libs;
+        }
+        List<Map<String, Object>> assertSpecs = null;
+        if (arguments.get("assert") != null) {
+            Object rawAssert = arguments.get("assert");
+            if (rawAssert instanceof Map<?, ?> m) {
+                assertSpecs = List.of((Map<String, Object>) m);
+            } else if (rawAssert instanceof List<?> list) {
+                ArrayList<Map<String, Object>> casted = new ArrayList<>(list.size());
+                for (Object item : list) {
+                    if (!(item instanceof Map<?, ?> m)) {
+                        return McpCalls.failAsRequest(attempt, "INVALID_INPUT", "assert 数组的每个元素必须是对象。", "assert");
+                    }
+                    casted.add((Map<String, Object>) m);
+                }
+                assertSpecs = casted;
+            } else {
+                return McpCalls.failAsRequest(attempt, "INVALID_INPUT", "assert 必须是对象或对象数组。", "assert");
+            }
         }
         List<Map<String, Object>> expiredRules = null;
         if (arguments.get("expiredWhen") != null) {
@@ -1318,7 +1369,8 @@ final class AuthoringCalls {
 
         dev.hermit.crab.engine.ResponseDryRunner.DryRunResult res;
         try {
-            res = dryRunner.run(mock, initialVars, extractSpec, scriptSpec, expiredRules, outputSpec);
+            res = dryRunner.run(
+                    mock, initialVars, extractSpec, scriptSpec, expiredRules, outputSpec, assertSpecs, scriptLibraries);
         } catch (IllegalArgumentException ex) {
             return McpCalls.failAsRequest(attempt, "RULE_MISMATCH", ex.getMessage());
         }
@@ -1329,6 +1381,23 @@ final class AuthoringCalls {
         out.put("expired", res.expired());
         if (res.matchedExpiredRuleIndex() != null) {
             out.put("matchedExpiredRuleIndex", res.matchedExpiredRuleIndex());
+        }
+        if (res.assertOutcome() != null) {
+            dev.hermit.crab.engine.ResponseDryRunner.AssertOutcome ao = res.assertOutcome();
+            LinkedHashMap<String, Object> assertMap = new LinkedHashMap<>();
+            assertMap.put("passed", ao.passed());
+            assertMap.put("sessionExpired", ao.sessionExpired());
+            assertMap.put("businessError", ao.businessError());
+            if (ao.errorCode() != null) {
+                assertMap.put("errorCode", ao.errorCode());
+            }
+            if (ao.message() != null) {
+                assertMap.put("message", ao.message());
+            }
+            if (ao.failedIndex() != null) {
+                assertMap.put("failedIndex", ao.failedIndex());
+            }
+            out.put("assert", assertMap);
         }
         if (res.renderedOutput() != null) {
             out.put("output", res.renderedOutput());
@@ -1959,26 +2028,40 @@ final class AuthoringCalls {
                 case ValidationCodes.IGNORED_REQUEST_FIELD -> {
                     hints.add("request 存在不支持的字段（注意字符集编码字段名为 encoding，如 encoding: GBK，而非 charset）。");
                     sections.add(AuthoringGuide.QUICK_REFERENCE_ID);
-                    sections.add("steps");
+                    sections.add("request（请求与编码）");
                 }
-                case ValidationCodes.UNSUPPORTED_STEP,
-                        ValidationCodes.FLOW_STEP,
-                        ValidationCodes.RETRY,
-                        ValidationCodes.EXTRACT_SPEC,
+                case ValidationCodes.FLOW_STEP, ValidationCodes.RETRY -> {
+                    hints.add("检查流程与重试写法：分支和循环用 if / repeat（含 max、until、collect、delay_ms）；if/until 的变量判断键和 repeat.collect 直接写变量名不加 {{ }}；retry 写在 request 内，默认用于 GET/HEAD（支持 timeout/connect/5xx/429）。");
+                    sections.add(AuthoringGuide.QUICK_REFERENCE_ID);
+                    sections.add("条件、循环和重试");
+                }
+                case ValidationCodes.EXTRACT_SPEC,
                         ValidationCodes.EXTRACT_FIELD,
                         ValidationCodes.EXTRACT_OPTIONAL,
                         ValidationCodes.ASSERT_KEY,
                         ValidationCodes.ASSERT_STATUS -> {
-                    hints.add("检查步骤写法：每步是单键映射（request/extract/assert/set/script/if/repeat/ask）；assert.status 写数字（如 200）；if/until/assert 的 equals/present 等变量判断键直接写变量名不加 {{ }}；retry 写在 request 内且默认只用于 GET/HEAD。");
+                    hints.add("检查 extract 与 assert 写法：extract 必须且只能选 css/xpath/jsonpath/regex 之一（XML 响应加 parse: xml，from 写变量名或点路径）；assert.status 写数字（如 200）；equals/not_equals/present/not_present 的变量名不加 {{ }}。");
                     sections.add(AuthoringGuide.QUICK_REFERENCE_ID);
-                    sections.add("steps");
+                    sections.add("extract 与 assert（提取与断言）");
+                }
+                case ValidationCodes.UNSUPPORTED_STEP -> {
+                    boolean askRelated = path.contains(".ask") || msg.contains("ask");
+                    if (askRelated) {
+                        hints.add("检查 ask（登录验证码）写法：ask 只能写在 auth.steps 中，最多 2 个；kind 允许 image 或 code；kind: image 未写 from 时前一步须为 request，若验证码在 JSON Base64 里请写 from: <变量名>（详见指南）。");
+                        sections.add("ask（登录验证码）");
+                    } else {
+                        hints.add("检查步骤写法：每步是单键映射（request/extract/assert/set/script/if/repeat/ask）；assert.status 写数字（如 200）；if/until/assert 的 equals/present 等变量判断键直接写变量名不加 {{ }}；retry 写在 request 内且默认只用于 GET/HEAD。");
+                        sections.add(AuthoringGuide.QUICK_REFERENCE_ID);
+                        sections.add("request（请求与编码）");
+                    }
                 }
                 case ValidationCodes.REQUEST_BODY, ValidationCodes.QUERY_STYLE -> {
                     hints.add("request 中 body、form、json、multipart、body_file 五选一互斥，body 必须是字符串模板，download.fallback_text_types 需是非空 MIME 列表，download.from_json（及可选 filename_json、content_type_json）需是以 $ 开头的确定性 JSON 路径且不能与 fallback_text_types 同时使用；query_style 只允许 url 或 form。");
                     if (fileRelated) {
                         sections.add("上传和下载文件");
+                    } else {
+                        sections.add("request（请求与编码）");
                     }
-                    sections.add("steps");
                 }
                 case ValidationCodes.SCRIPT_STEP -> {
                     hints.add("检查 script 步骤与顶层 scripts：库名不可重复，use 引用的库必须在顶层 scripts 声明，单段 code 不超过 64 KiB；读取 vars.login / vars.auth 必须声明 credential: true。");

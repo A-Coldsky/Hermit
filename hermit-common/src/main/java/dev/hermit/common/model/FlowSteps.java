@@ -26,11 +26,12 @@ public final class FlowSteps {
     public static final List<String> IF_KEYS = List.of(
             "status", "contains", "not_contains", "cookie_exists", "header_exists",
             "equals", "not_equals", "present", "not_present", "then", "else");
-    public static final List<String> REPEAT_KEYS = List.of("max", "steps", "collect", "until");
+    public static final List<String> REPEAT_KEYS = List.of("max", "steps", "collect", "until", "delay_ms");
     public static final List<String> RETRY_KEYS = List.of("times", "delay_ms", "on");
 
     public static final int MAX_DEPTH = 3;
     public static final int REPEAT_MAX = 100;
+    public static final int REPEAT_DELAY_MAX = 60_000;
     public static final int RETRY_TIMES_MAX = 3;
     public static final int RETRY_DELAY_MAX = 5000;
     /** repeat 每一轮里的轮次变量：{@code loop.index} 从 1 开始。 */

@@ -999,7 +999,7 @@ final class McpCatalog {
                     false));
         }
         tools.add(tool(DRY_RUN_RESPONSE,
-                "离线试炼单步响应解析：基于抓包快照条目（captureId + index）或内联模拟响应（response），用与引擎完全一致的规则求值器离线测试 extract、script、auth.expired_when 与 output 模板渲染，不发起任何网络请求，适合零副作用调试写接口或复杂提取逻辑。",
+                "离线试炼单步响应解析：基于抓包快照条目（captureId + index）或内联模拟响应（response），用与引擎完全一致的规则求值器离线测试 auth.expired_when、extract、script（含 scripts 脚本库）、assert（含 on_fail 与 message）与 output 模板渲染，不发起任何网络请求，适合零副作用调试写接口或复杂提取逻辑。",
                 dryRunResponseSchema(includeCapture),
                 outputSchema ? dryRunResponseOutputSchema() : null,
                 true,
@@ -1239,10 +1239,12 @@ final class McpCatalog {
         }
         properties.put("response", Map.of(
                 "type", "object",
-                "description", "可选。内联模拟响应 { status?: integer, headers?: object, body?: string, url?: string, redirect?: string }"));
+                "description", "可选。内联模拟响应 { status?: integer, headers?: object, body?: string, url?: string, path?: string, redirect?: string }"));
         properties.put("vars", Map.of("type", "object", "description", "可选。初始模拟变量（如 { input: { page: 1 } }）"));
         properties.put("extract", Map.of("type", "object", "description", "可选。要测试的 extract 步骤规格映射"));
-        properties.put("script", Map.of("type", "object", "description", "可选。要测试的普通 script 步骤规格映射（{ code, into? }）"));
+        properties.put("script", Map.of("type", "object", "description", "可选。要测试的普通 script 步骤规格映射（{ code, use?, into? }）"));
+        properties.put("scripts", Map.of("type", "object", "description", "可选。脚本库映射（{ 库名: JS代码 }），供 script.use 引用"));
+        properties.put("assert", Map.of("description", "可选。要测试的 assert 断言（单条断言对象或断言对象数组，支持 on_fail: session_expired / business_error 与 message）"));
         properties.put("expiredWhen", arraySchema(Map.of("type", "object")));
         properties.put("output", Map.of("type", "object", "description", "可选。要测试的 action.output 模板映射"));
         LinkedHashMap<String, Object> schema = objectSchema(properties);
@@ -1257,6 +1259,7 @@ final class McpCatalog {
         properties.put("extracted", Map.of("type", "object"));
         properties.put("expired", Map.of("type", "boolean"));
         properties.put("matchedExpiredRuleIndex", Map.of("type", "integer"));
+        properties.put("assert", Map.of("type", "object"));
         properties.put("output", Map.of());
         properties.put("untrusted", Map.of("type", "boolean"));
         properties.put("note", Map.of("type", "string"));

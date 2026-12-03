@@ -37,6 +37,8 @@ final class Expressions {
     private static final int CACHE_TEXT_CHARS = 8192;
     private static final java.util.concurrent.ConcurrentHashMap<String, Parsed> CACHE =
             new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, List<FilterCall>> CHAIN_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     static Parsed parse(String original) {
         // 没有表达式的串扫一遍就完，不占缓存。
@@ -54,6 +56,65 @@ final class Expressions {
         }
         CACHE.put(original, parsed);
         return parsed;
+    }
+
+    /** 解析 {@code extract.filter} 链式写法（如 {@code trim | default('N/A') | urlencode}），与模板共用词法。 */
+    static List<FilterCall> parseFilterChain(String chain) {
+        if (chain == null || chain.isBlank()) {
+            return List.of();
+        }
+        if (chain.length() <= CACHE_TEXT_CHARS) {
+            List<FilterCall> cached = CHAIN_CACHE.get(chain);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        Cursor cursor = new Cursor(chain);
+        ArrayList<FilterCall> calls = new ArrayList<>();
+        while (true) {
+            cursor.skipWs();
+            if (cursor.done()) {
+                throw new TemplateException(null, "过滤器语法错误");
+            }
+            String name = cursor.identifier(null);
+            cursor.skipWs();
+            List<Arg> args = List.of();
+            if (!cursor.done() && cursor.peek() == '(') {
+                args = cursor.parseArgs(null);
+            }
+            calls.add(new FilterCall(name, args));
+            cursor.skipWs();
+            if (cursor.done()) {
+                break;
+            }
+            if (cursor.peek() != '|') {
+                throw new TemplateException(null, "过滤器语法错误");
+            }
+            cursor.bump();
+        }
+        List<FilterCall> parsed = List.copyOf(calls);
+        if (chain.length() <= CACHE_TEXT_CHARS) {
+            if (CHAIN_CACHE.size() >= CACHE_ENTRIES) {
+                CHAIN_CACHE.clear();
+            }
+            CHAIN_CACHE.put(chain, parsed);
+        }
+        return parsed;
+    }
+
+    /** 将独立路径串（如 {@code extract.from} 的点/下标路径）按模板路径语法规范化。 */
+    static String parsePathOnly(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw new TemplateException(null, "模板缺少路径");
+        }
+        Cursor cursor = new Cursor(raw);
+        cursor.skipWs();
+        String path = cursor.parsePath(null);
+        cursor.skipWs();
+        if (!cursor.done()) {
+            throw new TemplateException(path, "模板路径无效");
+        }
+        return path;
     }
 
     static int cacheSize() {
@@ -286,7 +347,14 @@ final class Expressions {
             if (c == '-' || Character.isDigit(c)) {
                 return new Literal(parseNumber(context));
             }
-            return new PathArg(parsePath(context));
+            String parsed = parsePath(context);
+            if ("true".equals(parsed)) {
+                return new Literal(Boolean.TRUE);
+            }
+            if ("false".equals(parsed)) {
+                return new Literal(Boolean.FALSE);
+            }
+            return new PathArg(parsed);
         }
 
         private Object parseNumber(String context) {
@@ -312,14 +380,22 @@ final class Expressions {
                 }
             }
             String literal = text.substring(start, index);
-            if (decimal) {
-                return Double.valueOf(literal);
+            try {
+                if (decimal) {
+                    double d = Double.parseDouble(literal);
+                    if (!Double.isFinite(d)) {
+                        throw new TemplateException(context, "模板数字无效");
+                    }
+                    return d;
+                }
+                long value = Long.parseLong(literal);
+                if (value >= Integer.MIN_VALUE && value <= Integer.MAX_VALUE) {
+                    return (int) value;
+                }
+                return value;
+            } catch (NumberFormatException ex) {
+                throw new TemplateException(context, "模板数字无效");
             }
-            long value = Long.parseLong(literal);
-            if (value >= Integer.MIN_VALUE && value <= Integer.MAX_VALUE) {
-                return (int) value;
-            }
-            return value;
         }
 
         private String parseString(String context) {

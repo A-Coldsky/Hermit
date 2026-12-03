@@ -536,6 +536,55 @@ class AuthoringGuideTest {
                 + "    steps:\n" + body + "\n";
     }
 
+    @Test
+    void recoveryRoutesToExactSubsectionsSearchReturnsMatchedSubsectionsAndAllCrossRefsResolve() {
+        // 1. recoveryFor 步骤类错误指向具体 ### 子节，不再把整章 steps 塞给 AI
+        List<ValidationIssue> stepErrors = List.of(
+                new ValidationIssue("EXTRACT_SPEC", "actions.run.steps[0].extract.x", "提取规格必须且只能有一种选择器", null),
+                new ValidationIssue("ASSERT_STATUS", "actions.run.steps[1].assert.status", "status 要写数字", null),
+                new ValidationIssue("FLOW_STEP", "actions.run.steps[2].repeat.delay_ms", "delay_ms 范围不对", null),
+                new ValidationIssue("RETRY", "actions.run.steps[3].request.retry", "retry 配置有误", null),
+                new ValidationIssue("IGNORED_REQUEST_FIELD", "actions.run.steps[0].request.charset", "未知字段", null),
+                new ValidationIssue("UNSUPPORTED_STEP", "auth.steps[1].ask.from", "ask from 无效", null));
+        AuthoringCalls.Recovery recovery = AuthoringCalls.recoveryFor(stepErrors);
+        assertThat(recovery.suggestedSections())
+                .doesNotContain("steps")
+                .contains("extract 与 assert（提取与断言）", "条件、循环和重试", "request（请求与编码）", "ask（登录验证码）");
+        for (String section : recovery.suggestedSections()) {
+            assertThat(AuthoringGuide.findSection(section)).as("suggestedSection=" + section).isPresent();
+        }
+
+        // 2. search 返回命中的子节标题和字节数
+        List<AuthoringGuide.SearchHit> hits = AuthoringGuide.search("from_json");
+        assertThat(hits).isNotEmpty();
+        assertThat(hits.stream().flatMap(h -> h.matchedSubsections().stream()))
+                .anySatisfy(sub -> {
+                    assertThat(sub.title()).contains("上传和下载文件");
+                    assertThat(sub.bytes()).isPositive();
+                });
+
+        // 3. findSection 归一化兜底（去反引号、去编号前缀）
+        assertThat(AuthoringGuide.findSection("配置项 config")).isPresent();
+        assertThat(AuthoringGuide.findSection("探活的时机")).isPresent();
+        assertThat(AuthoringGuide.findSection("fields/配置项 config")).isPresent();
+        assertThat(AuthoringGuide.findSection("session_expiry/探活的时机")).isPresent();
+
+        // 4. 正文里所有「见「...」」跨章节引用必须能被 AuthoringGuide.findSection 精确或归一化命中
+        String prose = AuthoringGuide.text().replaceAll("(?s)```.*?```", "");
+        Matcher refMatcher = Pattern.compile("见「([^」]+)」").matcher(prose);
+        int checked = 0;
+        ArrayList<String> broken = new ArrayList<>();
+        while (refMatcher.find()) {
+            String target = refMatcher.group(1);
+            checked++;
+            if (AuthoringGuide.findSection(target).isEmpty()) {
+                broken.add(target);
+            }
+        }
+        assertThat(checked).isGreaterThanOrEqualTo(15);
+        assertThat(broken).as("docs/conch-reference.md 中无法解析的 见「...」 引用").isEmpty();
+    }
+
     private static List<String> codes(List<ValidationIssue> issues) {
         ArrayList<String> codes = new ArrayList<>();
         for (ValidationIssue issue : issues) {

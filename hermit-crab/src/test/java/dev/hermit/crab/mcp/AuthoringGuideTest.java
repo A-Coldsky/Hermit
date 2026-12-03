@@ -369,6 +369,116 @@ class AuthoringGuideTest {
         assertThat(guide).contains("新规则包的 `min_crab_version` 直接写当前版本 `" + CrabVersion.CURRENT + "`");
     }
 
+    /**
+     * 指南里不带 {@code conch:} 的片段也要能用：补成完整规则包后过同一套校验。
+     * 只放过「片段本来就没写全」的错误（缺标题、说明、输出、示例这类 MISSING_*）。
+     */
+    @Test
+    void guideFragmentsValidateOnceCompletedIntoAPackage() throws Exception {
+        CrabRuntime runtime = CrabRuntime.open(new CrabPaths(temp.resolve("home")), CrabConfig.defaults());
+        try {
+            Matcher matcher = FENCE.matcher(AuthoringGuide.text());
+            int fragments = 0;
+            String previous = "";
+            ArrayList<String> failures = new ArrayList<>();
+            while (matcher.find()) {
+                String yaml = matcher.group(1);
+                if (yaml.lines().anyMatch(line -> line.startsWith("conch:"))) {
+                    continue;
+                }
+                fragments++;
+                // 「repeat 结束之后」的那一行要接在前一个片段的 repeat 后面才有 loop
+                if (yaml.contains("loop.") && !yaml.contains("repeat:")) {
+                    yaml = previous + yaml;
+                }
+                previous = yaml;
+                String completed = completeFragment(yaml);
+                LocalConches.CheckResult checked =
+                        runtime.localConches().check(completed.getBytes(StandardCharsets.UTF_8));
+                List<String> errors = codes(checked.errors()).stream()
+                        .filter(error -> !error.startsWith("MISSING_"))
+                        .toList();
+                if (!errors.isEmpty()) {
+                    failures.add(errors + "\n" + completed);
+                }
+            }
+            assertThat(failures).as("片段补全后校验不过").isEmpty();
+            assertThat(fragments).isGreaterThanOrEqualTo(14);
+        } finally {
+            runtime.close();
+        }
+    }
+
+    private static final String FRAGMENT_HEADER = """
+            conch: fragment_probe
+            version: 1.0.0
+            driver: http
+            base_url: https://app.example.com
+            title: 片段校验
+            description: 把指南里的片段补成完整规则包再校验。
+            """;
+    private static final String FRAGMENT_CREDENTIALS = """
+            credentials:
+              username: {type: text, label: 用户名, required: true, description: 登录账号}
+              password: {type: secret, label: 密码, required: true, description: 登录密码}
+            """;
+    private static final String FRAGMENT_ACTION = """
+            actions:
+              probe:
+                title: 片段里的步骤
+                description: 指南片段补成的能力。
+                method: POST
+            """;
+
+    /** 按片段的第一行判断它是步骤列表、auth 段还是顶层字段，补上缺的包头、凭证和能力。 */
+    private static String completeFragment(String fragment) {
+        String first = fragment.lines()
+                .filter(line -> !line.isBlank() && !line.stripLeading().startsWith("#"))
+                .findFirst()
+                .orElseThrow();
+        String version = "min_crab_version: " + CrabVersion.CURRENT + "\n";
+        if (first.startsWith("min_crab_version:")) {
+            return FRAGMENT_HEADER + fragment;
+        }
+        if (first.startsWith("auth:")) {
+            String auth = fragment.replace("steps: [...]", "steps: [{request: {method: GET, path: /login}}]");
+            String credentials = auth.contains("\n  use:") ? "" : FRAGMENT_CREDENTIALS;
+            String actions = auth.contains("\nactions:")
+                    ? ""
+                    : FRAGMENT_ACTION + "    steps:\n      - request: {method: GET, path: /probe}\n";
+            return FRAGMENT_HEADER + version + credentials + auth + actions;
+        }
+        String top = "";
+        String steps = fragment;
+        int at = fragment.indexOf("steps:\n");
+        if (at >= 0 && (at == 0 || fragment.charAt(at - 1) == '\n')) {
+            top = fragment.substring(0, at);
+            steps = fragment.substring(at + "steps:\n".length()).lines()
+                    .map(line -> line.startsWith("  ") ? line.substring(2) : line)
+                    .collect(java.util.stream.Collectors.joining("\n"));
+        }
+        StringBuilder input = new StringBuilder();
+        java.util.TreeSet<String> files = new java.util.TreeSet<>();
+        Matcher file = Pattern.compile("input_files\\.([a-z_]+)").matcher(steps);
+        while (file.find()) {
+            files.add(file.group(1));
+        }
+        java.util.TreeSet<String> names = new java.util.TreeSet<>(files);
+        Matcher name = Pattern.compile("\\binput\\.([a-z_]+)").matcher(steps);
+        while (name.find()) {
+            names.add(name.group(1));
+        }
+        for (String each : names) {
+            input.append("      ").append(each).append(": {type: ")
+                    .append(files.contains(each) ? "file" : "string")
+                    .append(", required: true, description: 片段用到的入参}\n");
+        }
+        String body = steps.lines().map(line -> "      " + line).collect(java.util.stream.Collectors.joining("\n"));
+        return FRAGMENT_HEADER + version + FRAGMENT_CREDENTIALS + top + FRAGMENT_ACTION
+                + (input.isEmpty() ? "" : "    input:\n" + input)
+                + "    steps:\n" + body + "\n";
+    }
+
     private static List<String> codes(List<ValidationIssue> issues) {
         ArrayList<String> codes = new ArrayList<>();
         for (ValidationIssue issue : issues) {

@@ -19,11 +19,15 @@ import java.util.Optional;
  * (schema 22). The blob is ciphertext; the AAD field is {@code idempotency}. {@code body_sha256}
  * is the lowercase hex SHA-256 of the raw request body and is not encrypted. A row older than
  * 24 hours (or a caller-supplied shorter window), or one that no longer decrypts, is deleted
- * and treated as a miss. A null digest is a row written before schema 10.
+ * and treated as a miss. A null digest is a row written before schema 10. {@code mcp_payload}
+ * (schema 26) is the ciphertext of the full upstream result of a {@code driver: mcp} call, AAD
+ * field {@code idempotency.mcp}; it is null for other drivers, for rows written before schema 26
+ * and when the envelope alone rebuilds the result. One that no longer decrypts reads as null.
  */
 public final class IdempotencyStore {
     public static final Duration TTL = Duration.ofHours(24);
     static final String FIELD = "idempotency";
+    static final String MCP_FIELD = "idempotency.mcp";
 
     private final DataSource dataSource;
     private final CredentialCipher cipher;
@@ -72,7 +76,8 @@ public final class IdempotencyStore {
             }
             try {
                 String envelope = cipher.decrypt(origin, conch, account, FIELD, row.ciphertext());
-                return Optional.of(new Cached(envelope, row.bodySha256()));
+                return Optional.of(new Cached(
+                        envelope, row.bodySha256(), mcpPayload(origin, conch, account, row.mcpPayload())));
             } catch (CredentialDecryptException ex) {
                 delete(connection, origin, conch, account, action, normalizedKeyId, key);
                 return Optional.empty();
@@ -106,14 +111,32 @@ public final class IdempotencyStore {
             String envelopeJson,
             String bodySha256
     ) {
+        save(origin, conch, account, action, apiKeyId, key, envelopeJson, bodySha256, null);
+    }
+
+    public void save(
+            Origin origin,
+            String conch,
+            String account,
+            String action,
+            String apiKeyId,
+            String key,
+            String envelopeJson,
+            String bodySha256,
+            String mcpPayloadJson
+    ) {
         Objects.requireNonNull(envelopeJson, "envelopeJson");
         String normalizedKeyId = normalizeApiKeyId(apiKeyId);
         byte[] ciphertext = cipher.encrypt(origin, conch, account, FIELD, envelopeJson);
+        byte[] mcpCiphertext = mcpPayloadJson == null
+                ? null
+                : cipher.encrypt(origin, conch, account, MCP_FIELD, mcpPayloadJson);
         Db.transaction(dataSource, connection -> {
             try (PreparedStatement statement = connection.prepareStatement("""
                     INSERT INTO idempotency (
-                        origin, conch, account, action, api_key_id, "key", created_at, response_json, body_sha256
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        origin, conch, account, action, api_key_id, "key", created_at, response_json, body_sha256,
+                        mcp_payload
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """)) {
                 statement.setString(1, origin.name());
                 statement.setString(2, conch);
@@ -124,6 +147,7 @@ public final class IdempotencyStore {
                 Db.setInstant(statement, 7, clock.instant());
                 statement.setBytes(8, ciphertext);
                 statement.setString(9, bodySha256);
+                statement.setBytes(10, mcpCiphertext);
                 statement.executeUpdate();
             }
             return null;
@@ -177,7 +201,7 @@ public final class IdempotencyStore {
             String key
     ) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("""
-                SELECT created_at, response_json, body_sha256 FROM idempotency
+                SELECT created_at, response_json, body_sha256, mcp_payload FROM idempotency
                 WHERE origin = ? AND conch = ? AND account = ? AND action = ? AND api_key_id = ? AND "key" = ?
                 """)) {
             statement.setString(1, origin.name());
@@ -193,7 +217,8 @@ public final class IdempotencyStore {
                 return new Row(
                         Db.instant(resultSet, "created_at"),
                         resultSet.getBytes("response_json"),
-                        resultSet.getString("body_sha256"));
+                        resultSet.getString("body_sha256"),
+                        resultSet.getBytes("mcp_payload"));
             }
         }
     }
@@ -221,10 +246,24 @@ public final class IdempotencyStore {
         }
     }
 
-    private record Row(Instant createdAt, byte[] ciphertext, String bodySha256) {
+    private record Row(Instant createdAt, byte[] ciphertext, String bodySha256, byte[] mcpPayload) {
     }
 
-    /** Decrypted envelope plus the stored body digest. The digest is null for pre-schema-10 rows. */
-    public record Cached(String envelope, String bodySha256) {
+    private String mcpPayload(Origin origin, String conch, String account, byte[] ciphertext) {
+        if (ciphertext == null) {
+            return null;
+        }
+        try {
+            return cipher.decrypt(origin, conch, account, MCP_FIELD, ciphertext);
+        } catch (CredentialDecryptException ex) {
+            return null;
+        }
+    }
+
+    /**
+     * Decrypted envelope plus the stored body digest. The digest is null for pre-schema-10 rows.
+     * {@code mcpPayload} is the stored full MCP result as JSON, or null.
+     */
+    public record Cached(String envelope, String bodySha256, String mcpPayload) {
     }
 }

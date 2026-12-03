@@ -21,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Reef 站点与升级提示设置。数据库记录优先于启动配置（{@code hermit.reef.author}、
  * {@code hermit.reef.latest-crab-version}）：未写入记录时回退到启动配置；管理员在页面保存空白值会写入空串，显式关闭该项展示或提示。
+ * 保存时只写改过的那一项，没改的继续跟随启动配置。
  */
 @Service
 public class SiteSettingsService {
@@ -69,8 +70,13 @@ public class SiteSettingsService {
         String normalizedVersion = normalizeLatestCrabVersion(request.latestCrabVersion());
 
         Timestamp now = Timestamp.from(clock.instant());
-        upsert(KEY_AUTHOR, normalizedAuthor, actor, now);
-        upsert(KEY_LATEST_CRAB_VERSION, normalizedVersion, actor, now);
+        // 两项各存各的：提交的值和现在生效的值一样就不写库，没改的那一项继续跟随启动配置。
+        if (!normalizedAuthor.equals(orEmpty(currentAuthor()))) {
+            upsert(KEY_AUTHOR, normalizedAuthor, actor, now);
+        }
+        if (!normalizedVersion.equals(orEmpty(currentLatestCrabVersion()))) {
+            upsert(KEY_LATEST_CRAB_VERSION, normalizedVersion, actor, now);
+        }
 
         String effectiveAuthor = normalizedAuthor.isEmpty() ? null : normalizedAuthor;
         String effectiveVersion = normalizedVersion.isEmpty() ? null : normalizedVersion;
@@ -79,6 +85,10 @@ public class SiteSettingsService {
         detail.put("latestCrabVersion", effectiveVersion);
         audit.record(actor, AuditAction.SITE_SETTINGS_UPDATED, null, null, writeJson(detail));
         return new SiteSettingsResponse(effectiveAuthor, effectiveVersion);
+    }
+
+    private static String orEmpty(String value) {
+        return value == null ? "" : value;
     }
 
     private String readOrFallback(String key, String fallback) {

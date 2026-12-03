@@ -989,6 +989,10 @@ auth:
 | `body_file` | 1.16.0 | request | 原始二进制流上传。可写为字符串模板（渲染出 `fileId`）或映射 `{file, content_type}`。直接从暂存区流式写出，不在内存中攒整份文件；`Content-Type` 优先级为显式 `headers` > `body_file.content_type` > 暂存区 `file.mime`。与 `body`、`form`、`json`、`multipart` 互斥 |
 | `download` | 1.8.0 / 1.16.0 / 1.17.0 | request | `true`，或映射 `{filename, fallback_text_types, from_json, filename_json, content_type_json}`。裸流模式（未写 `from_json`）将 2xx 响应正文流式存进暂存区，`response.file` 是 `{fileId, url, name, size, mime, expiresAt}`，`response.body` 为空；1.16.0 起可配 `fallback_text_types`（如 `["application/json", "text/html", "text/*"]`），2xx 且无 `Content-Disposition: attachment` 且 MIME 命中时改按普通文本读入 `response.body`。1.17.0 起可配 `from_json`（确定性 JSON 路径，如 `$.data.file`、`$.items[0]['raw-file']`，不支持 `*`/`..`/过滤器），在单遍流式解析中将 JSON 字段里的原始 Base64（标准或 URL-safe）或 `data:<类型>[;name=...];base64,<内容>` 直接解码写入暂存区，同时将不含大字段的紧凑 JSON（目标字段替换为 `"[downloaded]"`）保留在 `response.body`；非 JSON 响应或目标字段缺失/`null`/空串时不落盘，保留完整文本供 `auth.expired_when` 与 `on_fail: business_error` 判定。`filename_json`、`content_type_json` 只能与 `from_json` 同用；文件名优先级为 `filename_json` > `filename` > Data URI `name=` > `Content-Disposition` > URL 末段；`from_json` 的 MIME 优先级为 `content_type_json` > Data URI `<类型>` > `application/octet-stream`（不沿用外层 `application/json`） |
 
+这一节只有字段表。完整示例、选型（`multipart` 还是 `body_file`、裸流还是 JSON 包装下载）和调用方怎么传文件，分别在后面三个小节：「上传下载：规则示例」「上传下载：规则编写与选型边界」「上传下载：调用方与 AI 传输约定」。
+
+### 上传下载：规则示例
+
 ```yaml
 min_crab_version: 1.17.0
 actions:
@@ -1083,7 +1087,7 @@ actions:
 # 完整规则包中每个 HTTP 能力仍须补齐 examples 与 related: []。
 ```
 
-#### 规则编写与选型边界
+### 上传下载：规则编写与选型边界
 
 - **选 `multipart` 还是 `body_file`**：抓包里请求头是 `Content-Type: multipart/form-data` 且正文带 boundary 分隔段时用 `multipart`；请求体就是原始文件字节流（例如 `PUT /upload` 或 `POST` 带 `Content-Type: application/octet-stream` / `application/pdf` / `image/png`）时用 `body_file`。如果上游接口只需要纯文本内容或几 KB 的 JSON 字段，用普通 `type: string` 即可，不必走 `type: file`。
 - **元数据用 `input_files`，不要重复建入参**：需要把文件名、字节大小、MIME 或 SHA-256 填进预登记 JSON、查询参数、签名脚本或自定义请求头（如 `X-File-Size`、`X-File-Name`）时，直接读 `{{ input_files.<参数>.name / size / mime / sha256 }}` 或 `vars.input_files`，不要让调用方再单独传 `filename`/`fileSize`/`sha256` 入参，避免传入值与实际文件不一致。
@@ -1092,7 +1096,7 @@ actions:
 - **裸流下载返回 HTTP 200 错误页或业务错误**：裸流导出接口常在会话过期或业务参数不合法时仍返回 HTTP 200 的 JSON/HTML。务必在 `download` 里加上 `fallback_text_types`（例如 `["application/json", "text/html"]`）：命中时正文回退为文本，既能让 `auth.expired_when` 识别登录失效，也能在规则里用 `not_present: response.file` 结合 `assert` 的 `on_fail: business_error` 把上游原因清晰返给调用方，而不是把一段报错 JSON 当成附件存进暂存区。若上游带了 `Content-Disposition: attachment`（即使内容类型是 `application/json` 或 `text/csv`），仍视为正常附件下载，不会误回退。
 - **下载与写入拆分**：导出或下载文件的动作应独立做成 `mcp.read_only: true` 的只读能力，在 `output` 中直接返回 `response.file`；不要把下载和修改业务状态的写操作混在同一个能力里。
 
-#### 调用方与 AI 传输约定
+### 上传下载：调用方与 AI 传输约定
 
 - **上传文件取得 `fileId`**：
   1. **MCP 调用方**：调用内置能力 `_hermit__create_upload`（目录模式用 `call_write_capability(name="_hermit__create_upload", arguments={"filename": "报销单.pdf", "mimeType": "application/pdf"})`，直接模式直接调用）申请一次性免 API Key 上传票据（一张票据仅限上传 1 个文件，且不附带 `Authorization`/`X-Hermit-Key` 头）。强烈建议在申请时传入含扩展名的 `filename` 与 `mimeType`（这样不仅在临时上传页清晰展示，用 `curl` 上传中文文件名时也无需手动 URL 编码 `?name=`）。有本机终端且文件在本机时执行 `curl -X POST "<uploadUrl>" -H "Content-Type: <MIME类型或application/octet-stream>" --data-binary @<本地路径>` 上传；纯对话客户端或文件在用户电脑上时把 `uploadPageUrl` 发给用户在浏览器点选上传（免登录控制台、免复制 `fileId`），停下来等用户回复完成后再用同一个 `fileId` 调用上传能力。切勿把下载 `url` 或本地路径直接填入 `type: file` 参数，也切勿在上传完成前提前调用业务能力。

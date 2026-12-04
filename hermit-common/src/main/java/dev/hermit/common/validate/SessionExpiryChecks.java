@@ -14,6 +14,8 @@ import dev.hermit.common.model.Auth;
 import dev.hermit.common.model.ConchDoc;
 import dev.hermit.common.model.FlowSteps;
 import dev.hermit.common.model.Step;
+import dev.hermit.common.template.TemplateEngine;
+import dev.hermit.common.template.TemplateException;
 import dev.hermit.common.version.SemVer;
 
 /**
@@ -29,8 +31,7 @@ public final class SessionExpiryChecks {
     public static final String ON_FAIL_BUSINESS_ERROR = "business_error";
     public static final SemVer BUSINESS_ERROR_VERSION = SemVer.parse("1.15.0");
     public static final int MAX_MESSAGE_LENGTH = 200;
-    private static final java.util.regex.Pattern MESSAGE_SECRET_REF =
-            java.util.regex.Pattern.compile("\\{\\{[^}]*(?<![\\p{L}\\p{N}_.'\"-])(login|credential)\\s*[.\\[]");
+    private static final TemplateEngine TEMPLATES = new TemplateEngine();
 
     /** {@code auth.expired_when} 单条规则支持的判断键。 */
     public static final List<String> EXPIRED_KEYS = List.of(
@@ -174,6 +175,7 @@ public final class SessionExpiryChecks {
             String path,
             Map<String, Object> spec,
             boolean inAuth,
+            boolean usesAuth,
             List<ValidationIssue> errors
     ) {
         if (spec == null || errors == null) {
@@ -209,8 +211,10 @@ public final class SessionExpiryChecks {
                 errors.add(expiry(child, "message 必须是非空字符串，例如 \"{{msg}}\""));
             } else if (text.length() > MAX_MESSAGE_LENGTH) {
                 errors.add(expiry(child, "message 最多 " + MAX_MESSAGE_LENGTH + " 个字符"));
-            } else if (MESSAGE_SECRET_REF.matcher(text).find()) {
-                errors.add(expiry(child, "message 里不能引用 login 或 credential，只写上游返回的错误文字"));
+            } else if (referencesMessageSecret(text, usesAuth)) {
+                errors.add(expiry(child, usesAuth
+                        ? "message 里不能引用 login、auth 或 credential，只写上游返回的错误文字"
+                        : "message 里不能引用 login 或 credential，只写上游返回的错误文字"));
             }
         }
         for (Map.Entry<String, Object> entry : spec.entrySet()) {
@@ -220,6 +224,23 @@ public final class SessionExpiryChecks {
                         path + "." + key, key, entry.getValue(), ValidationCodes.SESSION_EXPIRY, errors);
             }
         }
+    }
+
+    private static boolean referencesMessageSecret(String text, boolean usesAuth) {
+        try {
+            for (String ref : TEMPLATES.referencedPaths(text)) {
+                if (isRoot(ref, "login") || isRoot(ref, "credential") || (usesAuth && isRoot(ref, "auth"))) {
+                    return true;
+                }
+            }
+        } catch (TemplateException ex) {
+            // 模板语法错误会由后续 checkRefs 记为 TEMPLATE_SYNTAX。
+        }
+        return false;
+    }
+
+    private static boolean isRoot(String ref, String root) {
+        return root.equals(ref) || ref.startsWith(root + ".") || ref.startsWith(root + "[");
     }
 
     private static void checkResponseRule(

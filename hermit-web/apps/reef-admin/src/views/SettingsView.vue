@@ -13,6 +13,7 @@ const loadFailed = ref(false)
 const publicKey = ref('')
 
 const settingsLoading = ref(false)
+const settingsLoaded = ref(false)
 const settingsLoadFailed = ref(false)
 const savingSettings = ref(false)
 const savedSettings = reactive({ author: siteMeta.author ?? '', latestCrabVersion: '' })
@@ -20,8 +21,10 @@ const form = reactive({ author: siteMeta.author ?? '', latestCrabVersion: '' })
 
 const settingsDirty = computed(
   () =>
-    form.author.trim() !== savedSettings.author ||
-    form.latestCrabVersion.trim() !== savedSettings.latestCrabVersion,
+    settingsLoaded.value &&
+    !settingsLoadFailed.value &&
+    (form.author.trim() !== savedSettings.author ||
+      form.latestCrabVersion.trim() !== savedSettings.latestCrabVersion),
 )
 
 async function loadSettings() {
@@ -34,6 +37,7 @@ async function loadSettings() {
     form.author = savedSettings.author
     form.latestCrabVersion = savedSettings.latestCrabVersion
     setSiteMetaAuthor(data.author)
+    settingsLoaded.value = true
     settingsLoadFailed.value = false
   } catch (error) {
     settingsLoadFailed.value = true
@@ -59,7 +63,7 @@ async function load() {
 }
 
 async function saveSettings() {
-  if (savingSettings.value || !settingsDirty.value) return
+  if (!settingsLoaded.value || settingsLoadFailed.value || savingSettings.value || !settingsDirty.value) return
   const trimmedAuthor = form.author.trim()
   const trimmedVersion = form.latestCrabVersion.trim()
   if (trimmedAuthor.length > 64) {
@@ -126,12 +130,18 @@ onMounted(load)
         show-icon
         :closable="false"
         class="load-failed"
-        title="站点设置读取失败"
+        title="站点设置读取失败，请先重试加载后再修改保存"
         data-test="site-settings-load-failed"
       >
         <el-button size="small" :loading="settingsLoading" @click="loadSettings">重试</el-button>
       </el-alert>
-      <el-form class="settings-form" label-position="top" @submit.prevent="saveSettings">
+      <el-form
+        v-if="settingsLoaded"
+        class="settings-form"
+        label-position="top"
+        :disabled="settingsLoadFailed"
+        @submit.prevent="saveSettings"
+      >
         <el-form-item label="作者署名">
           <el-input
             v-model="form.author"
@@ -152,12 +162,12 @@ onMounted(load)
             v-model="form.latestCrabVersion"
             maxlength="64"
             clearable
-            placeholder="例如：1.15.0，留空则不提示升级"
+            placeholder="例如：1.17.0，留空则不提示升级"
             class="setting-input mono"
             data-test="latest-version-input"
           />
           <div class="field-hint">
-            填写语义化版本号（如 <code class="mono">1.15.0</code> 或 <code class="mono">1.15.0-alpha.1</code>），客户端同步时会收到升级提醒，「下载 Crab」页也会显示推荐版本；留空并保存即关闭提示。
+            填写语义化版本号（如 <code class="mono">1.17.0</code> 或 <code class="mono">1.17.0-alpha.1</code>），客户端同步时会收到升级提醒，「下载 Crab」页也会显示推荐版本；留空并保存即关闭提示。
           </div>
         </el-form-item>
 
@@ -166,7 +176,7 @@ onMounted(load)
             type="primary"
             native-type="submit"
             :loading="savingSettings"
-            :disabled="!settingsDirty"
+            :disabled="!settingsDirty || settingsLoadFailed"
             data-test="settings-save"
           >
             保存设置

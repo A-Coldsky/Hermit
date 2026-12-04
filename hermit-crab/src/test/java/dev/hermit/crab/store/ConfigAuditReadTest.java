@@ -308,6 +308,29 @@ class ConfigAuditReadTest {
         }
     }
 
+    @Test
+    void authBoundAndUnboundAuditEntriesExposeAccountFilterAndReason() throws Exception {
+        Instant t1 = Instant.parse("2026-12-03T01:00:00Z");
+        Instant t2 = Instant.parse("2026-12-03T01:05:00Z");
+        insert(t1, Actors.CONSOLE, AuditKind.AUTH_BOUND.name(), "LOCAL/biz_oa/alice",
+                "{\"authConch\":\"sso_auth\",\"authAccount\":\"alice\"}");
+        insert(t2, Actors.CONSOLE, AuditKind.AUTH_UNBOUND.name(), "LOCAL/biz_oa/alice",
+                "{\"reason\":\"auth_disabled\"}");
+
+        AuditLog.Page filtered = AuditLog.page(fixture.dataSource, "biz_oa", "alice", 1, 20);
+        assertThat(filtered.total()).isEqualTo(2);
+        AuditLog.Entry unbound = find(filtered, AuditKind.AUTH_UNBOUND.name(), "alice");
+        assertThat(unbound.origin()).isEqualTo("LOCAL");
+        assertThat(unbound.conch()).isEqualTo("biz_oa");
+        assertThat(unbound.account()).isEqualTo("alice");
+        assertThat(unbound.fields()).contains("auth_disabled");
+
+        AuditLog.Entry bound = find(filtered, AuditKind.AUTH_BOUND.name(), "alice");
+        assertThat(bound.origin()).isEqualTo("LOCAL");
+        assertThat(bound.conch()).isEqualTo("biz_oa");
+        assertThat(bound.account()).isEqualTo("alice");
+    }
+
     private void insert(Instant at, String actor, String kind, String target, String detail) throws Exception {
         try (Connection connection = fixture.dataSource.getConnection();
              PreparedStatement statement = connection.prepareStatement("""

@@ -320,11 +320,25 @@ public final class FileStage implements AutoCloseable {
     }
 
     /**
-     * multipart 要先把正文整体解析出来才拿得到文件：解析前先占住票据，同一张票据同时只有一个上传在读正文，
-     * 其余返回 409。占住后必须以 {@link #finishUploadTicket} 或 {@link #failUploadTicket} 收尾。
+     * multipart 要先把正文整体解析出来才拿得到文件：解析前先占住票据并核对暂存区是否尚有余量，
+     * 同一张票据同时只有一个上传在读正文，其余返回 409。占住后必须以 {@link #finishUploadTicket}
+     * 或 {@link #failUploadTicket} 收尾。
      */
     public UploadTicket beginUploadTicket(String token) {
-        return begin(token).snapshot(settings.maxFileBytes());
+        TicketEntry entry = begin(token);
+        long remaining;
+        synchronized (capacity) {
+            FileStageSettings limits = settings;
+            if (byId.size() + activeSpools >= MAX_FILES || reserved >= limits.maxTotalBytes()) {
+                if (entry.state == TicketState.UPLOADING) {
+                    entry.state = TicketState.PENDING;
+                }
+                throw new FileStageException(FULL);
+            }
+            remaining = Math.max(0L, limits.maxTotalBytes() - reserved);
+        }
+        long effectiveMax = Math.min(settings.maxFileBytes(), remaining);
+        return entry.snapshot(effectiveMax);
     }
 
     /**

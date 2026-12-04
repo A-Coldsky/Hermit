@@ -104,15 +104,19 @@ class ScriptLibraryEngineTest {
                 - set:
                     marker: "{{credential.password}}"
                 - script:
+                    credential: true
+                    code: |
+                      return { intact: vars.marker === "%s" };
+                - script:
                     code: |
                       return {
-                        intact: vars.marker === "%s",
                         hidden: typeof vars.credential === "undefined"
+                          && typeof vars.marker === "undefined"
                       };
                 """.formatted(EngineTestSupport.PASSWORD, EngineTestSupport.PASSWORD), """
                 seen: { type: boolean, description: 读到凭证 }
                 intact: { type: boolean, description: 模板仍是原值 }
-                hidden: { type: boolean, description: 第二次看不到凭证 }
+                hidden: { type: boolean, description: 普通脚本看不到凭证及派生变量 }
                 """);
         Map<String, Object> data = map(result.data());
         assertThat(data).containsEntry("seen", true).containsEntry("intact", true).containsEntry("hidden", true);

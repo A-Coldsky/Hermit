@@ -1,5 +1,7 @@
 package dev.hermit.reef.conch;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.hermit.reef.conch.IssueReportModels.SubmitIssueReportRequest;
 import dev.hermit.reef.conch.IssueReportModels.SubmittedIssueReportResponse;
 import dev.hermit.reef.security.AgentAccessFilter;
@@ -9,8 +11,10 @@ import dev.hermit.reef.web.ApiResponse;
 import dev.hermit.reef.web.ReefErrorCode;
 import dev.hermit.reef.web.TraceIds;
 import jakarta.servlet.http.HttpServletRequest;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -23,21 +27,27 @@ import org.springframework.web.bind.annotation.RestController;
 public class AgentIssueReportController {
 
     private final IssueReportService service;
+    private final ObjectMapper objectMapper;
 
-    public AgentIssueReportController(IssueReportService service) {
+    public AgentIssueReportController(IssueReportService service, ObjectMapper objectMapper) {
         this.service = service;
+        this.objectMapper = objectMapper;
     }
 
     @PostMapping
-    public ApiResponse<SubmittedIssueReportResponse> submit(
-            @RequestBody(required = false) SubmitIssueReportRequest body,
-            HttpServletRequest request) {
+    public ApiResponse<SubmittedIssueReportResponse> submit(HttpServletRequest request) throws IOException {
         AgentPrincipal principal = AgentAccessFilter.principal(request);
         if (principal == null) {
             throw new ApiException(401, ReefErrorCode.UNAUTHORIZED, ReefErrorCode.UNAUTHORIZED.message());
         }
-        if (request.getContentLengthLong() > IssueReportService.MAX_BODY_BYTES) {
-            throw new ApiException(400, ReefErrorCode.INVALID_INPUT, "请求体超出上限");
+        byte[] raw = readBounded(request, IssueReportService.MAX_BODY_BYTES);
+        SubmitIssueReportRequest body = null;
+        if (raw.length > 0) {
+            try {
+                body = objectMapper.readValue(raw, SubmitIssueReportRequest.class);
+            } catch (JsonProcessingException ex) {
+                throw new ApiException(400, ReefErrorCode.INVALID_INPUT, "请求体不是合法的 JSON");
+            }
         }
         String instanceId = request.getHeader(AgentAccessFilter.INSTANCE_HEADER);
         // 配置令牌是共用的，没有提交人：不记到初始管理员名下，也不占他的额度。
@@ -45,5 +55,25 @@ public class AgentIssueReportController {
         SubmittedIssueReportResponse response = service.submit(
                 instanceId, owned ? principal.userId() : null, owned ? principal.username() : null, body);
         return ApiResponse.ok(response, TraceIds.current(request));
+    }
+
+    static byte[] readBounded(HttpServletRequest request, int maxBytes) throws IOException {
+        long declared = request.getContentLengthLong();
+        if (declared > maxBytes) {
+            throw new ApiException(400, ReefErrorCode.INVALID_INPUT, "请求体超出上限");
+        }
+        InputStream input = request.getInputStream();
+        ByteArrayOutputStream output = new ByteArrayOutputStream(declared > 0 ? (int) declared : 256);
+        byte[] buffer = new byte[8192];
+        long total = 0;
+        int read;
+        while ((read = input.read(buffer)) != -1) {
+            total += read;
+            if (total > maxBytes) {
+                throw new ApiException(400, ReefErrorCode.INVALID_INPUT, "请求体超出上限");
+            }
+            output.write(buffer, 0, read);
+        }
+        return output.toByteArray();
     }
 }

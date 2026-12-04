@@ -429,6 +429,19 @@ class McpIdempotencyAndDiagnosticsTest {
             assertThat(active.path("phase").asText()).isEqualTo("action");
             assertThat(active.path("exclusive").asBoolean()).isTrue();
             assertThat(active.path("waitingCount").asInt()).isGreaterThanOrEqualTo(1);
+            // 自己发起的在途调用可见 traceId。
+            assertThat(active.path("traceId").asText()).isNotBlank();
+
+            // 另一把全权限开发 Key 可见锁争用摘要以排查排队，但看不到别人的 traceId。
+            CreatedApiKey otherFullDev = server.runtime.apiKeys().create(
+                    "other-full-dev", new ApiKeyScope(Set.of(), Set.of(), false, true, Set.of(), true), Actors.CONSOLE);
+            String otherFullSession = server.initialize(otherFullDev.plaintext());
+            JsonNode otherFullList = structured(server.rpc(otherFullDev.plaintext(), otherFullSession, 51, "tools/call", Map.of(
+                    "name", McpCatalog.CALL,
+                    "arguments", Map.of("name", "hermit_dev__debug_trace_list", "arguments", Map.of()))));
+            assertThat(otherFullList.path("activeCalls")).hasSize(1);
+            assertThat(otherFullList.path("activeCalls").get(0).path("conch").asText()).isEqualTo("slow_oa");
+            assertThat(otherFullList.path("activeCalls").get(0).has("traceId")).isFalse();
 
             JsonNode scopedList = structured(server.rpc(scopedDev.plaintext(), scopedSession, 5, "tools/call", Map.of(
                     "name", McpCatalog.CALL,
@@ -451,6 +464,147 @@ class McpIdempotencyAndDiagnosticsTest {
             assertThat(latestTrace.path("durationMs").asLong()).isGreaterThanOrEqualTo(0L);
         } finally {
             releaseSlow.countDown();
+            upstream.stop(0);
+            pool.shutdownNow();
+        }
+    }
+
+    /** 回归：只读开发 Key 不能看到 test_login 在途诊断；按 actions 授权的 Key 可见其有权调用的正式包在途动作（不泄露 traceId）。 */
+    @Test
+    @Timeout(value = 20, unit = TimeUnit.SECONDS)
+    void activeCallsEnforcesReadOnlyAndActionScopedVisibility() throws Exception {
+        CountDownLatch loginEntered = new CountDownLatch(1);
+        CountDownLatch releaseLogin = new CountDownLatch(1);
+        CountDownLatch officialEntered = new CountDownLatch(1);
+        CountDownLatch releaseOfficial = new CountDownLatch(1);
+        HttpServer upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        ExecutorService pool = Executors.newCachedThreadPool(r -> {
+            Thread t = new Thread(r, "mcp-active-visibility");
+            t.setDaemon(true);
+            return t;
+        });
+        upstream.setExecutor(pool);
+        upstream.createContext("/slow-login", exchange -> {
+            loginEntered.countDown();
+            try {
+                releaseLogin.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+            reply(exchange, 200, "{\"ok\":true}");
+        });
+        upstream.createContext("/official-hold", exchange -> {
+            officialEntered.countDown();
+            try {
+                releaseOfficial.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+            reply(exchange, 200, "{\"ok\":\"yes\"}");
+        });
+        upstream.start();
+        try (Server server = Server.open(temp.resolve("active-vis"), 0)) {
+            String base = "http://127.0.0.1:" + upstream.getAddress().getPort();
+            server.importConch("""
+                    conch: local_login_oa
+                    version: 1.0.0
+                    driver: http
+                    min_crab_version: 1.16.0
+                    base_url: %s
+                    title: 本地登录测试
+                    description: 登录在途可见性测试
+                    credentials: {}
+                    auth:
+                      steps:
+                        - request: { method: POST, path: /slow-login }
+                        - assert: { status: 200 }
+                    actions:
+                      ping:
+                        title: 探测
+                        description: 只读
+                        mcp: { read_only: true }
+                        steps:
+                          - set: { ok: "yes" }
+                        output: { ok: { type: string, description: 结果 } }
+                        examples: [{ input: {}, output: { ok: yes } }]
+                        notes: 测试
+                        related: []
+                    """.formatted(base));
+            server.runtime.admin().createAccount("local_login_oa", "alice", Actors.CONSOLE);
+
+            dev.hermit.common.model.ConchDoc officialDoc = dev.hermit.common.parse.ConchParser.parse("""
+                    conch: official_oa
+                    version: 1.0.0
+                    driver: http
+                    min_crab_version: 1.16.0
+                    base_url: %s
+                    title: 正式系统
+                    description: 按动作授权在途可见性测试
+                    credentials: {}
+                    actions:
+                      read_slow:
+                        title: 慢只读
+                        description: 阻塞只读
+                        mcp: { read_only: true }
+                        steps:
+                          - request: { method: GET, path: /official-hold }
+                          - set: { ok: "yes" }
+                        output: { ok: { type: string, description: 结果 } }
+                        examples: [{ input: {}, output: { ok: yes } }]
+                        notes: 测试
+                        related: []
+                    """.formatted(base));
+            server.runtime.registry().put(officialDoc, dev.hermit.crab.store.Origin.OFFICIAL);
+            server.runtime.admin().createAccount(dev.hermit.crab.store.Origin.OFFICIAL, "official_oa", "bob", Actors.CONSOLE);
+            server.runtime.debug().setEnabled(true, Actors.CONSOLE);
+
+            CreatedApiKey readOnlyDev = server.runtime.admin().createApiKey(
+                    "ro-dev", ApiKeyScope.explicit(true, Set.of(), Set.of(), Set.of(), true, true), Actors.CONSOLE);
+            CreatedApiKey actionScopedDev = server.runtime.admin().createApiKey(
+                    "act-dev", ApiKeyScope.explicit(false, Set.of(), Set.of(), Set.of("official_oa.read_slow"), true, true), Actors.CONSOLE);
+            CreatedApiKey callerKey = server.runtime.admin().createApiKey(
+                    "caller", ApiKeyScope.explicit(true, Set.of(), Set.of(), Set.of(), false, false), Actors.CONSOLE);
+
+            String roSession = server.initialize(readOnlyDev.plaintext());
+            String actSession = server.initialize(actionScopedDev.plaintext());
+            String callerSession = server.initialize(callerKey.plaintext());
+
+            dev.hermit.common.model.ConchDoc localDoc = server.runtime.registry()
+                    .find("local_login_oa", dev.hermit.crab.store.Origin.LOCAL).orElseThrow();
+            Future<?> loginTask = pool.submit(() -> server.runtime.admin().testLogin(
+                    dev.hermit.crab.store.Origin.LOCAL, localDoc, "alice", "trace-login-vis", Actors.CONSOLE));
+            Future<HttpResponse<String>> officialTask = pool.submit(() -> server.rpc(
+                    callerKey.plaintext(), callerSession, 10, "tools/call",
+                    Map.of("name", McpCatalog.CALL, "arguments", Map.of("name", "official_oa__read_slow", "arguments", Map.of()))));
+
+            assertThat(loginEntered.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(officialEntered.await(5, TimeUnit.SECONDS)).isTrue();
+
+            // 只读开发 Key 不应看到 test_login（无具体只读动作），但可见只读 official_oa__read_slow（无 traceId）。
+            JsonNode roList = structured(server.rpc(readOnlyDev.plaintext(), roSession, 2, "tools/call", Map.of(
+                    "name", McpCatalog.CALL,
+                    "arguments", Map.of("name", "hermit_dev__debug_trace_list", "arguments", Map.of()))));
+            assertThat(roList.path("activeCalls")).hasSize(1);
+            assertThat(roList.path("activeCalls").get(0).path("conch").asText()).isEqualTo("official_oa");
+            assertThat(roList.path("activeCalls").get(0).path("action").asText()).isEqualTo("read_slow");
+            assertThat(roList.path("activeCalls").get(0).has("traceId")).isFalse();
+
+            // 仅按 actions=["official_oa.read_slow"] 授权的 Key 同样可见 official_oa__read_slow，看不到 local_login_oa，且无 traceId。
+            JsonNode actList = structured(server.rpc(actionScopedDev.plaintext(), actSession, 3, "tools/call", Map.of(
+                    "name", McpCatalog.CALL,
+                    "arguments", Map.of("name", "hermit_dev__debug_trace_list", "arguments", Map.of()))));
+            assertThat(actList.path("activeCalls")).hasSize(1);
+            assertThat(actList.path("activeCalls").get(0).path("conch").asText()).isEqualTo("official_oa");
+            assertThat(actList.path("activeCalls").get(0).path("action").asText()).isEqualTo("read_slow");
+            assertThat(actList.path("activeCalls").get(0).has("traceId")).isFalse();
+
+            releaseLogin.countDown();
+            releaseOfficial.countDown();
+            loginTask.get(5, TimeUnit.SECONDS);
+            assertThat(officialTask.get(5, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+        } finally {
+            releaseLogin.countDown();
+            releaseOfficial.countDown();
             upstream.stop(0);
             pool.shutdownNow();
         }

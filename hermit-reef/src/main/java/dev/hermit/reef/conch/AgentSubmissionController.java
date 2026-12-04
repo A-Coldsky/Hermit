@@ -1,5 +1,7 @@
 package dev.hermit.reef.conch;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.hermit.reef.security.AgentAccessFilter;
 import dev.hermit.reef.security.AgentPrincipal;
 import dev.hermit.reef.web.ApiException;
@@ -7,9 +9,9 @@ import dev.hermit.reef.web.ApiResponse;
 import dev.hermit.reef.web.ReefErrorCode;
 import dev.hermit.reef.web.TraceIds;
 import jakarta.servlet.http.HttpServletRequest;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -23,18 +25,19 @@ import org.springframework.web.bind.annotation.RestController;
 public class AgentSubmissionController {
 
     static final String OWNER_REQUIRED = "当前连接令牌为无归属用户的静态令牌，无法提交审批；请在 Reef 个人设置生成个人连接令牌重新连接";
+    /** 允许 1 MiB YAML 经 JSON 转义并附带审批备注，同时阻断无界 chunked 灌包。 */
+    static final int MAX_BODY_BYTES = ConchPaths.MAX_UPLOAD_BYTES * 2;
 
     private final ConchSubmissionService submissions;
+    private final ObjectMapper objectMapper;
 
-    public AgentSubmissionController(ConchSubmissionService submissions) {
+    public AgentSubmissionController(ConchSubmissionService submissions, ObjectMapper objectMapper) {
         this.submissions = submissions;
+        this.objectMapper = objectMapper;
     }
 
     @PostMapping
-    public ApiResponse<SubmissionDetail> submit(
-            @RequestBody(required = false) SubmitRequest body,
-            HttpServletRequest request
-    ) {
+    public ApiResponse<SubmissionDetail> submit(HttpServletRequest request) throws IOException {
         AgentPrincipal principal = AgentAccessFilter.principal(request);
         if (principal == null) {
             throw new ApiException(401, ReefErrorCode.UNAUTHORIZED, ReefErrorCode.UNAUTHORIZED.message());
@@ -42,6 +45,15 @@ public class AgentSubmissionController {
         String owner = principal.username();
         if (principal.tokenId() == null || owner == null || owner.isBlank()) {
             throw new ApiException(403, ReefErrorCode.FORBIDDEN, OWNER_REQUIRED);
+        }
+        byte[] raw = AgentIssueReportController.readBounded(request, MAX_BODY_BYTES);
+        SubmitRequest body = null;
+        if (raw.length > 0) {
+            try {
+                body = objectMapper.readValue(raw, SubmitRequest.class);
+            } catch (JsonProcessingException ex) {
+                throw new ApiException(400, ReefErrorCode.INVALID_INPUT, "请求体不是合法的 JSON");
+            }
         }
         if (body == null || body.yaml() == null || body.yaml().isBlank()) {
             throw new ApiException(400, ReefErrorCode.INVALID_INPUT, "yaml 不能为空");

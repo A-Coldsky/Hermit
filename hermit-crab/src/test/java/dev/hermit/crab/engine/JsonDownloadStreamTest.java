@@ -576,6 +576,29 @@ class JsonDownloadStreamTest {
         }
     }
 
+    @Test
+    void leadingWhitespaceExceedingCompactLimitIsRejected() {
+        JsonDownloadStream.Config cfg = new JsonDownloadStream.Config(
+                JsonFilePath.parse("$.file"), null, null);
+        String hugeWs = " ".repeat(2048) + "{\"file\":\"QQ==\"}";
+        assertThatThrownBy(() -> JsonDownloadStream.parse(
+                new StringReader(hugeWs),
+                cfg,
+                () -> {
+                    throw new AssertionError("should not open spool");
+                },
+                1024,
+                "GET",
+                "/export",
+                200))
+                .isInstanceOf(RuleProblem.class)
+                .satisfies(ex -> {
+                    RuleProblem p = (RuleProblem) ex;
+                    assertThat(p.code).isEqualTo(ErrorCode.UPSTREAM_ERROR);
+                    assertThat(p.summary).contains("5MB");
+                });
+    }
+
     private static ExecutionResult call(RuleEngine engine, String conch, String action) {
         return engine.execute(EngineTestSupport.request(
                 Origin.LOCAL, conch, action, "alice", Map.of(),

@@ -142,6 +142,9 @@ final class JsonDownloadStream {
                 return new Result(leadingWs.toString(), null, null, null, null, null);
             }
             if (isJsonWs(c)) {
+                if (leadingWs.length() >= maxCompactBodyBytes) {
+                    throw new RuleProblem(ErrorCode.UPSTREAM_ERROR, "响应体超过 5MB", method, path, status);
+                }
                 leadingWs.append((char) next());
             } else {
                 break;

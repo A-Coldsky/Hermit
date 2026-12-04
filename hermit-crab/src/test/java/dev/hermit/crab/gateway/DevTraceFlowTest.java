@@ -750,6 +750,61 @@ class DevTraceFlowTest {
         }
     }
 
+    /** 回归：仅存在于 dev_traces（无 call_logs）且因锁等待或执行超时中止时，控制台详情应返回失败、TIMEOUT、耗时和 LOCAL source。 */
+    @Test
+    void devTraceOnlyDetailSurfacesTimeoutOutcomeAndLocalSource() throws Exception {
+        CrabRuntime runtime = CrabRuntime.open(
+                new CrabPaths(temp.resolve("devtrace-only-timeout")),
+                CrabConfig.defaults().withListen("127.0.0.1", 0).withMcpDirectLimit(40));
+        CrabHttpServer server = new CrabHttpServer(runtime);
+        try {
+            server.start();
+            runtime.debug().setEnabled(true, Actors.CONSOLE);
+            java.time.Instant expires = java.time.Instant.now().plusSeconds(3600);
+            String lockTimeoutBody = ApiJson.write(Map.of(
+                    "kind", "http",
+                    "lockWaitMs", 1234,
+                    "timeout", Map.of("reason", "account_lock", "waitMs", 1234),
+                    "outcome", Map.of("ok", false, "errorCode", "TIMEOUT", "timedOut", true, "durationMs", 1234),
+                    "steps", List.of()));
+            runtime.devTraces().save(new DevTraceStore.NewTrace(
+                    "trace-lock-to", Origin.LOCAL, "local_echo", "alice", DevTraceStore.TEST_LOGIN_ACTION,
+                    expires, lockTimeoutBody));
+
+            String deadlineTimeoutBody = ApiJson.write(Map.of(
+                    "kind", "http",
+                    "timeout", Map.of("reason", "deadline", "elapsedMs", 4500),
+                    "steps", List.of(Map.of("index", 0, "type", "request", "durationMs", 4500, "timedOut", true))));
+            runtime.devTraces().save(new DevTraceStore.NewTrace(
+                    "trace-dead-to", Origin.LOCAL, "local_echo", "alice", DevTraceStore.TEST_LOGIN_ACTION,
+                    expires, deadlineTimeoutBody));
+
+            HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+            String crab = "http://127.0.0.1:" + server.port();
+
+            Reply lockDetail = get(http, crab, "/console/api/calls/trace-lock-to");
+            assertThat(lockDetail.status).as(lockDetail.body).isEqualTo(200);
+            JsonNode lockData = lockDetail.json.path("data");
+            assertThat(lockData.path("success").asBoolean()).isFalse();
+            assertThat(lockData.path("errorCode").asText()).isEqualTo("TIMEOUT");
+            assertThat(lockData.path("errorMessage").asText()).isEqualTo("等待账号锁超时");
+            assertThat(lockData.path("durationMs").asLong()).isEqualTo(1234L);
+            assertThat(lockData.path("source").asText()).isEqualTo("LOCAL");
+
+            Reply deadlineDetail = get(http, crab, "/console/api/calls/trace-dead-to");
+            assertThat(deadlineDetail.status).as(deadlineDetail.body).isEqualTo(200);
+            JsonNode deadlineData = deadlineDetail.json.path("data");
+            assertThat(deadlineData.path("success").asBoolean()).isFalse();
+            assertThat(deadlineData.path("errorCode").asText()).isEqualTo("TIMEOUT");
+            assertThat(deadlineData.path("errorMessage").asText()).isEqualTo("执行超时");
+            assertThat(deadlineData.path("durationMs").asLong()).isEqualTo(4500L);
+            assertThat(deadlineData.path("source").asText()).isEqualTo("LOCAL");
+        } finally {
+            server.close();
+            runtime.close();
+        }
+    }
+
     private static void assertTraceOmitted(HttpResponse<String> response) {
         assertThat(response.statusCode()).as(response.body()).isEqualTo(409);
         assertThat(response.headers().firstValue("X-Hermit-Trace")).isEmpty();

@@ -265,6 +265,49 @@ class BusinessErrorEngineTest {
                 """;
     }
 
+    @Test
+    void businessMessageRuntimeStripsSecretRootsAndTaintedVars() {
+        String yaml = """
+                conch: biz_secret_guard
+                version: 1.0.0
+                driver: http
+                min_crab_version: 1.15.0
+                title: 业务拒绝秘密隔离
+                description: 即使绕过静态校验，运行时 businessMessage 也剥离 credential/login/tainted 变量
+                base_url: %s
+                credentials:
+                  password: {type: secret, required: true}
+                actions:
+                  tainted_msg:
+                    title: 污点变量消息
+                    description: 尝试在 message 引用经 set 派生的凭证
+                    method: POST
+                    input: {}
+                    steps:
+                      - request: {method: POST, path: /api/empty_title}
+                      - set: {leaked: "{{credential.password | base64}}"}
+                      - assert:
+                          equals: {code: "0"}
+                          on_fail: business_error
+                          message: "{{leaked}}"
+                    output: {ok: {type: string, description: 结果, value: ok}}
+                    examples: [{input: {}, output: {ok: ok}}]
+                    notes: 测试
+                    related: []
+                """.formatted(base);
+        ConchDoc doc = ConchParser.parse(yaml);
+        try (SessionManager sessions = new SessionManager()) {
+            RuleEngine engine = engine(sessions, doc);
+            ExecutionResult res = run(engine, doc, "tainted_msg");
+            assertThat(res.success()).isFalse();
+            assertThat(res.error().code()).isEqualTo(ErrorCode.INVALID_INPUT);
+            String encoded = java.util.Base64.getEncoder()
+                    .encodeToString("pass  word 1".getBytes(StandardCharsets.UTF_8));
+            assertThat(res.error().message()).isEqualTo(RuleEngine.BUSINESS_REJECTED);
+            assertThat(res.error().message()).doesNotContain(encoded).doesNotContain("pass  word 1");
+        }
+    }
+
     private RuleEngine engine(SessionManager sessions, ConchDoc doc) {
         ConchRegistry registry = new ConchRegistry();
         registry.put(doc, Origin.LOCAL);

@@ -186,6 +186,21 @@ class AuthenticatorEngineTest {
             reply(exchange, 200, "{\"value\":\"sub-data\"}");
             return;
         }
+        if (path.equals("/oa/exchange")) {
+            exchange.getRequestBody().readAllBytes();
+            byte[] html = "<html><meta name=\"csrf\" content=\"oa-csrf-9999\"/><body>unextracted-raw-ticket-8888</body></html>"
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "text/html; charset=utf-8");
+            exchange.sendResponseHeaders(200, html.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(html);
+            }
+            return;
+        }
+        if (path.equals("/oa/data")) {
+            reply(exchange, 200, "{\"ok\":true}");
+            return;
+        }
         if (path.equals("/cas")) {
             if (oaRejectsTickets || !pendingTickets.remove(query.replace("ticket=", ""))) {
                 reply(exchange, 403, "{\"error\":\"bad ticket\"}");
@@ -855,6 +870,71 @@ class AuthenticatorEngineTest {
             assertThat(resumedData.get("exported")).isEqualTo(List.of("access_token"));
         } finally {
             wantsOtp = false;
+        }
+    }
+
+    @Test
+    void cookieOnlyAuthExchangeResponseBodyIsMaskedInDevTrace() {
+        try (Fixture fixture = new Fixture()) {
+            // 仅凭 Cookie 换票（请求模板里不出现 credential.* / auth.*），响应体里的未提取敏感内容也必须按凭证正文打码。
+            String cookieExchange = """
+                    conch: biz_oa
+                    version: 1.0.0
+                    driver: http
+                    min_crab_version: 1.13.0
+                    title: 业务系统
+                    description: 仅凭 Cookie 换票
+                    base_url: %s
+                    auth:
+                      use: corp_sso
+                      exchange:
+                        - request:
+                            method: POST
+                            path: /oa/exchange
+                            json: { mode: cookie_only }
+                        - extract:
+                            oa_token: { css: "meta[name=csrf]", attr: content }
+                    actions:
+                      ping:
+                        title: 查询
+                        description: 业务查询
+                        input: {}
+                        steps:
+                          - request:
+                              method: GET
+                              path: /oa/data
+                              headers: { X-OA-Token: "{{login.oa_token}}" }
+                          - extract:
+                              ok: { jsonpath: "$.ok" }
+                        output:
+                          ok: { type: boolean, description: 状态 }
+                        examples: [{ input: {}, output: { ok: true } }]
+                        notes: 测试
+                        related: []
+                    """.formatted(oaUrl);
+            fixture.install(cookieExchange);
+            java.util.concurrent.atomic.AtomicReference<String> capturedTrace = new java.util.concurrent.atomic.AtomicReference<>();
+            fixture.engine.bindDevTraceSink(new DevTraceSink() {
+                @Override
+                public DevTraceDraft open(ExecutionRequest request) {
+                    return new DevTraceDraft(java.time.Instant.parse("2026-12-03T00:00:00Z"));
+                }
+
+                @Override
+                public void save(ExecutionRequest request, java.time.Instant expiresAt, String body) {
+                    capturedTrace.set(body);
+                }
+            });
+            ExecutionResult res = fixture.engine.execute(
+                    fixture.request(new SessionKey(Origin.LOCAL, "biz_oa", "main"), "ping"));
+            assertThat(res.success()).as(String.valueOf(res.error())).isTrue();
+            String trace = capturedTrace.get();
+            assertThat(trace).isNotNull();
+            assertThat(trace).contains("\"phase\":\"exchange\"");
+            assertThat(trace).contains("\"credentialBearing\":true");
+            assertThat(trace).contains("登录响应正文已隐藏");
+            assertThat(trace).doesNotContain("oa-csrf-9999");
+            assertThat(trace).doesNotContain("unextracted-raw-ticket-8888");
         }
     }
 

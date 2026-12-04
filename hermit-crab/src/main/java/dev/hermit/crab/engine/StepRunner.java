@@ -183,7 +183,7 @@ final class StepRunner {
                     spec, vars, cookies, expectPrefix, client, afterExchange, base, deadlineNanos, capture, reach,
                     auth ? List.of() : expiredWhen, extraSecrets);
             case "extract" -> extract(spec, step.def(), vars, deadlineNanos, capture, auth, taintedVars);
-            case "assert" -> check(spec, vars, cookies, base, reach, capture, !auth);
+            case "assert" -> check(spec, vars, cookies, base, reach, capture, !auth, taintedVars);
             case "set" -> set(spec, step.def(), vars, capture, auth, taintedVars);
             case "script" -> script(spec, vars, deadlineNanos, capture, libraries, auth, taintedVars);
             default -> throw new RuleProblem(
@@ -202,14 +202,14 @@ final class StepRunner {
         return copy;
     }
 
-    /** 上游的错误文字。变量取不到或渲染出空白时只给固定的开头，不把这次失败变成规则失配。 */
-    private String businessMessage(Object raw, Map<String, Object> vars) {
+    /** 上游的错误文字。变量取不到或渲染出空白时只给固定的开头，不把这次失败变成规则失配；渲染视图剥离秘密根与污点变量。 */
+    private String businessMessage(Object raw, Map<String, Object> vars, Set<String> taintedVars) {
         if (raw == null) {
             return RuleEngine.BUSINESS_REJECTED;
         }
         String text;
         try {
-            text = Values.text(templates.render(raw, vars));
+            text = Values.text(templates.render(raw, safeMessageVars(vars, taintedVars)));
         } catch (RuntimeException ex) {
             return RuleEngine.BUSINESS_REJECTED;
         }
@@ -219,6 +219,27 @@ final class StepRunner {
             return RuleEngine.BUSINESS_REJECTED;
         }
         return RuleEngine.BUSINESS_REJECTED + "：" + text;
+    }
+
+    private static Map<String, Object> safeMessageVars(Map<String, Object> vars, Set<String> taintedVars) {
+        LinkedHashMap<String, Object> copy = new LinkedHashMap<>();
+        if (vars == null) {
+            return copy;
+        }
+        for (Map.Entry<String, Object> entry : vars.entrySet()) {
+            String key = entry.getKey();
+            if ("credential".equals(key) || "login".equals(key)) {
+                continue;
+            }
+            if (entry.getValue() instanceof HttpCalls.SecretSource) {
+                continue;
+            }
+            if (taintedVars != null && taintedVars.contains(key)) {
+                continue;
+            }
+            copy.put(key, entry.getValue());
+        }
+        return copy;
     }
 
     /** code、use 和 credential 是字面量。into 和 timeout_ms 仍走模板。 */
@@ -538,7 +559,9 @@ final class StepRunner {
             return false;
         }
         for (String path : paths) {
-            if (referencesName(path, "login") || referencesAny(path, taintedVars)) {
+            if (referencesName(path, "login")
+                    || referencesName(path, "credential")
+                    || referencesAny(path, taintedVars)) {
                 return true;
             }
         }
@@ -552,7 +575,9 @@ final class StepRunner {
         Object from = spec.get("from");
         if (from != null) {
             String source = Values.text(from);
-            if ("login".equals(source) || (tainted != null && tainted.contains(source))) {
+            if ("login".equals(source)
+                    || "credential".equals(source)
+                    || (tainted != null && tainted.contains(source))) {
                 return true;
             }
         }
@@ -629,7 +654,8 @@ final class StepRunner {
             URI base,
             AuthReach reach,
             boolean capture,
-            boolean allowSessionExpired
+            boolean allowSessionExpired,
+            Set<String> taintedVars
     ) {
         boolean sessionExpiredOnFail = false;
         boolean businessErrorOnFail = false;
@@ -732,7 +758,7 @@ final class StepRunner {
             }
             if (businessErrorOnFail) {
                 throw new RuleProblem(
-                        ErrorCode.INVALID_INPUT, businessMessage(spec.get("message"), vars), null, null, null);
+                        ErrorCode.INVALID_INPUT, businessMessage(spec.get("message"), vars, taintedVars), null, null, null);
             }
             fail(ex.summary);
         }

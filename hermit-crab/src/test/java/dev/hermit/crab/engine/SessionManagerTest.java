@@ -1288,6 +1288,56 @@ class SessionManagerTest {
         }
     }
 
+    @Test
+    void joinUnderJarWriteLockDoesNotDeadlockWithConcurrentEnsureStateUnbind() throws Exception {
+        MemoryShared shared = new MemoryShared();
+        SessionKey biz = new SessionKey(Origin.LOCAL, "biz_oa", "alice");
+        SessionKey auth = new SessionKey(Origin.LOCAL, "sso_auth", "alice");
+        shared.bind("auth:1", biz, auth);
+        try (SessionManager sessions = new SessionManager(
+                new NopSessionPersistence(), new NopLoginSnapshotStore(), shared,
+                EngineSettings.defaults(), Clock.systemUTC())) {
+            java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+            try {
+                for (int round = 0; round < 30; round++) {
+                    shared.bind("auth:" + round, biz, auth);
+                    java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+                    java.util.concurrent.Future<?> t1 = pool.submit(() -> {
+                        try {
+                            start.await();
+                            if (sessions.tryLock(biz, System.nanoTime() + TimeUnit.SECONDS.toNanos(2))) {
+                                try {
+                                    sessions.join(biz, auth);
+                                } finally {
+                                    sessions.unlock(biz);
+                                }
+                            }
+                        } catch (InterruptedException ex) {
+                            Thread.currentThread().interrupt();
+                        }
+                    });
+                    java.util.concurrent.Future<?> t2 = pool.submit(() -> {
+                        try {
+                            start.await();
+                            shared.unbind(auth);
+                            sessions.rebound(auth);
+                            if (sessions.tryLock(auth, System.nanoTime() + TimeUnit.SECONDS.toNanos(2))) {
+                                sessions.unlock(auth);
+                            }
+                        } catch (InterruptedException ex) {
+                            Thread.currentThread().interrupt();
+                        }
+                    });
+                    start.countDown();
+                    t1.get(5, TimeUnit.SECONDS);
+                    t2.get(5, TimeUnit.SECONDS);
+                }
+            } finally {
+                pool.shutdownNow();
+            }
+        }
+    }
+
     private static final class MemoryShared implements SharedSessions {
         private final java.util.concurrent.ConcurrentHashMap<SessionKey, String> bound =
                 new java.util.concurrent.ConcurrentHashMap<>();

@@ -57,6 +57,8 @@ export const configAuditLabels: Record<string, { text: string; tone: 'success' |
   IDENTITY_DELETED: { text: '删除身份', tone: 'danger' },
   IDENTITY_BOUND: { text: '账号绑定身份', tone: 'success' },
   IDENTITY_UNBOUND: { text: '账号解除身份', tone: 'warning' },
+  AUTH_BOUND: { text: '账号绑定授权器', tone: 'success' },
+  AUTH_UNBOUND: { text: '账号解除授权器', tone: 'warning' },
   DEBUG_CHANGED: { text: '切换调试', tone: 'info' },
   TEST_LOGIN: { text: '测试登录', tone: 'info' },
   CONSOLE_LOGIN: { text: '控制台登录', tone: 'info' },

@@ -407,6 +407,12 @@ public final class CrabHttpServer implements AutoCloseable {
                         handedOver = true;
                         saved = runtime.fileStage().finishUploadTicket(
                                 ticketToken, in, name, uploaded.getContentType());
+                    } finally {
+                        try {
+                            uploaded.delete();
+                        } catch (IOException ignored) {
+                            // 临时文件会在重启时由暂存区统一清理。
+                        }
                     }
                 } finally {
                     if (!handedOver) {

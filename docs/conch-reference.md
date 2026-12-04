@@ -101,7 +101,7 @@
 - `1.15.0`：能力步骤 `assert` 的 `on_fail: business_error` 或 `message`（否则 message 为「使用 assert 的 on_fail: business_error 或 message 时 min_crab_version 必须不低于 1.15.0」）。
 - `1.16.0`：`driver: http` 的 `input_files.<参数>.*`（及脚本中的 `vars.input_files`）、request 的 `body_file` 或 `download.fallback_text_types`（`driver: mcp` 以及 `auth.steps`/`alive_check`/`auth.exchange` 不能用）。
 - `1.17.0`：`driver: http` 的 `download.from_json`（及可选 `filename_json`、`content_type_json`，单遍流式把 JSON 字段里的 Base64 或 Data URI 解码存入文件暂存区，`driver: mcp` 以及 `auth.steps`/`alive_check`/`auth.exchange` 不能用）。
-- `1.18.0`：`extract.parse: xml`、`extract.from` 点/下标路径、`ask`（`kind: image`）的 `from` 变量 Base64/Data URI 验证码图、`repeat.delay_ms`、`request.retry.on` 的 `429`、模板过滤器布尔字面量（`true`/`false`），以及脚本里的 `hermit.desEncrypt`、`hermit.desDecrypt`、`hermit.des3Encrypt`、`hermit.des3Decrypt` 与 `AES/CBC/NoPadding`、`AES/ECB/NoPadding`；并且 `min_crab_version` 不低于 1.18.0 的包会对省略 `value` 的隐式 `output` 字段校验前置变量声明。
+- `1.18.0`：`extract.parse: xml`、`extract.from` 点/下标路径、`ask`（`kind: image`）的 `from` 变量 Base64/Data URI 验证码图、`repeat.delay_ms`、`request.retry.on` 的 `429`、模板与 `upstream.headers` 过滤器布尔字面量（`true`/`false`），以及脚本里的 `hermit.desEncrypt`、`hermit.desDecrypt`、`hermit.des3Encrypt`、`hermit.des3Decrypt` 与 `AES/CBC/NoPadding`、`AES/ECB/NoPadding`；并且 `min_crab_version` 不低于 1.18.0 的包会对模板、`extract.filter` 与 `upstream.headers` 中未知过滤器或参数个数不符报错误（更低版本报警告）、对省略 `value` 的隐式 `output` 字段校验前置变量声明，并限制 `auth.steps`/`auth.exchange` 内的 `login.*` 仅引用 `auth.cookies` 映射名或 `assert.cookie_exists` 声明名。
 
 ### 令牌
 
@@ -114,7 +114,7 @@
 - **大小与保存失败**：快照写不进 JSON 时 message 为「登录快照无法保存」，不写出快照内容，`failedStepIndex` 是当前登录步骤。单个快照的 JSON 超过 32KB 时这次登录失败，message 为「登录变量超过 32KB」，`failedStepIndex` 为 null，不落库。
 - **缺值补登与脱敏**：升级后这张表是空的，没有回填；下一次调用如果快照和 Cookie 都没有这个名字，会在账号锁里再登录一次，并且发生在渲染 `alive_check` 和任何能力请求之前。登录成功后仍然没有，错误是 `AUTH_FAILED`，message 为「登录没有建立变量 名字」。这次调用已经读到的登录值，以及每次替换快照之前和之后的值，在会话失效清掉快照之后仍然打码，包括 URL 编码形式。
 
-`{{login.名字}}` 必须由登录步骤声明（extract、set、script.into，或 `cookie_exists` 的值本身是模板标识符），或由 `auth.cookies` 的键声明。否则是 `UNDECLARED_VARIABLE`，message 为「引用了未声明的登录变量 名字」，不是「引用了未定义的变量」。`{{login.名字 | default(...)}}` 是 `LOGIN_DEFAULT`，message 为「不能用 default 包裹登录变量 login.名字」。返回值模板引用 `login` 是 `LOGIN_IN_OUTPUT`，message 为「返回值不得引用登录变量」。`login` 是保留变量，extract、set、script.into 不能写它，Reef 上传和 Crab 载入都检查，message 为「不能写入保留变量 login」。裸的 `{{token}}`（token 只在登录步骤里声明）仍是「能力不能引用登录步骤里的变量。」；带 `default` 仍是警告「能力引用登录步骤变量，运行时为空串；令牌请声明成凭证」。
+`{{login.名字}}` 必须由登录步骤声明（extract、set、script.into，或 `cookie_exists` 的值本身是模板标识符），或由 `auth.cookies` 的键声明（`min_crab_version` 不低于 1.18.0 时，登录步骤 `auth.steps` 与换票步骤 `auth.exchange` 内部应直接写 `{{名字}}`，其 `login.*` 仅允许引用 `auth.cookies` 映射名或 `assert.cookie_exists` 声明名）。否则是 `UNDECLARED_VARIABLE`，message 为「引用了未声明的登录变量 名字」，不是「引用了未定义的变量」。`{{login.名字 | default(...)}}` 是 `LOGIN_DEFAULT`，message 为「不能用 default 包裹登录变量 login.名字」。返回值模板引用 `login` 是 `LOGIN_IN_OUTPUT`，message 为「返回值不得引用登录变量」。`login` 是保留变量，extract、set、script.into 不能写它，Reef 上传和 Crab 载入都检查，message 为「不能写入保留变量 login」。裸的 `{{token}}`（token 只在登录步骤里声明）仍是「能力不能引用登录步骤里的变量。」；带 `default` 仍是警告「能力引用登录步骤变量，运行时为空串；请改用 {{login.<名字>}}，固定令牌才声明成凭证」。
 
 用了 `{{login...}}` 或非空 `auth.cookies` 的包，`min_crab_version` 必须不低于 1.3.0，否则 `MIN_CRAB_VERSION`，message 为「使用 login 或 auth.cookies 时 min_crab_version 必须不低于 1.3.0」。用了 `ask` 时必须不低于 1.4.0，message 为「使用 ask 时 min_crab_version 必须不低于 1.4.0」。`driver: mcp` 仍不能写 `auth`。
 
@@ -541,7 +541,7 @@ actions:
 conch: vendor_crm
 version: 1.0.0
 driver: mcp
-min_crab_version: 1.17.0
+min_crab_version: 1.18.0
 title: 客户系统
 description: 源站提供的 MCP 服务。
 credentials: {}
@@ -559,7 +559,7 @@ actions:
       - input: {}
         output: {}
     notes: 只读查询。
-    related: [search_customer]
+    related: []
 ```
 
 ### MCP 包的字段限制与本地刷新
@@ -596,7 +596,7 @@ actions:
 
 缺 `examples` 是警告 `MISSING_EXAMPLES`，不是错误。省略 `notes` 或 `related` 的原有警告仍在；显式 `related: []` 不报「缺少 related」。描述警告 `MCP_DESCRIPTION` 不拦发布：UTF-8 超过 2 KiB，含控制字符、零宽字符或 ANSI，含 `<IMPORTANT>` 一类标签，「忽略之前的指令」或英文同类句子，以及夹带 URL。刷新只在新工具的描述和标题上去掉控制字符、零宽字符和 ANSI，并截到 2 KiB；已有描述原样保留，URL 和「忽略之前的指令」也留下。
 
-`min_crab_version` 低于 1.1.0 是 `MIN_CRAB_VERSION`，message 为「driver 为 mcp 时 min_crab_version 必须不低于 1.1.0」。Reef 上传的校验上下文没有当前 Crab 版本，所以 1.1.0 的包可以上传。当前 Crab 兼容版本是 1.18.0，可以载入 1.1.0 至 1.18.0 的 mcp 包。要求 1.0.0 的 mcp 包在当前 Crab 上只报必须不低于 1.1.0；要求高于 1.18.0 时会报高于当前 Crab。请求头模板用了 `xml_escape` 时还要不低于 1.7.0；使用了 `groups` 或 action 的 `group` 时还要不低于 1.10.0。
+`min_crab_version` 低于 1.1.0 是 `MIN_CRAB_VERSION`，message 为「driver 为 mcp 时 min_crab_version 必须不低于 1.1.0」。Reef 上传的校验上下文没有当前 Crab 版本，所以 1.1.0 的包可以上传。当前 Crab 兼容版本是 1.18.0，可以载入 1.1.0 至 1.18.0 的 mcp 包。要求 1.0.0 的 mcp 包在当前 Crab 上只报必须不低于 1.1.0；要求高于 1.18.0 时会报高于当前 Crab。请求头模板用了引号下标时须不低于 1.6.0，用了 `xml_escape` 时须不低于 1.7.0，使用了 `groups` 或 action 的 `group` 时须不低于 1.10.0，请求头模板过滤器用了布尔字面量时须不低于 1.18.0（且 1.18.0 及以上对请求头模板中的未知过滤器或参数个数不符报错误，更低版本报警告）。
 
 `GET /diff` 的 `toolChanges` 比较两个已上传版本，不连上游。同一 action 的上游名、schema 摘要、描述、`mcp.read_only` 或有效破坏性有变化时为 `changed`。只改标题不是工具变化。schema 键顺序不同不是变化。HTTP 包的 `toolChanges` 是空数组。新增错误码只有 `MCP_UPSTREAM`、`MCP_SCHEMA_REF`、`MCP_HEADER`、`MCP_DESCRIPTION`、`MCP_NO_ACTIONS`。
 
@@ -966,7 +966,7 @@ auth:
 
 - **声明与字段**：`ask` 只用于登录，一个登录最多两个。字段只有 `into`、`kind`、`label`，以及可选的 `from`（1.18.0 起，仅 `kind: image`）、`hint`、`timeout_s`，未知字段拒绝。`into` 是模板标识符，不能是保留名，也不能和前面已经声明的名字重复；后面的登录步骤写 `{{into}}`，能力步骤不能写这个名字，它也不进登录快照。`kind` 是 `image` 或 `code`：`image` 未写 `from` 时前一步必须是 `request`，那次响应就是验证码图片；1.18.0 起写 `from: <变量名或路径>`（不写 `{{ }}`，如 `from: captcha_img` 或 `from: data.img`）可直接解码变量中的 Base64 或 `data:image/...;base64,...` 验证码图，不再要求前一步是 `request`（适用于 JSON 返回验证码图的接口，写了 `from` 时控制台不提供重发前一步按钮）。两种来源都只认 PNG、JPEG、GIF、WebP 的魔数、最大 512 KiB，SVG 和超限都是 `AUTH_FAILED`，不进入等待。`label` 必填；`hint` 可选、UTF-8 不超过 256 字节；`timeout_s` 可选、60 到 900 的整数、缺省 300。用了 `ask` 时 `min_crab_version` 不低于 1.4.0，用了 `ask.from` 时不低于 1.18.0。
 - **暂停与续登**：执行到 `ask` 就放开账号锁，调用返回 409 `LOGIN_INPUT_REQUIRED`（不进幂等缓存）。规则包没变时，同一账号再次调用不再重跑登录，仍是这个错误，message 末尾是控制台账号页 `/console/conches/{包名}`。规则包版本或内容已经变了时，这次调用丢掉等待并按新版本从头登录；控制台提交或重发遇到同一变化仍是 409 `CONFLICT`「规则包已经更新，请重新登录」。用户在控制台提交后，从下一步接着跑完剩余登录步骤；失败不记入连续登录失败，并丢掉这次等待。
-- **重发、容量与脱敏**：图片可以换，短信可以重发：图片至少间隔 2 秒、最多 10 次，验证码至少间隔 60 秒、最多 3 次；没到间隔或次数用完都是 409 `CONFLICT`，次数还没用完时 `canResend` 仍是 true，`resendAfter` 是剩余冷却秒数。进程内最多同时等 64 个账号，再多就丢掉最早的一条；重启、过期、删账号、改凭证、作废会话或 Reef 停用都会丢掉对应的等待。待输入记录不保存 `input`、`credential`、`config`、`now`、`login`，接着登录用这次请求现取的凭证和配置；`response` 留下，`image` 前一步的 `response.body` 仍是空串且正文不留在追踪里。用户提交的值，以及接着登录一开始从冻结变量收进打码名单的字符串，长度达到 4 才打码：后面的步骤失败时，步骤日志、错误和开发者追踪里的原文和 URL 编码都换成 `***`。
+- **重发、容量与脱敏**：图片可以换，短信可以重发：图片至少间隔 2 秒、最多 10 次，验证码至少间隔 60 秒、最多 3 次；没到间隔或次数用完都是 409 `CONFLICT`，次数还没用完时 `canResend` 仍是 true，`resendAfter` 是剩余冷却秒数。进程内最多同时等 64 个账号，再多就丢掉最早的一条；重启、过期、删账号、改凭证、作废会话或 Reef 停用都会丢掉对应的等待。待输入记录不保存 `input`、`credential`、`config`、`now`、`login`；`ask.from` 引用的顶层 Base64 图片变量也不会写入登录快照或留在待输入冻结变量中（避免较大的 Base64 验证码图触发登录快照 32KB 上限），接着登录用这次请求现取的凭证和配置；`response` 留下，`image` 前一步的 `response.body` 仍是空串且正文不留在追踪里。用户提交的值，以及接着登录一开始从冻结变量收进打码名单的字符串，长度达到 4 才打码：后面的步骤失败时，步骤日志、错误和开发者追踪里的原文和 URL 编码都换成 `***`。
 
 ### request（请求与编码）
 
@@ -1059,9 +1059,9 @@ auth:
 | --- | --- |
 | `times` | 必填。失败后再试的次数，1 到 3。`times: 2` 最多一共发 3 次 |
 | `delay_ms` | 可选。两次之间等多久，0 到 5000，默认 0 |
-| `on` | 可选。哪些失败要再试：`timeout`（这一步的 `timeout_ms` 到了）、`connect`（连不上或连接中断）、`429`（1.18.0 起，限流重试，响应带 `Retry-After` 秒数或 HTTP 日期头时优先按它等待且不超过 5000 毫秒与剩余超时）、500 到 599 的状态码（数字）。默认 `[timeout, connect, 502, 503, 504]` |
+| `on` | 可选。哪些失败要再试：`timeout`（这一步的 `timeout_ms` 到了）、`connect`（连不上或连接中断）、`429`（1.18.0 起，限流重试）、500 到 599 的状态码（数字）。收到 `429` 或 `503` 且响应带 `Retry-After` 秒数或 HTTP 日期头时，优先按它等待（不超过 5000 毫秒与剩余超时）。默认 `[timeout, connect, 502, 503, 504]` |
 
-`retry` 只能写在 GET、HEAD 请求上。会重复提交的请求不能自动再试；能力确实可以重复提交时，在能力上写 `idempotent: true`，这个能力里的其它方法才能写 `retry`。登录步骤里只有 GET、HEAD 能写，`alive_check` 不能写。
+`retry` 只能写在 GET、HEAD 请求上。会重复提交的请求不能自动再试；能力确实可以重复提交或仅做查询时，在能力上写 `idempotent: true` 或 `mcp.read_only: true`，这个能力里的其它方法才能写 `retry`。登录步骤里只有 GET、HEAD 能写，`alive_check` 不能写。
 
 次数用完后，按最后一次的结果继续：还是失败就按原来的方式失败。再试之前如果剩下的能力时间不够等 `delay_ms`，不再试。能力总超时到了不算 `timeout`，调用直接失败。连接复用失败时 GET 自动再发一次的行为不变，不占 `times`。
 
@@ -1082,7 +1082,7 @@ auth:
 | `retry: 3` | `retry: {times: 3}` |
 | `retry` 写在步骤外层或能力上 | 写在 `request:` 里面，和 `method` 同一层 |
 | `on: ["503"]` | 状态码写数字：`on: [503]` |
-| POST 上写 `retry` | 只用于 GET、HEAD；能力可以重复提交时写 `idempotent: true` |
+| POST 上写 `retry` | 只用于 GET、HEAD；能力可重复提交或只读查询时写 `idempotent: true` 或 `mcp.read_only: true` |
 
 开发追踪：`if` 记一条 `conditions`（用到的判断键）、`result` 和 `branch`（`then`、`else`，或没有可走的分支时 `none`）；`repeat` 结束时记一条 `rounds`、`stopped`（`until` 或 `max`）、`incomplete`（等于 `loop.truncated`）和 `collected`（每个汇总变量的条数）。子步骤各自记录，下标是外层那一步的下标，循环里的带 `round`。调用记录里 `if`、`repeat` 连同子步骤只占一条，类型是 `if` 或 `repeat`，耗时是整步的；子步骤失败时这一条是失败的那个子步骤。重试过的 request 带 `retries`，每次一项 `{attempt, reason}`。调用失败时，`failedStepIndex` 是外层那一步的下标，`failedStepType` 是实际失败的子步骤类型。
 
@@ -1302,7 +1302,7 @@ steps:
 - **路径与引号下标**：模板如 `{{input.page}}`、`{{credential.password | md5}}`、`{{config.base_url}}`、`{{items}}`、`{{response.headers['content-type']}}`。路径用 `.` 取字段、用 `[0]` 取列表元素；键名含连字符等非标识符字符时用点号加引号下标（单引号或双引号均可），`{{response.headers.content-type}}` 会在连字符处断开而不合法。`response.headers` 头名为小写且查找忽略大小写（如 `{{response.headers.ETag}}` 读到 `etag`）；没有该头时报「路径不存在」（不带值或正文）。根上直接写 `row['a-b']` 或 `items[0]` 会按整段路径找变量；`credential`、`login`、`config`、`input`、`input_files`、`now` 后直接写方括号不能保存（如 `credential['password']` 或 `login[0]`），message 为「这里请用点号」。用了引号下标时 `min_crab_version` 必须不低于 1.6.0（`MIN_CRAB_VERSION`「使用引号下标时 min_crab_version 必须不低于 1.6.0」），头名忽略大小写不另设门槛。校验阶段会静态核对模板和 `extract.filter` 中的过滤器名与参数个数（1.18.0 及以上为错误，1.18.0 以下为警告），同时对 `input.*.default` 中误写 `{{...}}`（入参默认值不做模板渲染）给出告警。
 - **摘要与编码过滤器**：`md5`、`sha256`（对 UTF-8 文本做摘要输出小写十六进制）、`base64`、`urlencode`、`trim` 均不接受参数，接受字符串、数字（十进制文本）和布尔（`true`/`false`）；传入 Map、List 或其他非文本会失败，句子是「md5 需要文本，得到的是对象」（过滤器名换成实际名称，不写出对象内容，不设版本门槛）。
 - **`default`、`date`、`rsa` 与 `xml_escape`**：
-  - `default`：需要一个后备值，只在原值是 null 或空串时替换；只含空白的字符串、`0`、`false` 和空列表保持原值（空白要先 `trim`）。采用惰性求值：主值存在且非空时不求值默认参数，链式回退（如 `{{ a | default(b) | default('N/A') }}`）中 `b` 缺失时也会安全继续落到 `'N/A'`。1.18.0 起过滤器参数支持布尔字面量 `true`/`false`（如 `{{ flag | default(false) }}`，用了布尔字面量时 `min_crab_version` 须不低于 1.18.0）。
+  - `default`：需要一个后备值，只在原值是 null 或空串时替换；只含空白的字符串、`0`、`false` 和空列表保持原值（空白要先 `trim`）。采用惰性求值：主值存在且非空时不求值默认参数，链式回退（如 `{{ a | default(b) | default('N/A') }}`）中 `b` 缺失时也会安全继续落到 `'N/A'`；后备值也可写 `now` 配合日期过滤器使用（如 `{{ input.day | default(now) | date('yyyy-MM-dd') }}`）。1.18.0 起过滤器参数支持布尔字面量 `true`/`false`（如 `{{ flag | default(false) }}`，用了布尔字面量时 `min_crab_version` 须不低于 1.18.0）。
   - `date`：需要输出格式；值可以是 `now`，或文本 `yyyy-MM-dd`、`yyyy-M-d`、`yyyy/MM/dd`、`yyyy/M/d`、`yyyy-MM-dd HH:mm`、`yyyy/MM/dd HH:mm`、`yyyy-MM-dd HH:mm:ss`、`yyyy/MM/dd HH:mm:ss`、`yyyy年M月d日`、`yyyyMMdd` 以及 ISO-8601（如 `2026-03-04T08:00:00Z`、带偏移量或本地日期时间）；非文本报「日期需要文本」，解析失败报「日期无法解析」（均不带原值）。
   - `rsa`：需要公钥参数（同时支持 SPKI `BEGIN PUBLIC KEY`、PKCS#1 `BEGIN RSA PUBLIC KEY` PEM 或去空白 Base64），用 RSA/ECB/PKCS1Padding 加密后输出 Base64；超长报「明文超过这把公钥能加密的长度」，公钥非法报「RSA 公钥无效」（不带明文或公钥）。
   - `xml_escape`：不接受参数，将 `& < > " '` 转成 `&amp; &lt; &gt; &quot; &apos;`，接受字符串、数字和布尔（null 仍是 null，对象报「xml_escape 需要文本，得到的是对象」）；使用它要求 `min_crab_version` 不低于 1.7.0。
@@ -1311,7 +1311,7 @@ steps:
 ### 保留变量与作用域
 
 - **保留变量**：`input`、`input_files`、`credential`、`config`、`response`、`now`、`login`、`auth`、`loop` 是保留变量，不能通过 `set`/`extract`/`script.into`/`ask.into`/`collect` 覆盖；写入 `login`、`auth`、`loop` 或 `input_files` 的 message 分别是「不能写入保留变量 login」「不能写入保留变量 auth」「不能写入保留变量 loop」「不能写入保留变量 input_files」。 `input_files` 只在声明 `min_crab_version` 不低于 1.16.0 的包里是保留变量：更低版本、自己写过这个变量的旧包继续把它当普通变量，升级 Crab 后照常载入。
-- **步骤内传递与入参校验**：`request` 更新 `response`，`extract`/`set`/`script.into` 产生同一步骤列表内后续步骤可用的变量（如登录里先提取 `viewstate` 再写 `{{viewstate}}`）。登录步骤 `auth.steps` 与 `auth.exchange` 内部引用前面步骤产出的变量应直接写 `{{viewstate}}` 而非 `{{login.viewstate}}`（登录步骤内 `login.*` 仅允许引用 `auth.cookies` 映射名）。`{{input.page}}` 须在该能力的 `input` 中声明，否则报 `UNDECLARED_INPUT` 并带行号；登录步骤里的 `{{input.字段}}` 要求每个能力都声明该字段。
+- **步骤内传递与入参校验**：`request` 更新 `response`，`extract`/`set`/`script.into` 产生同一步骤列表内后续步骤可用的变量（如登录里先提取 `viewstate` 再写 `{{viewstate}}`）。登录步骤 `auth.steps` 与 `auth.exchange` 内部引用前面步骤产出的变量应直接写 `{{viewstate}}` 而非 `{{login.viewstate}}`（1.18.0 及以上规则包的登录/换票步骤内 `login.*` 仅允许引用 `auth.cookies` 映射名或 `assert.cookie_exists` 声明的 Cookie 名，更低版本保持兼容）。`{{input.page}}` 须在该能力的 `input` 中声明，否则报 `UNDECLARED_INPUT` 并带行号；登录步骤里的 `{{input.字段}}` 要求每个能力都声明该字段。
 - **未声明检查与 `default`**：`{{name | default(...)}}` 中未先声明的名字不算 `UNDECLARED_VARIABLE`（例如 `{{token | default('')}}`），但没加 `default` 的未声明名字（如 `{{vars.token}}`、`{{token}}`、`{{auth.token}}`）会在 `hermit_dev__validate` 报错并带行号；能力步骤直接引用只在登录步骤里声明、又没有 `default` 的名字，错误是「能力不能引用登录步骤里的变量。」（跨登录应改写 `{{login.名字}}`）。`credential.*` 和 `config.*` 不会因为加了 `default` 就放过未声明的凭证或配置。试跑遇到未定义变量时会点名该变量，不会报成上游故障。
 
 ### 输出与自动脱敏

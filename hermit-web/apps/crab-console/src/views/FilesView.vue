@@ -178,8 +178,10 @@ onMounted(load)
         <el-table-column label="大小" width="110">
           <template #default="{ row }">{{ size(row.size) }}</template>
         </el-table-column>
-        <el-table-column label="谁能用" width="150">
-          <template #default="{ row }">{{ row.shared ? '所有 API Key' : '创建它的 Key' }}</template>
+        <el-table-column label="谁能用" width="170">
+          <template #default="{ row }">
+            {{ row.shared ? '所有 API Key' : row.apiKeyId === '__console_trial__' ? '控制台试跑（仅控制台）' : '创建它的 Key' }}
+          </template>
         </el-table-column>
         <el-table-column label="到期" width="200">
           <template #default="{ row }"><TimeText :value="row.expiresAt" /></template>

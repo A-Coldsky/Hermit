@@ -1,7 +1,9 @@
 package dev.hermit.crab.mcp;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -178,6 +180,22 @@ final class McpCatalog {
             }
         }
         return false;
+    }
+
+    private boolean canUploadFile(ApiKeyPrincipal principal) {
+        if (principal == null) {
+            return true;
+        }
+        if (principal.scope().readOnlyOnly()) {
+            return false;
+        }
+        if (principal.scope().grantsAllOfficial()) {
+            return true;
+        }
+        if (principal.scope().devTools() && devMode.getAsBoolean()) {
+            return true;
+        }
+        return hasFileInput(visible(principal));
     }
 
     private static McpSchema.Tool createUploadTool(boolean outputSchema) {
@@ -533,7 +551,7 @@ final class McpCatalog {
 
     Optional<Map<String, Object>> describe(ApiKeyPrincipal principal, String name, boolean localCaller) {
         if (CREATE_UPLOAD.equals(name)) {
-            if (principal != null && principal.scope().readOnlyOnly()) {
+            if (!canUploadFile(principal)) {
                 return Optional.empty();
             }
             LinkedHashMap<String, Object> body = new LinkedHashMap<>();
@@ -543,6 +561,7 @@ final class McpCatalog {
             body.put("readOnly", false);
             putKind(body, CapabilityKind.WRITE);
             body.put("idempotent", false);
+            body.put("supportsIdempotencyKey", false);
             body.put("inputSchema", createUploadSchema());
             return Optional.of(body);
         }
@@ -550,6 +569,7 @@ final class McpCatalog {
             for (McpSchema.Tool tool : devTools(principal, false, localCaller)) {
                 if (tool.name().equals(name)) {
                     LinkedHashMap<String, Object> body = new LinkedHashMap<>(devSummary(tool, principal));
+                    body.put("supportsIdempotencyKey", false);
                     body.put("description", tool.description());
                     body.put("inputSchema", tool.inputSchema());
                     return Optional.of(body);
@@ -1139,10 +1159,19 @@ final class McpCatalog {
     private static Map<String, Object> captureGetSchema() {
         LinkedHashMap<String, Object> properties = new LinkedHashMap<>();
         properties.put("captureId", Map.of("type", "string", "description", "抓包快照 ID（来自 hermit_dev__capture_list）"));
-        properties.put("index", Map.of("type", "integer", "description", "可选。单条请求序号（从 1 开始），与 indices 二选一"));
-        properties.put("indices", arraySchema(Map.of("type", "integer")));
+        properties.put("index", Map.of("type", "integer", "minimum", 1, "description", "可选。单条请求序号（从 1 开始），与 indices 二选一"));
+        LinkedHashMap<String, Object> indices = new LinkedHashMap<>(arraySchema(Map.of("type", "integer", "minimum", 1)));
+        indices.put("minItems", 1);
+        indices.put("maxItems", 10);
+        indices.put("description", "可选。多条请求序号列表（从 1 开始，1–10 条），与 index 二选一");
+        properties.put("indices", indices);
         properties.put("includeBody", Map.of("type", "boolean", "description", "可选。是否包含脱敏后的请求体和响应体，默认 true"));
-        properties.put("maxBodyChars", Map.of("type", "integer", "description", "可选。单条请求体/响应体最大字符数（默认 8000，最大 32000）"));
+        LinkedHashMap<String, Object> maxBodyChars = new LinkedHashMap<>();
+        maxBodyChars.put("type", "integer");
+        maxBodyChars.put("minimum", 200);
+        maxBodyChars.put("maximum", 32000);
+        maxBodyChars.put("description", "可选。单条请求体/响应体最大字符数（200–32000，默认 8000）");
+        properties.put("maxBodyChars", maxBodyChars);
         LinkedHashMap<String, Object> schema = objectSchema(properties);
         schema.put("required", List.of("captureId"));
         schema.put("additionalProperties", false);
@@ -1167,7 +1196,7 @@ final class McpCatalog {
         LinkedHashMap<String, Object> properties = new LinkedHashMap<>();
         properties.put("section", Map.of(
                 "type", "string",
-                "description", "可选。填 starter / starter_auth / starter_auth_use / starter_mcp 获取对应驱动的完整起始模板，或填章节 id、章节标题、子标题（如 from_har、steps、上传和下载文件），传 all 获取全文；不能与 query 同时使用。省略时返回速查、起始模板、避坑清单和目录。"));
+                "description", "可选。填 starter / starter_auth / starter_auth_use / starter_mcp 获取对应驱动的完整起始模板，或填章节 id、章节标题、子标题（如 from_har、steps、上传和下载文件、上传下载：规则示例、上传下载：规则编写与选型边界），传 all 获取全文；不能与 query 同时使用。省略时返回速查、起始模板、避坑清单和目录。"));
         properties.put("query", Map.of(
                 "type", "string",
                 "description", "可选。按关键词搜索指南章节，不能与 section 同时使用。"));
@@ -1235,17 +1264,23 @@ final class McpCatalog {
         LinkedHashMap<String, Object> properties = new LinkedHashMap<>();
         if (includeCapture) {
             properties.put("captureId", Map.of("type", "string", "description", "可选。抓包快照 ID（与 index 配合读取快照响应，与 response 二选一）"));
-            properties.put("index", Map.of("type", "integer", "description", "可选。抓包快照中的请求序号（从 1 开始）"));
+            properties.put("index", Map.of("type", "integer", "minimum", 1, "description", "可选。抓包快照中的请求序号（从 1 开始）"));
         }
         properties.put("response", Map.of(
                 "type", "object",
                 "description", "可选。内联模拟响应 { status?: integer, headers?: object, body?: string, url?: string, path?: string, redirect?: string }"));
-        properties.put("vars", Map.of("type", "object", "description", "可选。初始模拟变量（如 { input: { page: 1 } }）"));
+        properties.put("vars", Map.of(
+                "type", "object",
+                "description", "可选。初始模拟变量（如 { input: { page: 1 } }；保留根 credential、login、response、now 会被忽略）"));
         properties.put("extract", Map.of("type", "object", "description", "可选。要测试的 extract 步骤规格映射"));
-        properties.put("script", Map.of("type", "object", "description", "可选。要测试的普通 script 步骤规格映射（{ code, use?, into? }）"));
+        properties.put("script", Map.of(
+                "type", "object",
+                "description", "可选。要测试的普通 script 步骤规格映射（{ code, use?, into? }；离线试炼不支持凭证上下文，credential: true 会被忽略）"));
         properties.put("scripts", Map.of("type", "object", "description", "可选。脚本库映射（{ 库名: JS代码 }），供 script.use 引用"));
         properties.put("assert", Map.of("description", "可选。要测试的 assert 断言（单条断言对象或断言对象数组，支持 on_fail: session_expired / business_error 与 message）"));
-        properties.put("expiredWhen", arraySchema(Map.of("type", "object")));
+        LinkedHashMap<String, Object> expiredWhen = new LinkedHashMap<>(arraySchema(Map.of("type", "object")));
+        expiredWhen.put("description", "可选。会话失效规则对象数组（与 auth.expired_when 同格式）；任一条命中后直接返回 expired: true 并跳过后续 extract/script/assert/output");
+        properties.put("expiredWhen", expiredWhen);
         properties.put("output", Map.of("type", "object", "description", "可选。要测试的 action.output 模板映射"));
         LinkedHashMap<String, Object> schema = objectSchema(properties);
         schema.put("additionalProperties", false);
@@ -1253,13 +1288,21 @@ final class McpCatalog {
     }
 
     private static Map<String, Object> dryRunResponseOutputSchema() {
+        LinkedHashMap<String, Object> assertProps = new LinkedHashMap<>();
+        assertProps.put("passed", Map.of("type", "boolean"));
+        assertProps.put("sessionExpired", Map.of("type", "boolean"));
+        assertProps.put("businessError", Map.of("type", "boolean"));
+        assertProps.put("errorCode", Map.of("type", "string"));
+        assertProps.put("message", Map.of("type", "string"));
+        assertProps.put("failedIndex", Map.of("type", "integer"));
+
         LinkedHashMap<String, Object> properties = new LinkedHashMap<>();
         properties.put("ok", Map.of("type", "boolean"));
         properties.put("extractCount", Map.of("type", "integer"));
         properties.put("extracted", Map.of("type", "object"));
         properties.put("expired", Map.of("type", "boolean"));
         properties.put("matchedExpiredRuleIndex", Map.of("type", "integer"));
-        properties.put("assert", Map.of("type", "object"));
+        properties.put("assert", objectSchema(assertProps));
         properties.put("output", Map.of());
         properties.put("untrusted", Map.of("type", "boolean"));
         properties.put("note", Map.of("type", "string"));
@@ -1368,13 +1411,18 @@ final class McpCatalog {
         properties.put("conch", Map.of("type", "string"));
         properties.put("version", Map.of("type", "string"));
         properties.put("replaced", Map.of("type", "boolean"));
+        properties.put("previousVersion", Map.of("type", "string"));
+        properties.put("backupId", Map.of("type", "string"));
         properties.put("active", Map.of("type", "boolean"));
+        properties.put("removed", arraySchema(Map.of("type", "string")));
         properties.put("errors", arraySchema(objectSchema(issue)));
         properties.put("warnings", arraySchema(objectSchema(issue)));
         properties.put("message", Map.of("type", "string"));
         properties.put("fixHints", arraySchema(Map.of("type", "string")));
         properties.put("suggestedSections", arraySchema(Map.of("type", "string")));
         properties.put("next", Map.of("type", "string"));
+        properties.put("requestId", Map.of("type", "string"));
+        properties.put("requestNote", Map.of("type", "string"));
         return objectSchema(properties);
     }
 
@@ -1661,7 +1709,7 @@ final class McpCatalog {
         if (directSupportsIdempotency(action)) {
             properties.put(
                     hasIdempotencyKeyParam(action) ? "_idempotency_key" : "idempotencyKey",
-                    idempotencyKeySchema());
+                    directIdempotencyKeySchema());
         }
         LinkedHashMap<String, Object> schema = new LinkedHashMap<>();
         schema.put("type", "object");
@@ -1711,6 +1759,17 @@ final class McpCatalog {
         schema.put("description",
                 "可选。只有 describe_capability 返回 supportsIdempotencyKey 为 true 的能力才能传，其它能力传了返回 INVALID_INPUT。"
                         + "1–128 个可见 ASCII 字符的幂等键，用于没收到结果就超时或断连时防止重复提交："
+                        + "这时重试同一笔操作复用同一个随机键；已经收到失败结果后要重新执行就换新键，不同操作换新键或省略。");
+        return schema;
+    }
+
+    private static Map<String, Object> directIdempotencyKeySchema() {
+        LinkedHashMap<String, Object> schema = new LinkedHashMap<>();
+        schema.put("type", "string");
+        schema.put("minLength", 1);
+        schema.put("maxLength", dev.hermit.crab.runtime.IdempotencyKeys.MAX_LENGTH);
+        schema.put("description",
+                "可选。1–128 个可见 ASCII 字符的幂等键，用于没收到结果就超时或断连时防止重复提交："
                         + "这时重试同一笔操作复用同一个随机键；已经收到失败结果后要重新执行就换新键，不同操作换新键或省略。");
         return schema;
     }
@@ -1950,44 +2009,138 @@ final class McpCatalog {
             text.append("- 相关能力: `").append(String.join("`、`", related)).append("`\n");
         }
         text.append("\n参数:\n");
-        if (action.input().isEmpty()) {
+        if (action.tool() != null) {
+            writeMcpSchemaFields(text, action.tool().inputSchema(), ref.toolName(), true);
+        } else if (action.input().isEmpty()) {
             text.append("- 无\n");
-        }
-        for (Map.Entry<String, ParamSpec> entry : action.input().entrySet()) {
-            ParamSpec spec = entry.getValue();
-            text.append("- `").append(entry.getKey()).append("`");
-            if (!blank(spec.type())) {
-                text.append(" (").append(spec.type()).append(")");
-            }
-            text.append(spec.required() ? "，必填" : "，可选");
-            if (!blank(spec.description())) {
-                text.append(": ").append(spec.description());
-            }
-            if (spec.file()) {
-                text.append(blank(spec.description()) ? ": " : "（").append(ParamSpec.FILE_HINT);
-                if (!blank(spec.description())) {
-                    text.append("）");
+        } else {
+            for (Map.Entry<String, ParamSpec> entry : action.input().entrySet()) {
+                ParamSpec spec = entry.getValue();
+                text.append("- `").append(entry.getKey()).append("`");
+                if (!blank(spec.type())) {
+                    text.append(" (").append(spec.type()).append(")");
                 }
+                text.append(spec.required() ? "，必填" : "，可选");
+                if (!blank(spec.description())) {
+                    text.append(": ").append(spec.description());
+                }
+                if (spec.file()) {
+                    text.append(blank(spec.description()) ? ": " : "（").append(ParamSpec.FILE_HINT);
+                    if (!blank(spec.description())) {
+                        text.append("）");
+                    }
+                }
+                text.append('\n');
             }
-            text.append('\n');
         }
         text.append("\n返回:\n");
-        if (action.output().isEmpty()) {
+        if (action.tool() != null) {
+            if (action.tool().outputSchema() != null) {
+                writeMcpSchemaFields(text, action.tool().outputSchema(), ref.toolName(), false);
+            } else {
+                text.append("- 由上游 MCP 工具返回（未声明固定 outputSchema）\n");
+            }
+        } else if (action.output().isEmpty()) {
             text.append("- 无\n");
         } else {
             for (Map.Entry<String, Object> entry : action.output().entrySet()) {
                 writeOutput(text, entry.getKey(), entry.getValue(), "");
             }
         }
-        text.append("\n示例:\n");
-        for (Example example : action.examples()) {
-            text.append("- 输入 ").append(ApiJson.write(example.input())).append('\n');
-            text.append("  输出 ").append(ApiJson.write(example.output())).append('\n');
+        if (!action.examples().isEmpty()) {
+            text.append("\n示例:\n");
+            for (Example example : action.examples()) {
+                text.append("- 输入 ").append(ApiJson.write(example.input())).append('\n');
+                text.append("  输出 ").append(ApiJson.write(example.output())).append('\n');
+            }
         }
         if (!blank(action.notes())) {
             text.append("\n备注: ").append(action.notes()).append('\n');
         }
         text.append('\n');
+    }
+
+    private static void writeMcpSchemaFields(
+            StringBuilder text,
+            Map<String, Object> schema,
+            String toolName,
+            boolean input
+    ) {
+        if (schema == null || schema.isEmpty()) {
+            text.append("- 无\n");
+            return;
+        }
+        Set<String> required = new LinkedHashSet<>();
+        if (schema.get("required") instanceof Collection<?> reqList) {
+            for (Object item : reqList) {
+                if (item instanceof String s && !s.isBlank()) {
+                    required.add(s);
+                }
+            }
+        }
+        boolean hasComplex = schema.containsKey("oneOf")
+                || schema.containsKey("anyOf")
+                || schema.containsKey("allOf")
+                || schema.containsKey("$ref");
+        if (schema.get("properties") instanceof Map<?, ?> props && !props.isEmpty()) {
+            for (Map.Entry<?, ?> entry : props.entrySet()) {
+                String key = String.valueOf(entry.getKey());
+                text.append("- `").append(key).append("`");
+                if (entry.getValue() instanceof Map<?, ?> prop) {
+                    String type = schemaType(prop.get("type"));
+                    if (!blank(type)) {
+                        text.append(" (").append(type).append(")");
+                    }
+                    if (input) {
+                        text.append(required.contains(key) ? "，必填" : "，可选");
+                    }
+                    if (prop.get("description") instanceof String desc && !desc.isBlank()) {
+                        text.append(": ").append(desc.replace('\n', ' ').trim());
+                    }
+                } else if (input) {
+                    text.append(required.contains(key) ? "，必填" : "，可选");
+                }
+                text.append('\n');
+            }
+            if (hasComplex) {
+                text.append("- 完整 Schema 约束请用 `describe_capability(name=\"")
+                        .append(toolName).append("\")` 查看\n");
+            }
+            return;
+        }
+        if (hasComplex || (schema.get("additionalProperties") != null
+                && !Boolean.FALSE.equals(schema.get("additionalProperties")))) {
+            text.append("- 结构由上游 Schema 定义，请用 `describe_capability(name=\"")
+                    .append(toolName).append("\")` 查看完整 ")
+                    .append(input ? "inputSchema" : "outputSchema").append('\n');
+            return;
+        }
+        String type = schemaType(schema.get("type"));
+        if (!input && !blank(type) && !"object".equals(type)) {
+            text.append("- (").append(type).append(")");
+            if (schema.get("description") instanceof String desc && !desc.isBlank()) {
+                text.append(": ").append(desc.replace('\n', ' ').trim());
+            }
+            text.append('\n');
+            return;
+        }
+        text.append("- 无\n");
+    }
+
+    private static String schemaType(Object raw) {
+        if (raw instanceof String s) {
+            return s;
+        }
+        if (raw instanceof Collection<?> list && !list.isEmpty()) {
+            ArrayList<String> parts = new ArrayList<>();
+            for (Object item : list) {
+                if (item != null) {
+                    parts.add(String.valueOf(item));
+                }
+            }
+            return String.join("|", parts);
+        }
+        return "";
     }
 
     private static void writeOutput(StringBuilder text, String name, Object value, String indent) {

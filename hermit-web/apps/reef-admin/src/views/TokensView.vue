@@ -167,7 +167,7 @@ onMounted(load)
 
 <template>
   <div>
-    <PageHeader title="我的令牌" description="每台 Crab 用一把 Agent 令牌连接 Reef。生成后下载初始化 JSON，在 Crab 控制台「连接 Reef」里导入">
+    <PageHeader title="我的令牌" description="每台 Crab 用一把 Agent 令牌连接 Reef。生成后下载初始化 JSON，在 Crab 控制台「系统设置 → 连接 Reef」里导入">
       <el-button :icon="Refresh" @click="load">刷新</el-button>
       <el-button type="primary" :icon="Plus" data-test="create-token" @click="openCreate">生成令牌</el-button>
     </PageHeader>
@@ -287,7 +287,7 @@ onMounted(load)
     >
       <template v-if="issued.result">
         <el-alert type="warning" show-icon :closable="false" title="这是唯一一次能看到这把令牌">
-          <template #default>下载或复制下面的初始化 JSON，在 Crab 控制台「连接 Reef」里整份导入。关闭后无法再次查看。</template>
+          <template #default>下载或复制下面的初始化 JSON，在 Crab 控制台「系统设置 → 连接 Reef」里整份导入。关闭后无法再次查看。</template>
         </el-alert>
         <el-form label-position="top" class="issued">
           <el-form-item label="Crab 访问 Reef 用的地址" :error="urlValid ? '' : '需要 http:// 或 https:// 开头的地址'">

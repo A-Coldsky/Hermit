@@ -329,7 +329,50 @@ class AuthoringGuideTest {
                 dev.hermit.common.validate.ValidationCodes.REQUEST_BODY,
                 "actions.exp.steps[0].request.download.from_json",
                 "download.from_json 必须是以 $ 开头的确定性 JSON 路径"))).suggestedSections())
-                .contains("上传和下载文件");
+                .contains("上传和下载文件", "上传下载：规则示例", "上传下载：规则编写与选型边界");
+
+        // retry 恢复提示不误导 AI 写 "5xx"，并涵盖 mcp.read_only
+        AuthoringCalls.Recovery retryRec = AuthoringCalls.recoveryFor(List.of(new ValidationIssue(
+                dev.hermit.common.validate.ValidationCodes.RETRY,
+                "actions.list.steps[0].request.retry.on[0]",
+                "on 里只能写 timeout、connect、429 或 500 到 599 的状态码")));
+        assertThat(retryRec.fixHints().toString())
+                .doesNotContain("5xx")
+                .contains("500–599")
+                .contains("mcp.read_only: true");
+
+        // driver: mcp 的 action 报错不能被误诊成 driver: http 错误
+        AuthoringCalls.Recovery mcpActionRec = AuthoringCalls.recoveryFor(List.of(new ValidationIssue(
+                dev.hermit.common.validate.ValidationCodes.MCP_UPSTREAM,
+                "actions.search.input_schema",
+                "缺少 input_schema")));
+        assertThat(mcpActionRec.suggestedSections())
+                .contains("mcp_upstream", AuthoringGuide.STARTER_MCP_SECTION)
+                .doesNotContain("http_semantics");
+        AuthoringCalls.Recovery httpMisuseRec = AuthoringCalls.recoveryFor(List.of(new ValidationIssue(
+                dev.hermit.common.validate.ValidationCodes.MCP_UPSTREAM,
+                "actions.search.tool",
+                "只有 driver 为 mcp 时才能写 tool、input_schema、output_schema、upstream_annotations 或 schema_sha256")));
+        assertThat(httpMisuseRec.suggestedSections()).contains("http_semantics");
+
+        // UNDECLARED_VARIABLE 区分登录步骤内部、隐式 output 与普通能力步骤
+        assertThat(AuthoringCalls.recoveryFor(List.of(new ValidationIssue(
+                dev.hermit.common.validate.ValidationCodes.UNDECLARED_VARIABLE,
+                "auth.steps[1].request.headers.X-Csrf",
+                "引用了未声明的登录变量 csrf"))).fixHints().toString())
+                .contains("直接写 {{var}}");
+        assertThat(AuthoringCalls.recoveryFor(List.of(new ValidationIssue(
+                dev.hermit.common.validate.ValidationCodes.UNDECLARED_VARIABLE,
+                "actions.run.output.total",
+                "引用了未定义的变量 total"))).fixHints().toString())
+                .contains("省略 value");
+
+        // actions.<name>.confirm 解析报错同样命中去 confirm 提示
+        assertThat(AuthoringCalls.recoveryFor(List.of(new ValidationIssue(
+                "PARSE",
+                "actions.delete_order.confirm",
+                "confirm 字段已删除"))).fixHints().toString())
+                .contains("mcp.destructive: true");
     }
 
     /** 盲测：多个关键词曾被当成一个词，必然 0 条；必填入参和输出改名只在 AI 不一定读的章节里。 */

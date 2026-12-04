@@ -311,7 +311,7 @@ describe('同网站的规则包', () => {
     crab.conch.mockResolvedValue(detail({ sameSite: ['oa_base'], contendingWith: ['oa_base'] }))
     const wrapper = await mountDetail()
     const notice = wrapper.get('[data-test="same-site"]').text()
-    expect(notice).toContain('可以在「身份」里绑到一起共用 Cookie')
+    expect(notice).toContain('可以在「授权与身份」里绑到一起共用 Cookie')
     expect(notice).toContain('使用不同的网站账号')
   })
 })

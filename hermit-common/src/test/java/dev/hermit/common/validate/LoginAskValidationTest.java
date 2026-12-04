@@ -91,7 +91,7 @@ class LoginAskValidationTest {
                 """)).contains("ask kind 只允许 image 或 code");
         assertThat(messages("""
                 - ask: { into: captcha, kind: image, label: 验证码 }
-                """)).contains("kind 为 image 时，前一步必须是 request");
+                """)).contains("kind 为 image 且未写 from 时，前一步必须是 request（若图片来自变量，请写 from: <变量名>）");
         assertThat(messages("""
                 - request: { method: GET, path: /captcha.png }
                 - ask: { into: captcha, kind: image, label: "  ", hint: 1 }

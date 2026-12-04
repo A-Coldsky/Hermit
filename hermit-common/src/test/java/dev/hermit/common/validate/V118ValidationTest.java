@@ -222,7 +222,7 @@ class V118ValidationTest {
                 """, "", "      - request: { method: GET, path: /ok }",
                 "      ok: { type: string, description: 结果, value: ok }")), V118);
         assertThat(askNoFromAfterSet.errors())
-                .anyMatch(i -> "kind 为 image 时，前一步必须是 request".equals(i.message()));
+                .anyMatch(i -> "kind 为 image 且未写 from 时，前一步必须是 request（若图片来自变量，请写 from: <变量名>）".equals(i.message()));
 
         // repeat.delay_ms 范围 0..60000
         ValidationResult delayTooBig = ConchValidator.validate(ConchParser.parse(simple("1.18.0", """

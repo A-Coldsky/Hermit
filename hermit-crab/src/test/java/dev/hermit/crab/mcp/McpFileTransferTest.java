@@ -178,6 +178,11 @@ class McpFileTransferTest {
                     Map.of("name", "describe_capability", "arguments", Map.of("name", McpCatalog.CREATE_UPLOAD))));
             assertThat(describedUpload.path("callWith").asText()).isEqualTo("call_write_capability");
             assertThat(describedUpload.path("kind").asText()).isEqualTo("write");
+            assertThat(describedUpload.path("supportsIdempotencyKey").asBoolean()).isFalse();
+
+            JsonNode noFileDescribe = toolError(server.rpc(noFileKey.plaintext(), noFileSession, 30, "tools/call",
+                    Map.of("name", "describe_capability", "arguments", Map.of("name", McpCatalog.CREATE_UPLOAD))));
+            assertThat(noFileDescribe.path("code").asText()).isEqualTo("NOT_FOUND");
 
             HttpResponse<String> guideResp = server.rpc(fileKey.plaintext(), fileSession, 4, "resources/read",
                     Map.of("uri", "hermit://conches/file_oa/guide"));
@@ -195,6 +200,11 @@ class McpFileTransferTest {
             assertThat(directInDir.path("hint").asText()).contains("call_write_capability(name=\"_hermit__create_upload\"");
 
             // 3. Permission enforcement: no-file scoped Key and read-only Key both get FORBIDDEN with specific hints.
+            JsonNode scopedDirectDenied = toolError(server.rpc(noFileKey.plaintext(), noFileSession, 60, "tools/call",
+                    Map.of("name", McpCatalog.CREATE_UPLOAD, "arguments", Map.of())));
+            assertThat(scopedDirectDenied.path("code").asText()).isEqualTo("FORBIDDEN");
+            assertThat(scopedDirectDenied.path("hint").asText()).contains("type: file");
+
             JsonNode scopedDenied = toolError(server.rpc(noFileKey.plaintext(), noFileSession, 7, "tools/call",
                     Map.of("name", "call_write_capability", "arguments", Map.of("name", McpCatalog.CREATE_UPLOAD))));
             assertThat(scopedDenied.path("code").asText()).isEqualTo("FORBIDDEN");

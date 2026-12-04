@@ -137,15 +137,15 @@ async function discard() {
 
 const STEPS = [
   { title: '选择 YAML', description: '拖入或点击选择文件' },
-  { title: '确认上传', description: '校验结构、能力和字段并签名' },
+  { title: '确认上传', description: '校验结构、能力和字段并保存为待发布版本' },
   { title: '待发布', description: '确认差异和警告，不要就丢弃' },
-  { title: '发布', description: '新订阅直接安装，已订阅的 Crab 手动更新' },
+  { title: '发布', description: '使用 Ed25519 私钥签名发布；新订阅直接安装，已订阅的 Crab 手动更新' },
 ]
 </script>
 
 <template>
   <div>
-    <PageHeader title="上传规则包" description="选好 YAML 并确认上传后，Reef 会校验、签名并保存为待发布版本；版本号必须是 semver，并且大于这个规则包现存的最高版本（不只是当前发布版本）。不想发布的待发布版本可以丢弃">
+    <PageHeader title="上传规则包" description="选好 YAML 并确认上传后，Reef 会校验并保存为待发布版本（正式发布时才会使用 Ed25519 私钥签名）；版本号必须是 semver，并且大于这个规则包现存的最高版本（不只是当前发布版本）。不想发布的待发布版本可以丢弃">
       <template #crumbs>
         <router-link to="/conches">规则包目录</router-link>
         <span class="hm-muted"> / 上传</span>
@@ -171,7 +171,7 @@ const STEPS = [
         <template #tip>
           <div class="el-upload__tip">支持 .yaml / .yml，单个文件不超过 1 MB</div>
           <div class="el-upload__tip" data-test="local-import-tip">
-            Crab 控制台「导出 YAML」得到的本地规则包可以直接上传。上传后由 Reef 校验并签名，发布后订阅了它的 Crab 才会安装。
+            Crab 控制台「导出 YAML」得到的本地规则包可以直接上传。上传后由 Reef 校验并保存为待发布版本，发布时签名，发布后订阅了它的 Crab 才会安装。
             Crab 本机仍有同名本地规则包时可以直接订阅：两份都保留，原来那份继续生效，在 Crab 的规则包详情页核对版本后切换。
           </div>
         </template>

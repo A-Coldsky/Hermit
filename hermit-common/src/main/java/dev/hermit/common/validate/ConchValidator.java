@@ -2102,7 +2102,7 @@ public final class ConchValidator {
                 warnings.add(issue(
                         ValidationCodes.LOGIN_VARIABLE_EMPTY,
                         path,
-                        "能力引用登录步骤变量，运行时为空串；令牌请声明成凭证"));
+                        "能力引用登录步骤变量，运行时为空串；请改用 {{login." + root + "}}，固定令牌才声明成凭证"));
             }
             return;
         }
@@ -2345,7 +2345,7 @@ public final class ConchValidator {
             errors.add(issue(
                     ValidationCodes.UNSUPPORTED_STEP,
                     typed + ".kind",
-                    "kind 为 image 时，前一步必须是 request"));
+                    "kind 为 image 且未写 from 时，前一步必须是 request（若图片来自变量，请写 from: <变量名>）"));
         }
         if (hasFrom) {
             if (!"image".equals(kind)) {

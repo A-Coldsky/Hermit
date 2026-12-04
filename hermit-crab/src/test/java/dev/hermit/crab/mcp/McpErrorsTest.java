@@ -117,4 +117,29 @@ class McpErrorsTest {
                 .contains("idempotencyKey")
                 .contains("Idempotency-Key");
     }
+
+    @Test
+    void readOnlyDevToolsAndNotConfiguredHintsMatchActualCauses() {
+        for (String msg : new String[] {
+                AuthoringCalls.READ_ONLY_TEST_LOGIN,
+                AuthoringCalls.READ_ONLY_MCP_REFRESH,
+                "这把 API Key 只允许调用只读能力，不能写入文件暂存区。"
+        }) {
+            assertThat(McpErrors.toolHint("FORBIDDEN", msg))
+                    .contains("只允许调用只读能力")
+                    .doesNotContain("调整范围后重试");
+        }
+        assertThat(McpErrors.toolHint("NOT_CONFIGURED", dev.hermit.crab.runtime.ConchAdmin.MCP_NO_TEST_LOGIN))
+                .contains("hermit_dev__mcp_refresh")
+                .doesNotContain("配置和凭证");
+        assertThat(McpErrors.toolHint("NOT_CONFIGURED", dev.hermit.crab.upstream.McpForwarder.OAUTH_NOT_CONNECTED))
+                .contains("连接上游")
+                .doesNotContain("配置和凭证");
+        assertThat(McpErrors.toolHint("NOT_CONFIGURED", "这个账号还没有绑定可用的登录授权，请在 Crab 控制台里绑定"))
+                .contains("授权与身份")
+                .doesNotContain("配置和凭证");
+        assertThat(McpErrors.toolHint("NOT_CONFIGURED", "只支持 HTTP 或 MCP 规则包的试跑。"))
+                .contains("hermit_dev__test_login")
+                .doesNotContain("配置和凭证");
+    }
 }

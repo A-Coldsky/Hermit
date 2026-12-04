@@ -421,7 +421,7 @@ onMounted(load)
             「全部权限」不包含它；只用来调用能力的 Key 不要勾选。
           </div>
           <div v-if="form.devTools && form.readOnly" class="hm-muted dev-hint" data-test="scope-dev-readonly-hint">
-            同时勾选只读时，只能读编写指南、读 YAML、校验语法和试跑只读能力（全部权限时还可读抓包快照），<strong>不能保存本地规则包，也不能读取控制台触发的开发追踪</strong>。
+            同时勾选只读时，只能使用只读开发工具（编写指南、读 YAML、授权器清单、离线试炼、校验语法、开发追踪列表/详情及只读能力试跑；全部权限时还可读抓包快照；点名本地包时可看对应只读能力的控制台试跑追踪），<strong>不能保存本地规则包、测试登录、刷新/配置 MCP 或生成测试文件，也不能读取本机全部权限控制台调试追踪</strong>。
           </div>
         </el-form-item>
         <el-form-item label="范围" required>

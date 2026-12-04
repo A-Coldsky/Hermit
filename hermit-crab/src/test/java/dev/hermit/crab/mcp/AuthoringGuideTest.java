@@ -638,6 +638,23 @@ class AuthoringGuideTest {
                     new ValidationIssue("PARSE", otherPath, "类型无效", null)));
             assertThat(rec.fixHints()).as(otherPath).noneMatch(h -> h.contains("能力上没有 confirm 字段"));
         }
+
+        // 6. 给 Agent 的 MCP 说明书（starter_mcp 与 mcp_upstream）应写明上游兼容与 debug_trace 排障路径
+        AuthoringGuide.SectionMatch starterMcp = AuthoringGuide.findSection(AuthoringGuide.STARTER_MCP_SECTION).orElseThrow();
+        assertThat(starterMcp.content())
+                .contains("Mcp-Session-Id")
+                .contains("MCP-Protocol-Version")
+                .contains("2025-11-25")
+                .contains("gzip")
+                .contains("hermit_dev__debug_trace")
+                .contains("error.body")
+                .contains("mcp_upstream");
+        AuthoringGuide.SectionMatch mcpUpstream = AuthoringGuide.findSection("mcp_upstream").orElseThrow();
+        assertThat(mcpUpstream.content())
+                .contains("不带 `MCP-Protocol-Version` 头")
+                .contains("无状态")
+                .contains("204")
+                .contains("hermit_dev__debug_trace");
     }
 
     private static List<String> codes(List<ValidationIssue> issues) {

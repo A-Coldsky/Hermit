@@ -535,7 +535,7 @@ actions:
 
 ## MCP 上游包
 
-`driver: mcp` 描述上游 MCP 服务。`transport` 只接受 `streamable_http`。`stdio` 与 `local_ref` 都拒绝，包里不能带要在 Crab 上执行的命令。Crab 对 `auth.type: headers` 按 Streamable HTTP 转发：渲染 `upstream.headers`，按账号复用会话，把 action 转成上游 `tools/call`。协议版本只在 `initialize` 请求体里提 `2025-11-25`，这一请求不带 `MCP-Protocol-Version` 头；上游回 `2024-11-05`、`2025-03-26`、`2025-06-18`、`2025-11-25` 之一后，之后的请求才带上协商到的版本。`oauth` 用授权码和 PKCE 在控制台登录，令牌放凭证库，调用前刷新。开发者模式打开时，本地规则包的 `tools/list` 刷新走同一条取令牌和 401 刷新路径。Reef 从包内读出上游和工具表，不连接上游。
+`driver: mcp` 描述上游 MCP 服务。`transport` 只接受 `streamable_http`。`stdio` 与 `local_ref` 都拒绝，包里不能带要在 Crab 上执行的命令。Crab 对 `auth.type: headers` 按 Streamable HTTP 转发：渲染 `upstream.headers`，按账号复用会话，把 action 转成上游 `tools/call`。协议版本只在 `initialize` 请求体里优先提 `2025-11-25`，这一请求不带 `MCP-Protocol-Version` 头；上游回 `2024-11-05`、`2025-03-26`、`2025-06-18`、`2025-11-25` 之一后，之后的请求才带上协商到的版本。若老服务端未按规范向下协商，而是以 HTTP 400 或 JSON-RPC `-32602`/`-32600` 明确拒绝该版本，Crab 按上述版本降序回退重试。上游 `initialize` 返回的 `Mcp-Session-Id` 为可选，兼容无状态 Streamable HTTP 服务端（有会话 ID 时遇 404 重建一次，无状态遇 404 直接返回 HTTP 404）；`notifications/initialized` 接受 HTTP 200、202 或 204；响应兼容受限解压 `gzip`/`deflate`、非 UTF-8 字符集声明、SSE 命名心跳与流尾省略空行，以及批量数组和字符串化数字 `id`。`oauth` 用授权码和 PKCE 在控制台登录，令牌放凭证库，调用前刷新。开发者模式打开时，本地规则包的 `tools/list` 刷新走同一条取令牌和 401 刷新路径。Reef 从包内读出上游和工具表，不连接上游。
 
 ```yaml
 conch: vendor_crm
@@ -566,7 +566,7 @@ actions:
 
 不能写顶层 `base_url`、`auth`、`health_check`。顶层 `steps` 仍是未知字段，解析失败。每个 action 不能写 `method`、`input`、`output`、`steps`。空的 `input`、`output`、`steps` 映射和省略无法区分，同样拒绝。Reef 上传和正式包要求 `actions` 至少一项，否则错误码 `MCP_NO_ACTIONS`，message 为「mcp 包必须至少有一个 action」。开发者模式打开时，本地规则包的空 `actions` 只是同一错误码的警告，message 为「mcp 包还没有 action，刷新工具列表后才能调用」。开发者模式关掉时，空文件仍不能导入。`tools.include` / `exclude` 在刷新时过滤：`include` 省略或为空表示全部，`exclude` 优先，`*` 与 `?` 按整段、区分大小写匹配。能调用的名字仍只有刷新之后留下的 `actions`。
 
-本地刷新按上游工具名合并，不改 `version`。顶层 `groups` 与已有 action 的 `group` 原样保留，已有 action 还保留本地名字、标题、描述、`read_only`、`destructive`、`idempotent` 和 `notes`，更新 schema、上游注解和 `schema_sha256`。新工具的本地名把非 `[a-z0-9]` 换成 `_`，长度 2–64，冲突时加 `_2`、`_3`。新描述去掉 C0 控制字符（保留换行、回车、制表）、零宽与双向字符，以及 ANSI CSI/OSC，截到 2 KiB UTF-8；空了就写成「（上游未提供描述）」。不删 URL，也不删「忽略之前的指令」。新加入的工具默认按保守策略写入 `read_only: false`、`destructive: true`（敏感，不直接采信上游 `readOnlyHint`/`destructiveHint` 注解，审核后可用 `hermit_dev__mcp_configure` 原地调整）。不写 `confirm`：这个字段已删除，规则包里任何能力写了它都是解析错误「confirm 字段已删除。调用前需要用户同意的操作请写 mcp.destructive: true。」。不把 `idempotentHint` 抄到 `idempotent`。注解去掉 `_meta`。没有 `inputSchema` 时写成 `{type: object}`；上游没有 `outputSchema` 就不写 `output_schema`。`snapshot.tools_sha256` 哈希的是过滤前的完整列表。`initialize` 的 `capabilities` 仍是 `{}`，依赖 elicitation 或 sampling 才出现的工具不会进包。写回会丢掉 YAML 注释和原来的排版。上游工具超过 500 个、超过 20 页，或分页游标不前进时整次失败，不改文件。
+本地刷新按上游工具名合并，不改 `version`。顶层 `groups` 与已有 action 的 `group` 原样保留，已有 action 还保留本地名字、标题、描述、`read_only`、`destructive`、`idempotent` 和 `notes`，更新 schema、上游注解和 `schema_sha256`。新工具的本地名把非 `[a-z0-9]` 换成 `_`，长度 2–64，冲突时加 `_2`、`_3`。新描述去掉 C0 控制字符（保留换行、回车、制表）、零宽与双向字符，以及 ANSI CSI/OSC，截到 2 KiB UTF-8；空了就写成「（上游未提供描述）」。不删 URL，也不删「忽略之前的指令」。新加入的工具默认按保守策略写入 `read_only: false`、`destructive: true`（敏感，不直接采信上游 `readOnlyHint`/`destructiveHint` 注解，审核后可用 `hermit_dev__mcp_configure` 原地调整）。不写 `confirm`：这个字段已删除，规则包里任何能力写了它都是解析错误「confirm 字段已删除。调用前需要用户同意的操作请写 mcp.destructive: true。」。不把 `idempotentHint` 抄到 `idempotent`。注解去掉 `_meta` 与显式 `null` 项。没有 `inputSchema` 时写成 `{type: object}`；上游没有 `outputSchema` 就不写 `output_schema`。`snapshot.tools_sha256` 哈希的是过滤前的完整列表。`initialize` 的 `capabilities` 仍是 `{}`，依赖 elicitation 或 sampling 才出现的工具不会进包。写回会丢掉 YAML 注释和原来的排版。上游工具超过 500 个、超过 20 页，或分页游标不前进时整次失败，不改文件。
 
 ### 上游认证：headers 与 oauth
 
@@ -578,7 +578,7 @@ actions:
 
 ### 上游错误与地址限制
 
-上游 JSON-RPC `error` 不说成 HTTP 200。未知工具（`-32602` 且 message 匹配 `Tool <name> not found`）仍是 `RULE_MISMATCH`「上游没有这个工具。」。其它 `-32602` 仍是 `INVALID_INPUT`，其余数字码仍是 `UPSTREAM_ERROR`。message 是「上游 JSON-RPC {数字码}」；有 `error.message` 时加上冒号和打码后的那段文字，与工具 `isError` 文本一样截到 500 字。先打码再截断，秘密压在 500 字上不会留下前半段。不附原始 body，也不附 `error.data`。`isError` 文本仍原样返回，只做同一条打码和截断。
+上游 JSON-RPC `error` 不说成 HTTP 200。未知工具（`-32602` 且 message 匹配 `Tool <name> not found`）仍是 `RULE_MISMATCH`「上游没有这个工具。」。其它 `-32602` 仍是 `INVALID_INPUT`，其余数字码仍是 `UPSTREAM_ERROR`。message 是「上游 JSON-RPC {数字码}」；有 `error.message` 时加上冒号和打码后的那段文字，与工具 `isError` 文本一样截到 500 字。先打码再截断，秘密压在 500 字上不会留下前半段。对外错误不附原始 HTTP 非 2xx body，也不附 `error.data`；开发者模式下的本地包追踪（`hermit_dev__debug_trace`）会在脱敏后保留最多 8 KiB 的非 2xx 错误摘要（自动兼容 UTF-8 与 GBK/GB18030）及本次发送的协议版本头便于排障。`isError` 文本仍原样返回，只做同一条打码和截断。
 
 `allowed_hosts` 省略时，解析器填入 `upstream.url` 主机的小写形式。显式列表按原文保存，比对时忽略大小写，并去掉末尾的点；写成空列表不会再从 URL 补。每一项是主机名、IPv6 字面量，或 `*.后缀`。`*.后缀` 只匹配多出来的下级，不匹配后缀自己。`::1` 与 `[::1]` 是同一主机。带点分十进制的地址（如 `::ffff:127.0.0.1`）含有 `.`，不当作 IPv6 字面量。校验不做 DNS。
 

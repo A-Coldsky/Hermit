@@ -808,6 +808,7 @@ final class AuthoringGuide {
         sb.append("2. **过滤工具（可选）**：可在顶层加 `tools: {include: [\"search_*\"], exclude: [\"admin_*\"]}` 控制刷新保留哪些上游工具。\n");
         sb.append("3. **保存与建号**：校验通过后调用 `hermit_dev__save_local` 保存，让用户在 Crab 控制台为该包新建账号（填写凭证，或 OAuth 点「连接上游」完成浏览器授权）。\n");
         sb.append("4. **刷新快照、整理权限与试跑**：调用 `hermit_dev__mcp_refresh`（或用户在控制台点「刷新工具列表」）将上游 `tools/list` 写入本地 YAML 的 `actions` 与 `snapshot`。新加入的工具默认按保守策略设为 `read_only: false`、`destructive: true`（敏感，不直接采信上游注解）；请先用 `hermit_dev__read_yaml(conch=..., omitSchemas=true)` 轻量查看能力清单，再用 `hermit_dev__mcp_configure` 在原地批量整理分组与 `readOnly`/`destructive` 标志（无需手改整份巨型 schema YAML），最后用 `hermit_dev__trial_run` 试跑验证。注意：必须在刷新出至少一个工具后才能关闭开发者模式或导出发布到 Reef。\n");
+        sb.append("5. **协议兼容与排障**：Crab 仅支持 `transport: streamable_http`（不支持 `stdio` 与旧版纯 SSE `GET /sse` 端点），会自动处理协议版本协商与向旧版回退（`initialize` 不带 `MCP-Protocol-Version` 头，优先提 `2025-11-25`，遇老服务端拒绝版本时自动降序回退至 `2025-06-18`/`2025-03-26`/`2024-11-05`）、有状态与无状态（无 `Mcp-Session-Id`）上游、`200`/`202`/`204` 通知响应、受限 `gzip`/`deflate` 解压、显式非 UTF-8 字符集及 SSE 响应；**不要**在 `upstream.headers` 中手写 `Mcp-Session-Id`、`MCP-Protocol-Version`、`Accept`、`Content-Type`（会被校验拒绝）。若 `hermit_dev__mcp_refresh` 或 `hermit_dev__trial_run` 报 `上游返回 HTTP 4xx/5xx`，对外报错不会透出原始正文，请用报错里的 `traceId`（或 `hermit_dev__debug_trace_list(action=\"mcp_refresh\")`）调用 `hermit_dev__debug_trace`，在脱敏后的 `error.body` 与 `error.protocolHeader` 中查看上游实际报错原因；完整细节见 `hermit_dev__guide(section=\"mcp_upstream\")`。\n");
         return sb.toString().stripTrailing();
     }
 

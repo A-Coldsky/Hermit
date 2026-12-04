@@ -63,6 +63,22 @@ class McpErrorsTest {
         assertThat(McpErrors.toolHint("UPSTREAM_ERROR", "上游状态码 404", true, false))
                 .contains("核对参数").contains("维护者").doesNotContain("HAR").doesNotContain("规则里");
         assertThat(McpErrors.toolHint("UPSTREAM_ERROR", "上游状态码 404", true, true)).contains("HAR");
+
+        // driver: mcp 返回「上游返回 HTTP 4xx」同样不应误导稍后重试，开发态引导查 debug_trace。
+        assertThat(McpErrors.toolHint("UPSTREAM_ERROR", "上游返回 HTTP 400", true, true))
+                .contains("HTTP 400")
+                .contains("重试结果一样")
+                .contains("hermit_dev__debug_trace")
+                .contains("upstream.url")
+                .doesNotContain("稍后重试");
+        assertThat(McpErrors.toolHint("UPSTREAM_ERROR", "上游返回 HTTP 404", true, false))
+                .contains("HTTP 404")
+                .contains("重试结果一样")
+                .contains("核对参数")
+                .doesNotContain("hermit_dev__debug_trace")
+                .doesNotContain("稍后重试");
+        assertThat(McpErrors.toolHint("UPSTREAM_ERROR", "上游返回 HTTP 503", true, true))
+                .contains("稍后重试");
     }
 
     @Test

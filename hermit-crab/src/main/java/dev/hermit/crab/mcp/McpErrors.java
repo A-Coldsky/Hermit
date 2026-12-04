@@ -337,6 +337,12 @@ final class McpErrors {
                             + "），重试结果一样。" + (authoring
                                     ? "核对规则里的请求路径、方法和参数是否与 HAR 一致。"
                                     : "先核对参数；参数没问题就是规则包可能已过期，请告诉用户联系规则包维护者。")
+                    : message != null && message.startsWith(dev.hermit.crab.upstream.McpForwarder.HTTP_STATUS + "4")
+                    ? "上游拒绝了这个请求（HTTP "
+                            + message.substring(dev.hermit.crab.upstream.McpForwarder.HTTP_STATUS.length()).trim()
+                            + "），重试结果一样。" + (authoring
+                                    ? "请调用 hermit_dev__debug_trace 查看脱敏后的上游错误正文与协议版本头，核对 upstream.url、请求头和参数。"
+                                    : "先核对参数；参数没问题就是规则包或上游端点可能已变更，请告诉用户联系规则包维护者。")
                     : "上游返回错误。请稍后重试。";
             case "RULE_MISMATCH" -> "上游的响应和规则预期不一致：可能是这次的参数不被上游接受，也可能是上游改版、规则过期。先核对参数；参数没问题就告诉用户这个规则包需要更新，不要反复重试。";
             case "INTERNAL" -> "内部错误。请稍后重试。";

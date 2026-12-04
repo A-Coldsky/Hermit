@@ -631,7 +631,7 @@ class LegacyOaEngineTest {
     }
 
     @Test
-    void followsAtMostFiveSameOriginRedirects() throws Exception {
+    void followsAtMostTenSameOriginRedirects() throws Exception {
         try (Running running = Running.start()) {
             running.registry.put(ConchParser.parse(EngineTestSupport.actionConch("loop_conch", "loop", """
                     - request: { method: GET, path: /loop, follow_redirects: true }
@@ -642,7 +642,7 @@ class LegacyOaEngineTest {
             assertThat(result.error().message()).isEqualTo(HttpCalls.TOO_MANY_REDIRECTS);
             assertThat(result.error().failedStepType()).isEqualTo("request");
             assertThat(result.stepLogs().get(0).status()).isEqualTo(302);
-            assertThat(running.fixture.count("GET", "/loop")).isEqualTo(6);
+            assertThat(running.fixture.count("GET", "/loop")).isEqualTo(HttpCalls.MAX_REDIRECTS + 1);
 
             running.registry.put(ConchParser.parse(EngineTestSupport.actionConch("once_conch", "once", """
                     - request: { method: GET, path: /once, follow_redirects: true }

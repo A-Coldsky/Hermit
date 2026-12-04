@@ -24,8 +24,11 @@ public final class CrabVersion {
      * 以及 {@code request.download.fallback_text_types}。
      * 1.17.0 起可以载入 {@code request.download.from_json}（及可选 {@code filename_json}、{@code content_type_json}），
      * 支持从 JSON 响应的 Base64 或 Data URI 字段单遍流式解码存进文件暂存区。
+     * 1.18.0 起可以载入 {@code extract.parse: xml}、{@code extract.from} 点路径、{@code ask.from} 变量验证码图、
+     * {@code repeat.delay_ms}、{@code retry.on: 429}、模板过滤器布尔字面量与惰性 {@code default}、
+     * 以及脚本 {@code hermit.desEncrypt}/{@code desDecrypt}/{@code des3Encrypt}/{@code des3Decrypt} 与 {@code AES/CBC/NoPadding}、{@code AES/ECB/NoPadding}。
      */
-    public static final SemVer CURRENT = SemVer.parse("1.17.0");
+    public static final SemVer CURRENT = SemVer.parse("1.18.0");
 
     private CrabVersion() {
     }

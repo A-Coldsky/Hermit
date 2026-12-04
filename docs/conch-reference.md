@@ -46,11 +46,11 @@
 - request: {method: GET, path: /report, retry: {times: 2, delay_ms: 500}}
 ```
 
-- 变量用 `{{名字}}` 引用：`{{input.x}}` 入参，`{{input_files.f.name}}` 文件元数据，`{{credential.x}}` 凭证，`{{config.x}}` 配置，`{{response.status}}` 最近一次响应。
-- 判断键（`if`、`until`、`assert` 用）：`status`、`contains`、`not_contains`、`cookie_exists`、`header_exists` 看最近一次响应；`equals: {变量名: 值}`、`not_equals`、`present: 变量名`、`not_present` 看变量。变量名直接写，不加 `{{ }}`；`equals` 把两边转成文本再比，数字 `0` 和 `"0"` 相等。没有「或」。
-- 新规则包的 `min_crab_version` 直接写当前版本 `1.17.0`，这样本文档里的写法都能用；改旧包时各特性的最低版本见「把 HAR 写成规则」里的清单。步骤里不认识的键是错误，报错会列出可用的键。
-- `ask`（等用户输入验证码）只能直接写在 `auth.steps` 下。
-- 写或改规则前可用 `hermit_dev__guide` 按章节/关键词查本文档；改已有包或基于 Reef 订阅包二次开发时先用 `hermit_dev__read_yaml` 读原文（Reef 订阅包只读不可直接改，需保存为本地包）；写完用 `hermit_dev__validate` 校验再试跑，以校验结果为准。
+- 变量用 `{{名}}` 引用：`input`、`input_files`、`credential`、`config`、`login`、`auth`、`response`（如 `{{input.x}}`、`{{response.status}}`）。
+- 判断键（`if`/`until`/`assert`）：`status`/`contains`/`not_contains`/`cookie_exists`/`header_exists` 看响应；`equals`/`not_equals`/`present`/`not_present` 看变量（直接写变量名，不加 `{{ }}`；`equals` 数值等价）。没有「或」。
+- 新规则包的 `min_crab_version` 直接写当前版本 `1.18.0`；旧包各特性最低版本见「把 HAR 写成规则」。步骤里不认识的键是错误。
+- `ask`（验证码）只能写在 `auth.steps` 下，`kind: image` 支持 `from` 读 Base64/Data URI 变量。
+- 写改规则前用 `hermit_dev__guide` 查章节、用 `hermit_dev__read_yaml` 读已有包（Reef 订阅包只读，需另存本地包），写完用 `hermit_dev__validate` 校验再试跑。
 
 ## 从 HAR 写规则
 
@@ -83,7 +83,7 @@
 
 凭证只能声明字段。真实口令、Cookie 和 Bearer 令牌由用户在控制台填写，不能写进 YAML，也不能发给 AI。`credentials` 必须出现，没有凭证时写 `{}`。包名匹配 `^[a-z][a-z0-9_]{1,63}$`；本地规则包可以与正式包同名，两份各自保留账号、凭证和配置，同一时刻只有一份生效，在控制台切换来源。
 
-`min_crab_version` 填 SemVer，不要高于当前 Crab（当前兼容版本是 1.17.0；新规则包推荐直接写 `1.17.0`）。用到以下特性时须满足最低版本要求：
+`min_crab_version` 填 SemVer，不要高于当前 Crab（当前兼容版本是 1.18.0；新规则包推荐直接写 `1.18.0`）。用到以下特性时须满足最低版本要求：
 
 - `1.1.0`：`driver: mcp`。
 - `1.2.0`：顶层 `scripts` 或 script 步骤的 `use`。
@@ -101,6 +101,7 @@
 - `1.15.0`：能力步骤 `assert` 的 `on_fail: business_error` 或 `message`（否则 message 为「使用 assert 的 on_fail: business_error 或 message 时 min_crab_version 必须不低于 1.15.0」）。
 - `1.16.0`：`driver: http` 的 `input_files.<参数>.*`（及脚本中的 `vars.input_files`）、request 的 `body_file` 或 `download.fallback_text_types`（`driver: mcp` 以及 `auth.steps`/`alive_check`/`auth.exchange` 不能用）。
 - `1.17.0`：`driver: http` 的 `download.from_json`（及可选 `filename_json`、`content_type_json`，单遍流式把 JSON 字段里的 Base64 或 Data URI 解码存入文件暂存区，`driver: mcp` 以及 `auth.steps`/`alive_check`/`auth.exchange` 不能用）。
+- `1.18.0`：`extract.parse: xml`、`extract.from` 点/下标路径、`ask`（`kind: image`）的 `from` 变量 Base64/Data URI 验证码图、`repeat.delay_ms`、`request.retry.on` 的 `429`、模板过滤器布尔字面量（`true`/`false`），以及脚本里的 `hermit.desEncrypt`、`hermit.desDecrypt`、`hermit.des3Encrypt`、`hermit.des3Decrypt` 与 `AES/CBC/NoPadding`、`AES/ECB/NoPadding`；并且 `min_crab_version` 不低于 1.18.0 的包会对省略 `value` 的隐式 `output` 字段校验前置变量声明。
 
 ### 令牌
 
@@ -127,7 +128,7 @@
 conch: demo_status
 version: 1.0.0
 driver: http
-min_crab_version: 1.17.0
+min_crab_version: 1.18.0
 base_url: http://127.0.0.1:8080
 title: 状态示例
 description: 不登录，返回固定状态，用来确认规则能通过校验。
@@ -158,7 +159,7 @@ actions:
 conch: sample_oa
 version: 1.0.0
 driver: http
-min_crab_version: 1.17.0
+min_crab_version: 1.18.0
 base_url: http://127.0.0.1:8080
 title: 待办示例
 description: 表单登录后查询待办。凭证只声明字段。
@@ -235,7 +236,7 @@ actions:
 conch: sample_csrf
 version: 1.0.0
 driver: http
-min_crab_version: 1.17.0
+min_crab_version: 1.18.0
 base_url: http://127.0.0.1:8080
 title: 待办示例（CSRF）
 description: JSON 登录后取 CSRF token，新增待办时放进请求头。
@@ -297,7 +298,7 @@ actions:
 conch: demo_system
 version: 1.0.0
 driver: http
-min_crab_version: 1.0.0
+min_crab_version: 1.18.0
 base_url: http://127.0.0.1:9000
 title: 演示系统
 description: 验证规则发布和调用链路。
@@ -317,6 +318,7 @@ actions:
       - input: {}
         output: {message: ready}
     notes: 仅用于本地验证。
+    related: []
 ```
 
 ## 字段与语义
@@ -326,13 +328,13 @@ actions:
 | 字段 | 当前规则 |
 | --- | --- |
 | `conch`、action 名、分组名 | `^[a-z][a-z0-9_]{1,63}$` |
-| `version`、`min_crab_version` | SemVer。新规则包的 `min_crab_version` 写当前 Crab 兼容版本 1.17.0；各特性的最低版本只列在「把 HAR 写成规则」的清单里。需要 query 的 URL 编码时至少写 1.5.0；只写 `query_style` 不必抬高，旧 Crab 会忽略它。headers 里声明 Content-Type 盖过 form/json 的默认值，不必因此抬高 |
+| `version`、`min_crab_version` | SemVer。新规则包的 `min_crab_version` 写当前 Crab 兼容版本 1.18.0；各特性的最低版本只列在「把 HAR 写成规则」的清单里。需要 query 的 URL 编码时至少写 1.5.0；只写 `query_style` 不必抬高，旧 Crab 会忽略它。headers 里声明 Content-Type 盖过 form/json 的默认值，不必因此抬高 |
 | `driver` | `http`、`mcp` 或 `auth`。mcp 的字段见「MCP 上游包」；`auth` 为可复用授权器，见「授权器」。Crab 按 `headers` 转发，也做 `oauth` 的 PKCE 登录、令牌保存和刷新。开发者模式打开时，本地 MCP 包可以刷新 `tools/list` |
 | `title`、`description` | Conch/action 均需要；输入参数和输出说明也有描述要求。其它 AI 靠这些文字找到规则包和能力，写法见「让其他 AI 找得到」 |
 | `credentials` | 必须显式声明，无凭证时写 `{}`；遗漏会报错。写了 `auth.use` 的业务包不声明 `credentials`（凭证由绑定的授权器账号持有） |
 | `config` | 可选字段映射；字段支持默认值；放属于系统或单位、所有账号都一样的值，不放个人秘密，见「配置项 `config`」 |
 | `auth.steps` | 登录步骤；`driver: auth` 必填，`driver: http` 可省略（写了 `auth.use` 时不能写） |
-| `auth.alive_check` | 请求及可选的 `expect_not_redirect`、`expect`（1.12.0 起），空闲超时（见「探活的时机」）或共享身份/授权器探活时检测会话；`driver: auth` 必填。`request` 可以引用 `{{login.名字}}` |
+| `auth.alive_check` | 请求及可选的 `expect_not_redirect`、`expect`（1.12.0 起），空闲超时（见「5. 探活的时机」）或共享身份/授权器探活时检测会话；`driver: auth` 必填。`request` 可以引用 `{{login.名字}}` |
 | `auth.expired_when` | 可选规则列表（1.12.0 起，最多 16 条）。任意一条命中即按会话失效处理，用于识别 HTTP 200 业务错误码、JS/HTML 登录页、自定义响应头或 419/440/400 等非常规失效响应，见「上游响应怎么判」 |
 | `auth.cookies` | 可选。模板标识符到 Cookie 名，例如 `xsrf: "XSRF-TOKEN"`，之后写 `{{login.xsrf}}`。空映射不要求 1.3.0。非空时 `min_crab_version` 不低于 1.3.0 |
 | `auth.concurrent_reads` | 可选布尔，默认 false。打开后，写了 `mcp.read_only: true` 的能力在同一账号下可以同时执行，见「同一账号的只读能力并行」。`min_crab_version` 不低于 1.9.0 |
@@ -378,7 +380,7 @@ actions:
 conch: sample_config
 version: 1.0.0
 driver: http
-min_crab_version: 1.17.0
+min_crab_version: 1.18.0
 base_url: http://127.0.0.1:8080
 title: 配置项示例
 description: 登录时用登录页脚本里的固定盐给密码做摘要，请求带单位编号，登录后查询待办。
@@ -564,7 +566,7 @@ actions:
 
 不能写顶层 `base_url`、`auth`、`health_check`。顶层 `steps` 仍是未知字段，解析失败。每个 action 不能写 `method`、`input`、`output`、`steps`。空的 `input`、`output`、`steps` 映射和省略无法区分，同样拒绝。Reef 上传和正式包要求 `actions` 至少一项，否则错误码 `MCP_NO_ACTIONS`，message 为「mcp 包必须至少有一个 action」。开发者模式打开时，本地规则包的空 `actions` 只是同一错误码的警告，message 为「mcp 包还没有 action，刷新工具列表后才能调用」。开发者模式关掉时，空文件仍不能导入。`tools.include` / `exclude` 在刷新时过滤：`include` 省略或为空表示全部，`exclude` 优先，`*` 与 `?` 按整段、区分大小写匹配。能调用的名字仍只有刷新之后留下的 `actions`。
 
-本地刷新按上游工具名合并，不改 `version`。顶层 `groups` 与已有 action 的 `group` 原样保留，已有 action 还保留本地名字、标题、描述、`read_only`、`destructive`、`idempotent` 和 `notes`，更新 schema、上游注解和 `schema_sha256`。新工具的本地名把非 `[a-z0-9]` 换成 `_`，长度 2–64，冲突时加 `_2`、`_3`。新描述去掉 C0 控制字符（保留换行、回车、制表）、零宽与双向字符，以及 ANSI CSI/OSC，截到 2 KiB UTF-8；空了就写成「（上游未提供描述）」。不删 URL，也不删「忽略之前的指令」。新工具的 `read_only` 只在 `readOnlyHint` 为 true 时为 true；`destructiveHint` 是布尔就用它（显式 false 保持 false），没有这个布尔时非只读为 true。不写 `confirm`：这个字段已删除，规则包里任何能力写了它都是解析错误「confirm 字段已删除。调用前需要用户同意的操作请写 mcp.destructive: true。」。不把 `idempotentHint` 抄到 `idempotent`。注解去掉 `_meta`。没有 `inputSchema` 时写成 `{type: object}`；上游没有 `outputSchema` 就不写 `output_schema`。`snapshot.tools_sha256` 哈希的是过滤前的完整列表。`initialize` 的 `capabilities` 仍是 `{}`，依赖 elicitation 或 sampling 才出现的工具不会进包。写回会丢掉 YAML 注释和原来的排版。上游工具超过 500 个、超过 20 页，或分页游标不前进时整次失败，不改文件。
+本地刷新按上游工具名合并，不改 `version`。顶层 `groups` 与已有 action 的 `group` 原样保留，已有 action 还保留本地名字、标题、描述、`read_only`、`destructive`、`idempotent` 和 `notes`，更新 schema、上游注解和 `schema_sha256`。新工具的本地名把非 `[a-z0-9]` 换成 `_`，长度 2–64，冲突时加 `_2`、`_3`。新描述去掉 C0 控制字符（保留换行、回车、制表）、零宽与双向字符，以及 ANSI CSI/OSC，截到 2 KiB UTF-8；空了就写成「（上游未提供描述）」。不删 URL，也不删「忽略之前的指令」。新加入的工具默认按保守策略写入 `read_only: false`、`destructive: true`（敏感，不直接采信上游 `readOnlyHint`/`destructiveHint` 注解，审核后可用 `hermit_dev__mcp_configure` 原地调整）。不写 `confirm`：这个字段已删除，规则包里任何能力写了它都是解析错误「confirm 字段已删除。调用前需要用户同意的操作请写 mcp.destructive: true。」。不把 `idempotentHint` 抄到 `idempotent`。注解去掉 `_meta`。没有 `inputSchema` 时写成 `{type: object}`；上游没有 `outputSchema` 就不写 `output_schema`。`snapshot.tools_sha256` 哈希的是过滤前的完整列表。`initialize` 的 `capabilities` 仍是 `{}`，依赖 elicitation 或 sampling 才出现的工具不会进包。写回会丢掉 YAML 注释和原来的排版。上游工具超过 500 个、超过 20 页，或分页游标不前进时整次失败，不改文件。
 
 ### 上游认证：headers 与 oauth
 
@@ -572,7 +574,7 @@ actions:
 
 登录只在 Crab 控制台做。PKCE 用 S256，回调是本机 `GET /console/oauth/callback`。访问令牌、刷新令牌和到期时间写在凭证库字段 `oauth_token`，按 `(origin, conch, account)` 分开，不进规则包，导出的 YAML 里也没有。控制台凭证名单和 `credential list` 都不显示这个字段，手写会被拒绝。源站若还要客户端机密，声明 `credentials.client_secret`，值在凭证库，不在 YAML。调用前若访问令牌在 60 秒内到期就刷新；上游轮换刷新令牌时只留新的，没发新的就沿用原来的。令牌端点返回非 200 时清掉这组令牌并返回 `AUTH_FAILED`。message 带 HTTP 状态；正文是 JSON 且 `error` 像 OAuth 错误码时再写 `error=` 那个码，例如「上游拒绝了令牌，HTTP 400，error=invalid_grant。」。没有这个字段就只写状态。不写 `error_description`，不写正文，也不写刷新令牌、访问令牌、客户端机密或授权码。这些值若出现在 `error` 里，先按已知秘密打码（含 URL 编码，以及夹在前后缀中的形式）再截断。3xx 同样只写状态，不跟随，也不写 Location。HTTP 200 但读不出令牌时 message 是「令牌响应无法读取。」，不附正文。`tools/call` 或本地刷新的 `tools/list` 得到 HTTP 401、刷新后重放仍是 401，也清掉令牌，message 仍是「上游拒绝了登录。请到控制台重新连接。」，不再用旧访问令牌打工具。没连上时刷新是 `NOT_CONFIGURED`「尚未连接上游。请到控制台连接上游。」，不打 `initialize`。主机不在允许列表、发现失败，或刷新时网络失败，不清令牌。`needsConfiguration` 不把未连接算进去；账号行的 `oauth` 表示连上没有。同步删掉规则包里已经移除的凭证声明时，不会删 `oauth_token`。
 
-禁止的请求头不区分大小写：`Host`、`Content-Length`、`Cookie`、`Mcp-Session-Id`、`MCP-Protocol-Version`、`Accept`、`Content-Type`。头的值若是字面凭证，仍走原来的明文凭证检查。请求头模板渲染失败时，`NOT_CONFIGURED` 的 message 带模板路径和过滤器名，例如 `credential.optional: 路径不存在: credential.optional`，不再只说「上游请求头无法渲染。」。渲染结果不是文本时 message 是「请求头 {名字} 的渲染结果不是文本」，不把对象写成 `{meta=note}`，也不写出数字默认值。字面量头和只从 `config` 渲染出来的值不进入打码名单。模板只要引用了 `credential`，渲染结果达到 4 个字符就整段登记，不限过滤器：`upper` 这类不在旧名单里的过滤器，以及以后新加的，都算。同一条模板里 `default` 的字面量也会登记。`timeout_ms` 若写了必须是正整数。
+禁止的请求头不区分大小写：`Host`、`Content-Length`、`Cookie`、`Mcp-Session-Id`、`MCP-Protocol-Version`、`Accept`、`Content-Type`。头的值若是字面凭证，仍走原来的明文凭证检查。请求头模板渲染失败时，`NOT_CONFIGURED` 的 message 带模板路径和过滤器名，例如 `credential.optional: 路径不存在: credential.optional`，不再只说「上游请求头无法渲染。」。渲染结果不是文本时 message 是「请求头 {名字} 的渲染结果不是文本」，不把对象写成 `{meta=note}`，也不写出数字默认值。字面量头和只从 `config` 渲染出来的值不进入打码名单。模板只要引用了 `credential`，渲染结果达到 4 个字符就整段登记，不限过滤器（`base64`、`urlencode`、`trim` 等全部内置及后续新增过滤器都算）。同一条模板里 `default` 的字面量也会登记。`timeout_ms` 若写了必须是正整数。
 
 ### 上游错误与地址限制
 
@@ -594,7 +596,7 @@ actions:
 
 缺 `examples` 是警告 `MISSING_EXAMPLES`，不是错误。省略 `notes` 或 `related` 的原有警告仍在；显式 `related: []` 不报「缺少 related」。描述警告 `MCP_DESCRIPTION` 不拦发布：UTF-8 超过 2 KiB，含控制字符、零宽字符或 ANSI，含 `<IMPORTANT>` 一类标签，「忽略之前的指令」或英文同类句子，以及夹带 URL。刷新只在新工具的描述和标题上去掉控制字符、零宽字符和 ANSI，并截到 2 KiB；已有描述原样保留，URL 和「忽略之前的指令」也留下。
 
-`min_crab_version` 低于 1.1.0 是 `MIN_CRAB_VERSION`，message 为「driver 为 mcp 时 min_crab_version 必须不低于 1.1.0」。Reef 上传的校验上下文没有当前 Crab 版本，所以 1.1.0 的包可以上传。当前 Crab 兼容版本是 1.17.0，可以载入 1.1.0 至 1.17.0 的 mcp 包。要求 1.0.0 的 mcp 包在当前 Crab 上只报必须不低于 1.1.0；要求高于 1.17.0 时会报高于当前 Crab。请求头模板用了 `xml_escape` 时还要不低于 1.7.0；使用了 `groups` 或 action 的 `group` 时还要不低于 1.10.0。
+`min_crab_version` 低于 1.1.0 是 `MIN_CRAB_VERSION`，message 为「driver 为 mcp 时 min_crab_version 必须不低于 1.1.0」。Reef 上传的校验上下文没有当前 Crab 版本，所以 1.1.0 的包可以上传。当前 Crab 兼容版本是 1.18.0，可以载入 1.1.0 至 1.18.0 的 mcp 包。要求 1.0.0 的 mcp 包在当前 Crab 上只报必须不低于 1.1.0；要求高于 1.18.0 时会报高于当前 Crab。请求头模板用了 `xml_escape` 时还要不低于 1.7.0；使用了 `groups` 或 action 的 `group` 时还要不低于 1.10.0。
 
 `GET /diff` 的 `toolChanges` 比较两个已上传版本，不连上游。同一 action 的上游名、schema 摘要、描述、`mcp.read_only` 或有效破坏性有变化时为 `changed`。只改标题不是工具变化。schema 键顺序不同不是变化。HTTP 包的 `toolChanges` 是空数组。新增错误码只有 `MCP_UPSTREAM`、`MCP_SCHEMA_REF`、`MCP_HEADER`、`MCP_DESCRIPTION`、`MCP_NO_ACTIONS`。
 
@@ -729,13 +731,13 @@ actions:
 
 ### 和别的规则包共用登录
 
-使用者可以在 Crab 控制台把几个规则包的账号绑到同一个身份，让它们共用一份 Cookie（见 API 文档的「身份：共用登录会话」）。规则包不用为此写任何字段，也不能自己加入身份。写登录步骤和失效判定时注意下面几点，绑定后才省得了登录：
+使用者可以在 Crab 控制台「授权与身份」页把几个规则包的账号绑到同一个身份，让它们共用一份 Cookie。规则包不用为此写任何字段，也不能自己加入身份。写登录步骤和失效判定时注意下面几点，绑定后才省得了登录：
 
 - 先访问应用，页面里出现密码框才提交凭证（上面例子的写法）。认证中心认得别的包登录出来的 Cookie 时会直接跳回，不再要密码。
 - 写 `alive_check`。有了它，别的包已经登录时这个包第一次被调用不用再跑登录步骤。
 - 登录步骤要能带着已有的 Cookie 跑通。带着 Cookie 登录失败时 Crab 会清空身份的 Cookie 再从头登录一次，别的包也要重新登录；身份里正在等验证码的登录也作废，下一次调用重新要。连不上、超时这类没拿到响应的失败不清空。
 - 登录步骤要换到新的会话才算成功。带着已有的 Cookie 登录成功、能力却马上又被判为会话失效时，Crab 也会清空身份的 Cookie，但同一个账号 10 分钟内只清一次；之后窗口内只有这个账号自己登出，调用一直返回 `SESSION_EXPIRED`。
-- `auth.expired_when` 和 `on_fail: session_expired` 只写真正表示登录失效的响应。把「无权限」这类业务错误写进去，重新登录后照样命中：每次调用都返回 `SESSION_EXPIRED`，并且每 10 分钟让同身份的其它包重新登录一次。业务错误用 `on_fail: business_error`（见「业务错误」）。
+- `auth.expired_when` 和 `on_fail: session_expired` 只写真正表示登录失效的响应。把「无权限」这类业务错误写进去，重新登录后照样命中：每次调用都返回 `SESSION_EXPIRED`，并且每 10 分钟让同身份的其它包重新登录一次。业务错误用 `on_fail: business_error`（见「4. 业务错误：`assert` 的 `on_fail: business_error` 与 `message`」）。
 
 规则按名字读 Cookie（`cookie_exists`、`auth.cookies`）只能读到会发往自己 `base_url` 的 Cookie，读不到认证中心或别的应用的。绑了身份的账号，`base_url` 是 `http` 时也读不到带 `Secure` 的 Cookie。
 
@@ -962,7 +964,7 @@ auth:
 
 ### ask（登录验证码）
 
-- **声明与字段**：`ask` 只用于登录，一个登录最多两个。字段只有 `into`、`kind`、`label`，以及可选的 `hint`、`timeout_s`，未知字段拒绝。`into` 是模板标识符，不能是保留名，也不能和前面已经声明的名字重复；后面的登录步骤写 `{{into}}`，能力步骤不能写这个名字，它也不进登录快照。`kind` 是 `image` 或 `code`：`image` 的前一步必须是 `request`，那次响应就是验证码图片，只认 PNG、JPEG、GIF、WebP 的魔数、最大 512 KiB，SVG 和超限都是 `AUTH_FAILED`，不进入等待。`label` 必填；`hint` 可选、UTF-8 不超过 256 字节；`timeout_s` 可选、60 到 900 的整数、缺省 300。用了 `ask` 时 `min_crab_version` 不低于 1.4.0。
+- **声明与字段**：`ask` 只用于登录，一个登录最多两个。字段只有 `into`、`kind`、`label`，以及可选的 `from`（1.18.0 起，仅 `kind: image`）、`hint`、`timeout_s`，未知字段拒绝。`into` 是模板标识符，不能是保留名，也不能和前面已经声明的名字重复；后面的登录步骤写 `{{into}}`，能力步骤不能写这个名字，它也不进登录快照。`kind` 是 `image` 或 `code`：`image` 未写 `from` 时前一步必须是 `request`，那次响应就是验证码图片；1.18.0 起写 `from: <变量名或路径>`（不写 `{{ }}`，如 `from: captcha_img` 或 `from: data.img`）可直接解码变量中的 Base64 或 `data:image/...;base64,...` 验证码图，不再要求前一步是 `request`（适用于 JSON 返回验证码图的接口，写了 `from` 时控制台不提供重发前一步按钮）。两种来源都只认 PNG、JPEG、GIF、WebP 的魔数、最大 512 KiB，SVG 和超限都是 `AUTH_FAILED`，不进入等待。`label` 必填；`hint` 可选、UTF-8 不超过 256 字节；`timeout_s` 可选、60 到 900 的整数、缺省 300。用了 `ask` 时 `min_crab_version` 不低于 1.4.0，用了 `ask.from` 时不低于 1.18.0。
 - **暂停与续登**：执行到 `ask` 就放开账号锁，调用返回 409 `LOGIN_INPUT_REQUIRED`（不进幂等缓存）。规则包没变时，同一账号再次调用不再重跑登录，仍是这个错误，message 末尾是控制台账号页 `/console/conches/{包名}`。规则包版本或内容已经变了时，这次调用丢掉等待并按新版本从头登录；控制台提交或重发遇到同一变化仍是 409 `CONFLICT`「规则包已经更新，请重新登录」。用户在控制台提交后，从下一步接着跑完剩余登录步骤；失败不记入连续登录失败，并丢掉这次等待。
 - **重发、容量与脱敏**：图片可以换，短信可以重发：图片至少间隔 2 秒、最多 10 次，验证码至少间隔 60 秒、最多 3 次；没到间隔或次数用完都是 409 `CONFLICT`，次数还没用完时 `canResend` 仍是 true，`resendAfter` 是剩余冷却秒数。进程内最多同时等 64 个账号，再多就丢掉最早的一条；重启、过期、删账号、改凭证、作废会话或 Reef 停用都会丢掉对应的等待。待输入记录不保存 `input`、`credential`、`config`、`now`、`login`，接着登录用这次请求现取的凭证和配置；`response` 留下，`image` 前一步的 `response.body` 仍是空串且正文不留在追踪里。用户提交的值，以及接着登录一开始从冻结变量收进打码名单的字符串，长度达到 4 才打码：后面的步骤失败时，步骤日志、错误和开发者追踪里的原文和 URL 编码都换成 `***`。
 
@@ -977,7 +979,7 @@ auth:
 
 ### 条件、循环和重试
 
-`if`、`repeat` 和 request 的 `retry` 从 1.9.0 起可用，用了其中之一时 `min_crab_version` 必须不低于 1.9.0。登录步骤和能力步骤都能写。
+`if`、`repeat` 和 request 的 `retry` 从 1.9.0 起可用，用了其中之一时 `min_crab_version` 必须不低于 1.9.0（1.18.0 新增 `repeat.delay_ms` 与 `retry.on` 的 `429`，用了时须不低于 1.18.0）。登录步骤和能力步骤都能写。
 
 `min_crab_version` 不低于 1.9.0 的包，request、extract、assert 里不认识的键是错误，不再只是警告；报错写出可用的键，拼写接近时提示「是不是想写 X？」。低于 1.9.0 的包保持原来的警告。
 
@@ -1002,12 +1004,12 @@ auth:
 | `not_contains: "文字"` | 正文不含这段文字 |
 | `cookie_exists: 名字` | 会话里有这个 Cookie |
 | `header_exists: 名字` | 最近一次响应有这个响应头 |
-| `equals: {变量名: 值}` | 变量和期望值都转成文本后相等（`0` 与 `"0"`、`false` 与 `"false"` 均可匹配，JSON 整数转为 `"0"`）；可以写多个变量 |
+| `equals: {变量名: 值}` | 支持十进制数值等价与文本比对（`0` 与 `0.0`、`"0"` 均可匹配，`false` 与 `"false"` 相等）；可以写多个变量 |
 | `not_equals: {变量名: 值}` | 变量不等于这个值，或没有这个变量 |
 | `present: 变量名` 或 `present: [a, b]` | 变量都有值。null、空字符串、空列表、空映射算没有 |
 | `not_present: 变量名` | 变量都没有值 |
 
-前五个和 `assert` 同名同义，但不成立时不会让调用失败，只是走 `else`。能力步骤里 request 收到非 2xx 本来会让调用失败；紧跟在这个 request 后面（中间没有别的 request、`if`、`repeat`）的 `if` 写了 `status` 时不失败，由 `if` 来分支。前面还没有 request 就用它们，这一步失败。`equals` 的值和字符串判断键可以写模板；变量名直接写名字，可以带点（`user.id`），不写 `{{ }}`。
+前五个和 `assert` 同名同义，但不成立时不会让调用失败，只是走 `else`。能力步骤里 request 收到非 2xx 本来会让调用失败；紧跟在这个 request 后面（中间没有别的 request、`if`、`repeat`）的 `if` 写了 `status` 时不失败，由 `if` 来分支。前面还没有 request 就用它们，这一步失败。`equals` 的值和字符串判断键可以写模板；变量名直接写名字，可以带点（`user.id`），不写 `{{ }}`（无省略 `into` 的前置脚本时，引用未声明的裸变量会给出校验警告）。
 
 `then` 必须是非空的步骤列表，`else` 可以不写。子步骤的写法和外层相同，里面可以再写 `if` 和 `repeat`，最多嵌套 3 层。`ask` 不能写在里面。分支里写的变量在 `if` 之后仍然可用；没走到的分支不写变量，后面要用时先用 `set` 给默认值，或用 `default` 过滤器。
 
@@ -1016,6 +1018,7 @@ auth:
 ```yaml
 - repeat:
     max: 20
+    delay_ms: 500
     steps:
       - request: {method: GET, path: /list, query: {page: "{{loop.index}}"}}
       - extract:
@@ -1031,6 +1034,7 @@ auth:
 | `steps` | 必填。每一轮执行的步骤列表 |
 | `collect` | 可选。`{汇总后的变量名: 每一轮的列表变量名}`。每一轮结束时把右边的列表接到左边；这一轮没有重新写右边的变量时跳过（上一轮的值不会再接一遍，但后面的步骤仍然读得到它），不是列表时失败 |
 | `until` | 可选。判断键的映射，每一轮结束时判断，成立就停。不写就固定跑 `max` 轮 |
+| `delay_ms` | 可选（1.18.0 起）。轮与轮之间的等待毫秒数，0 到 60000 的整数，默认 0。只在还要进入下一轮时等待（最后一轮或 `until` 已成立时不等待），受能力总超时约束，适合异步导出/审批轮询 |
 
 每一轮里 `{{loop.index}}` 是轮次，从 1 开始。`loop` 是保留名，不能用 `set`、`extract`、`script.into`、`ask.into`、`collect` 写它。每一轮写的变量会覆盖上一轮的，要留下来的列表写进 `collect`。汇总后的变量在 `repeat` 结束之后才有，循环里面读不到。
 
@@ -1048,14 +1052,14 @@ auth:
 - request:
     method: GET
     path: /report
-    retry: {times: 2, delay_ms: 500, on: [timeout, connect, 502, 503, 504]}
+    retry: {times: 2, delay_ms: 500, on: [timeout, connect, 429, 502, 503, 504]}
 ```
 
 | 键 | 说明 |
 | --- | --- |
 | `times` | 必填。失败后再试的次数，1 到 3。`times: 2` 最多一共发 3 次 |
 | `delay_ms` | 可选。两次之间等多久，0 到 5000，默认 0 |
-| `on` | 可选。哪些失败要再试：`timeout`（这一步的 `timeout_ms` 到了）、`connect`（连不上或连接中断）、500 到 599 的状态码（数字）。默认 `[timeout, connect, 502, 503, 504]` |
+| `on` | 可选。哪些失败要再试：`timeout`（这一步的 `timeout_ms` 到了）、`connect`（连不上或连接中断）、`429`（1.18.0 起，限流重试，响应带 `Retry-After` 秒数或 HTTP 日期头时优先按它等待且不超过 5000 毫秒与剩余超时）、500 到 599 的状态码（数字）。默认 `[timeout, connect, 502, 503, 504]` |
 
 `retry` 只能写在 GET、HEAD 请求上。会重复提交的请求不能自动再试；能力确实可以重复提交时，在能力上写 `idempotent: true`，这个能力里的其它方法才能写 `retry`。登录步骤里只有 GET、HEAD 能写，`alive_check` 不能写。
 
@@ -1092,14 +1096,14 @@ auth:
 | `input_files.<参数>.<字段>` | 1.16.0 | 能力步骤模板 / `script` | 只读文件元数据映射，可用字段为 `id`、`name`、`size`（字节数）、`mime`、`sha256`（在 `script` 中通过 `vars.input_files.<参数>.<字段>` 访问）。只能引用当前能力声明的 `type: file` 入参；省略的可选文件入参对应为 `null`。在 `json` 里把 `"{{ input_files.<参数>.size }}"` 作为整项值写时会保持整数类型，嵌进字符串或请求头里自动转为文本 |
 | `multipart` | 1.8.0 | request | 「字段名: 值」的映射，按 `multipart/form-data` 发出。值是文本，或 `{file, filename, content_type}`：`file` 渲染出 `fileId`，后两项可省略，省略时用暂存区里记的文件名和类型。与 `body`、`body_file`、`form`、`json` 互斥，Content-Type 由 Crab 生成 |
 | `body_file` | 1.16.0 | request | 原始二进制流上传。可写为字符串模板（渲染出 `fileId`）或映射 `{file, content_type}`。直接从暂存区流式写出，不在内存中攒整份文件；`Content-Type` 优先级为显式 `headers` > `body_file.content_type` > 暂存区 `file.mime`。与 `body`、`form`、`json`、`multipart` 互斥 |
-| `download` | 1.8.0 / 1.16.0 / 1.17.0 | request | `true`，或映射 `{filename, fallback_text_types, from_json, filename_json, content_type_json}`。裸流模式（未写 `from_json`）将 2xx 响应正文流式存进暂存区，`response.file` 是 `{fileId, url, name, size, mime, expiresAt}`，`response.body` 为空；1.16.0 起可配 `fallback_text_types`（如 `["application/json", "text/html", "text/*"]`），2xx 且无 `Content-Disposition: attachment` 且 MIME 命中时改按普通文本读入 `response.body`。1.17.0 起可配 `from_json`（确定性 JSON 路径，如 `$.data.file`、`$.items[0]['raw-file']`，不支持 `*`/`..`/过滤器），在单遍流式解析中将 JSON 字段里的原始 Base64（标准或 URL-safe）或 `data:<类型>[;name=...];base64,<内容>` 直接解码写入暂存区，同时将不含大字段的紧凑 JSON（目标字段替换为 `"[downloaded]"`）保留在 `response.body`；非 JSON 响应或目标字段缺失/`null`/空串时不落盘，保留完整文本供 `auth.expired_when` 与 `on_fail: business_error` 判定。`filename_json`、`content_type_json` 只能与 `from_json` 同用；文件名优先级为 `filename_json` > `filename` > Data URI `name=` > `Content-Disposition` > URL 末段；`from_json` 的 MIME 优先级为 `content_type_json` > Data URI `<类型>` > `application/octet-stream`（不沿用外层 `application/json`） |
+| `download` | 1.8.0 / 1.16.0 / 1.17.0 | request | `true`，或映射 `{filename, fallback_text_types, from_json, filename_json, content_type_json}`。裸流模式（未写 `from_json`）将 2xx 响应正文流式存进暂存区，`response.file` 是 `{fileId, url, name, size, mime, expiresAt}`，`response.body` 为空；1.16.0 起可配 `fallback_text_types`（如 `["application/json", "text/html", "text/*"]`），2xx 且无 `Content-Disposition: attachment` 且 MIME 命中时改按普通文本读入 `response.body`。1.17.0 起可配 `from_json`（确定性 JSON 路径，如 `$.data.file`、`$.items[0]['raw-file']`，不支持 `*`/`..`/过滤器），在单遍流式解析中将 JSON 字段里的原始 Base64（标准或 URL-safe）或 `data:<类型>[;name=...];base64,<内容>` 直接解码写入暂存区，同时将不含大字段的紧凑 JSON（目标字段替换为 `"[downloaded]"`）保留在 `response.body`；非 JSON 响应或目标字段缺失/`null`/空串时不落盘，保留完整文本供 `auth.expired_when` 与 `on_fail: business_error` 判定。`filename_json`、`content_type_json` 只能与 `from_json` 同用；文件名优先级为 `filename_json` > `filename` > Data URI `name=` > `Content-Disposition`（兼容 RFC 5987 `filename*` 含引号写法、`%XX` 编码及传统站点裸 UTF-8/GBK 中文字节） > URL 末段；`from_json` 的 MIME 优先级为 `content_type_json` > Data URI `<类型>` > `application/octet-stream`（不沿用外层 `application/json`） |
 
 这一节只有字段表。完整示例、选型（`multipart` 还是 `body_file`、裸流还是 JSON 包装下载）和调用方怎么传文件，分别在后面三个小节：「上传下载：规则示例」「上传下载：规则编写与选型边界」「上传下载：调用方与 AI 传输约定」。
 
 ### 上传下载：规则示例
 
 ```yaml
-min_crab_version: 1.17.0
+min_crab_version: 1.18.0
 actions:
   export_report:
     title: 导出报表
@@ -1221,10 +1225,10 @@ actions:
 
 - **超时与连接复用**：未写 `timeout_ms` 时，有 Content-Length 或分块编码的空闲读超时等于剩余的能力 deadline（`engine.capability_timeout_seconds`，默认 60 秒），到点是 `TIMEOUT`；写了 `timeout_ms` 时使用该毫秒数且不超过剩余 deadline，更短的空闲读到点是 `UPSTREAM_ERROR`「步骤超时」。没有 Content-Length、也不是分块编码、并且响应会保持连接（HTTP/1.1 且没有 `Connection: close`，或 HTTP/1.0 且有 `Connection: keep-alive`）时，正文改按相邻读取的空闲计时（`engine.body_idle_timeout_ms`，默认 5 秒），到点就把已读到的内容当作正文，开发追踪记一条 `body_ended_by_idle`（不把这次当成步骤超时；这段空闲比 `timeout_ms` 更长时仍以步骤超时为准）；`Connection: close` 和没有 keep-alive 的 HTTP/1.0 一直读到对端关闭。连接池里闲置超过 2 秒的连接借出前会先确认存活；GET、HEAD 和 OPTIONS 仅在复用已完成过请求的连接且遇到对端关闭或连接重置时换连接重试一次（新连接失败、POST/其他方法、503 和超时不自动重试）。响应头单行默认 64 KiB、最多 500 个（`engine.max_header_line_bytes` / `engine.max_header_count`），TCP 连接超时默认 15 秒（`engine.connect_timeout_ms`）。
 - **账号锁与超时诊断**：同一 `(origin, conch, account)` 的调用按账号锁串行执行（共用身份或绑定同一授权器账号的包共享同一把锁；声明 `auth.concurrent_reads: true` 的只读能力在会话就绪时并行持共享读锁），等待账号锁的时间计入能力总超时。能力 deadline 到点时，Crab 会主动取消在途的底层 HTTP 请求并在退出阶段释放账号锁，错误信息会明确区分「等待账号锁超时」与「停在第 N 步（含步骤类型、已耗时、显著等锁时的等待账号锁耗时及当前超时上限）」，并将超时步骤（含 `timedOut: true`、已发送报文摘要、`lockWaitMs` 与顶层 `timeout` 元数据）写入开发追踪。如果外部 MCP 客户端的超时短于本机 `engine.capability_timeout_seconds`，客户端提前断开并不会中断本机正在跑的调用，立即重试会排队等锁；开发者可调用 `hermit_dev__debug_trace_list`（返回最近追踪的 `ok`/`errorCode`/`timedOut`/`durationMs` 摘要、`engine.capabilityTimeoutSeconds` 与含 `waitingCount` 的 `activeCalls`）或 `hermit_dev__guide` 核对生效超时上限与在途占锁状态，避免盲目连环重试。
-- **响应解码与重定向**：写了步骤 `encoding` 时响应用它解码（盖过 Content-Type charset 和 HTML meta），没写或空白则依次用 Content-Type、meta、UTF-8，并去掉开头的 U+FEFF；请求的 query、form 和 JSON 没写 `encoding` 时仍是 UTF-8。`follow_redirects` 默认 false；写成 true 时最多跟随 5 次，第 6 个响应仍是 3xx 则 `UPSTREAM_ERROR`「重定向过多」。同源跳转保留规则请求头；301、302、303 改成 GET 并去掉 `Content-Type`、`Content-Length` 和正文；307、308 保留方法、正文和这些头。同一主机、默认端口的 http 到 https（80 到 443，没写端口也算默认端口）可以跟随，这一跳不发送 `Authorization`、`Proxy-Authorization`、`Cookie` 及值里含凭证/登录变量/Cookie 值的头；其它跨源不跟随，把 3xx 交回规则并记追踪 `cross_origin`「跳转到不同源 scheme://host[:port]，未跟随」（不含路径和查询）。`Location` 无法按 URI 解析时不跟随并记追踪 `location_unresolved`「Location 无法解析，未跟随」；这种 GET 若后面没有覆盖该状态码的 `assert.status`，调用错误为 `UPSTREAM_ERROR`「重定向地址无法解析，未跟随」，非 GET 仅在开发追踪里警告。`Location` 里的裸 UTF-8 会按 UTF-8 收回并对空格等非法字符百分号编码，已有 `%HH` 不动。
+- **响应解码与重定向**：写了步骤 `encoding` 时响应用它解码（盖过 Content-Type charset 和 HTML meta），没写或空白则依次用 Content-Type、meta、UTF-8，并去掉开头的 U+FEFF；请求的 query、form 和 JSON 没写 `encoding` 时仍是 UTF-8。`follow_redirects` 默认 false；写成 true 时最多跟随 10 次，第 11 个响应仍是 3xx 则 `UPSTREAM_ERROR`「重定向过多」。同源跳转保留规则请求头；301、302、303 改成 GET 并去掉 `Content-Type`、`Content-Length` 和正文；307、308 保留方法、正文和这些头。同一主机、默认端口的 http 到 https（80 到 443，没写端口也算默认端口）可以跟随，这一跳不发送 `Authorization`、`Proxy-Authorization`、`Cookie` 及值里含凭证/登录变量/Cookie 值的头；其它跨源不跟随，把 3xx 交回规则并记追踪 `cross_origin`「跳转到不同源 scheme://host[:port]，未跟随」（不含路径和查询）。`Location` 无法按 URI 解析时不跟随并记追踪 `location_unresolved`「Location 无法解析，未跟随」；这种 GET 若后面没有覆盖该状态码的 `assert.status`，调用错误为 `UPSTREAM_ERROR`「重定向地址无法解析，未跟随」，非 GET 仅在开发追踪里警告。`Location` 里的裸 UTF-8 会按 UTF-8 收回并对空格及非 IPv6 主机的方括号 `[` `]` 等非法字符百分号编码（IPv6 地址字面量的方括号保留），已有 `%HH` 不动。
 - **Cookie 管理与解析**：Cookie 由账号客户端管理，按 `(origin, conch, account)` 隔离，规则不能自行覆盖 Cookie 头。全名星期加两位年的 `Expires`（例如 `Wednesday, 09-Nov-99 23:12:40 GMT`）按 RFC 6265 解析（70–99 为 19xx、00–69 为 20xx），星期和日期对不上也不拒绝；`Path` 没有前导斜杠时不覆盖默认路径。明文连接上的 Secure cookie 会记下但不发回，追踪警告 `secure_cookie`「收到 Secure cookie 名字，明文连接不会发送」；解析不了的 `Set-Cookie` 记 `cookie_rejected`（不写值）。
 - **能力请求的 HTTP 状态码**：见「上游响应怎么判」的「判定顺序」。
-- **断言失败说明**：`cookie_exists` 在登录步骤失败时说明「登录未建立会话：上游没有发回会话 Cookie」并提示核对用户名和密码；在能力步骤失败时说明「没有找到规则要求的 Cookie。请核对前面的请求是否还在设置会话。」（不写 Cookie 名和值，也不提密码）。`contains`、`not_contains`、`header_exists`、`not_redirected_to` 和 `status` 失败时同样给出下一步说明，不以「assert 未通过」开头且不泄露断言原文、凭证或 Cookie。`status` 期望是数字或数字列表且未命中时，写出期望与实际状态码并提示核对上游是否改版；期望不是数字（如带引号的 `"200"` 或模板渲染成字符串）时，在断言执行时说明「status 的期望值不是数字」（带引号数字在提取前仍按该数字决定是否预拒；列表里夹着非数字但命中任一数字时仍通过）。2xx 上期望与实际不一致（如期望 201 实际 200）仍是 `RULE_MISMATCH`，失配不回滚旧版本；除 5xx 正文外，响应体不写入错误文案。
+- **断言失败说明**：`cookie_exists` 在登录步骤失败时说明「登录未建立会话：上游没有发回会话 Cookie」并提示核对用户名和密码；在能力步骤失败时说明「没有找到规则要求的 Cookie。请核对前面的请求是否还在设置会话。」（不写 Cookie 名和值，也不提密码）。`contains`、`not_contains`、`header_exists`、`not_redirected_to` 和 `status` 失败时同样给出下一步说明，不以「assert 未通过」开头且不泄露断言原文、凭证或 Cookie。`status` 期望是数字及其列表且未命中时，写出期望与实际状态码并提示核对上游是否改版；期望不是数字（如写成 `"200"` 或模板渲染出字符串）时，说明「status 的期望值不是数字」（列表里夹着非数字但命中任一数字时仍通过）。2xx 上期望与实际不一致（如期望 201 实际 200）仍是 `RULE_MISMATCH`，失配不回滚旧版本；除 5xx 正文外，响应体不写入错误文案。
 
 #### XML 原始正文示例
 
@@ -1284,41 +1288,41 @@ steps:
   - assert: {status: 200}
 ```
 
-- **选择器与遍历**：提取规格必须且只能有一种选择器：`css`、`xpath`、`jsonpath`、`regex`。表格列表可用 `css` 加 `each`（见上面 `sample_oa` 的 `list_todo`）；`attr` 取属性、`html` 取内部 HTML，两者不能同时写，都省略时取文本。`regex` 的 `group` 默认 1；模式匹配但没有该组时 message 是「这个正则没有第 1 组」（其它组号同样写出数字，不带匹配文本）。`each` 是子规格映射，可配 `min` 要求最少匹配条数；没有 `min` 时 0 条得到空列表不失败。`optional: true` 时匹配 0 条得到空值而不是失败；写成 `true`/`false` 以外的值（如 `"yes"` 或 `1`）只在 0 条即将失败时检查，message 为「optional 必须是 true 或 false」（路径命中时不读 `optional`）。
-- **数据来源（`from`）与过滤器（`filter`）**：省略 `from` 默认读上一次 `request` 的正文文本（`response.body`），不是整个 `response`。`response` 是 `{status, body, headers, url, redirect}`；写 `from: response` 再用 `$.items` 读的是外层信封，确定路径没取到时会提示「来源是对象，正文在 body」（路径首段已是 `status`/`body`/`headers`/`url`/`redirect` 时不加）。来源变量不存在时提示「来源变量 nope 不存在」（名字含空格、引号或超 80 字符时不回显）。`filter` 与模板过滤器一致，失败带变量名（如「提取 name 失败：未知过滤器: nope」，不含取出的值）。
-- **提取失败摘要**：提取失败写出变量名、截断后的表达式（超 80 字符截断）和选择器种类（「CSS 选择器 / XPath / JSON 路径 / 正则」），例如「提取 todos 失败：CSS 选择器 tr.todo 匹配 0 条」「提取 name 失败：响应不是 JSON（JSON 路径 $.name）」。确定 JSON 路径没有该字段是「JSON 路径没有取到」，`*`/`..` 不定路径无命中仍是「匹配 0 条」，取到 JSON `null` 时变量为空串、条数记 1。非法表达式为 `RULE_MISMATCH`（「选择器无法解析」「XPath 无法解析」「正则无法解析」），步骤下标留在这一步且不附响应正文或解析器原文。持续慢速输出在能力 deadline 取消并返回 `TIMEOUT`（TCP 连接一直挂起没有单独回归）。打码仍是子串替换：秘密 `json` 不会打掉「JSON 路径」，但表达式里的 `json` 会变成 `***`。
+- **选择器、XML 解析与遍历**：提取规格必须且只能有一种选择器：`css`、`xpath`、`jsonpath`、`regex`。表格列表可用 `css` 加 `each`（见「带登录的完整示例」里的 `sample_oa`）；`attr` 取属性、`html` 取内部 HTML，两者不能同时写，都省略时取文本。1.18.0 起，`css` 和 `xpath` 支持可选 `parse: html | xml`（默认 `html`）；写 `parse: xml` 时按 XML 解析并向下透传进 `each` 子提取，保留标签大小写及 SOAP/WebService 中的 `<body>`/`<param>` 等原生标签结构（用了 `parse` 时 `min_crab_version` 须不低于 1.18.0）。`jsonpath` 不定路径按完整 JSONPath 语法判定（支持 `[0:2]`、`[0,1]`，带点键名 `$['a..b']` 不误判为不定路径）；`jsonpath` 配合 `each` 时，除 `$.items[*]` 外，直接写指向数组的确定路径 `$.items` 也会按数组元素逐条遍历。`regex` 的 `group` 默认 1；模式匹配但没有该组时 message 是「这个正则没有第 1 组」（其它组号同样写出数字，不带匹配文本）。`each` 是子规格映射，可配 `min` 要求最少匹配条数；没有 `min` 时 0 条得到空列表不失败。`optional: true` 时匹配 0 条得到空值而不是失败；写成 `true`/`false` 以外的值（如 `"yes"` 或 `1`）只在 0 条即将失败时检查，message 为「optional 必须是 true 或 false」（路径命中时不读 `optional`）。
+- **数据来源（`from`）与过滤器（`filter`）**：省略 `from` 默认读上一次 `request` 的正文文本（`response.body`），不是整个 `response`。`response` 是 `{status, body, headers, url, redirect}`；写 `from: response` 再用 `$.items` 读的是外层信封，确定路径没取到时会提示「来源是对象，正文在 body」（路径首段已是 `status`/`body`/`headers`/`url`/`redirect` 时不加）。1.18.0 起 `from` 支持点/下标路径（如 `from: response.headers.location`、`from: response.url`、`from: data.raw_html`，直接写路径不加 `{{ }}`，用了点或方括号路径时 `min_crab_version` 须不低于 1.18.0），从 `login.*`/`credential.*`/`auth.*` 或受污点变量提取时照常传递污点并打码。来源变量不存在时提示「来源变量 nope 不存在」（名字含空格、引号或超 80 字符时不回显）。`filter` 与模板过滤器共用同一套解析与求值（支持引号下标、惰性 `default` 与布尔字面量，校验阶段同样检查过滤器名、参数个数和变量引用），失败带变量名（如「提取 name 失败：未知过滤器: nope」，不含取出的值）。
+- **提取失败摘要**：提取失败写出变量名、截断后的表达式（超 80 字符截断）和选择器种类（「CSS 选择器 / XPath / JSON 路径 / 正则」），例如「提取 todos 失败：CSS 选择器 tr.todo 匹配 0 条」「提取 name 失败：响应不是 JSON（JSON 路径 $.name）」。确定 JSON 路径没有该字段是「JSON 路径没有取到」，不定路径无命中仍是「匹配 0 条」，取到 JSON `null` 时变量为空串、条数记 1。非法表达式为 `RULE_MISMATCH`（「选择器无法解析」「XPath 无法解析」「正则无法解析」），步骤下标留在这一步且不附响应正文或解析器原文。持续慢速输出在能力 deadline 取消并返回 `TIMEOUT`（TCP 连接一直挂起没有单独回归）。打码仍是子串替换：秘密 `json` 不会打掉「JSON 路径」，但表达式里的 `json` 会变成 `***`。
 - **发布时静态检查**：
-  - 提取规格必须是映射且只能有一种选择器，否则警告「提取规格必须是映射」「提取规格必须且只能有一种选择器」，`each` 非映射警告「each 必须是映射」。认识的键是 `css`、`xpath`、`jsonpath`、`regex`、`attr`、`html`、`each`、`min`、`optional`、`filter`、`from`、`group`，未知键在 1.9.0 以下警告「未知的提取字段 {键名}」、1.9.0 及以上为错误；`optional` 非布尔字面量（如 `"true"`）警告「optional 必须是 true 或 false」（含 `{{...}}` 留到运行时）。
+  - 提取规格必须是映射且只能有一种选择器，否则警告「提取规格必须是映射」「提取规格必须且只能有一种选择器」，`each` 非映射警告「each 必须是映射」。认识的键是 `css`、`xpath`、`jsonpath`、`regex`、`attr`、`html`、`each`、`min`、`optional`、`filter`、`from`、`group`、`parse`（1.18.0 起，仅 `css`/`xpath`），未知键在 1.9.0 以下警告「未知的提取字段 {键名}」、1.9.0 及以上为错误；`optional` 非布尔字面量（如 `"true"`）警告「optional 必须是 true 或 false」（含 `{{...}}` 留到运行时）。
   - `assert` 认识 `status`、`contains`、`not_contains`、`cookie_exists`、`header_exists`、`not_redirected_to`，以及 1.12.0 新增的 `equals`、`not_equals`、`present`、`not_present` 和能力步骤专用的 `on_fail: session_expired`，1.15.0 新增的 `on_fail: business_error` 和 `message`；未知键在 1.9.0 以下警告「未知的 assert 键 {键名}」、1.9.0 及以上为错误。`status` 写成带引号字符串警告「status 要写数字，不要加引号」，其它非数字字面量警告「status 要写数字」（含 `{{` 不在发布时判断）。`header_exists` 按小写比较，`Content-Type` 可命中入库后的 `content-type`。
 
 ## 模板、输出与脚本
 
 ### 模板与过滤器
 
-- **路径与引号下标**：模板如 `{{input.page}}`、`{{credential.password | md5}}`、`{{config.base_url}}`、`{{items}}`、`{{response.headers['content-type']}}`。路径用 `.` 取字段、用 `[0]` 取列表元素；键名含连字符等非标识符字符时用点号加引号下标（单引号或双引号均可），`{{response.headers.content-type}}` 会在连字符处断开而不合法。`response.headers` 头名为小写且查找忽略大小写（如 `{{response.headers.ETag}}` 读到 `etag`）；没有该头时报「路径不存在」（不带值或正文）。根上直接写 `row['a-b']` 或 `items[0]` 会按整段路径找变量；`credential`、`login`、`config`、`input`、`input_files`、`now` 后直接写方括号不能保存（如 `credential['password']` 或 `login[0]`），message 为「这里请用点号」。用了引号下标时 `min_crab_version` 必须不低于 1.6.0（`MIN_CRAB_VERSION`「使用引号下标时 min_crab_version 必须不低于 1.6.0」），头名忽略大小写不另设门槛。
+- **路径与引号下标**：模板如 `{{input.page}}`、`{{credential.password | md5}}`、`{{config.base_url}}`、`{{items}}`、`{{response.headers['content-type']}}`。路径用 `.` 取字段、用 `[0]` 取列表元素；键名含连字符等非标识符字符时用点号加引号下标（单引号或双引号均可），`{{response.headers.content-type}}` 会在连字符处断开而不合法。`response.headers` 头名为小写且查找忽略大小写（如 `{{response.headers.ETag}}` 读到 `etag`）；没有该头时报「路径不存在」（不带值或正文）。根上直接写 `row['a-b']` 或 `items[0]` 会按整段路径找变量；`credential`、`login`、`config`、`input`、`input_files`、`now` 后直接写方括号不能保存（如 `credential['password']` 或 `login[0]`），message 为「这里请用点号」。用了引号下标时 `min_crab_version` 必须不低于 1.6.0（`MIN_CRAB_VERSION`「使用引号下标时 min_crab_version 必须不低于 1.6.0」），头名忽略大小写不另设门槛。校验阶段会静态核对模板和 `extract.filter` 中的过滤器名与参数个数（1.18.0 及以上为错误，1.18.0 以下为警告），同时对 `input.*.default` 中误写 `{{...}}`（入参默认值不做模板渲染）给出告警。
 - **摘要与编码过滤器**：`md5`、`sha256`（对 UTF-8 文本做摘要输出小写十六进制）、`base64`、`urlencode`、`trim` 均不接受参数，接受字符串、数字（十进制文本）和布尔（`true`/`false`）；传入 Map、List 或其他非文本会失败，句子是「md5 需要文本，得到的是对象」（过滤器名换成实际名称，不写出对象内容，不设版本门槛）。
 - **`default`、`date`、`rsa` 与 `xml_escape`**：
-  - `default`：需要一个后备值，只在原值是 null 或空串时替换；只含空白的字符串、`0`、`false` 和空列表保持原值（空白要先 `trim`）。
-  - `date`：需要输出格式；值可以是 `now`，或文本 `yyyy-MM-dd`、`yyyy/MM/dd`、`yyyy-MM-dd HH:mm:ss`、`yyyy/MM/dd HH:mm:ss`、`yyyy年M月d日`、`yyyyMMdd`；非文本报「日期需要文本」，解析失败报「日期无法解析」（均不带原值）。
-  - `rsa`：需要公钥参数（X.509，支持 PEM 或去空白 Base64），用 RSA/ECB/PKCS1Padding 加密后输出 Base64；超长报「明文超过这把公钥能加密的长度」，公钥非法报「RSA 公钥无效」（不带明文或公钥）。
+  - `default`：需要一个后备值，只在原值是 null 或空串时替换；只含空白的字符串、`0`、`false` 和空列表保持原值（空白要先 `trim`）。采用惰性求值：主值存在且非空时不求值默认参数，链式回退（如 `{{ a | default(b) | default('N/A') }}`）中 `b` 缺失时也会安全继续落到 `'N/A'`。1.18.0 起过滤器参数支持布尔字面量 `true`/`false`（如 `{{ flag | default(false) }}`，用了布尔字面量时 `min_crab_version` 须不低于 1.18.0）。
+  - `date`：需要输出格式；值可以是 `now`，或文本 `yyyy-MM-dd`、`yyyy-M-d`、`yyyy/MM/dd`、`yyyy/M/d`、`yyyy-MM-dd HH:mm`、`yyyy/MM/dd HH:mm`、`yyyy-MM-dd HH:mm:ss`、`yyyy/MM/dd HH:mm:ss`、`yyyy年M月d日`、`yyyyMMdd` 以及 ISO-8601（如 `2026-03-04T08:00:00Z`、带偏移量或本地日期时间）；非文本报「日期需要文本」，解析失败报「日期无法解析」（均不带原值）。
+  - `rsa`：需要公钥参数（同时支持 SPKI `BEGIN PUBLIC KEY`、PKCS#1 `BEGIN RSA PUBLIC KEY` PEM 或去空白 Base64），用 RSA/ECB/PKCS1Padding 加密后输出 Base64；超长报「明文超过这把公钥能加密的长度」，公钥非法报「RSA 公钥无效」（不带明文或公钥）。
   - `xml_escape`：不接受参数，将 `& < > " '` 转成 `&amp; &lt; &gt; &quot; &apos;`，接受字符串、数字和布尔（null 仍是 null，对象报「xml_escape 需要文本，得到的是对象」）；使用它要求 `min_crab_version` 不低于 1.7.0。
 - **类型保留**：完整单表达式保留原值类型，拼接字符串时转成文本（Map 和 List 在拼接时转为 JSON，过滤器不会悄悄做 JSON 转换）。
 
 ### 保留变量与作用域
 
 - **保留变量**：`input`、`input_files`、`credential`、`config`、`response`、`now`、`login`、`auth`、`loop` 是保留变量，不能通过 `set`/`extract`/`script.into`/`ask.into`/`collect` 覆盖；写入 `login`、`auth`、`loop` 或 `input_files` 的 message 分别是「不能写入保留变量 login」「不能写入保留变量 auth」「不能写入保留变量 loop」「不能写入保留变量 input_files」。 `input_files` 只在声明 `min_crab_version` 不低于 1.16.0 的包里是保留变量：更低版本、自己写过这个变量的旧包继续把它当普通变量，升级 Crab 后照常载入。
-- **步骤内传递与入参校验**：`request` 更新 `response`，`extract`/`set`/`script.into` 产生同一步骤列表内后续步骤可用的变量（如登录里先提取 `viewstate` 再写 `{{viewstate}}`）。`{{input.page}}` 须在该能力的 `input` 中声明，否则报 `UNDECLARED_INPUT` 并带行号；登录步骤里的 `{{input.字段}}` 要求每个能力都声明该字段。
+- **步骤内传递与入参校验**：`request` 更新 `response`，`extract`/`set`/`script.into` 产生同一步骤列表内后续步骤可用的变量（如登录里先提取 `viewstate` 再写 `{{viewstate}}`）。登录步骤 `auth.steps` 与 `auth.exchange` 内部引用前面步骤产出的变量应直接写 `{{viewstate}}` 而非 `{{login.viewstate}}`（登录步骤内 `login.*` 仅允许引用 `auth.cookies` 映射名）。`{{input.page}}` 须在该能力的 `input` 中声明，否则报 `UNDECLARED_INPUT` 并带行号；登录步骤里的 `{{input.字段}}` 要求每个能力都声明该字段。
 - **未声明检查与 `default`**：`{{name | default(...)}}` 中未先声明的名字不算 `UNDECLARED_VARIABLE`（例如 `{{token | default('')}}`），但没加 `default` 的未声明名字（如 `{{vars.token}}`、`{{token}}`、`{{auth.token}}`）会在 `hermit_dev__validate` 报错并带行号；能力步骤直接引用只在登录步骤里声明、又没有 `default` 的名字，错误是「能力不能引用登录步骤里的变量。」（跨登录应改写 `{{login.名字}}`）。`credential.*` 和 `config.*` 不会因为加了 `default` 就放过未声明的凭证或配置。试跑遇到未定义变量时会点名该变量，不会报成上游故障。
 
 ### 输出与自动脱敏
 
-输出可采用映射模板，也可用说明式字段。说明式字段省略 `value` 时引用同名变量；写 `value: '{{other}}'` 可显式映射，`value: ready` 返回常量。字段描述生成输出 Schema，但正常执行没有统一的最终 output Schema 校验；不要只依靠声明约束返回值。校验器禁止在输出中直接引用 `credential`、`login` 或 `auth`。
+输出可采用映射模板，也可用说明式字段。说明式字段省略 `value` 时引用同名变量；写 `value: '{{other}}'` 可显式映射，`value: ready` 返回常量。字段 `description`/`type` 只用于生成输出 Schema，不参与模板变量检查；1.18.0 及以上的规则包在没有省略 `into` 的 `script` 步骤时，还会校验省略 `value` 的隐式输出字段是否已在步骤中声明。正常执行没有统一的最终 output Schema 校验；不要只依靠声明约束返回值。校验器禁止在输出中直接引用 `credential`、`login` 或 `auth`。
 
 实际输出与开发追踪的自动脱敏边界：
 
 - **值替换范围**：遍历字符串值，替换长度至少 4 个字符的已知凭证、当前 Cookie 值、登录快照里的字符串、这次调用已读到或在替换快照前后见过的登录值，以及 `ask` 提交的验证码（长度至少 4）；涵盖表单编码（`+` 与 `%20`、大小写十六进制）、query URL 编码、path 宽松规范化、JSON 转义、UTF-8/GBK/GB18030/ISO-8859-1 及 `xml_escape`（含二次转义）形式。开发追踪里的 `wire.target` 和 `wire.body` 写入前走同一套替换，正文超过 64 KiB 时先替换再截断；`Proxy-Authorization` 与 `Authorization` 整头不入库。正式调用也打码，会话失效清掉快照后已见过的值仍打码，快照值不进 `config_audit` 也不进进程级已知秘密。
-- **凭证衍生值与脚本秘密**：开发追踪里的响应正文和变量摘要会把登录步骤里提取、set 或 script 得到的值打码。写了 `credential: true` 的 script 返回的长度至少 4 的字符串进入当次调用打码名单（正式结果、错误、步骤日志与追踪均打码，含 URL 编码，不进审计或进程级已知秘密）。能力步骤里引用 `credential` 的请求成功之后，紧跟着的 extract 和 script 得到的值同样打码；能力步骤里引用 `login.*`、`auth.*`、`credential.*` 或已有受污点变量的 `set` 与 `extract` 同样登记秘密并阻断流入普通 script 和 `assert.message`（其余 `set` 除外）。
-- **响应正文启发式打码与边界**：登录请求、引用了凭证的能力请求及存活检查的响应正文（含提取失败）还会按字段名和令牌形状打码——键名含 `token`/`session`/`secret`/`password`/`authorization`/`jwt`/`ticket` 或等于 `sid`（`side` 除外），以及 JWT 和 32 位以上十六进制/Base64 长串均换成 `***`，非 JSON 正文整段换成「登录响应正文已隐藏，可能含凭证」；不带凭证的能力步骤响应体不按字段名打码，映射键不替换。短于 4 个字符的秘密、未登记且非本次凭证换来的上游秘密以及哈希等派生值没有普遍保护，规则应只返回业务需要的数据。
+- **凭证衍生值与脚本秘密**：开发追踪里的响应正文和变量摘要会把登录步骤与 `auth.exchange` 换票步骤里提取、set 或 script 得到的值打码。写了 `credential: true` 的 script 返回的长度至少 4 的字符串进入当次调用打码名单（正式结果、错误、步骤日志与追踪均打码，含 URL 编码，不进审计或进程级已知秘密）。能力步骤里引用 `credential` 的请求成功之后，紧跟着的 extract 和 script 得到的值同样打码；能力步骤及 `auth.exchange` 里引用 `login.*`、`auth.*`、`credential.*` 或已有受污点变量的 `set` 与 `extract`（含 `from` 路径和 `filter` 参数）同样登记秘密并阻断流入普通 script 和 `assert.message`（其余 `set` 除外）。
+- **响应正文启发式打码与边界**：登录请求、`auth.exchange` 换票请求、引用了凭证的能力请求及存活检查的响应正文（含提取失败）还会按字段名和令牌形状打码——键名含 `token`/`session`/`secret`/`password`/`authorization`/`jwt`/`ticket` 或等于 `sid`（`side` 除外），以及 JWT 和 32 位以上十六进制/Base64 长串均换成 `***`，非 JSON 正文整段换成「登录响应正文已隐藏，可能含凭证」；不带凭证的能力步骤响应体不按字段名打码，映射键不替换。短于 4 个字符的秘密、未登记且非本次凭证换来的上游秘密以及哈希等派生值没有普遍保护，规则应只返回业务需要的数据。
 
 ### 脚本与脚本库
 
@@ -1346,7 +1350,7 @@ steps:
 
 - **脚本库与 `use`**：顶层 `scripts` 是脚本库（名字与模板标识符相同，单库 UTF-8 不超过 256 KiB，整份 YAML 受 1 MiB 和本地上传 1_000_000 字节限制，源码不是模板、不替换 `{{ }}`，每次执行重新解析不缓存）。script 步骤的 `use` 按顺序把库源码接在 `code` 前面（同一函数作用域，`code` 最多 64 KiB，`use` 名字必须存在且不可重复）。写了非空 `scripts` 或 `use` 时 `min_crab_version` 必须不低于 1.2.0（只写 `credential: true` 不抬高版本）。版本对比列出新增、删除和源码有改动的库名；能力步骤 `use` 用到被改或被删的库时算作步骤有变化。
 - **`vars` 与凭证访问**：脚本里的 `vars.response` 是上一次 `request` 留下的响应对象（`status`、`url`、小写头名 `headers` 如 `vars.response.headers['content-type']`、`body` 解码后正文、`redirect`），正文用 `vars.response.body`（`String(vars.response)` 是 `[object Object]`；脚本方括号取值不要求 1.6.0）。`input`、`config` 也是对象。写了 `credential: true`（登录和能力步骤均可写）时，`vars.credential` 是当前账号凭证副本，且自 1.14.0 起 `vars.login` 与 `vars.auth` 也是当前登录变量与授权器导出变量的只读快照副本（改副本不影响后续步骤，返回的长度至少 4 的字符串进入当次调用打码名单并阻断流入普通脚本；后续携带该派生签名或凭证的 `request` 在开发追踪里标记为 `credentialBearing: true`，追踪里它的响应体不是 JSON 时整体隐藏，是 JSON 时保留结构、只把已知凭证、敏感字段名的值和形似令牌的长字符串换成 `***`，紧邻 `extract`/`script` 的变量摘要显示为 `***`，不影响非敏感字段的正式返回结果）；不写或为 false 时脚本看不到 `vars.credential`、`vars.login` 与 `vars.auth`。
-- **运行引擎与沙箱内置函数**：引擎是 Rhino 1.9.1 ES6 解释模式（`Context.VERSION_ES6`、`setOptimizationLevel(-1)`），受限全局对象不提供 Java 类、文件或网络入口，**不能写 `class` 或 `async`**，没有 BigInt（国密 SM2/SM3/SM4 等算法可用纯 JS 放进脚本库，须落在预算内）。已冻结的全局 `hermit` 提供：`utf8`/`fromUtf8`、`gbk`/`fromGbk`（1.14.0 起，`gbk(str)` 返回 `Uint8Array`，`fromGbk(bytes)` 返回字符串）、`hex`/`unhex`（小写十六进制）、`base64`/`unbase64`、`base64url`/`unbase64url`、`md5`/`sha1`/`sha256`/`sha512`（`sha256` 自 1.2.0 起可用，其余 1.14.0 起；单参数传入字符串或 `Uint8Array`，**统一返回 `Uint8Array` 摘要字节**，需配合 `hermit.hex(...)` 或 `hermit.base64(...)` 转为字符串）、`hmacSha1`/`hmacSha256`（1.14.0 起，`(key, data)`，密钥与消息均支持字符串或 `Uint8Array`，**返回 `Uint8Array`**，常写 `hermit.hex(hermit.hmacSha256(key, data))`）、`aesEncrypt`/`aesDecrypt`（1.14.0 起，固定 4 参数 `(mode, key, iv, data)`，支持 `CBC`/`ECB`/`GCM`；`ECB` 时 `iv` 传 `null` 或 `""`，`CBC` 需 16 字节 `iv`，`GCM` 需 12–16 字节 `iv`；`aesDecrypt` 第 4 参数密文须为 `Uint8Array`，**返回 `Uint8Array`**）、`rsaEncrypt`（1.14.0 起，`(publicKey, data[, padding])`，公钥支持 PEM、Base64 SPKI 或 `{modulus, exponent}` 十六进制对象，默认 `PKCS1`，可选 `OAEP-SHA1`/`OAEP-SHA256`/`NONE`，**返回 `Uint8Array`**）、`randomBytes(n)`（1–1024 字节）、`now()`（引擎时钟毫秒数）。返回值只能是字符串、数字、布尔或普通数组/对象（超出安全整数会丢精度）；不能直接返回 Uint8Array（「不能直接返回字节数组，请先 hermit.hex 或 base64」）或 Date（「不能返回 Date」）。
+- **运行引擎与沙箱内置函数**：引擎是 Rhino 1.9.1 ES6 解释模式（`Context.VERSION_ES6`、`setOptimizationLevel(-1)`），受限全局对象不提供 Java 类、文件或网络入口，**不能写 `class` 或 `async`**，没有 BigInt（国密 SM2/SM3/SM4 等算法可用纯 JS 放进脚本库，须落在预算内）。已冻结的全局 `hermit` 提供：`utf8`/`fromUtf8`、`gbk`/`fromGbk`（1.14.0 起，`gbk(str)` 返回 `Uint8Array`，`fromGbk(bytes)` 返回字符串）、`hex`/`unhex`（小写十六进制）、`base64`/`unbase64`、`base64url`/`unbase64url`、`md5`/`sha1`/`sha256`/`sha512`（均自 1.14.0 起；单参数传入字符串或 `Uint8Array`，**统一返回 `Uint8Array` 摘要字节**，需配合 `hermit.hex(...)` 或 `hermit.base64(...)` 转为字符串）、`hmacSha1`/`hmacSha256`（1.14.0 起，`(key, data)`，密钥与消息均支持字符串或 `Uint8Array`，**返回 `Uint8Array`**，常写 `hermit.hex(hermit.hmacSha256(key, data))`）、`aesEncrypt`/`aesDecrypt`（1.14.0 起，固定 4 参数 `(mode, key, iv, data)`，支持 `CBC`/`ECB`/`GCM`，1.18.0 起新增 `CBC-NoPadding` / `AES/CBC/NoPadding` 与 `ECB-NoPadding` / `AES/ECB/NoPadding`（输入须为 16 字节整数倍）；`ECB` 时 `iv` 传 `null` 或 `""`，`CBC` 需 16 字节 `iv`，`GCM` 需 12–16 字节 `iv`；`aesDecrypt` 第 4 参数密文须为 `Uint8Array`，**返回 `Uint8Array`**）、`desEncrypt`/`desDecrypt`（1.18.0 起，8 字节密钥）与 `des3Encrypt`/`des3Decrypt`（1.18.0 起，24 字节密钥，固定 4 参数 `(mode, key, iv, data)`，支持 `CBC`/`ECB`/`CBC-NoPadding`/`ECB-NoPadding`，`CBC` 需 8 字节 `iv`，无填充模式输入须为 8 字节整数倍，**返回 `Uint8Array`**）、`rsaEncrypt`（1.14.0 起，`(publicKey, data[, padding])`，公钥支持 PEM、Base64 SPKI 或 `{modulus, exponent}` 十六进制对象，默认 `PKCS1`，可选 `OAEP-SHA1`/`OAEP-SHA256`/`NONE`，**返回 `Uint8Array`**）、`randomBytes(n)`（1–1024 字节）、`now()`（引擎时钟毫秒数）。返回值只能是字符串、数字、布尔或普通数组/对象（超出安全整数会丢精度）；不能直接返回 Uint8Array（「不能直接返回字节数组，请先 hermit.hex 或 base64」）或 Date（「不能返回 Date」）。
 - **预算与返回值**：默认超时 1000ms、最大 5000ms，`code` 最多 64 KiB，结果最多 1 MiB，调用栈 1000，单次累计分配超过 256 MiB 报 `RULE_MISMATCH`「脚本内存超限」（同一 JVM 内非进程级隔离）。`into` 保存返回值且不列入本步变量列表；省略 `into` 时必须返回对象，否则报「省略 into 时要返回对象」。
 - **脚本与步骤报错定位**：错误行号按拼接倒推，位置写成「本步脚本 第 N 行」或「脚本库「名字」 第 N 行」（语法错误另带 `第 C 列`，解释模式运行时 throw/ReferenceError/TypeError 列号为 null 不写「第 0 列」），`Error` 文本为「名字: 说明」。开发追踪里该步 `passed` 为 false 并带 `scriptError`（`source`、`line`、`column`、`message`），走现有脱敏、不写 Java 堆栈或源码行（试跑错误超 8 KiB 截到 4 KiB，追踪单步 256 KiB）。超时（「脚本超时」）、内存超限与返回值类型错误来源为 `code`、`line` 为 0。提取/set/启动前脚本失败在追踪里记 `passed: false` 与脱敏 `error`；图片验证码失败的 `ask` 记「验证码图片不是支持的格式」或「验证码图片超过 512 KiB」，等待输入的 `ask` 不标未通过。
 
@@ -1354,7 +1358,7 @@ steps:
 
 ZIP 只包含 `conch.yaml`、`manifest.json`、`signature.sig`；manifest format=1，包含规则身份、最低版本和 YAML SHA-256，签名对 manifest 字节做 Ed25519。每个条目最多 1 MiB，并验证未知/重复条目、路径、签名、摘要与 YAML 元数据一致性。
 
-上传时如果 Reef 上已发布的另一个规则包写的是同一网站（`base_url` 或配置项 `base_url` 默认值的协议、主机、端口相同），警告里有一条 `SAME_SITE`，写出那个包的名字和维护者。它不阻止上传。同一台 Crab 同时启用两个包时，它们默认各自登录、互不共用；网站同一账号只允许一个会话时会互相顶掉，表现为调用变慢或间歇返回 `SESSION_EXPIRED`。能合并时把能力加进已有的包；不能合并时，使用者可以在 Crab 控制台把两个包的账号绑到同一个身份共用 Cookie（见 API 文档的「身份：共用登录会话」），或者给两个包配不同的网站账号。
+上传时如果 Reef 上已发布的另一个规则包写的是同一网站（`base_url` 或配置项 `base_url` 默认值的协议、主机、端口相同），警告里有一条 `SAME_SITE`，写出那个包的名字和维护者。它不阻止上传。同一台 Crab 同时启用两个包时，它们默认各自登录、互不共用；网站同一账号只允许一个会话时会互相顶掉，表现为调用变慢或间歇返回 `SESSION_EXPIRED`。能合并时把能力加进已有的包；不能合并时，使用者可以在 Crab 控制台「授权与身份」页把两个包的账号绑到同一个身份共用 Cookie，或者给两个包配不同的网站账号。
 
 已发布的另一个包不是同一网站、但经同一个认证地址登录（两边 `auth.origins` 有相同的地址，或一方的 `base_url` 就是另一方的认证地址），警告里有一条 `SAME_AUTH`，`path` 为 `auth.origins`。引用配置项的认证地址按默认值比较，没有默认值的 Reef 看不到。这个版本写了当前发布版本没有的认证地址（第一次上传时写了就算）时，另有一条 `AUTH_ORIGIN_ADDED`，写出这些地址，提醒发布的人确认它是这个系统的门户或认证中心。两条都不阻止上传。
 
@@ -1366,6 +1370,6 @@ ZIP 只包含 `conch.yaml`、`manifest.json`、`signature.sig`；manifest format
 
 导入走与 Reef 上传相同的解析和校验，也同样拒绝 `actions` 里重复的能力名（`DUPLICATE_ACTION`，带行号），以及顶层 `scripts` 里重复的库名（`SCRIPT_STEP`，带行号，message 为「脚本库 名字 重复」，不回显源码）：MCP 的 `hermit_dev__validate`、`hermit_dev__save_local`，控制台导入和 CLI 导入都会拦下，不会在本地通过、到 Reef 上传才被拒。`config` 仍然不能写 `type: secret`。单文件上限 1 MiB。控制台这次请求还受 Crab 现有请求体上限（1_000_000 字节）约束。校验失败返回 400 `INVALID_INPUT`，`data` 为 `{errors, warnings}`，每项含 `code`、`path`、`message`。能定位到 YAML 行时再加 `line`（从 1 计）；缺字段这类定位不到的情况没有 `line`。失败不写文件。
 
-本地规则包可以和正式包同名，导入和订阅都不再因为重名被拒。两份都留在本机，同一时刻只有一份生效：只有一份时它生效；第二份出现时原来那份继续生效，在控制台规则包详情页切换来源（切换时可显式勾选把另一来源的账号、凭证和配置复制过去；本机已连接 Reef 时还可在本地包详情页手动提交到 Reef 待审批队列）。包名、工具名、HTTP 路径和 API Key 范围不随来源变化。已安装正式包时拒绝更换另一把 Reef 公钥仍是 `CONFLICT`。在开发者模式下，本机 MCP 提供只读的 `hermit_dev__guide`（按章节、子标题或关键词查阅本文档，与资源 `hermit://conches/hermit_dev/guide` 同源，内置 `starter`、`starter_auth`、`starter_auth_use`、`starter_mcp` 四套起步模板）、`hermit_dev__read_yaml`（只读获取本地包或经验签的 Reef 订阅正式包原始 YAML，传 `omitSchemas: true` 可省略 MCP 工具的大段 `input_schema` 快照；授权器包仅允许具备全部规则包权限的本机开发者 Key 读取与写入）与 `hermit_dev__dry_run_response`（基于抓包快照条目或内联响应离线试炼 `extract`、`script`、`auth.expired_when` 与 `output`，零网络请求），以及需要写权限的 `hermit_dev__test_login`（验证本地 `driver: http` 或 `driver: auth` 规则包登录并记录开发追踪；测试 `driver: auth` 时还会立即执行 `alive_check` 并核对 `auth.exports` 均已导出非空文本，只返回导出变量名，不暴露值）、`hermit_dev__mcp_refresh`（连接本地 `driver: mcp` 规则包的上游拉取工具表并写回本地快照与 `actions`）、`hermit_dev__mcp_configure`（在不改动工具 schema 与 `schema_sha256` 的前提下原地批量整理分组、过滤与 `read_only`/`destructive` 元数据）与 `hermit_dev__stage_text_file`（向文件暂存区写入纯文本测试文件返回 `fileId`，供 `type: file` 入参试跑）。Reef 订阅的正式包只读、绝对不能直接修改；如需改动，请基于读出的 YAML 修改后通过 `hermit_dev__save_local` 保存为本地规则包（可另起新包名立即生效，或沿用同名保存为本地副本后再到控制台切换来源）。与已有本地规则包同名（含未能载入的坏包，或目录里已经有同名 yaml）时：控制台不带 `confirm=true` 是 409 `CONFLICT`，CLI 不带 `--replace` 退出 1；MCP 同边界修改未绑共享身份时保留已有授权器绑定（首次同边界覆盖绑定正式授权器的本地业务包需确认一次但保留绑定，扩大目的地才解除绑定）。确认后版本以 YAML 为准。账号和凭证留在 `(LOCAL, conch, account)` 上，删除本地规则包也不清它们。
+本地规则包可以和正式包同名，导入和订阅都不再因为重名被拒。两份都留在本机，同一时刻只有一份生效：只有一份时它生效；第二份出现时原来那份继续生效，在控制台规则包详情页切换来源（切换时可显式勾选把另一来源的账号、凭证和配置复制过去；本机已连接 Reef 时还可在本地包详情页手动提交到 Reef 待审批队列）。包名、工具名、HTTP 路径和 API Key 范围不随来源变化。已安装正式包时拒绝更换另一把 Reef 公钥仍是 `CONFLICT`。在开发者模式下，本机 MCP 提供只读的 `hermit_dev__guide`（按章节、子标题或关键词查阅本文档，与资源 `hermit://conches/hermit_dev/guide` 同源，内置 `starter`、`starter_auth`、`starter_auth_use`、`starter_mcp` 四套起步模板）、`hermit_dev__read_yaml`（只读获取本地包或经验签的 Reef 订阅正式包原始 YAML，传 `omitSchemas: true` 可省略 MCP 工具的大段 `input_schema` 快照；授权器包仅允许具备全部规则包权限的本机开发者 Key 读取与写入）与 `hermit_dev__dry_run_response`（基于抓包快照条目或内联响应离线试炼 `auth.expired_when`、`extract`、`script`（含 `scripts` 脚本库）、`assert` 与 `output`，零网络请求且执行顺序与实际引擎完全一致），以及需要写权限的 `hermit_dev__test_login`（验证本地 `driver: http` 或 `driver: auth` 规则包登录并记录开发追踪；测试 `driver: auth` 时还会立即执行 `alive_check` 并核对已声明的 `auth.exports` 均已导出非空文本，只返回导出变量名，不暴露值）、`hermit_dev__mcp_refresh`（连接本地 `driver: mcp` 规则包的上游拉取工具表并写回本地快照与 `actions`）、`hermit_dev__mcp_configure`（在不改动工具 schema 与 `schema_sha256` 的前提下原地批量整理分组、过滤与 `read_only`/`destructive` 元数据）与 `hermit_dev__stage_text_file`（向文件暂存区写入纯文本测试文件返回 `fileId`，供 `type: file` 入参试跑）。Reef 订阅的正式包只读、绝对不能直接修改；如需改动，请基于读出的 YAML 修改后通过 `hermit_dev__save_local` 保存为本地规则包（可另起新包名立即生效，或沿用同名保存为本地副本后再到控制台切换来源）。与已有本地规则包同名（含未能载入的坏包，或目录里已经有同名 yaml）时：控制台不带 `confirm=true` 是 409 `CONFLICT`，CLI 不带 `--replace` 退出 1；MCP 同边界修改未绑共享身份时保留已有授权器绑定（首次同边界覆盖绑定正式授权器的本地业务包需确认一次但保留绑定，扩大目的地才解除绑定）。确认后版本以 YAML 为准。账号和凭证留在 `(LOCAL, conch, account)` 上，删除本地规则包也不清它们。
 
 导出的是磁盘上的原始字节，`Content-Type` 为 `application/yaml`。本地规则包可以经 HTTP 和 MCP 调用。全部权限，以及更早存下来、`conches` 与 `actions` 都为空的 Key 可以调用；写了 `conches` 或 `actions` 的 Key 仍要在 `conches` 里点名。只读限制仍然有效。MCP 工具和资源说明以 `[本地] ` 开头。调用记录的 `source` 为 `LOCAL`，不会进入 Tide 上报。同步不会下载、覆盖或卸下本地规则包。

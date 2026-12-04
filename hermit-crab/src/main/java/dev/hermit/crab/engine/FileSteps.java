@@ -35,9 +35,10 @@ import dev.hermit.crab.files.StagedFile;
 final class FileSteps {
     static final String NO_SCOPE = "这次请求不在能力调用里，不能传文件（测试登录和保活请求不支持 multipart、body_file 和 download）";
     private static final SecureRandom RANDOM = new SecureRandom();
-    private static final Pattern STAR = Pattern.compile("filename\\*\\s*=\\s*([^']*)'[^']*'([^;]+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern STAR = Pattern.compile("filename\\*\\s*=\\s*\"?([^'\";]*)'[^']*'([^;\"]+)\"?", Pattern.CASE_INSENSITIVE);
     private static final Pattern QUOTED = Pattern.compile("filename\\s*=\\s*\"([^\"]*)\"", Pattern.CASE_INSENSITIVE);
     private static final Pattern BARE = Pattern.compile("filename\\s*=\\s*([^;\"]+)", Pattern.CASE_INSENSITIVE);
+    private static final Charset GBK = Charset.forName("GBK");
 
     private FileSteps() {
     }
@@ -354,14 +355,119 @@ final class FileSteps {
             }
         }
         Matcher quoted = QUOTED.matcher(header);
-        if (quoted.find() && !quoted.group(1).isBlank()) {
-            return quoted.group(1);
+        if (quoted.find()) {
+            String decoded = decodeLegacyFilename(quoted.group(1));
+            if (!decoded.isBlank()) {
+                return decoded;
+            }
         }
         Matcher bare = BARE.matcher(header);
-        if (bare.find() && !bare.group(1).isBlank()) {
-            return bare.group(1).trim();
+        if (bare.find()) {
+            String decoded = decodeLegacyFilename(bare.group(1).trim());
+            if (!decoded.isBlank()) {
+                return decoded;
+            }
         }
         return null;
+    }
+
+    /**
+     * 兼容传统 OA 在普通 {@code filename=} 里写入的百分号编码（UTF-8/GBK）或未转义裸 UTF-8/GBK 字节
+     * （HTTP 客户端按 ISO-8859-1 读成 0x80..0xFF 字符）。都不合法时保持原样。
+     */
+    private static String decodeLegacyFilename(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return "";
+        }
+        if (hasPercentHex(raw)) {
+            byte[] decoded = decodePercentBytes(raw);
+            String text = decodeStrict(decoded, StandardCharsets.UTF_8);
+            if (text != null) {
+                return text;
+            }
+            text = decodeStrict(decoded, GBK);
+            if (text != null) {
+                return text;
+            }
+            return raw;
+        }
+        boolean hasHigh = false;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c > 0xFF) {
+                return raw;
+            }
+            if (c >= 0x80) {
+                hasHigh = true;
+            }
+        }
+        if (!hasHigh) {
+            return raw;
+        }
+        byte[] bytes = raw.getBytes(StandardCharsets.ISO_8859_1);
+        String utf8 = decodeStrict(bytes, StandardCharsets.UTF_8);
+        if (utf8 != null) {
+            return utf8;
+        }
+        String gbk = decodeStrict(bytes, GBK);
+        return gbk != null ? gbk : raw;
+    }
+
+    private static boolean hasPercentHex(String text) {
+        for (int i = 0; i + 2 < text.length(); i++) {
+            if (text.charAt(i) == '%' && hexVal(text.charAt(i + 1)) >= 0 && hexVal(text.charAt(i + 2)) >= 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static byte[] decodePercentBytes(String text) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(text.length());
+        for (int i = 0; i < text.length(); ) {
+            char c = text.charAt(i);
+            if (c == '%' && i + 2 < text.length()) {
+                int hi = hexVal(text.charAt(i + 1));
+                int lo = hexVal(text.charAt(i + 2));
+                if (hi >= 0 && lo >= 0) {
+                    out.write((hi << 4) | lo);
+                    i += 3;
+                    continue;
+                }
+            }
+            if (c <= 0xFF) {
+                out.write(c);
+            } else {
+                out.writeBytes(String.valueOf(c).getBytes(StandardCharsets.UTF_8));
+            }
+            i++;
+        }
+        return out.toByteArray();
+    }
+
+    private static int hexVal(char c) {
+        if (c >= '0' && c <= '9') {
+            return c - '0';
+        }
+        if (c >= 'a' && c <= 'f') {
+            return 10 + (c - 'a');
+        }
+        if (c >= 'A' && c <= 'F') {
+            return 10 + (c - 'A');
+        }
+        return -1;
+    }
+
+    private static String decodeStrict(byte[] bytes, Charset charset) {
+        try {
+            return charset.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(bytes))
+                    .toString();
+        } catch (java.nio.charset.CharacterCodingException ex) {
+            return null;
+        }
     }
 
     private static String pathName(String url) {

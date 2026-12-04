@@ -1,5 +1,6 @@
 package dev.hermit.common.template;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.InvalidKeyException;
@@ -8,8 +9,11 @@ import java.security.MessageDigest;
 import java.security.PublicKey;
 import java.security.spec.X509EncodedKeySpec;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.Base64;
@@ -25,10 +29,25 @@ final class BuiltinFilters {
     private static final DateTimeFormatter[] INPUTS = new DateTimeFormatter[] {
             DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.ROOT),
             DateTimeFormatter.ofPattern("yyyy/MM/dd", Locale.ROOT),
+            DateTimeFormatter.ofPattern("yyyy-M-d", Locale.ROOT),
+            DateTimeFormatter.ofPattern("yyyy/M/d", Locale.ROOT),
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT),
             DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm:ss", Locale.ROOT),
+            DateTimeFormatter.ofPattern("yyyy-M-d H:mm:ss", Locale.ROOT),
+            DateTimeFormatter.ofPattern("yyyy/M/d H:mm:ss", Locale.ROOT),
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT),
+            DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm", Locale.ROOT),
+            DateTimeFormatter.ofPattern("yyyy-M-d H:mm", Locale.ROOT),
+            DateTimeFormatter.ofPattern("yyyy/M/d H:mm", Locale.ROOT),
             DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.ROOT),
             DateTimeFormatter.ofPattern("yyyyMMdd", Locale.ROOT)
+    };
+
+    /** X.509 SubjectPublicKeyInfo 算法标识：rsaEncryption OID (1.2.840.113549.1.1.1) + NULL。 */
+    private static final byte[] RSA_SPKI_ALGORITHM_ID = new byte[] {
+            0x30, 0x0d,
+            0x06, 0x09, 0x2a, (byte) 0x86, 0x48, (byte) 0x86, (byte) 0xf7, 0x0d, 0x01, 0x01, 0x01,
+            0x05, 0x00
     };
 
     private BuiltinFilters() {
@@ -111,7 +130,7 @@ final class BuiltinFilters {
             if ("now".equals(value)) {
                 dateTime = LocalDateTime.now(clock);
             } else if (value instanceof String text) {
-                dateTime = parseDate(text);
+                dateTime = parseDate(text, clock);
             } else {
                 throw new TemplateException(null, "日期需要文本");
             }
@@ -145,7 +164,8 @@ final class BuiltinFilters {
         };
     }
 
-    private static LocalDateTime parseDate(String text) {
+    private static LocalDateTime parseDate(String raw, Clock clock) {
+        String text = raw.trim();
         for (DateTimeFormatter formatter : INPUTS) {
             try {
                 return LocalDateTime.parse(text, formatter);
@@ -158,23 +178,48 @@ final class BuiltinFilters {
                 // 换下一个格式。
             }
         }
+        if (text.contains("T")) {
+            try {
+                return LocalDateTime.ofInstant(Instant.parse(text), clock.getZone());
+            } catch (DateTimeParseException ignored) {
+            }
+            try {
+                return OffsetDateTime.parse(text).atZoneSameInstant(clock.getZone()).toLocalDateTime();
+            } catch (DateTimeParseException ignored) {
+            }
+            try {
+                return ZonedDateTime.parse(text).withZoneSameInstant(clock.getZone()).toLocalDateTime();
+            } catch (DateTimeParseException ignored) {
+            }
+            try {
+                return LocalDateTime.parse(text);
+            } catch (DateTimeParseException ignored) {
+            }
+        }
         throw new TemplateException(null, "日期无法解析");
     }
 
     private static PublicKey rsaPublicKey(String text) {
         try {
-            byte[] der = text.contains("BEGIN")
-                    ? pemBody(text)
-                    : Base64.getMimeDecoder().decode(stripSpace(text));
+            byte[] der;
+            if (text.contains("BEGIN RSA PUBLIC KEY")) {
+                der = wrapPkcs1AsSpki(pemBody(text, "BEGIN RSA PUBLIC KEY", "END RSA PUBLIC KEY"));
+            } else if (text.contains("BEGIN")) {
+                der = pemBody(text, "BEGIN PUBLIC KEY", "END PUBLIC KEY");
+            } else {
+                der = Base64.getMimeDecoder().decode(stripSpace(text));
+            }
             return KeyFactory.getInstance("RSA").generatePublic(new X509EncodedKeySpec(der));
+        } catch (TemplateException ex) {
+            throw ex;
         } catch (GeneralSecurityException | IllegalArgumentException ex) {
             throw new TemplateException(null, "RSA 公钥无效");
         }
     }
 
-    private static byte[] pemBody(String pem) {
-        int begin = pem.indexOf("BEGIN PUBLIC KEY");
-        int end = pem.indexOf("END PUBLIC KEY");
+    private static byte[] pemBody(String pem, String beginMarker, String endMarker) {
+        int begin = pem.indexOf(beginMarker);
+        int end = pem.indexOf(endMarker);
         if (begin < 0 || end < 0 || end <= begin) {
             throw new TemplateException(null, "RSA 公钥无效");
         }
@@ -183,6 +228,40 @@ final class BuiltinFilters {
             throw new TemplateException(null, "RSA 公钥无效");
         }
         return Base64.getMimeDecoder().decode(stripSpace(pem.substring(bodyStart, end)));
+    }
+
+    private static byte[] wrapPkcs1AsSpki(byte[] pkcs1Der) {
+        ByteArrayOutputStream bitStringContent = new ByteArrayOutputStream(pkcs1Der.length + 1);
+        bitStringContent.write(0x00);
+        bitStringContent.writeBytes(pkcs1Der);
+        byte[] bitString = derTlv(0x03, bitStringContent.toByteArray());
+        ByteArrayOutputStream seqContent = new ByteArrayOutputStream(RSA_SPKI_ALGORITHM_ID.length + bitString.length);
+        seqContent.writeBytes(RSA_SPKI_ALGORITHM_ID);
+        seqContent.writeBytes(bitString);
+        return derTlv(0x30, seqContent.toByteArray());
+    }
+
+    private static byte[] derTlv(int tag, byte[] content) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(content.length + 6);
+        out.write(tag);
+        int len = content.length;
+        if (len < 0x80) {
+            out.write(len);
+        } else if (len <= 0xff) {
+            out.write(0x81);
+            out.write(len);
+        } else if (len <= 0xffff) {
+            out.write(0x82);
+            out.write((len >> 8) & 0xff);
+            out.write(len & 0xff);
+        } else {
+            out.write(0x83);
+            out.write((len >> 16) & 0xff);
+            out.write((len >> 8) & 0xff);
+            out.write(len & 0xff);
+        }
+        out.writeBytes(content);
+        return out.toByteArray();
     }
 
     private static String stripSpace(String text) {

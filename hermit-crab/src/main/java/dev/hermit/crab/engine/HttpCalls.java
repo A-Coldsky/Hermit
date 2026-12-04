@@ -77,7 +77,7 @@ final class HttpCalls {
     static final int MAX_BODY_BYTES = 5 * 1024 * 1024;
     static final int WIRE_BODY_LIMIT = 64 * 1024;
     static final String WIRE_BODY_NOTE = "实际发送的正文超过 64 KiB，已截断。";
-    private static final int MAX_REDIRECTS = 5;
+    static final int MAX_REDIRECTS = 10;
     /** 5xx 错误文案里，状态行之后的正文上限。先整段脱敏，再按 UTF-8 字节截。 */
     static final int UPSTREAM_BODY_LIMIT = 4096;
     static final String TOO_MANY_REDIRECTS = "重定向过多";
@@ -1636,6 +1636,7 @@ final class HttpCalls {
     }
 
     private static String encodeIllegal(String value) {
+        int authEnd = authorityEnd(value);
         StringBuilder out = new StringBuilder(value.length());
         for (int i = 0; i < value.length(); ) {
             char c = value.charAt(i);
@@ -1644,7 +1645,7 @@ final class HttpCalls {
                 i += 3;
                 continue;
             }
-            if (isUriChar(c)) {
+            if (((c == '[' || c == ']') && i < authEnd) || isUriChar(c)) {
                 out.append(c);
                 i++;
                 continue;
@@ -1662,17 +1663,53 @@ final class HttpCalls {
         return out.toString();
     }
 
+    /**
+     * 绝对或协议相对 URI 的 authority 结束下标（不含 path/query/fragment）；相对路径返回 0。
+     * authority 内的 '[' 和 ']' 保持原样（保留合法 IPv6 主机字面量，并让畸形 host 仍由 URI 解析拒绝）；
+     * path/query/fragment 中的 '[' 和 ']' 按百分号编码。
+     */
+    private static int authorityEnd(String value) {
+        int authStart = -1;
+        if (value.startsWith("//")) {
+            authStart = 2;
+        } else {
+            int schemeEnd = value.indexOf("://");
+            if (schemeEnd > 0) {
+                boolean valid = Character.isLetter(value.charAt(0));
+                for (int i = 1; valid && i < schemeEnd; i++) {
+                    char c = value.charAt(i);
+                    if (!(Character.isLetterOrDigit(c) || c == '+' || c == '-' || c == '.')) {
+                        valid = false;
+                    }
+                }
+                if (valid) {
+                    authStart = schemeEnd + 3;
+                }
+            }
+        }
+        if (authStart < 0) {
+            return 0;
+        }
+        for (int i = authStart; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '/' || c == '?' || c == '#') {
+                return i;
+            }
+        }
+        return value.length();
+    }
+
     private static boolean isHex(char c) {
         return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
     }
 
-    /** RFC 3986 unreserved、gen-delims 和 sub-delims。空格和控制字符不在这里。 */
+    /** RFC 3986 unreserved、gen-delims（不含 IPv6 专用的方括号）和 sub-delims。空格和控制字符不在这里。 */
     private static boolean isUriChar(char c) {
         if (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
             return true;
         }
         return switch (c) {
-            case '-', '.', '_', '~', ':', '/', '?', '#', '[', ']', '@',
+            case '-', '.', '_', '~', ':', '/', '?', '#', '@',
                     '!', '$', '&', '\'', '(', ')', '*', '+', ',', ';', '=' -> true;
             default -> false;
         };

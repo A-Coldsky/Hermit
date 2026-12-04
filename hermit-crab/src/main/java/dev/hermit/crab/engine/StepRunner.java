@@ -65,6 +65,7 @@ final class StepRunner {
     private final TemplateEngine templates;
     private final FilterRegistry filters;
     private final ScriptStep scripts;
+    private final Clock clock;
     private final Duration bodyIdle;
 
     StepRunner(TemplateEngine templates, FilterRegistry filters) {
@@ -78,7 +79,8 @@ final class StepRunner {
     StepRunner(TemplateEngine templates, FilterRegistry filters, Clock clock, Duration bodyIdle) {
         this.templates = templates;
         this.filters = filters;
-        this.scripts = new ScriptStep(clock);
+        this.clock = clock == null ? Clock.systemUTC() : clock;
+        this.scripts = new ScriptStep(this.clock);
         this.bodyIdle = bodyIdle == null || bodyIdle.isZero() || bodyIdle.isNegative()
                 ? OutboundHttp.DEFAULT_BODY_IDLE
                 : bodyIdle;
@@ -290,7 +292,8 @@ final class StepRunner {
                     bodyIdle,
                     reach);
             String reason = retry == null ? null : retry.reason(result.status());
-            if (reason != null && retry.again(retried == null ? 0 : retried.size(), deadlineNanos)) {
+            if (reason != null && retry.again(
+                    retried == null ? 0 : retried.size(), deadlineNanos, retryAfterMillis(result))) {
                 if (result.spool() != null) {
                     result.spool().discard();
                 }
@@ -318,7 +321,10 @@ final class StepRunner {
             throw ex;
         } catch (RuleProblem ex) {
             String reason = retry == null ? null : retry.reason(ex);
-            if (reason != null && retry.again(retried == null ? 0 : retried.size(), deadlineNanos)) {
+            if (reason != null && retry.again(
+                    retried == null ? 0 : retried.size(),
+                    deadlineNanos,
+                    retryAfterMillis(ex.status, ex.responseHeaders))) {
                 retried = Retry.note(retried, reason);
                 continue;
             }
@@ -574,17 +580,27 @@ final class StepRunner {
         }
         Object from = spec.get("from");
         if (from != null) {
-            String source = Values.text(from);
-            if ("login".equals(source)
-                    || "credential".equals(source)
-                    || (tainted != null && tainted.contains(source))) {
+            String source = Values.text(from).trim();
+            if (referencesName(source, "login")
+                    || referencesName(source, "credential")
+                    || referencesAny(source, tainted)) {
                 return true;
             }
         }
         Object filter = spec.get("filter");
-        if (filter instanceof String chain && !chain.isBlank()
-                && referencesLoginOrTainted("{{_ | " + chain + "}}", tainted)) {
-            return true;
+        if (filter instanceof String chain && !chain.isBlank()) {
+            try {
+                for (dev.hermit.common.template.TemplateRef ref : templates.filterChainRefs(chain)) {
+                    String path = ref.path();
+                    if (referencesName(path, "login")
+                            || referencesName(path, "credential")
+                            || referencesAny(path, tainted)) {
+                        return true;
+                    }
+                }
+            } catch (RuntimeException ex) {
+                // 语法错误留给实际求值阶段报错。
+            }
         }
         Map<String, Object> each = Values.map(spec.get("each"));
         if (each != null) {
@@ -645,6 +661,18 @@ final class StepRunner {
             }
         }
         return changed;
+    }
+
+    /** 供离线响应试炼（ResponseDryRunner）复用与真实引擎完全一致的 assert 求值逻辑。 */
+    Outcome dryCheck(Map<String, Object> rawDef, Map<String, Object> vars, BasicCookieStore cookies, URI base) {
+        Object rendered = rawDef.containsKey("message")
+                ? renderAssert(rawDef, vars)
+                : templates.render(rawDef, vars);
+        Map<String, Object> spec = Values.map(rendered);
+        if (spec == null) {
+            throw new RuleProblem(ErrorCode.RULE_MISMATCH, "步骤定义无效", null, null, null);
+        }
+        return check(spec, vars, cookies, base, AuthReach.NONE, false, true, Set.of());
     }
 
     private Outcome check(
@@ -854,7 +882,91 @@ final class StepRunner {
         if (actual == null || expected == null) {
             return actual == expected;
         }
-        return Values.text(actual).equals(Values.text(expected));
+        if (actual instanceof Number a && expected instanceof Number b) {
+            java.math.BigDecimal da = toDecimal(a);
+            java.math.BigDecimal db = toDecimal(b);
+            return da != null && db != null && da.compareTo(db) == 0;
+        }
+        return canonicalScalarText(actual).equals(canonicalScalarText(expected));
+    }
+
+    private static String canonicalScalarText(Object value) {
+        if (value instanceof Number number) {
+            java.math.BigDecimal decimal = toDecimal(number);
+            if (decimal != null) {
+                return decimal.stripTrailingZeros().toPlainString();
+            }
+        }
+        return Values.text(value);
+    }
+
+    private static java.math.BigDecimal toDecimal(Number number) {
+        if (number instanceof java.math.BigDecimal decimal) {
+            return decimal;
+        }
+        if (number instanceof Integer || number instanceof Long || number instanceof Short || number instanceof Byte) {
+            return java.math.BigDecimal.valueOf(number.longValue());
+        }
+        if (number instanceof Double d && !Double.isFinite(d)) {
+            return null;
+        }
+        if (number instanceof Float f && !Float.isFinite(f)) {
+            return null;
+        }
+        try {
+            return new java.math.BigDecimal(number.toString());
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    /** 解析 HTTP 429/503 响应中的 Retry-After（秒数或 HTTP 日期），无效或不存在返回 null。 */
+    private Long retryAfterMillis(HttpResult result) {
+        if (result == null) {
+            return null;
+        }
+        return retryAfterMillis(result.status(), result.headers());
+    }
+
+    private Long retryAfterMillis(Integer status, Map<String, String> headers) {
+        if (status == null || (status != 429 && status != 503) || headers == null) {
+            return null;
+        }
+        String raw = headers.get("retry-after");
+        if (raw == null) {
+            for (Map.Entry<String, String> entry : headers.entrySet()) {
+                if ("retry-after".equalsIgnoreCase(entry.getKey())) {
+                    raw = entry.getValue();
+                    break;
+                }
+            }
+        }
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        try {
+            long seconds = Long.parseLong(trimmed);
+            if (seconds < 0) {
+                return null;
+            }
+            return seconds > (FlowSteps.RETRY_DELAY_MAX / 1000L)
+                    ? FlowSteps.RETRY_DELAY_MAX
+                    : seconds * 1000L;
+        } catch (NumberFormatException ignored) {
+            // 尝试 RFC 1123 HTTP-date
+        }
+        try {
+            java.time.Instant target = java.time.ZonedDateTime.parse(
+                    trimmed, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant();
+            long ms = java.time.Duration.between(clock.instant(), target).toMillis();
+            if (ms <= 0) {
+                return 0L;
+            }
+            return Math.min(FlowSteps.RETRY_DELAY_MAX, ms);
+        } catch (java.time.format.DateTimeParseException ex) {
+            return null;
+        }
     }
 
     /** null、空字符串、空列表和空映射都算没有。 */
@@ -949,16 +1061,23 @@ final class StepRunner {
 
         /** 还有次数，并且等完间隔之后能力的时间还没用完。 */
         boolean again(int done, long deadlineNanos) {
+            return again(done, deadlineNanos, null);
+        }
+
+        boolean again(int done, long deadlineNanos, Long retryAfterMillis) {
             if (done >= times) {
                 return false;
             }
-            long left = deadlineNanos - System.nanoTime() - delayMillis * 1_000_000L;
+            long waitMillis = retryAfterMillis != null && retryAfterMillis > 0
+                    ? Math.min(FlowSteps.RETRY_DELAY_MAX, retryAfterMillis)
+                    : delayMillis;
+            long left = deadlineNanos - System.nanoTime() - waitMillis * 1_000_000L;
             if (left <= 0) {
                 return false;
             }
-            if (delayMillis > 0) {
+            if (waitMillis > 0) {
                 try {
-                    Thread.sleep(delayMillis);
+                    Thread.sleep(waitMillis);
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
                     return false;

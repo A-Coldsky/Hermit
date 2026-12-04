@@ -68,7 +68,7 @@ public final class ConchValidator {
     }
     private static final SemVer LOGIN_MIN_CRAB = SemVer.parse("1.3.0");
     private static final SemVer ASK_MIN_CRAB = SemVer.parse("1.4.0");
-    private static final Set<String> ASK_KEYS = Set.of("into", "kind", "label", "hint", "timeout_s");
+    private static final Set<String> ASK_KEYS = Set.of("into", "kind", "label", "hint", "timeout_s", "from");
     private static final int ASK_HINT_BYTES = 256;
     private static final int COOKIE_NAME_LIMIT = 256;
     private static final Pattern HEADER_BEARER = Pattern.compile("(?i)bearer\\s+[A-Za-z0-9._~+/=-]{8,}");
@@ -100,7 +100,7 @@ public final class ConchValidator {
     private static final Set<String> EXTRACT_SELECTORS = Set.of("css", "xpath", "jsonpath", "regex");
     private static final Set<String> EXTRACT_KEYS = Set.of(
             "css", "xpath", "jsonpath", "regex", "attr", "html", "each", "min",
-            "optional", "filter", "from", "group");
+            "optional", "filter", "from", "group", "parse");
     private static final Set<String> ASSERT_KEYS = Set.of(
             "status", "contains", "not_contains", "cookie_exists", "header_exists", "not_redirected_to",
             "on_fail", "equals", "not_equals", "present", "not_present", "message");
@@ -181,6 +181,7 @@ public final class ConchValidator {
         SessionExpiryChecks.version(doc, errors);
         SessionExpiryChecks.businessErrorVersion(doc, errors);
         AuthenticatorChecks.version(doc, errors);
+        V118Checks.version(doc, errors);
         checkGroups(doc, errors, warnings);
         if (doc.auth() != null && doc.auth().concurrentReads()
                 && doc.actions().values().stream().noneMatch(a -> a != null && a.mcp().readOnly())) {
@@ -208,13 +209,18 @@ public final class ConchValidator {
             checkSteps(doc.auth().steps(), "auth.steps", ctx, errors);
             checkPlainSteps(doc.auth(), errors);
             collectLoginVars(doc.auth(), loginNames, loginVars);
+            // 1.18.0 起：登录/换票完成前尚未捕获登录快照，步骤内仅可通过 login.* 读 auth.cookies 别名或 assert.cookie_exists 声明的 Cookie；
+            // 本步 extract/set 产出的变量应直接写 {{变量名}}。低于 1.18.0 的包保持兼容，避免升级 Crab 后拒载历史规则包。
+            Set<String> inAuthLoginVars = doc.minCrabVersion().compareTo(V118Checks.MIN_CRAB_VERSION) >= 0
+                    ? collectAuthCookieLoginVars(doc.auth())
+                    : loginVars;
             checkOrderedSteps(
                     doc.auth().steps(),
                     "auth.steps",
                     doc,
                     new LinkedHashSet<>(),
                     Set.of(),
-                    loginVars,
+                    inAuthLoginVars,
                     usesLogin,
                     usesInputFiles,
                     errors,
@@ -231,7 +237,7 @@ public final class ConchValidator {
                         doc,
                         new LinkedHashSet<>(),
                         Set.of(),
-                        loginVars,
+                        inAuthLoginVars,
                         usesLogin,
                         usesInputFiles,
                         errors,
@@ -450,9 +456,18 @@ public final class ConchValidator {
             if (blank(param.getValue().description())) {
                 errors.add(issue(ValidationCodes.MISSING_DESCRIPTION, paramPath, "参数缺少 description"));
             }
+            Object defaultVal = param.getValue().defaultValue();
+            if (warnings != null && defaultVal instanceof String defaultText
+                    && defaultText.contains("{{") && defaultText.contains("}}")) {
+                warnings.add(issue(
+                        ValidationCodes.TEMPLATE_SYNTAX,
+                        paramPath + ".default",
+                        "input." + param.getKey() + ".default 不会渲染模板，运行时会按字面值传入；"
+                                + "动态默认值请改在步骤中写 {{ input." + param.getKey() + " | default(...) }}"));
+            }
             checkRefs(
                     paramPath + ".default",
-                    param.getValue().defaultValue(),
+                    defaultVal,
                     doc,
                     Set.of(),
                     Set.of(),
@@ -483,7 +498,7 @@ public final class ConchValidator {
                 inputFields,
                 fileInputFields,
                 Nest.top(action.idempotent() || action.mcp().readOnly(), FlowChecks.strict(doc), false));
-        checkRefs(
+        checkOutputRefs(
                 path + ".output",
                 action.output(),
                 doc,
@@ -495,7 +510,8 @@ public final class ConchValidator {
                 errors,
                 warnings,
                 inputFields,
-                fileInputFields);
+                fileInputFields,
+                hasOpenScript(action.steps()));
         if (action.examples().isEmpty()) {
             errors.add(issue(ValidationCodes.MISSING_EXAMPLES, path + ".examples", "缺少 examples"));
         }
@@ -1175,7 +1191,12 @@ public final class ConchValidator {
      * 做成错误会让已经发布的包在 Reef 上传和 Crab 加载时一起被拒。
      */
     private static void checkExtractShape(
-            String path, Map<String, Object> variables, List<ValidationIssue> warnings, List<ValidationIssue> unknown) {
+            String path,
+            Map<String, Object> variables,
+            List<ValidationIssue> errors,
+            List<ValidationIssue> warnings,
+            List<ValidationIssue> unknown
+    ) {
         if (warnings == null || variables == null) {
             return;
         }
@@ -1185,12 +1206,17 @@ public final class ConchValidator {
                 warnings.add(issue(ValidationCodes.EXTRACT_SPEC, child, "提取规格必须是映射"));
                 continue;
             }
-            checkExtractSpec(child, cast(raw), warnings, unknown);
+            checkExtractSpec(child, cast(raw), errors, warnings, unknown);
         }
     }
 
     private static void checkExtractSpec(
-            String path, Map<String, Object> spec, List<ValidationIssue> warnings, List<ValidationIssue> unknown) {
+            String path,
+            Map<String, Object> spec,
+            List<ValidationIssue> errors,
+            List<ValidationIssue> warnings,
+            List<ValidationIssue> unknown
+    ) {
         int selectors = 0;
         for (Map.Entry<String, Object> entry : spec.entrySet()) {
             String key = entry.getKey();
@@ -1213,6 +1239,20 @@ public final class ConchValidator {
                     path + ".optional",
                     "optional 必须是 true 或 false"));
         }
+        if (spec.containsKey("parse")) {
+            Object parse = spec.get("parse");
+            if (!(parse instanceof String mode) || !V118Checks.EXTRACT_PARSE_MODES.contains(mode)) {
+                errors.add(issue(
+                        ValidationCodes.EXTRACT_SPEC,
+                        path + ".parse",
+                        "parse 只能是 html 或 xml"));
+            } else if ("xml".equals(mode) && spec.get("xpath") == null && spec.get("css") == null) {
+                warnings.add(issue(
+                        ValidationCodes.EXTRACT_SPEC,
+                        path + ".parse",
+                        "parse: xml 仅对 xpath 或 css 选择器生效"));
+            }
+        }
         Object each = spec.get("each");
         if (each == null) {
             return;
@@ -1227,7 +1267,7 @@ public final class ConchValidator {
                 warnings.add(issue(ValidationCodes.EXTRACT_SPEC, child, "提取规格必须是映射"));
                 continue;
             }
-            checkExtractSpec(child, cast(nested), warnings, unknown);
+            checkExtractSpec(child, cast(nested), errors, warnings, unknown);
         }
     }
 
@@ -1336,11 +1376,32 @@ public final class ConchValidator {
             Set<String> fileInputFields,
             Nest nest
     ) {
+        checkOrderedSteps(steps, path, doc, declared, loginNames, loginVars, usesLogin, usesInputFiles,
+                errors, warnings, inputFields, fileInputFields, nest, false);
+    }
+
+    private static void checkOrderedSteps(
+            List<Step> steps,
+            String path,
+            ConchDoc doc,
+            Set<String> declared,
+            Set<String> loginNames,
+            Set<String> loginVars,
+            AtomicBoolean usesLogin,
+            AtomicBoolean usesInputFiles,
+            List<ValidationIssue> errors,
+            List<ValidationIssue> warnings,
+            Set<String> inputFields,
+            Set<String> fileInputFields,
+            Nest nest,
+            boolean inheritedOpenScript
+    ) {
         if (steps == null) {
             return;
         }
         // 1.9.0 起的包：拼错的键报错，不再只是警告。旧包保持原样。
         List<ValidationIssue> unknown = nest.strict() ? errors : warnings;
+        boolean openScriptSeen = inheritedOpenScript;
         for (int i = 0; i < steps.size(); i++) {
             Step step = steps.get(i);
             String typed = path + "[" + i + "]." + step.type();
@@ -1354,7 +1415,11 @@ public final class ConchValidator {
                     declared.add(FlowSteps.LOOP);
                 } else {
                     checkRefs(typed, FlowSteps.own(step), doc, declared, loginNames, loginVars, usesLogin,
-                            usesInputFiles, errors, warnings, inputFields, fileInputFields);
+                            usesInputFiles, errors, warnings, inputFields, fileInputFields, openScriptSeen);
+                    if (!openScriptSeen) {
+                        checkBareConditionVars(typed, FlowSteps.condition(step), doc, declared, loginNames, loginVars,
+                                usesInputFiles, warnings, inputFields, fileInputFields);
+                    }
                 }
                 Set<String> before = declared;
                 if (repeat && !nest.inRepeat()) {
@@ -1368,19 +1433,40 @@ public final class ConchValidator {
                     Set<String> inside = new LinkedHashSet<>(before);
                     checkOrderedSteps(FlowSteps.branch(step, key), typed + "." + key, doc, inside, loginNames,
                             loginVars, usesLogin, usesInputFiles, errors, warnings, inputFields, fileInputFields,
-                            nest.into(repeat));
+                            nest.into(repeat), openScriptSeen);
                     after.addAll(inside);
                 }
                 declared.addAll(after);
+                boolean branchOpenScript = openScriptSeen
+                        || hasOpenScript(FlowSteps.branch(step, "steps"))
+                        || hasOpenScript(FlowSteps.branch(step, "then"))
+                        || hasOpenScript(FlowSteps.branch(step, "else"));
                 if (repeat) {
                     // until 在每一轮的 steps 之后判断，读得到这一轮写的变量。
                     checkRefs(typed, FlowSteps.own(step), doc, declared, loginNames, loginVars, usesLogin,
-                            usesInputFiles, errors, warnings, inputFields, fileInputFields);
+                            usesInputFiles, errors, warnings, inputFields, fileInputFields, branchOpenScript);
+                    if (!branchOpenScript && step.def().get("until") instanceof Map<?, ?> rawUntil) {
+                        LinkedHashMap<String, Object> untilMap = new LinkedHashMap<>();
+                        rawUntil.forEach((k, v) -> untilMap.put(String.valueOf(k), v));
+                        checkBareConditionVars(typed + ".until", untilMap, doc, declared, loginNames, loginVars,
+                                usesInputFiles, warnings, inputFields, fileInputFields);
+                    }
                 }
                 if (repeat && step.def().get("collect") instanceof Map<?, ?> collect) {
+                    if (!branchOpenScript && warnings != null) {
+                        for (Map.Entry<?, ?> entry : collect.entrySet()) {
+                            if (entry.getValue() instanceof String source && !source.isBlank()) {
+                                warnUndeclaredBareVar(typed + ".collect." + entry.getKey(), source, doc, declared,
+                                        loginNames, loginVars, usesInputFiles, warnings, inputFields, fileInputFields);
+                            }
+                        }
+                    }
                     for (Object name : collect.keySet()) {
                         declared.add(String.valueOf(name));
                     }
+                }
+                if (branchOpenScript) {
+                    openScriptSeen = true;
                 }
                 continue;
             }
@@ -1391,17 +1477,23 @@ public final class ConchValidator {
                 }
             }
             if ("extract".equals(step.type())) {
-                checkExtractShape(typed, step.def(), warnings, unknown);
+                checkExtractShape(typed, step.def(), errors, warnings, unknown);
+                checkExtractFiltersAndFrom(typed, step.def(), doc, declared, loginNames, loginVars, usesLogin,
+                        usesInputFiles, errors, warnings, inputFields, fileInputFields, openScriptSeen, true);
             }
             if ("assert".equals(step.type())) {
                 checkAssertShape(typed, step.def(), nest.inAuth(), AuthenticatorChecks.uses(doc), warnings, unknown, errors);
+                if (!openScriptSeen) {
+                    checkBareConditionVars(typed, step.def(), doc, declared, loginNames, loginVars,
+                            usesInputFiles, warnings, inputFields, fileInputFields);
+                }
             }
             boolean declareAsk = false;
             if ("ask".equals(step.type())) {
                 if (nest.depth() > 0) {
                     errors.add(issue(ValidationCodes.FLOW_STEP, typed, "ask 不能写在 if 或 repeat 里，只能直接写在 auth.steps 下"));
                 } else {
-                    declareAsk = checkAsk(path, i, steps, step, declared, errors);
+                    declareAsk = checkAsk(path, i, steps, step, doc, declared, openScriptSeen, errors);
                 }
             }
             if ("script".equals(step.type())) {
@@ -1424,8 +1516,12 @@ public final class ConchValidator {
                                 errors,
                                 warnings,
                                 inputFields,
-                                fileInputFields);
+                                fileInputFields,
+                                openScriptSeen);
                     }
+                }
+                if (!(step.def().get("into") instanceof String into) || into.isBlank()) {
+                    openScriptSeen = true;
                 }
             } else {
                 checkRefs(
@@ -1440,13 +1536,227 @@ public final class ConchValidator {
                         errors,
                         warnings,
                         inputFields,
-                        fileInputFields);
+                        fileInputFields,
+                        openScriptSeen);
             }
             declare(step, declared);
             if (declareAsk && step.def().get("into") instanceof String into) {
                 declared.add(into);
             }
         }
+    }
+
+    private static boolean hasOpenScript(List<Step> steps) {
+        if (steps == null) {
+            return false;
+        }
+        for (Step step : FlowSteps.flat(steps)) {
+            if ("script".equals(step.type())) {
+                Object into = step.def().get("into");
+                if (!(into instanceof String name) || name.isBlank()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void checkExtractFiltersAndFrom(
+            String path,
+            Map<String, Object> variables,
+            ConchDoc doc,
+            Set<String> declared,
+            Set<String> loginNames,
+            Set<String> loginVars,
+            AtomicBoolean usesLogin,
+            AtomicBoolean usesInputFiles,
+            List<ValidationIssue> errors,
+            List<ValidationIssue> warnings,
+            Set<String> inputFields,
+            Set<String> fileInputFields,
+            boolean allowImplicitVar,
+            boolean topLevel
+    ) {
+        if (variables == null) {
+            return;
+        }
+        Set<String> localDeclared = topLevel ? new LinkedHashSet<>(declared) : declared;
+        for (Map.Entry<String, Object> entry : variables.entrySet()) {
+            if (!(entry.getValue() instanceof Map<?, ?> raw)) {
+                continue;
+            }
+            String child = path + "." + entry.getKey();
+            Map<String, Object> spec = cast(raw);
+            if (spec.get("from") instanceof String from && !from.isBlank() && !from.contains("{{")) {
+                String trimmed = from.trim();
+                String canonical = null;
+                try {
+                    canonical = TemplateEngine.validatePath(trimmed);
+                } catch (TemplateException ex) {
+                    errors.add(issue(ValidationCodes.TEMPLATE_SYNTAX, child + ".from", ex.getMessage()));
+                }
+                if (canonical != null) {
+                    if ("response".equals(canonical) || "input".equals(canonical)
+                            || "config".equals(canonical) || "credential".equals(canonical)) {
+                        // 整根对象（例如 from: response 或 from: credential 配合 jsonpath）合法。
+                    } else if ("login".equals(canonical)) {
+                        usesLogin.set(true);
+                        if (doc.auth() == null) {
+                            errors.add(issue(ValidationCodes.UNDECLARED_VARIABLE, child + ".from", "规则未声明 auth，不能引用 login"));
+                        }
+                    } else if ("auth".equals(canonical) && AuthenticatorChecks.uses(doc)) {
+                        // auth.use 包的整根授权器导出对象合法。
+                    } else if ("input_files".equals(canonical)) {
+                        if (!LEGACY_INPUT_FILES.get()) {
+                            usesInputFiles.set(true);
+                            if (fileInputFields == null) {
+                                errors.add(issue(ValidationCodes.UNDECLARED_VARIABLE, child + ".from", FileTransfers.INPUT_FILES_AUTH));
+                            }
+                        }
+                    } else if (canonical.indexOf('[') >= 0
+                            && !reservedBracket(canonical)
+                            && localDeclared.contains(rootOf(canonical))) {
+                        // 1.18.0 extract.from 支持对已声明用户变量使用方括号下标（如 items[0].html、data['k']）。
+                        noteQuotedSubscript(canonical, doc, errors);
+                    } else {
+                        classifyRef(child + ".from", canonical, false, doc, localDeclared, loginNames, loginVars, usesLogin,
+                                usesInputFiles, errors, warnings, inputFields, fileInputFields, allowImplicitVar);
+                    }
+                }
+            }
+            if (spec.get("filter") instanceof String chain && !chain.isBlank() && !chain.contains("{{")) {
+                try {
+                    checkFilterUses(child + ".filter", TEMPLATES.filterChainFilters(chain), doc, errors, warnings);
+                    for (TemplateRef ref : TEMPLATES.filterChainRefs(chain)) {
+                        classifyRef(child + ".filter", ref.path(), ref.handledByDefault(), doc, localDeclared, loginNames,
+                                loginVars, usesLogin, usesInputFiles, errors, warnings, inputFields, fileInputFields,
+                                allowImplicitVar);
+                    }
+                } catch (TemplateException ex) {
+                    errors.add(issue(ValidationCodes.TEMPLATE_SYNTAX, child + ".filter", ex.getMessage()));
+                }
+            }
+            if (spec.get("each") instanceof Map<?, ?> each) {
+                checkExtractFiltersAndFrom(child + ".each", cast(each), doc, localDeclared, loginNames, loginVars, usesLogin,
+                        usesInputFiles, errors, warnings, inputFields, fileInputFields, allowImplicitVar, false);
+            }
+            if (topLevel) {
+                localDeclared.add(entry.getKey());
+            }
+        }
+    }
+
+    private static void checkFilterUses(
+            String path,
+            List<TemplateEngine.FilterUse> uses,
+            ConchDoc doc,
+            List<ValidationIssue> errors,
+            List<ValidationIssue> warnings
+    ) {
+        boolean strict = doc != null
+                && doc.minCrabVersion() != null
+                && doc.minCrabVersion().compareTo(V118Checks.MIN_CRAB_VERSION) >= 0;
+        List<ValidationIssue> target = strict ? errors : warnings;
+        if (target == null) {
+            return;
+        }
+        for (TemplateEngine.FilterUse use : uses) {
+            int expected = dev.hermit.common.template.FilterRegistry.expectedArgs(use.name());
+            if (expected < 0) {
+                target.add(issue(
+                        ValidationCodes.TEMPLATE_SYNTAX,
+                        path,
+                        FlowChecks.unknownMessage("过滤器", use.name(),
+                                dev.hermit.common.template.FilterRegistry.DEFAULT_NAMES)));
+            } else if (use.argCount() != expected) {
+                String msg = expected == 0
+                        ? "过滤器 " + use.name() + " 不接受参数"
+                        : "过滤器 " + use.name() + " 需要 " + expected + " 个参数";
+                target.add(issue(ValidationCodes.TEMPLATE_SYNTAX, path, msg));
+            }
+        }
+    }
+
+    private static void checkBareConditionVars(
+            String path,
+            Map<String, Object> condition,
+            ConchDoc doc,
+            Set<String> declared,
+            Set<String> loginNames,
+            Set<String> loginVars,
+            AtomicBoolean usesInputFiles,
+            List<ValidationIssue> warnings,
+            Set<String> inputFields,
+            Set<String> fileInputFields
+    ) {
+        if (condition == null || warnings == null) {
+            return;
+        }
+        for (String key : List.of("present", "not_present")) {
+            if (!condition.containsKey(key)) {
+                continue;
+            }
+            Object raw = condition.get(key);
+            List<?> names = raw instanceof List<?> list ? list : java.util.Collections.singletonList(raw);
+            for (Object item : names) {
+                if (item instanceof String text && !text.isBlank()) {
+                    warnUndeclaredBareVar(path + "." + key, text.trim(), doc, declared, loginNames, loginVars,
+                            usesInputFiles, warnings, inputFields, fileInputFields);
+                }
+            }
+        }
+        for (String key : List.of("equals", "not_equals")) {
+            if (condition.get(key) instanceof Map<?, ?> map) {
+                for (Object k : map.keySet()) {
+                    String name = String.valueOf(k).trim();
+                    if (!name.isEmpty()) {
+                        warnUndeclaredBareVar(path + "." + key + "." + name, name, doc, declared, loginNames,
+                                loginVars, usesInputFiles, warnings, inputFields, fileInputFields);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void warnUndeclaredBareVar(
+            String path,
+            String ref,
+            ConchDoc doc,
+            Set<String> declared,
+            Set<String> loginNames,
+            Set<String> loginVars,
+            AtomicBoolean usesInputFiles,
+            List<ValidationIssue> warnings,
+            Set<String> inputFields,
+            Set<String> fileInputFields
+    ) {
+        if (ref.contains("{{")) {
+            return;
+        }
+        if (isInputFilesPath(ref) && !LEGACY_INPUT_FILES.get()) {
+            usesInputFiles.set(true);
+            return;
+        }
+        String root = rootOf(ref);
+        if ("input".equals(root)) {
+            String field = head(ref, "input");
+            if (field != null && inputFields != null && !inputFields.contains(field)) {
+                warnings.add(issue(ValidationCodes.UNDECLARED_INPUT, path, "引用了未声明的输入字段 " + field));
+            }
+            return;
+        }
+        if (BUILTIN_ROOTS.contains(root) || declared.contains(root)
+                || "credential".equals(root) || "config".equals(root) || "login".equals(root)
+                || FlowSteps.LOOP.equals(root)
+                || (AuthenticatorChecks.uses(doc) && "auth".equals(root))) {
+            return;
+        }
+        if (loginNames.contains(root)) {
+            warnings.add(issue(ValidationCodes.UNDECLARED_VARIABLE, path,
+                    "条件或汇总引用了登录步骤变量 " + ref + "；请确认是否应改写为 login." + root));
+            return;
+        }
+        warnings.add(issue(ValidationCodes.UNDECLARED_VARIABLE, path, UndefinedVariable.message(ref)));
     }
 
     private static void checkScriptInputFiles(
@@ -1538,11 +1848,31 @@ public final class ConchValidator {
             Set<String> inputFields,
             Set<String> fileInputFields
     ) {
+        checkRefs(path, node, doc, declared, loginNames, loginVars, usesLogin, usesInputFiles,
+                errors, warnings, inputFields, fileInputFields, false);
+    }
+
+    private static void checkRefs(
+            String path,
+            Object node,
+            ConchDoc doc,
+            Set<String> declared,
+            Set<String> loginNames,
+            Set<String> loginVars,
+            AtomicBoolean usesLogin,
+            AtomicBoolean usesInputFiles,
+            List<ValidationIssue> errors,
+            List<ValidationIssue> warnings,
+            Set<String> inputFields,
+            Set<String> fileInputFields,
+            boolean allowImplicitVar
+    ) {
         if (node == null) {
             return;
         }
         if (node instanceof String text) {
             try {
+                checkFilterUses(path, TEMPLATES.templateFilters(text), doc, errors, warnings);
                 for (TemplateRef ref : TEMPLATES.templateRefs(text)) {
                     classifyRef(
                             path,
@@ -1557,7 +1887,8 @@ public final class ConchValidator {
                             errors,
                             warnings,
                             inputFields,
-                            fileInputFields);
+                            fileInputFields,
+                            allowImplicitVar);
                 }
             } catch (TemplateException ex) {
                 errors.add(issue(ValidationCodes.TEMPLATE_SYNTAX, path, ex.getMessage()));
@@ -1584,7 +1915,8 @@ public final class ConchValidator {
                                 errors,
                                 warnings,
                                 inputFields,
-                                fileInputFields);
+                                fileInputFields,
+                                allowImplicitVar);
                     }
                 }
                 return;
@@ -1601,7 +1933,8 @@ public final class ConchValidator {
                     errors,
                     warnings,
                     inputFields,
-                    fileInputFields);
+                    fileInputFields,
+                    allowImplicitVar);
             return;
         }
         if (node instanceof Map<?, ?> map) {
@@ -1618,7 +1951,8 @@ public final class ConchValidator {
                         errors,
                         warnings,
                         inputFields,
-                        fileInputFields);
+                        fileInputFields,
+                        allowImplicitVar);
             }
             return;
         }
@@ -1636,7 +1970,8 @@ public final class ConchValidator {
                         errors,
                         warnings,
                         inputFields,
-                        fileInputFields);
+                        fileInputFields,
+                        allowImplicitVar);
             }
         }
     }
@@ -1654,7 +1989,8 @@ public final class ConchValidator {
             List<ValidationIssue> errors,
             List<ValidationIssue> warnings,
             Set<String> inputFields,
-            Set<String> fileInputFields
+            Set<String> fileInputFields,
+            boolean allowImplicitVar
     ) {
         noteQuotedSubscript(ref, doc, errors);
         if (reservedBracket(ref)) {
@@ -1774,10 +2110,81 @@ public final class ConchValidator {
             errors.add(issue(ValidationCodes.UNDECLARED_VARIABLE, path, "能力不能引用登录步骤里的变量。"));
             return;
         }
+        if (allowImplicitVar) {
+            return;
+        }
         errors.add(issue(
                 ValidationCodes.UNDECLARED_VARIABLE,
                 path,
                 UndefinedVariable.message(ref)));
+    }
+
+    /**
+     * 校验 {@code action.output}：
+     * <ul>
+     *   <li>仅校验显式 {@code value} 与映射型模板，不误扫 {@code description}/{@code type} 等元信息；</li>
+     *   <li>1.18.0 起对省略 {@code value} 的隐式输出字段（运行时自动绑定 {@code {{字段名}}}），
+     *       在无开放式无 {@code into} 脚本时核查对应变量已声明，拦截拼错变量名。</li>
+     * </ul>
+     */
+    private static void checkOutputRefs(
+            String path,
+            Map<String, Object> output,
+            ConchDoc doc,
+            Set<String> declared,
+            Set<String> loginNames,
+            Set<String> loginVars,
+            AtomicBoolean usesLogin,
+            AtomicBoolean usesInputFiles,
+            List<ValidationIssue> errors,
+            List<ValidationIssue> warnings,
+            Set<String> inputFields,
+            Set<String> fileInputFields,
+            boolean allowImplicitVar
+    ) {
+        if (output == null) {
+            return;
+        }
+        boolean checkImplicit = doc.minCrabVersion().compareTo(V118Checks.MIN_CRAB_VERSION) >= 0;
+        for (Map.Entry<String, Object> entry : output.entrySet()) {
+            String field = entry.getKey();
+            String childPath = path + "." + field;
+            Object raw = entry.getValue();
+            if (raw instanceof Map<?, ?> map) {
+                if (map.get("type") instanceof String) {
+                    Object explicit = map.get("value");
+                    if (explicit != null) {
+                        checkRefs(childPath + ".value", explicit, doc, declared, loginNames, loginVars,
+                                usesLogin, usesInputFiles, errors, warnings, inputFields, fileInputFields,
+                                allowImplicitVar);
+                    } else if (checkImplicit) {
+                        classifyRef(childPath, field, false, doc, declared, loginNames, loginVars,
+                                usesLogin, usesInputFiles, errors, warnings, inputFields, fileInputFields,
+                                allowImplicitVar);
+                    }
+                } else {
+                    checkOutputRefs(childPath, cast(map), doc, declared, loginNames, loginVars,
+                            usesLogin, usesInputFiles, errors, warnings, inputFields, fileInputFields,
+                            allowImplicitVar);
+                }
+            } else {
+                checkRefs(childPath, raw, doc, declared, loginNames, loginVars,
+                        usesLogin, usesInputFiles, errors, warnings, inputFields, fileInputFields,
+                        allowImplicitVar);
+            }
+        }
+    }
+
+    private static String rootOf(String ref) {
+        int cut = ref.length();
+        for (int i = 0; i < ref.length(); i++) {
+            char c = ref.charAt(i);
+            if (c == '.' || c == '[') {
+                cut = i;
+                break;
+            }
+        }
+        return ref.substring(0, cut);
     }
 
     private static boolean isInputFilesPath(String ref) {
@@ -1897,7 +2304,9 @@ public final class ConchValidator {
             int index,
             List<Step> steps,
             Step step,
+            ConchDoc doc,
             Set<String> declared,
+            boolean allowImplicitVar,
             List<ValidationIssue> errors
     ) {
         String typed = path + "[" + index + "].ask";
@@ -1928,14 +2337,54 @@ public final class ConchValidator {
             declareInto = true;
         }
         Object kind = step.def().get("kind");
+        boolean hasFrom = step.def().containsKey("from");
         if (!"image".equals(kind) && !"code".equals(kind)) {
             errors.add(issue(ValidationCodes.UNSUPPORTED_STEP, typed + ".kind", "ask kind 只允许 image 或 code"));
-        } else if ("image".equals(kind)
+        } else if ("image".equals(kind) && !hasFrom
                 && (index == 0 || !"request".equals(steps.get(index - 1).type()))) {
             errors.add(issue(
                     ValidationCodes.UNSUPPORTED_STEP,
                     typed + ".kind",
                     "kind 为 image 时，前一步必须是 request"));
+        }
+        if (hasFrom) {
+            if (!"image".equals(kind)) {
+                errors.add(issue(ValidationCodes.UNSUPPORTED_STEP, typed + ".from", "ask 的 from 只能用于 kind: image"));
+            } else {
+                Object from = step.def().get("from");
+                if (!(from instanceof String fromPath) || fromPath.isBlank() || fromPath.contains("{{")) {
+                    errors.add(issue(
+                            ValidationCodes.UNSUPPORTED_STEP,
+                            typed + ".from",
+                            "ask from 必须直接写变量名或路径（如 captcha_img），不要写 {{ }}"));
+                } else {
+                    String trimmed = fromPath.trim();
+                    String canonical = null;
+                    try {
+                        canonical = TemplateEngine.validatePath(trimmed);
+                    } catch (TemplateException e) {
+                        errors.add(issue(
+                                ValidationCodes.TEMPLATE_SYNTAX,
+                                typed + ".from",
+                                "ask from 路径语法无效: " + e.getMessage()));
+                    }
+                    if (canonical != null) {
+                        noteQuotedSubscript(canonical, doc, errors);
+                        if (reservedBracket(canonical)) {
+                            errors.add(issue(ValidationCodes.TEMPLATE_SYNTAX, typed + ".from", QuotedSubscripts.USE_DOT));
+                        } else {
+                            String root = rootOf(canonical);
+                            if (!templateIdentifier(root)
+                                    || (!allowImplicitVar && !declared.contains(root) && !BUILTIN_ROOTS.contains(root))) {
+                                errors.add(issue(
+                                        ValidationCodes.UNDECLARED_VARIABLE,
+                                        typed + ".from",
+                                        UndefinedVariable.message(trimmed)));
+                            }
+                        }
+                    }
+                }
+            }
         }
         Object label = step.def().get("label");
         if (!(label instanceof String text) || text.isBlank()) {
@@ -1969,6 +2418,24 @@ public final class ConchValidator {
         }
         long timeout = ((Number) value).longValue();
         return timeout >= 60 && timeout <= 900;
+    }
+
+    /**
+     * 登录/换票步骤执行期间可通过 {@code login.*} 读取的 Cookie 名称：
+     * {@code auth.cookies} 别名与 {@code assert.cookie_exists} 声明的 Cookie 名。
+     */
+    private static Set<String> collectAuthCookieLoginVars(Auth auth) {
+        LinkedHashSet<String> names = new LinkedHashSet<>(auth.cookies().keySet());
+        ArrayList<Step> all = new ArrayList<>(auth.steps());
+        all.addAll(auth.exchange());
+        for (Step step : FlowSteps.flat(all)) {
+            if ("assert".equals(step.type())
+                    && step.def().get("cookie_exists") instanceof String value
+                    && templateIdentifier(value)) {
+                names.add(value);
+            }
+        }
+        return names;
     }
 
     /**
@@ -2242,7 +2709,7 @@ public final class ConchValidator {
                     errors,
                     warnings);
         }
-        checkHeaders(doc, upstream, errors);
+        checkHeaders(doc, upstream, errors, warnings);
     }
 
     private static void checkEndpoint(
@@ -2310,7 +2777,8 @@ public final class ConchValidator {
         };
     }
 
-    private static void checkHeaders(ConchDoc doc, McpUpstream upstream, List<ValidationIssue> errors) {
+    private static void checkHeaders(
+            ConchDoc doc, McpUpstream upstream, List<ValidationIssue> errors, List<ValidationIssue> warnings) {
         boolean oauth = upstream.auth() != null && upstream.auth().oauth();
         for (Map.Entry<String, String> entry : upstream.headers().entrySet()) {
             String path = "upstream.headers." + entry.getKey();
@@ -2320,16 +2788,23 @@ public final class ConchValidator {
             } else if (McpLimits.FORBIDDEN_HEADERS.contains(key)) {
                 errors.add(issue(ValidationCodes.MCP_HEADER, path, "不能设置保留头 " + entry.getKey()));
             }
-            checkHeaderRefs(path, entry.getValue(), doc, errors);
+            checkHeaderRefs(path, entry.getValue(), doc, errors, warnings);
             checkScalar(path, entry.getKey(), entry.getValue(), errors);
         }
     }
 
-    private static void checkHeaderRefs(String path, String value, ConchDoc doc, List<ValidationIssue> errors) {
+    private static void checkHeaderRefs(
+            String path,
+            String value,
+            ConchDoc doc,
+            List<ValidationIssue> errors,
+            List<ValidationIssue> warnings
+    ) {
         if (value == null) {
             return;
         }
         try {
+            checkFilterUses(path, TEMPLATES.templateFilters(value), doc, errors, warnings);
             for (String ref : TEMPLATES.referencedPaths(value)) {
                 noteQuotedSubscript(ref, doc, errors);
                 if (reservedBracket(ref)) {

@@ -13,6 +13,7 @@
 | `reef.public_key` | 空 | PEM 文本或文件路径；相对路径基于 HERMIT_HOME；已安装正式规则也需要公钥验证 |
 | `server.host` | `127.0.0.1` | HTTP 监听地址，改为其他地址前确认访问边界 |
 | `server.port` | `7777` | 0–65535；0 分配随机端口，主要用于测试 |
+| `server.public_url` | 空 | 可选，文件暂存区下载链接与一次性免 Key 上传页的前缀（如 `https://crab.example.com`），只接受 `http` 或 `https` 地址，不能含用户信息、查询串或片段，末尾斜杠自动去掉；不写时使用请求里受信任的 `Host` |
 | `sync.interval_seconds` | `300` | 正整数，周期同步；启动另有一次异步同步 |
 | `report.enabled` | `true` | 是否记录/发送运行上报；关闭不影响本地调用日志。控制台 `PUT /console/api/reports/settings` 写在 H2，覆盖这里的值 |
 | `report.interval_seconds` | `1800` | 整数，最小 60；小于 60 拒绝加载。发送失败还有退避。控制台设置同样至少 60 秒，并覆盖这里的值。已经写在 config.yml 或 schema 13 里的间隔保持原值 |
@@ -28,6 +29,10 @@
 | `engine.body_idle_timeout_ms` | `5000` | 整数 1–600000。只作用于规则引擎里看起来会保持连接的响应：HTTP/1.1 且没有 `Connection: close`，或 HTTP/1.0 且有 `Connection: keep-alive`，并且没有 Content-Length、也不是分块编码。相邻两次读取的空闲到点就把已经读到的内容当作正文，开发追踪记 `body_ended_by_idle`，并打一行警告日志（方法、scheme、主机和端口；能拿到时再加规则包和能力。不含路径、查询、正文和请求头）。`Connection: close` 和没有 keep-alive 的 HTTP/1.0 一直读到对端关闭，仍受步骤 `timeout_ms` 或能力 deadline 约束。比步骤 `timeout_ms` 更短时按这里截断；步骤超时更短时仍是「步骤超时」。有长度或分块的正文不走这个计时 |
 | `engine.max_header_line_bytes` | `65536` | 整数 256–1048576。响应头单行字节上限。规则 HTTP、MCP 转发和 MCP OAuth 共用 |
 | `engine.max_header_count` | `500` | 整数 1–10000。响应头个数上限。同样三个客户端共用 |
+| `files.ttl_seconds` | `3600` | 整数 `60–604800`（1 分钟到 7 天）。文件暂存区初始有效期；控制台「文件暂存区」写入 H2 `file_stage_settings`（schema 20）后优先于此项 |
+| `files.max_file_bytes` | `52428800`（50 MiB） | 整数 `1024–1073741824`（1 KiB–1 GiB）。单文件大小初始上限；控制台落库设置优先 |
+| `files.max_total_bytes` | `1073741824`（1 GiB） | 整数，须不小于 `files.max_file_bytes` 且不超过 `107374182400`（100 GiB）。暂存区总容量初始上限；控制台落库设置优先 |
+| `files.upload_ticket_ttl_seconds` | `600` | 整数 `60–3600`（1 分钟到 1 小时）。MCP `_hermit__create_upload` 签发的一次性免 Key 上传票据有效期（纯内存，不落库） |
 | `tls.system_trust` | `true` | 为 true 时，出站 HTTPS 在 JDK 默认信任库之外再合并操作系统信任库。false 只停用操作系统来源，JDK 信任库仍在。没有跳过证书校验的开关 |
 | `tls.ca_dir` | `$HERMIT_HOME/trust/ca` | 附加 CA 目录。省略或空白用默认目录，启动时创建。相对路径相对 HERMIT_HOME。只读 `.pem`、`.crt`、`.cer`，坏文件跳过，不阻止启动 |
 
@@ -40,7 +45,10 @@ reef:
   url: https://reef.example.com
   token: '替换为Agent令牌'
   public_key: reef.pub
-server: {host: 127.0.0.1, port: 7777}
+server:
+  host: 127.0.0.1
+  port: 7777
+  # public_url: https://crab.example.com
 sync: {interval_seconds: 300}
 report: {enabled: true, interval_seconds: 1800}
 capabilities:
@@ -69,7 +77,7 @@ tls:
   ca_dir: trust/ca
 ```
 
-`server.public_url` 可选，是文件暂存区下载链接与一次性免 Key 上传页的前缀（例如 `https://crab.example.com`），只接受 http 或 https 地址。不写时用调用请求里受信任的 Host。Crab 在容器或反向代理后面、调用方看到的地址和 Crab 监听的地址不一样时填它。`files` 段落为可选配置，用于设定文件暂存区的初始上限与上传票据有效期：`ttl_seconds`（60–604800，默认 3600）、`max_file_bytes`（1 KiB–1 GiB，默认 50 MiB）、`max_total_bytes`（≥ `max_file_bytes` 且 ≤ 100 GiB，默认 1 GiB）、`upload_ticket_ttl_seconds`（60–3600，默认 600，供 MCP `_hermit__create_upload` 签发的一次性上传链接使用）。当 H2 `file_stage_settings` 尚无记录时使用 `config.yml` 中的 `ttl_seconds`/`max_file_bytes`/`max_total_bytes`；在控制台「文件暂存区」页热修改并落库后，控制台设置优先于 `config.yml`（与 `report` 段落模型一致）。
+Crab 位于容器或反向代理后面、调用方看到的地址与监听地址不一致时，可取消注释并填写 `server.public_url`。`files` 段落为可选配置：当 H2 `file_stage_settings` 尚无记录时使用 `config.yml` 中的 `ttl_seconds` / `max_file_bytes` / `max_total_bytes`；在控制台「文件暂存区」页热修改并落库后，控制台设置优先于 `config.yml`（与 `report` 段落模型一致）。
 
 此例的 disabled 项是路径格式示意，示例 Conch 中不包含 submit_leave。别名仍使用相同的 API Key、账号和能力权限；重启后读取新别名。
 
@@ -91,7 +99,7 @@ tls:
 
 容器入口用 curl 取 Reef 签名公钥。CA 目录里有证书时，把系统 CA 包和这些证书拼成临时 bundle，再传 `--cacert`（这个参数会替换 curl 的默认信任库，所以必须带上系统包）。没有附加证书时不传 `--cacert`。首次取公钥时通常还没有 `config.yml`，这时用 `$HERMIT_HOME/trust/ca`。已经有配置且写了 `tls.ca_dir` 时，用那个目录。
 
-控制台「HTTPS 信任」使用 `/console/api/tls/*`，只接受控制台登录，API Key 和 MCP 不能加信任。`GET /console/api/tls/trust` 返回 `sources`（JDK、操作系统、CA 目录各一条，含张数）、`caFiles`、`trustedHosts` 和 `loadErrors`。导入是 `POST /console/api/tls/ca`，正文 `{name, pem}`：页面上的「选择文件」先在浏览器里读成 PEM，再走这一个接口。`name` 匹配 `[A-Za-z0-9_.-]{1,64}`，并且必须以 `.pem`、`.crt` 或 `.cer` 结尾，否则目录加载会忽略它。私钥、超过 64 KiB、超过 64 个文件或 256 张证书都会拒绝，不留下新文件。删除和 `POST /console/api/tls/reload` 之后重新加载。删掉一张 CA 或一条主机指纹时，清掉 TLS 会话并关掉 Apache 的空闲连接；正在用的连接会把当前请求做完。`java.net.http` 仍然没有公开的空闲连接池。
+控制台「系统设置 → HTTPS 信任」使用 `/console/api/tls/*`，只接受控制台登录，API Key 和 MCP 不能加信任。`GET /console/api/tls/trust` 返回 `sources`（JDK、操作系统、CA 目录各一条，含张数）、`caFiles`、`trustedHosts` 和 `loadErrors`。导入是 `POST /console/api/tls/ca`，正文 `{name, pem}`：页面上的「选择文件」先在浏览器里读成 PEM，再走这一个接口。`name` 匹配 `[A-Za-z0-9_.-]{1,64}`，并且必须以 `.pem`、`.crt` 或 `.cer` 结尾，否则目录加载会忽略它。私钥、超过 64 KiB、超过 64 个文件或 256 张证书都会拒绝，不留下新文件。删除和 `POST /console/api/tls/reload` 之后重新加载。删掉一张 CA 或一条主机指纹时，清掉 TLS 会话并关掉 Apache 的空闲连接；正在用的连接会把当前请求做完。`java.net.http` 仍然没有公开的空闲连接池。
 
 按主机信任记在 Crab schema 17 的 `tls_trusted_hosts`（`host` 与 `port` 主键，另有指纹、主题、颁发者、到期时间、登记时间和登记人）。升级不回填，最多 256 行，同一地址再次登记会替换。登记前必须先探测，或在最近一小时内的 TLS 失败里见过这张 leaf，指纹要一致。过期或尚未生效的证书不能登记。探测只允许已加载规则包的 `base_url`、MCP 上游地址和 OAuth 端点，以及 Reef 地址，避免拿控制台扫内网。`GET /console/api/tls/failures` 是内存里的最近失败，每个 `host:port` 一条，最多 32 条，重启即失。每次导入、删除、重新加载、登记和取消都写配置审计，并且这几项串行执行：`TLS_CA_ADDED`、`TLS_CA_REMOVED`、`TLS_RELOADED`、`TLS_HOST_TRUSTED`、`TLS_HOST_REMOVED`。导入和删除的 detail 除了文件名，还有文件里每张证书的主题和 SHA-256；删除前先读出证书。`crab trust` 命令不在这一轮。
 
@@ -119,9 +127,9 @@ tls:
 | `HERMIT_CRAB_INSTANCE_ID` | 可选 UUID；已有实例 ID 不同则拒绝覆盖 |
 | `HERMIT_MASTER_KEY` | 非空时优先使用环境主密钥，Java 不再读取或生成 `data/master.key`；容器入口将空白值视为未配置。非法值由 Java 拒绝并说明原因 |
 | `HERMIT_MASTER_KEY_FILE` | 未使用环境主密钥时，将挂载文件复制到 `data/master.key`；已有内容不同则拒绝覆盖。目标文件不存在且卷里已有凭证时，Java 不会另造一把新密钥 |
-| `HERMIT_CONSOLE_PASSWORD` | 可选。仅当库中还没有口令哈希时，启动时哈希入库一次。不写入 config.yml。容器入口不把它抄进文件，空白视为未设置。过短或过长由 Java 拒绝启动，错误信息里没有口令 |
-| `HERMIT_CHROME_PATH` / `HERMIT_BROWSER_PATH` | 可选。覆盖开发者模式「浏览器录制」自动探测到的本机 Chrome / Edge / Chromium 可执行文件路径（也可在控制台页面临时手填） |
-| `HERMIT_FILES_TTL_SECONDS` / `HERMIT_FILES_MAX_FILE_BYTES` / `HERMIT_FILES_MAX_TOTAL_BYTES` / `HERMIT_FILES_UPLOAD_TICKET_TTL_SECONDS` | 可选。首次生成 `config.yml` 时写入 `files` 段落（暂存文件初始有效期、单文件上限、总容量上限与一次性上传票据有效期）；控制台在 H2 `file_stage_settings` 写入后仍以控制台设置为准 |
+| `HERMIT_CONSOLE_PASSWORD` | 可选（**默认 `docker-compose.yml` 与 `docker-compose.crab.yml` 未透传此变量**，使用 Compose 需通过 override 或自行在 `environment` 中补加）。仅当库中还没有口令哈希时，启动时哈希入库一次。不写入 config.yml。容器入口不把它抄进文件，空白视为未设置。过短或过长由 Java 拒绝启动，错误信息里没有口令 |
+| `HERMIT_CHROME_PATH` / `HERMIT_BROWSER_PATH` | 可选，**仅适用于原生本机运行**（容器镜像基于 `eclipse-temurin:17-jre`，不含浏览器）。覆盖开发者模式「浏览器录制」自动探测到的本机 Chrome / Edge / Chromium 可执行文件路径（也可在控制台页面临时手填） |
+| `HERMIT_FILES_TTL_SECONDS` / `HERMIT_FILES_MAX_FILE_BYTES` / `HERMIT_FILES_MAX_TOTAL_BYTES` / `HERMIT_FILES_UPLOAD_TICKET_TTL_SECONDS` | 可选（**默认 `docker-compose.yml` 与 `docker-compose.crab.yml` 未透传这四个变量**，使用 Compose 需通过 override 或自行在 `environment` 中补加）。首次生成 `config.yml` 时写入 `files` 段落（暂存文件初始有效期、单文件上限、总容量上限与一次性上传票据有效期）；控制台在 H2 `file_stage_settings` 写入后仍以控制台设置为准 |
 
 路径变量不会自动挂载文件，需要 Compose override 的只读 bind mount 或 `docker run --mount`。主密钥文件格式沿用 `data/master.key` 的 Base64 文本，不能填原始二进制密钥。
 
@@ -225,13 +233,13 @@ schema 15 增加 `dev_traces`（`trace_id`、`origin`、`conch`、`account`、`a
 
 schema 16 增加 `session_login`（`origin`、`conch`、`account`、`ciphertext`、`updated_at`，主键是前三列）。判断依据是版本 16 这一行是否已经记下，不改 schema 15，也不改 `schema/crab-v15.sql`。升级不回填。密文是一个账号的登录快照，AAD 字段是 `login`，和 Cookie 的 `session` 分开。空快照不插行。解密失败只删这一行。不进 `config.yml`，也不进 `config_audit`。
 
-schema 17 增加 `tls_trusted_hosts`（按主机和端口记录站点证书指纹，见上方「内网 HTTPS」），空表启动，不回填。schema 18 增加 `conch_switches`（`conch`、`disabled`、`updated_at`，本机整包停用开关），空表启动，存量规则包保持启用。schema 19 增加 `conch_active_origin`（`conch`、`origin`、`updated_at`，记录同名本地包和正式包哪一份生效），空表启动，没有记录时正式包生效。schema 20 增加 `file_stage_settings`（单行 `id = 1`：`ttl_seconds`、`max_file_bytes`、`max_total_bytes`、`updated_at`），空表启动，未写入时使用 `config.yml` 的 `files` 配置（均未配置时默认有效期 1 小时、单文件 50 MiB、总容量 1 GiB）；暂存文件本身存在 `$HERMIT_HOME/data/files`，不进数据库，重启清空。schema 21 增加 `identities`、`identity_members`、`identity_sessions`（共享身份与共用 Cookie 密文），空表启动，不回填。schema 22 给 `idempotency` 增加 `api_key_id VARCHAR(64) NOT NULL DEFAULT ''` 并重建联合主键 `(origin, conch, account, action, api_key_id, "key")`，存量行回填空串、不与真实 Key 请求碰撞并按原 TTL 过期。schema 23 增加 `auth_bindings`（业务包账号绑定的授权器账号及确认时的 `base_url`），空表启动，不回填。schema 24 增加 `reef_keys`、`reef_profiles`、`reef_connection_state` 与 `official_conch_sources`（已信任 Reef 公钥、AES-256-GCM 加密的多 Reef 连接档案、显式连接/断开状态及正式包来源公钥指纹），四张表空表启动、DDL 不回填，运行时按已有引导文件或配置自动登记。这些步骤同样按各自版本号是否已记下执行，不改写之前的步骤和 `schema/crab-v15.sql`。
+schema 17 增加 `tls_trusted_hosts`（按主机和端口记录站点证书指纹，见上方「内网 HTTPS」），空表启动，不回填。schema 18 增加 `conch_switches`（`conch`、`disabled`、`updated_at`，本机整包停用开关），空表启动，存量规则包保持启用。schema 19 增加 `conch_active_origin`（`conch`、`origin`、`updated_at`，记录同名本地包和正式包哪一份生效），空表启动，没有记录时正式包生效。schema 20 增加 `file_stage_settings`（单行 `id = 1`：`ttl_seconds`、`max_file_bytes`、`max_total_bytes`、`updated_at`），空表启动，未写入时使用 `config.yml` 的 `files` 配置（均未配置时默认有效期 1 小时、单文件 50 MiB、总容量 1 GiB）；暂存文件本身存在 `$HERMIT_HOME/data/files`，不进数据库，重启清空。schema 21 增加 `identities`、`identity_members`、`identity_sessions`（共享身份与共用 Cookie 密文），空表启动，不回填。schema 22 给 `idempotency` 增加 `api_key_id VARCHAR(64) NOT NULL DEFAULT ''` 并重建联合主键 `(origin, conch, account, action, api_key_id, "key")`，存量行回填空串、不与真实 Key 请求碰撞并按原 TTL 过期。schema 23 增加 `auth_bindings`（业务包账号绑定的授权器账号及确认时的 `base_url`），空表启动，不回填。schema 24 增加 `reef_keys`、`reef_profiles`、`reef_connection_state` 与 `official_conch_sources`（已信任 Reef 公钥、AES-256-GCM 加密的多 Reef 连接档案、显式连接/断开状态及正式包来源公钥指纹），四张表空表启动、DDL 不回填，运行时按已有引导文件或配置自动登记。schema 25 增加 `engine_settings`（单行运行参数覆盖表，当前保存控制台热修改的 `capability_timeout_seconds`，空表启动、不回填，无记录或列为 NULL 时沿用 `config.yml`）。schema 26 给 `idempotency` 增加可空的 `mcp_payload BLOB`（密文存 `driver: mcp` 能力上游 `tools/call` 完整结果，仅在 HTTP 信封还原不出原结果时写入，存量行是 NULL、不回填，回放时仍按信封还原并按原 TTL 过期）。这些步骤同样按各自版本号是否已记下执行，不改写之前的步骤和 `schema/crab-v15.sql`。
 
 小时成功/失败计数和失败明细先留在内存。每 30 秒、每次发送前，以及进程正常关闭时，一起写入 H2。批次为空时不向 Reef 发 HTTP。发送的小时统计是合并后的全量，不是增量。异常退出可能丢掉尚未刷盘的最近 30 秒计数，以及还在内存里的失败明细。回滚事件仍在入队时立即写入 H2。导入的 Reef 令牌和 config.yml 里的令牌都会进入脱敏用的已知秘密列表（长度至少 4，并包含其 URL 编码）。签名校验和公钥信任根不变：已安装的正式包在下载时用当前 Reef 公钥验签，离线断开或切换至其他公钥的 Reef 后仍按其在 `reef_keys` 中记录的原来源公钥验签加载，且同步与 Tide 上报仅限签名公钥匹配当前活跃 Reef 的正式包。
 
 `local-conches/` 只放这一台机器的未签名规则。文件名是 `{conch}.yaml`，不递归，不跟随符号链接。进程启动时加载；`crab local reload` 或 `POST /console/api/local-conches/reload` 让目录里的增删改生效。单个文件上限 1 MiB。控制台上传还受现有请求体上限（1_000_000 字节）约束。允许与已订阅或已安装的正式包同名导入；两份各自保留账号、凭证和配置，导入后原来生效的正式包继续生效，可通过控制台或 `POST /console/api/conches/{conch}/source` 切换生效来源。解析失败、读失败或文件名与包名不符时不另存上一份，该包不能调用；合法文件名仍留在 `GET /console/api/local-conches` 和 `crab local list`，删掉后才能不经确认再导入。控制台同名覆盖要 `confirm=true`，CLI 要 `--replace`。加载和 reload 跳过以 `.` 开头的目录，所以 `local-conches/.history/` 里的备份不会被当成规则包。每次覆盖前把上一份复制进去。正在使用的 `{conch}.yaml` 不占名额，`.history` 里每个包只保留最近 2 份（连当前一共 3 份）；多出来的在写入时、同一把锁里删掉最旧的，启动和 reload 也修剪。和当前内容相同的保存不进历史，回退后被取回的那一份不再留在历史里。`crab local history` 和 `crab local restore` 可以查看和回退仍保留的那几份。开发者模式下，目的地没变的 `hermit_dev__save_local` 可以直接覆盖；目的地扩大且客户端不能确认时，要到控制台确认待覆盖，不要换包名。控制台确认时可以勾选「本次开发者模式内不再询问」。这项授权按包名记在内存里，没有全局开关，也没有新的 schema 或规则字段。之后这一个包在同一次开发者模式里扩大目的地时直接写入，仍做校验、大小、摘要和路径检查，并写历史。审计种类是 `LOCAL_CONCH_AUTO_APPROVED`，详情有 `autoApproved` 和 `grantedBy`（记下授权的控制台 actor）。提交这次覆盖的 actor 仍是原来的调用方。关掉开发者模式、24 小时到期、在控制台撤销，或进程重启，授权都消失。`Authorization: Bearer` 或 `X-Hermit-Key`、MCP 参数和 CLI 不能创建或撤销。文件从目录消失则卸载，不再留下坏包记录。
 
-Reef 业务表、索引、唯一约束和检查约束都以 `hermit_` 开头，Flyway 历史表是 `hermit_flyway_schema_history`。V1–V4 在发布前就地改写，没有把旧表改名的迁移。V1 在投产前还给 `hermit_admin_login_failures` 补了自增主键，生产执行的就是这一版 V1–V7。之后一律新增迁移（V8 `admin_token_version`、V9 `notices_and_submissions`、V10 `conch_auth_use` 起），已执行的迁移不再改动，生产升级不需要重建库。投产前用旧 V1 建的开发库启动时会报 V1 校验和不一致，只能重建：删除 `reef-data/db` 下的 H2 文件，或删除并重建 Compose 的 MySQL 卷 `reef-mysql`。`reef-data` 里的 `keys/` 和 `conches/` 可以留下；整卷删除会同时丢掉密钥和已发布包。Crab 的 `crab-data` 不在这次变更里。
+Reef 业务表、索引、唯一约束和检查约束都以 `hermit_` 开头，Flyway 历史表是 `hermit_flyway_schema_history`。V1–V4 在发布前就地改写，没有把旧表改名的迁移。V1 在投产前还给 `hermit_admin_login_failures` 补了自增主键，生产执行的就是这一版 V1–V7。之后一律新增迁移（V8 `admin_token_version`、V9 `notices_and_submissions`、V10 `conch_auth_use`、V11 `site_settings` 新建 `hermit_site_settings`、V12 `store_metrics_and_issue_reports` 新建 `hermit_conch_pull_instances` 与 `hermit_issue_reports`），已执行的迁移不再改动，生产升级不需要重建库。投产前用旧 V1 建的开发库启动时会报 V1 校验和不一致，只能重建：删除 `reef-data/db` 下的 H2 文件，或删除并重建 Compose 的 MySQL 卷 `reef-mysql`。`reef-data` 里的 `keys/` 和 `conches/` 可以留下；整卷删除会同时丢掉密钥和已发布包。Crab 的 `crab-data` 不在这次变更里。
 
 之后的升级要一致备份数据库、conches、keys。Compose 的 `reef-mysql` 与 `reef-data` 分别保存 MySQL 与 `/data`，升级必须保留两个卷。容器 Crab 的 `crab-data` 保存整个实例目录；要同时备份外部主密钥（如有），不能只备份数据库。实际卷名通常带 Compose 项目前缀，切换部署目录/项目名时要核对卷，避免意外创建新实例。恢复主密钥、公钥和实例 ID 时保持对应关系。H2 文件复制前停止所属进程，MySQL 使用数据库一致性备份；恢复应先在隔离实例验证。本次审计未实际做生产备份恢复演练。
 
@@ -266,7 +274,7 @@ Reef 业务表、索引、唯一约束和检查约束都以 `hermit_` 开头，F
 | CLI 报数据库占用 | serve 已持有 H2；使用本机控制台 API 或停止 serve 后操作 |
 | 启动打印 `database operation failed` 和下一行路径 | 看下一行根因。Windows 盘符路径应是 `C:/...`，不能是 `/C:/...`。数据目录路径含分号时，这一行是「数据目录路径含有分号，无法打开本地数据库。」，不会去连 H2 |
 | `RULE_MISMATCH` | 通过 traceId 查步骤信息，核对页面选择器/输出。已安装版本保持不动，用更高版本修复后再手动更新 |
-| `SESSION_EXPIRED` 反复出现，或调用时快时慢 | 概览页有没有「同一网站的两个规则包可能在互相顶掉登录」。有的话，网站多半同一账号只允许一个会话：让两个包使用不同的网站账号，或只保留一个包。Crab 不会让两个包共用登录 |
+| `SESSION_EXPIRED` 反复出现，或调用时快时慢 | 概览页有没有「同一网站的两个规则包可能在互相顶掉登录」。有的话，网站多半同一账号只允许一个会话：可在控制台「授权与身份」页将相关账号绑定到同一个**共享身份**（共用 Cookie、HTTP 客户端与账号锁），或使用**可复用授权器（`driver: auth`）**统一登录并由业务包通过 `auth.use` 复用；若不适合共用会话，则让两个包使用不同的网站账号，或只保留一个包 |
 | 上游 HTTP 400，或会话 401/403 | 分别是 `INVALID_INPUT` 与 `SESSION_EXPIRED`。核对参数或凭证；页面结构变化才是 `RULE_MISMATCH` |
 
 Reef 日志：`docker compose logs -f reef` 或 Java 进程输出。Crab 日志查看进程输出与控制台调用详情；同机容器用 `docker compose --profile client logs -f crab`，独立容器用 `docker compose -f docker-compose.crab.yml logs -f crab`。不要把敏感配置直接附入问题报告。

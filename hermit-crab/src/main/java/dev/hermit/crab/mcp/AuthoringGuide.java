@@ -244,7 +244,7 @@ final class AuthoringGuide {
                     + "不改数据写 mcp.read_only: true；撤不回、涉及钱、影响别人或一次影响很多条的写 mcp.destructive: true；其余写操作 driver: http 的包两个都不写，"
                     + "driver: mcp 的包要明确写 mcp.destructive: false（刷新出的工具默认是敏感）。",
             "5. 用 hermit_dev__validate 校验到没有错误，失败按 fixHints 和 suggestedSections 修正。"
-                    + "写操作或不便重放的接口，可用 hermit_dev__dry_run_response 基于抓包或模拟响应离线验证 extract、script、expired_when 和 output。",
+                    + "写操作或不便重放的接口，可用 hermit_dev__dry_run_response 基于抓包或模拟响应离线验证 expired_when、extract、script（含 scripts 脚本库）、assert 和 output。",
             "6. 用 hermit_dev__save_local 保存成本地规则包。改已有包沿用原包名；覆盖已有包需要确认时，Crab 会向用户发起确认，由用户决定。",
             "7. 请用户在 Crab 控制台建账号并填凭证（或绑定授权器账号、连接 MCP OAuth）。不要向用户索要口令、Cookie 或令牌，也不要写进 YAML。",
             "8. HTTP 包和授权器用 hermit_dev__test_login 验证登录和导出变量；MCP 包用 hermit_dev__mcp_refresh 拉取上游工具，"
@@ -300,11 +300,15 @@ final class AuthoringGuide {
     ) {
     }
 
+    record SubsectionHit(String title, int bytes) {
+    }
+
     record SearchHit(
             String id,
             String title,
             int bytes,
             List<String> subsections,
+            List<SubsectionHit> matchedSubsections,
             List<String> excerpts
     ) {
     }
@@ -436,21 +440,13 @@ final class AuthoringGuide {
         if (slash > 0 && slash < needle.length() - 1) {
             String parentKey = needle.substring(0, slash).trim();
             String subKey = needle.substring(slash + 1).trim();
-            for (Section section : SECTIONS) {
-                if (!section.id().equalsIgnoreCase(parentKey) && !section.title().equalsIgnoreCase(parentKey)) {
-                    continue;
-                }
-                for (Subsection sub : section.subsections()) {
-                    if (sub.title().equalsIgnoreCase(subKey)) {
-                        return Optional.of(new SectionMatch(
-                                section.id() + "/" + sub.title(),
-                                sub.title(),
-                                section.id(),
-                                sub.content(),
-                                sub.bytes(),
-                                List.of()));
-                    }
-                }
+            Optional<SectionMatch> exactParentSub = findParentSub(parentKey, subKey, false);
+            if (exactParentSub.isPresent()) {
+                return exactParentSub;
+            }
+            Optional<SectionMatch> normalizedParentSub = findParentSub(parentKey, subKey, true);
+            if (normalizedParentSub.isPresent()) {
+                return normalizedParentSub;
             }
         }
         for (Section section : SECTIONS) {
@@ -466,7 +462,75 @@ final class AuthoringGuide {
                 }
             }
         }
+        // 规范化兜底：去反引号、去前导数字编号（如 "5. 探活的时机" -> "探活的时机"、"配置项 `config`" -> "配置项 config"）。
+        String norm = normalizeHeading(needle);
+        if (!norm.isEmpty()) {
+            for (Section section : SECTIONS) {
+                if (normalizeHeading(section.title()).equals(norm)) {
+                    return Optional.of(new SectionMatch(
+                            section.id(),
+                            section.title(),
+                            null,
+                            section.content(),
+                            section.bytes(),
+                            section.subsectionTitles()));
+                }
+            }
+            for (Section section : SECTIONS) {
+                for (Subsection sub : section.subsections()) {
+                    if (normalizeHeading(sub.title()).equals(norm)) {
+                        return Optional.of(new SectionMatch(
+                                section.id() + "/" + sub.title(),
+                                sub.title(),
+                                section.id(),
+                                sub.content(),
+                                sub.bytes(),
+                                List.of()));
+                    }
+                }
+            }
+        }
         return Optional.empty();
+    }
+
+    private static Optional<SectionMatch> findParentSub(String parentKey, String subKey, boolean normalize) {
+        String normParent = normalize ? normalizeHeading(parentKey) : parentKey;
+        String normSub = normalize ? normalizeHeading(subKey) : subKey;
+        if (normParent.isEmpty() || normSub.isEmpty()) {
+            return Optional.empty();
+        }
+        for (Section section : SECTIONS) {
+            boolean parentMatch = normalize
+                    ? section.id().equalsIgnoreCase(parentKey) || normalizeHeading(section.title()).equals(normParent)
+                    : section.id().equalsIgnoreCase(parentKey) || section.title().equalsIgnoreCase(parentKey);
+            if (!parentMatch) {
+                continue;
+            }
+            for (Subsection sub : section.subsections()) {
+                boolean subMatch = normalize
+                        ? normalizeHeading(sub.title()).equals(normSub)
+                        : sub.title().equalsIgnoreCase(subKey);
+                if (subMatch) {
+                    return Optional.of(new SectionMatch(
+                            section.id() + "/" + sub.title(),
+                            sub.title(),
+                            section.id(),
+                            sub.content(),
+                            sub.bytes(),
+                            List.of()));
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static String normalizeHeading(String text) {
+        if (text == null) {
+            return "";
+        }
+        String stripped = text.replace("`", "").trim();
+        stripped = stripped.replaceFirst("^\\d+\\.\\s*", "");
+        return stripped.replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
     }
 
     /** 按空白拆成关键词，任意一个命中就返回；命中关键词多的排前，同样多时标题命中的排前。和 search_capabilities 的拆词一致。 */
@@ -479,6 +543,7 @@ final class AuthoringGuide {
                 .distinct()
                 .toList();
         record Ranked(SearchHit hit, int matched, boolean heading) {}
+        record RankedSub(SubsectionHit hit, int matched, boolean heading) {}
         ArrayList<Ranked> ranked = new ArrayList<>();
         for (Section section : SECTIONS) {
             String headings = (section.id() + "\n" + section.title() + "\n" + String.join("\n", section.subsectionTitles()))
@@ -491,6 +556,22 @@ final class AuthoringGuide {
             if (matched == 0) {
                 continue;
             }
+            ArrayList<RankedSub> subHits = new ArrayList<>();
+            for (Subsection sub : section.subsections()) {
+                String subTitle = sub.title().toLowerCase(Locale.ROOT);
+                String subBody = sub.content().toLowerCase(Locale.ROOT);
+                boolean subHeading = terms.stream().anyMatch(subTitle::contains);
+                int subMatched = (int) terms.stream()
+                        .filter(term -> subTitle.contains(term) || subBody.contains(term))
+                        .count();
+                if (subMatched > 0) {
+                    subHits.add(new RankedSub(new SubsectionHit(sub.title(), sub.bytes()), subMatched, subHeading));
+                }
+            }
+            subHits.sort(Comparator.comparingInt(RankedSub::matched)
+                    .reversed()
+                    .thenComparing(item -> item.heading() ? 0 : 1));
+            List<SubsectionHit> matchedSubs = subHits.stream().map(RankedSub::hit).toList();
             ArrayList<String> excerpts = new ArrayList<>();
             for (String line : section.content().split("\\R")) {
                 String trimmed = line.trim();
@@ -511,6 +592,7 @@ final class AuthoringGuide {
                             section.title(),
                             section.bytes(),
                             section.subsectionTitles(),
+                            matchedSubs,
                             List.copyOf(excerpts)),
                     matched,
                     headingMatch));

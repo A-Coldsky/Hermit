@@ -293,6 +293,22 @@ public final class ScriptCryptoChecks {
         }
     }
 
+    public static final Set<String> HERMIT_118_FUNCTIONS = Set.of(
+            "desEncrypt",
+            "desDecrypt",
+            "des3Encrypt",
+            "des3Decrypt");
+
+    private static final Set<String> AES_118_MODES = Set.of(
+            "CBC-NOPADDING",
+            "ECB-NOPADDING",
+            "AES/CBC/NOPADDING",
+            "AES/ECB/NOPADDING");
+
+    private static final Set<String> REGEX_PRECEDING_KEYWORDS = Set.of(
+            "return", "case", "throw", "typeof", "void", "delete", "in",
+            "instanceof", "new", "yield", "await", "of", "else", "do");
+
     static boolean scanHermit114(String code) {
         if (code == null || code.isEmpty()) {
             return false;
@@ -300,6 +316,15 @@ public final class ScriptCryptoChecks {
         ScanResult result = new ScanResult();
         scanSource(code, 0, code.length(), true, "hermit", result);
         return result.hermit114;
+    }
+
+    static boolean scanHermit118(String code) {
+        if (code == null || code.isEmpty()) {
+            return false;
+        }
+        ScanResult result = new ScanResult();
+        scanSource(code, 0, code.length(), true, "hermit", result);
+        return result.hermit118 || result.aesNoPadding;
     }
 
     static boolean usesVarsRoot(String code, String root) {
@@ -315,7 +340,17 @@ public final class ScriptCryptoChecks {
         boolean memberAccess;
         boolean bareAccess;
         boolean hermit114;
+        boolean hermit118;
+        boolean usesAes;
+        boolean aesNoPadding;
         final LinkedHashSet<String> fields = new LinkedHashSet<>();
+    }
+
+    private static boolean isAes118ModeLiteral(String raw) {
+        if (raw == null || raw.isEmpty() || raw.length() > 32) {
+            return false;
+        }
+        return AES_118_MODES.contains(raw.trim().toUpperCase(java.util.Locale.ROOT));
     }
 
     private static int scanSource(
@@ -327,8 +362,13 @@ public final class ScriptCryptoChecks {
             ScanResult out
     ) {
         int i = from;
+        boolean regexAllowed = true;
         while (i < limit) {
             char c = code.charAt(i);
+            if (Character.isWhitespace(c)) {
+                i++;
+                continue;
+            }
             if (c == '/' && i + 1 < limit) {
                 char next = code.charAt(i + 1);
                 if (next == '/') {
@@ -343,34 +383,117 @@ public final class ScriptCryptoChecks {
                     i = (end < 0 || end + 2 > limit) ? limit : end + 2;
                     continue;
                 }
+                if (regexAllowed) {
+                    int afterRegex = skipRegexLiteral(code, i, limit);
+                    if (afterRegex > i) {
+                        i = afterRegex;
+                        regexAllowed = false;
+                        continue;
+                    }
+                }
             }
             if (c == '\'' || c == '"') {
-                i = skipQuoted(code, i, limit, c);
+                int end = skipQuoted(code, i, limit, c);
+                if (checkHermit && end > i + 1 && end <= limit && code.charAt(end - 1) == c) {
+                    if (isAes118ModeLiteral(code.substring(i + 1, end - 1))) {
+                        out.aesNoPadding = true;
+                    }
+                }
+                i = end;
+                regexAllowed = false;
                 continue;
             }
             if (c == '`') {
                 i = scanTemplateLiteral(code, i + 1, limit, checkHermit, root, out);
+                regexAllowed = false;
                 continue;
             }
-            if (checkHermit) {
-                if (isIdentifierBoundary(code, i) && code.startsWith("hermit", i)
+            if (isJsIdentStart(c)) {
+                int start = i;
+                if (checkHermit && isIdentifierBoundary(code, i) && code.startsWith("hermit", i)
                         && isIdentifierEnd(code, i + "hermit".length(), limit)) {
                     int nextPos = matchMember(code, i + "hermit".length(), limit, out, true);
                     i = Math.max(i + 1, nextPos);
+                    regexAllowed = false;
                     continue;
                 }
-            } else if (isIdentifierBoundary(code, i) && code.startsWith("vars", i)
-                    && isIdentifierEnd(code, i + "vars".length(), limit)) {
-                int afterRoot = matchVarsRoot(code, i + "vars".length(), limit, root);
-                if (afterRoot > 0) {
-                    int nextPos = matchMember(code, afterRoot, limit, out, false);
-                    i = Math.max(i + 1, nextPos);
-                    continue;
+                if (!checkHermit && isIdentifierBoundary(code, i) && code.startsWith("vars", i)
+                        && isIdentifierEnd(code, i + "vars".length(), limit)) {
+                    int afterRoot = matchVarsRoot(code, i + "vars".length(), limit, root);
+                    if (afterRoot > 0) {
+                        int nextPos = matchMember(code, afterRoot, limit, out, false);
+                        i = Math.max(i + 1, nextPos);
+                        regexAllowed = false;
+                        continue;
+                    }
                 }
+                i++;
+                while (i < limit && isJsIdentPart(code.charAt(i))) {
+                    i++;
+                }
+                String word = code.substring(start, i);
+                regexAllowed = REGEX_PRECEDING_KEYWORDS.contains(word);
+                continue;
             }
+            if (Character.isDigit(c)) {
+                while (i < limit && (Character.isLetterOrDigit(code.charAt(i)) || code.charAt(i) == '.' || code.charAt(i) == '_')) {
+                    i++;
+                }
+                regexAllowed = false;
+                continue;
+            }
+            regexAllowed = isRegexPrefixPunct(c);
             i++;
         }
         return i;
+    }
+
+    private static boolean isJsIdentStart(char c) {
+        return c == '_' || c == '$' || Character.isLetter(c);
+    }
+
+    private static boolean isRegexPrefixPunct(char c) {
+        return c == '(' || c == '[' || c == '{' || c == ',' || c == ';' || c == ':'
+                || c == '?' || c == '!' || c == '=' || c == '&' || c == '|' || c == '^'
+                || c == '~' || c == '+' || c == '-' || c == '*' || c == '/' || c == '%'
+                || c == '<' || c == '>';
+    }
+
+    /** 跳过 JS 正则字面量 {@code /pattern/flags}（支持字符类 {@code [...]} 与反斜杠转义）；若未在同一行闭合则返回 {@code -1}。 */
+    private static int skipRegexLiteral(String code, int start, int limit) {
+        int i = start + 1;
+        boolean inClass = false;
+        while (i < limit) {
+            char c = code.charAt(i);
+            if (c == '\n' || c == '\r') {
+                return -1;
+            }
+            if (c == '\\') {
+                i += 2;
+                continue;
+            }
+            if (inClass) {
+                if (c == ']') {
+                    inClass = false;
+                }
+                i++;
+                continue;
+            }
+            if (c == '[') {
+                inClass = true;
+                i++;
+                continue;
+            }
+            if (c == '/') {
+                i++;
+                while (i < limit && Character.isLetter(code.charAt(i))) {
+                    i++;
+                }
+                return i;
+            }
+            i++;
+        }
+        return -1;
     }
 
     private static int scanTemplateLiteral(
@@ -382,6 +505,7 @@ public final class ScriptCryptoChecks {
             ScanResult out
     ) {
         int i = start;
+        boolean hasInterpolation = false;
         while (i < limit) {
             char c = code.charAt(i);
             if (c == '\\') {
@@ -389,9 +513,13 @@ public final class ScriptCryptoChecks {
                 continue;
             }
             if (c == '`') {
+                if (checkHermit && !hasInterpolation && isAes118ModeLiteral(code.substring(start, i))) {
+                    out.aesNoPadding = true;
+                }
                 return i + 1;
             }
             if (c == '$' && i + 1 < limit && code.charAt(i + 1) == '{') {
+                hasInterpolation = true;
                 int exprEnd = findMatchingBrace(code, i + 2, limit);
                 scanSource(code, i + 2, exprEnd, checkHermit, root, out);
                 i = exprEnd < limit ? exprEnd + 1 : limit;
@@ -405,8 +533,13 @@ public final class ScriptCryptoChecks {
     private static int findMatchingBrace(String code, int start, int limit) {
         int depth = 1;
         int i = start;
+        boolean regexAllowed = true;
         while (i < limit) {
             char c = code.charAt(i);
+            if (Character.isWhitespace(c)) {
+                i++;
+                continue;
+            }
             if (c == '/' && i + 1 < limit) {
                 char next = code.charAt(i + 1);
                 if (next == '/') {
@@ -421,22 +554,44 @@ public final class ScriptCryptoChecks {
                     i = (end < 0 || end + 2 > limit) ? limit : end + 2;
                     continue;
                 }
+                if (regexAllowed) {
+                    int afterRegex = skipRegexLiteral(code, i, limit);
+                    if (afterRegex > i) {
+                        i = afterRegex;
+                        regexAllowed = false;
+                        continue;
+                    }
+                }
             }
             if (c == '\'' || c == '"') {
                 i = skipQuoted(code, i, limit, c);
+                regexAllowed = false;
                 continue;
             }
             if (c == '`') {
                 i = skipBacktickOnly(code, i + 1, limit);
+                regexAllowed = false;
+                continue;
+            }
+            if (isJsIdentStart(c)) {
+                int s = i++;
+                while (i < limit && isJsIdentPart(code.charAt(i))) {
+                    i++;
+                }
+                regexAllowed = REGEX_PRECEDING_KEYWORDS.contains(code.substring(s, i));
                 continue;
             }
             if (c == '{') {
                 depth++;
+                regexAllowed = true;
             } else if (c == '}') {
                 depth--;
                 if (depth == 0) {
                     return i;
                 }
+                regexAllowed = false;
+            } else {
+                regexAllowed = isRegexPrefixPunct(c);
             }
             i++;
         }
@@ -532,6 +687,12 @@ public final class ScriptCryptoChecks {
         if (forHermit) {
             if (HERMIT_114_FUNCTIONS.contains(field)) {
                 out.hermit114 = true;
+            }
+            if (HERMIT_118_FUNCTIONS.contains(field)) {
+                out.hermit118 = true;
+            }
+            if ("aesEncrypt".equals(field) || "aesDecrypt".equals(field)) {
+                out.usesAes = true;
             }
             return;
         }

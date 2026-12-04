@@ -366,8 +366,42 @@ public final class AuthenticatorChecks {
                         collectNodeTemplates(entry.getValue(), root, names);
                     }
                 }
+            } else if ("extract".equals(step.type())) {
+                collectNodeTemplates(step.def(), root, names);
+                collectExtractRefs(step.def(), root, names);
             } else {
                 collectNodeTemplates(step.def(), root, names);
+            }
+        }
+    }
+
+    private static void collectExtractRefs(Map<String, Object> variables, String root, Set<String> names) {
+        if (variables == null) {
+            return;
+        }
+        for (Object raw : variables.values()) {
+            if (!(raw instanceof Map<?, ?> spec)) {
+                continue;
+            }
+            if (spec.get("from") instanceof String from) {
+                bareName(from, root, names);
+            }
+            if (spec.get("filter") instanceof String chain && !chain.isBlank()) {
+                try {
+                    for (dev.hermit.common.template.TemplateRef ref : TEMPLATES.filterChainRefs(chain)) {
+                        String field = rootField(ref.path(), root);
+                        if (field != null) {
+                            names.add(field);
+                        }
+                    }
+                } catch (RuntimeException ex) {
+                    // 过滤器语法错误在 ConchValidator 里单独报。
+                }
+            }
+            if (spec.get("each") instanceof Map<?, ?> each) {
+                java.util.LinkedHashMap<String, Object> nested = new java.util.LinkedHashMap<>();
+                each.forEach((k, v) -> nested.put(String.valueOf(k), v));
+                collectExtractRefs(nested, root, names);
             }
         }
     }

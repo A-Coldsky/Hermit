@@ -402,6 +402,100 @@ class TemplateEngineTest {
                 .isInstanceOf(TemplateException.class);
     }
 
+    @Test
+    void lazyDefaultChainedFallbackAndBooleanFilterLiterals() {
+        // 主值存在且非空时不求值默认参数，避免未声明/缺失变量导致误报错
+        assertThat(engine.render("{{name | default(missing.deep)}}", Map.of("name", "ok"))).isEqualTo("ok");
+        assertThat(engine.render("{{zero | default(missing.deep)}}", Map.of("zero", 0))).isEqualTo(0);
+        assertThat(engine.render("{{flag | default(missing.deep)}}", Map.of("flag", false))).isEqualTo(false);
+        assertThat(engine.render("{{items | default(missing.deep)}}", Map.of("items", List.of()))).isEqualTo(List.of());
+
+        // 链式 default：a 缺失、b 缺失或空串时继续落到 'N/A'；b 为 0 或 false 时保持 b
+        assertThat(engine.render("{{a | default(b) | default('N/A')}}", Map.of())).isEqualTo("N/A");
+        assertThat(engine.render("{{a | default(b) | default('N/A')}}", Map.of("b", ""))).isEqualTo("N/A");
+        assertThat(engine.render("{{a | default(b) | default('N/A')}}", Map.of("b", "hit"))).isEqualTo("hit");
+        assertThat(engine.render("{{a | default(b) | default('N/A')}}", Map.of("b", 0))).isEqualTo(0);
+        assertThat(engine.render("{{a | default(b) | default('N/A')}}", Map.of("b", false))).isEqualTo(false);
+
+        // 1.18.0 布尔字面量参数与 filterUse 标记
+        assertThat(engine.render("{{missing | default(false)}}", Map.of())).isEqualTo(Boolean.FALSE);
+        assertThat(engine.render("{{missing | default(true)}}", Map.of())).isEqualTo(Boolean.TRUE);
+        assertThat(engine.render("{{true}}", Map.of("true", "from-var"))).isEqualTo("from-var");
+        assertThat(engine.templateFilters("{{missing | default(false)}}"))
+                .containsExactly(new TemplateEngine.FilterUse("default", 1, true));
+        assertThat(engine.templateFilters("{{missing | default('false')}}"))
+                .containsExactly(new TemplateEngine.FilterUse("default", 1, false));
+    }
+
+    @Test
+    void applyFilterChainAndLookupPathShareTemplateSemantics() {
+        Map<String, Object> headers = Map.of("x-tok", "tok-99", "content-type", "text/xml");
+        Map<String, Object> vars = Map.of(
+                "response", Map.of("headers", headers, "url", "https://oa.example/a"),
+                "items", List.of(Map.of("raw", "  hello  ")));
+
+        assertThat(engine.applyFilterChain("  hello  ", "trim | md5", vars))
+                .isEqualTo("5d41402abc4b2a76b9719d911017c592");
+        assertThat(engine.applyFilterChain("", "default(response.headers['x-tok'])", vars)).isEqualTo("tok-99");
+        assertThat(engine.applyFilterChain("keep", "default(missing.var)", vars)).isEqualTo("keep");
+        assertThat(engine.applyFilterChain("", "default(missing.var) | default(false)", vars)).isEqualTo(Boolean.FALSE);
+        assertThat(engine.filterChainFilters("trim | default(true)"))
+                .containsExactly(
+                        new TemplateEngine.FilterUse("trim", 0, false),
+                        new TemplateEngine.FilterUse("default", 1, true));
+        assertThat(engine.filterChainRefs("default(auth.token) | default('x')"))
+                .containsExactly(new TemplateRef("auth.token", true));
+
+        TemplateEngine.Lookup loc = engine.lookupPath("response.headers['Content-Type']", vars);
+        assertThat(loc.found()).isTrue();
+        assertThat(loc.value()).isEqualTo("text/xml");
+        TemplateEngine.Lookup indexed = engine.lookupPath("items[0].raw", vars);
+        assertThat(indexed.found()).isTrue();
+        assertThat(indexed.value()).isEqualTo("  hello  ");
+        assertThat(engine.lookupPath("response.headers.missing", vars).found()).isFalse();
+        assertThatThrownBy(() -> TemplateEngine.validatePath("response.headers.bad-key"))
+                .isInstanceOf(TemplateException.class);
+    }
+
+    @Test
+    void dateFilterSupportsIso8601SingleDigitAndMinuteOnlyFormats() {
+        Clock shanghai = Clock.fixed(Instant.parse("2026-10-12T01:02:03Z"), java.time.ZoneOffset.ofHours(8));
+        TemplateEngine dated = new TemplateEngine(FilterRegistry.defaults(shanghai));
+
+        assertThat(dated.render("{{d | date('yyyy-MM-dd HH:mm:ss')}}", Map.of("d", "2026-10-12T01:02:03Z")))
+                .isEqualTo("2026-10-12 09:02:03");
+        assertThat(dated.render("{{d | date('yyyy-MM-dd HH:mm:ss')}}", Map.of("d", "2026-10-12T09:02:03+08:00")))
+                .isEqualTo("2026-10-12 09:02:03");
+        assertThat(dated.render("{{d | date('yyyy-MM-dd HH:mm:ss')}}", Map.of("d", "2026-10-12T08:05:06")))
+                .isEqualTo("2026-10-12 08:05:06");
+        assertThat(dated.render("{{d | date('yyyy-MM-dd HH:mm')}}", Map.of("d", "2026-10-12T08:05")))
+                .isEqualTo("2026-10-12 08:05");
+        assertThat(dated.render("{{d | date('yyyy-MM-dd')}}", Map.of("d", "2026-3-4")))
+                .isEqualTo("2026-03-04");
+        assertThat(dated.render("{{d | date('yyyy-MM-dd HH:mm')}}", Map.of("d", "2026/3/4 8:05")))
+                .isEqualTo("2026-03-04 08:05");
+        assertThat(dated.render("{{d | date('yyyy-MM-dd HH:mm:ss')}}", Map.of("d", "2026-3-4 8:05:09")))
+                .isEqualTo("2026-03-04 08:05:09");
+        assertThat(dated.render("{{d | date('yyyy-MM-dd')}}", Map.of("d", "2026年3月4日")))
+                .isEqualTo("2026-03-04");
+        assertThat(dated.render("{{input.day | default(now) | date('yyyy-MM-dd')}}", Map.of("input", Map.of())))
+                .isEqualTo("2026-10-12");
+        assertThat(dated.render("{{input.day | default(now) | date('yyyy-MM-dd')}}", Map.of("input", Map.of("day", ""))))
+                .isEqualTo("2026-10-12");
+        assertThat(dated.render("{{input.day | default(now) | date('yyyy-MM-dd')}}", Map.of("input", Map.of("day", "2026-05-06"))))
+                .isEqualTo("2026-05-06");
+    }
+
+    @Test
+    void rsaEncryptsWithPkcs1PublicKeyPem() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        KeyPair pair = generator.generateKeyPair();
+        String pkcs1 = pkcs1Pem((java.security.interfaces.RSAPublicKey) pair.getPublic());
+        String cipher = (String) engine.render("{{secret | rsa(key)}}", Map.of("secret", "hello-pkcs1", "key", pkcs1));
+        assertThat(decrypt(cipher, pair)).isEqualTo("hello-pkcs1");
+    }
+
     private static Map<String, Object> mapWith(Map<String, Object> base, String key, Object value) {
         LinkedHashMap<String, Object> copy = new LinkedHashMap<>(base);
         copy.put(key, value);
@@ -430,6 +524,34 @@ class TemplateEngineTest {
     private static String pem(byte[] der) {
         String body = Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(der);
         return "-----BEGIN PUBLIC KEY-----\n" + body + "\n-----END PUBLIC KEY-----\n";
+    }
+
+    private static String pkcs1Pem(java.security.interfaces.RSAPublicKey key) {
+        byte[] mod = derTag(0x02, key.getModulus().toByteArray());
+        byte[] exp = derTag(0x02, key.getPublicExponent().toByteArray());
+        byte[] joined = new byte[mod.length + exp.length];
+        System.arraycopy(mod, 0, joined, 0, mod.length);
+        System.arraycopy(exp, 0, joined, mod.length, exp.length);
+        byte[] seq = derTag(0x30, joined);
+        String body = Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(seq);
+        return "-----BEGIN RSA PUBLIC KEY-----\n" + body + "\n-----END RSA PUBLIC KEY-----\n";
+    }
+
+    private static byte[] derTag(int tag, byte[] content) {
+        byte[] len;
+        int n = content.length;
+        if (n < 128) {
+            len = new byte[] {(byte) n};
+        } else if (n < 256) {
+            len = new byte[] {(byte) 0x81, (byte) n};
+        } else {
+            len = new byte[] {(byte) 0x82, (byte) (n >> 8), (byte) n};
+        }
+        byte[] out = new byte[1 + len.length + n];
+        out[0] = (byte) tag;
+        System.arraycopy(len, 0, out, 1, len.length);
+        System.arraycopy(content, 0, out, 1 + len.length, n);
+        return out;
     }
 
     private static String decrypt(String ciphertext, KeyPair pair) throws Exception {

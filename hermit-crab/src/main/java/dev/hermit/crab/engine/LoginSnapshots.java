@@ -36,31 +36,62 @@ final class LoginSnapshots {
         if (steps == null || vars == null) {
             return snapshot;
         }
+        java.util.Set<String> askFromVars = askFromVarNames(steps);
         for (int i = 0; i < steps.size(); i++) {
             // if / repeat 里写的变量也算登录变量，下标记在外层那一步上。
             for (Step step : FlowSteps.flat(List.of(steps.get(i)))) {
-                capture(step, i, vars, snapshot, skipped);
+                capture(step, i, vars, snapshot, skipped, askFromVars);
             }
         }
         return snapshot;
     }
 
-    private static void capture(
-            Step step, int i, Map<String, Object> vars, Map<String, String> snapshot, List<Skipped> skipped) {
-        {
-            if (FlowSteps.REPEAT.equals(step.type()) && step.def().get("collect") instanceof Map<?, ?> collect) {
-                for (Object name : collect.keySet()) {
-                    take(snapshot, String.valueOf(name), vars.get(String.valueOf(name)), i, step.type(), skipped);
+    /** 仅用于 ask(kind: image, from: <变量>) 的验证码图变量属于一次性大 Base64，不写入 32KB 登录快照。 */
+    static java.util.Set<String> askFromVarNames(List<Step> steps) {
+        java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
+        if (steps == null) {
+            return names;
+        }
+        for (Step step : FlowSteps.flat(steps)) {
+            if ("ask".equals(step.type())
+                    && "image".equals(step.def().get("kind"))
+                    && step.def().get("from") instanceof String raw) {
+                String trimmed = raw.trim();
+                if (!trimmed.isEmpty() && trimmed.indexOf('.') < 0 && trimmed.indexOf('[') < 0) {
+                    names.add(trimmed);
                 }
-                return;
             }
-            if ("extract".equals(step.type()) || "set".equals(step.type())) {
-                for (String name : step.def().keySet()) {
+        }
+        return names;
+    }
+
+    private static void capture(
+            Step step,
+            int i,
+            Map<String, Object> vars,
+            Map<String, String> snapshot,
+            List<Skipped> skipped,
+            java.util.Set<String> askFromVars
+    ) {
+        if (FlowSteps.REPEAT.equals(step.type()) && step.def().get("collect") instanceof Map<?, ?> collect) {
+            for (Object name : collect.keySet()) {
+                String key = String.valueOf(name);
+                if (!askFromVars.contains(key)) {
+                    take(snapshot, key, vars.get(key), i, step.type(), skipped);
+                }
+            }
+            return;
+        }
+        if ("extract".equals(step.type()) || "set".equals(step.type())) {
+            for (String name : step.def().keySet()) {
+                if (!askFromVars.contains(name)) {
                     take(snapshot, name, vars.get(name), i, step.type(), skipped);
                 }
-                return;
             }
-            if ("script".equals(step.type()) && step.def().get("into") instanceof String name) {
+            return;
+        }
+        if ("script".equals(step.type()) && step.def().get("into") instanceof String name) {
+            if (!askFromVars.contains(name)) {
                 take(snapshot, name, vars.get(name), i, step.type(), skipped);
             }
         }

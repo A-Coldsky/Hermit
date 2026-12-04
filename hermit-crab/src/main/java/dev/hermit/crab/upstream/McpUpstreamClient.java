@@ -1,13 +1,22 @@
 package dev.hermit.crab.upstream;
 
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.PushbackInputStream;
 import java.net.InetAddress;
 import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.UnknownHostException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.IllegalCharsetNameException;
 import java.nio.charset.StandardCharsets;
+import java.nio.charset.UnsupportedCharsetException;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -18,6 +27,10 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.Inflater;
+import java.util.zip.InflaterInputStream;
+import java.util.zip.ZipException;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -42,12 +55,14 @@ import dev.hermit.crab.tls.TransportFailure;
 
 /**
  * Streamable HTTP。不跟随重定向，不发 {@code Origin}。
- * 协商只做一次 {@code initialize}，版本由调用方给出；这里只负责收发。
+ * 版本和会话策略由调用方管理；这里负责安全收发、受限解压、SSE 解析和错误正文采集（仅限开发追踪）。
  */
 public final class McpUpstreamClient implements AutoCloseable {
 
     static final int MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
     static final int MAX_EVENT_BYTES = 1024 * 1024;
+    /** 非 2xx 响应仅采集前 8 KiB 用于开发追踪（经脱敏后入库），绝不向外部调用方透出。 */
+    static final int MAX_ERROR_BODY_BYTES = 8 * 1024;
     static final String ACCEPT = "application/json, text/event-stream";
     /** 读超时在定时取消之后多等的时间，让取消先到并记下原因。 */
     static final long SOCKET_GRACE_MS = 1_000;
@@ -130,20 +145,29 @@ public final class McpUpstreamClient implements AutoCloseable {
             return http.execute(request, response -> {
                 int status = response.getCode();
                 String session = header(response, "mcp-session-id");
-                String media = mediaType(header(response, "content-type"));
-                if (status != 200 && status != 202) {
-                    drain(response.getEntity() == null ? null : response.getEntity().getContent(), 64 * 1024);
+                String contentType = header(response, "content-type");
+                String media = mediaType(contentType);
+                String contentEncoding = header(response, "content-encoding");
+                boolean acceptedStatus = status == 200
+                        || status == 202
+                        || (status == 204 && post.awaitId() == null);
+                if (!acceptedStatus) {
+                    String errorBody = readErrorBody(
+                            response.getEntity() == null ? null : response.getEntity().getContent(),
+                            contentEncoding,
+                            contentType);
                     completed.set(true);
-                    return new RpcResult(RpcKind.MESSAGE, status, session, null, null);
+                    return new RpcResult(RpcKind.MESSAGE, status, session, null, null, null, errorBody);
                 }
-                if (post.awaitId() == null || response.getEntity() == null) {
+                if (post.awaitId() == null || response.getEntity() == null || status == 204) {
                     drain(response.getEntity() == null ? null : response.getEntity().getContent(), 64 * 1024);
                     completed.set(true);
                     return new RpcResult(RpcKind.EMPTY, status, session, null, null);
                 }
-                try (InputStream in = response.getEntity().getContent()) {
+                try (InputStream rawIn = response.getEntity().getContent();
+                        InputStream in = decodeContentStream(rawIn, contentEncoding)) {
                     if ("text/event-stream".equals(media)) {
-                        JsonNode message = readSse(in, post);
+                        JsonNode message = readSse(in, post, charsetOf(contentType));
                         completed.set(true);
                         return new RpcResult(RpcKind.MESSAGE, status, session, message, null);
                     }
@@ -152,7 +176,10 @@ public final class McpUpstreamClient implements AutoCloseable {
                     if (bytes.length == 0) {
                         return new RpcResult(RpcKind.EMPTY, status, session, null, null);
                     }
-                    return new RpcResult(RpcKind.MESSAGE, status, session, JSON.readTree(bytes), null);
+                    JsonNode parsed = parseJson(bytes, contentType);
+                    JsonNode matched = unwrapResponse(parsed, post);
+                    return new RpcResult(
+                            RpcKind.MESSAGE, status, session, matched, matched == null ? "incomplete" : null);
                 }
             });
         } catch (TooLarge ex) {
@@ -162,6 +189,9 @@ public final class McpUpstreamClient implements AutoCloseable {
         } catch (IOException ex) {
             if (causedBy(ex, TooLarge.class)) {
                 return RpcResult.tooLarge();
+            }
+            if (causedBy(ex, ZipException.class)) {
+                return new RpcResult(RpcKind.MESSAGE, 200, null, null, "invalid-encoding");
             }
             if ("sse-ended".equals(ex.getMessage()) || causedMessage(ex, "sse-ended")) {
                 return new RpcResult(RpcKind.MESSAGE, 200, null, null, "incomplete");
@@ -217,10 +247,13 @@ public final class McpUpstreamClient implements AutoCloseable {
         }
     }
 
-    private JsonNode readSse(InputStream in, Post post) throws IOException {
+    private JsonNode readSse(InputStream in, Post post, Charset charset) throws IOException {
+        Charset effective = charset == null ? StandardCharsets.UTF_8 : charset;
         ByteArrayOutputStream line = new ByteArrayOutputStream();
         ByteArrayOutputStream data = new ByteArrayOutputStream();
+        String eventType = "";
         boolean sawData = false;
+        boolean firstLine = true;
         int total = 0;
         byte[] buf = new byte[8192];
         int read;
@@ -238,55 +271,160 @@ public final class McpUpstreamClient implements AutoCloseable {
                     }
                     continue;
                 }
-                String text = line.toString(StandardCharsets.UTF_8);
+                String text = line.toString(effective);
                 line.reset();
+                if (firstLine) {
+                    firstLine = false;
+                    if (!text.isEmpty() && text.charAt(0) == '\uFEFF') {
+                        text = text.substring(1);
+                    }
+                }
                 if (text.endsWith("\r")) {
                     text = text.substring(0, text.length() - 1);
                 }
                 if (!text.isEmpty()) {
-                    if (text.charAt(0) == ':') {
-                        continue;
-                    }
-                    int colon = text.indexOf(':');
-                    String field = colon < 0 ? text : text.substring(0, colon);
-                    String raw = colon < 0 ? "" : text.substring(colon + 1);
-                    if (raw.startsWith(" ")) {
-                        raw = raw.substring(1);
-                    }
-                    if ("data".equals(field)) {
-                        if (sawData) {
-                            data.write('\n');
-                        }
-                        byte[] encoded = raw.getBytes(StandardCharsets.UTF_8);
-                        if (data.size() + encoded.length > MAX_EVENT_BYTES) {
-                            throw new TooLarge();
-                        }
-                        data.write(encoded);
+                    String updatedEvent = parseSseField(text, data, sawData, effective);
+                    if (updatedEvent != null) {
+                        eventType = updatedEvent;
+                    } else if (isDataField(text)) {
                         sawData = true;
                     }
                     continue;
                 }
                 if (!sawData) {
                     data.reset();
+                    eventType = "";
                     continue;
                 }
                 byte[] payload = data.toByteArray();
                 data.reset();
+                String currentEvent = eventType;
+                eventType = "";
                 sawData = false;
-                if (payload.length == 0) {
-                    continue;
-                }
-                JsonNode node = JSON.readTree(payload);
-                if (serverRequest(node)) {
-                    replyMethodNotFound(post, node.get("id"));
-                    continue;
-                }
-                if (matches(node, post.awaitId())) {
-                    return node;
+                JsonNode matched = dispatchSseEvent(currentEvent, payload, post, effective);
+                if (matched != null) {
+                    return matched;
                 }
             }
         }
+        // 流结束前未补空行时，仍派发最后一条已完整收到的事件（不少简写 SSE 服务端会在发送 data 后直接关闭连接）。
+        if (line.size() > 0) {
+            String text = line.toString(effective);
+            if (firstLine && !text.isEmpty() && text.charAt(0) == '\uFEFF') {
+                text = text.substring(1);
+            }
+            if (text.endsWith("\r")) {
+                text = text.substring(0, text.length() - 1);
+            }
+            if (!text.isEmpty()) {
+                String updatedEvent = parseSseField(text, data, sawData, effective);
+                if (updatedEvent != null) {
+                    eventType = updatedEvent;
+                } else if (isDataField(text)) {
+                    sawData = true;
+                }
+            }
+        }
+        if (sawData) {
+            JsonNode matched = dispatchSseEvent(eventType, data.toByteArray(), post, effective);
+            if (matched != null) {
+                return matched;
+            }
+        }
         throw new IOException("sse-ended");
+    }
+
+    private static boolean isDataField(String text) {
+        if (text.isEmpty() || text.charAt(0) == ':') {
+            return false;
+        }
+        int colon = text.indexOf(':');
+        String field = colon < 0 ? text : text.substring(0, colon);
+        return "data".equals(field);
+    }
+
+    /** 解析单行 SSE 字段：返回非 null 表示更新了 {@code event} 类型，{@code data} 直接追加进缓冲。 */
+    private static String parseSseField(
+            String text,
+            ByteArrayOutputStream data,
+            boolean sawData,
+            Charset charset
+    ) throws IOException {
+        if (text.isEmpty() || text.charAt(0) == ':') {
+            return null;
+        }
+        int colon = text.indexOf(':');
+        String field = colon < 0 ? text : text.substring(0, colon);
+        String raw = colon < 0 ? "" : text.substring(colon + 1);
+        if (raw.startsWith(" ")) {
+            raw = raw.substring(1);
+        }
+        if ("event".equals(field)) {
+            return raw.trim();
+        }
+        if ("data".equals(field)) {
+            if (sawData) {
+                data.write('\n');
+            }
+            byte[] encoded = raw.getBytes(charset);
+            if (data.size() + encoded.length > MAX_EVENT_BYTES) {
+                throw new TooLarge();
+            }
+            data.write(encoded);
+        }
+        return null;
+    }
+
+    private JsonNode dispatchSseEvent(String eventType, byte[] payload, Post post, Charset charset) throws IOException {
+        if (payload == null || payload.length == 0) {
+            return null;
+        }
+        // 非默认、非 message 的命名事件（如 event: ping / keepalive / endpoint）不是 JSON-RPC 消息。
+        if (eventType != null && !eventType.isEmpty() && !"message".equalsIgnoreCase(eventType)) {
+            return null;
+        }
+        String text = new String(payload, charset).strip();
+        if (text.isEmpty()) {
+            return null;
+        }
+        char first = text.charAt(0);
+        // 跳过非 JSON 心跳或哨兵文本（例如 data: ping / data: [DONE]），避免中断整次调用。
+        if (first != '{' && first != '[') {
+            return null;
+        }
+        JsonNode node = JSON.readTree(text);
+        if (node.isArray()) {
+            for (JsonNode item : node) {
+                if (serverRequest(item)) {
+                    replyMethodNotFound(post, item.get("id"));
+                } else if (matches(item, post.awaitId())) {
+                    return item;
+                }
+            }
+            return null;
+        }
+        if (serverRequest(node)) {
+            replyMethodNotFound(post, node.get("id"));
+            return null;
+        }
+        return matches(node, post.awaitId()) ? node : null;
+    }
+
+    private JsonNode unwrapResponse(JsonNode parsed, Post post) {
+        if (parsed == null || !parsed.isArray()) {
+            return parsed;
+        }
+        JsonNode fallbackError = null;
+        for (JsonNode item : parsed) {
+            if (serverRequest(item)) {
+                replyMethodNotFound(post, item.get("id"));
+            } else if (matches(item, post.awaitId())) {
+                return item;
+            } else if (fallbackError == null && item != null && item.isObject() && item.has("error")) {
+                fallbackError = item;
+            }
+        }
+        return fallbackError;
     }
 
     private void replyMethodNotFound(Post post, JsonNode id) {
@@ -425,7 +563,8 @@ public final class McpUpstreamClient implements AutoCloseable {
             return false;
         }
         JsonNode id = node.get("id");
-        return id.isIntegralNumber() && id.longValue() == awaitId;
+        return (id.isIntegralNumber() && id.longValue() == awaitId)
+                || (id.isTextual() && String.valueOf(awaitId).equals(id.asText()));
     }
 
     private static void applyHeaders(HttpUriRequestBase request, Post post) {
@@ -464,6 +603,159 @@ public final class McpUpstreamClient implements AutoCloseable {
         int semi = header.indexOf(';');
         String value = semi < 0 ? header : header.substring(0, semi);
         return value.trim().toLowerCase(Locale.ROOT);
+    }
+
+    static Charset charsetOf(String contentType) {
+        if (contentType == null) {
+            return null;
+        }
+        String[] parts = contentType.split(";");
+        for (int i = 1; i < parts.length; i++) {
+            String param = parts[i].trim();
+            if (param.regionMatches(true, 0, "charset=", 0, "charset=".length())) {
+                String value = param.substring("charset=".length()).trim();
+                if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+                    value = value.substring(1, value.length() - 1).trim();
+                }
+                if (value.isEmpty()) {
+                    return null;
+                }
+                try {
+                    return Charset.forName(value);
+                } catch (IllegalCharsetNameException | UnsupportedCharsetException ex) {
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static JsonNode parseJson(byte[] bytes, String contentType) throws IOException {
+        Charset charset = charsetOf(contentType);
+        if (charset != null
+                && !StandardCharsets.UTF_8.equals(charset)
+                && !StandardCharsets.UTF_16.equals(charset)
+                && !StandardCharsets.UTF_16BE.equals(charset)
+                && !StandardCharsets.UTF_16LE.equals(charset)) {
+            return JSON.readTree(new String(bytes, charset));
+        }
+        return JSON.readTree(bytes);
+    }
+
+    /**
+     * 即使客户端未主动发 {@code Accept-Encoding}，部分反代或网关仍可能强行返回 gzip/deflate。
+     * 这里在读取上限（{@link #MAX_RESPONSE_BYTES}）约束下安全流式解压，避免把压缩字节直接送进 JSON/SSE 解析器。
+     */
+    private static InputStream decodeContentStream(InputStream rawIn, String contentEncoding) throws IOException {
+        if (rawIn == null || contentEncoding == null || contentEncoding.isBlank()) {
+            return rawIn;
+        }
+        String normalized = contentEncoding.trim().toLowerCase(Locale.ROOT);
+        int comma = normalized.indexOf(',');
+        if (comma >= 0) {
+            normalized = normalized.substring(0, comma).trim();
+        }
+        if (normalized.isEmpty() || "identity".equals(normalized)) {
+            return rawIn;
+        }
+        if ("gzip".equals(normalized) || "x-gzip".equals(normalized)) {
+            PushbackInputStream peek = new PushbackInputStream(rawIn, 2);
+            byte[] head = new byte[2];
+            int count = peek.read(head);
+            if (count <= 0) {
+                return peek;
+            }
+            peek.unread(head, 0, count);
+            return new GZIPInputStream(peek, 8192);
+        }
+        if ("deflate".equals(normalized)) {
+            PushbackInputStream peek = new PushbackInputStream(rawIn, 2);
+            byte[] head = new byte[2];
+            int count = peek.read(head);
+            if (count <= 0) {
+                return peek;
+            }
+            peek.unread(head, 0, count);
+            boolean zlibHeader = count == 2
+                    && (head[0] & 0x0f) == 8
+                    && ((((head[0] & 0xff) << 8) | (head[1] & 0xff)) % 31) == 0;
+            Inflater inflater = new Inflater(!zlibHeader);
+            return new InflaterInputStream(peek, inflater, 8192) {
+                @Override
+                public void close() throws IOException {
+                    try {
+                        super.close();
+                    } finally {
+                        inflater.end();
+                    }
+                }
+            };
+        }
+        return rawIn;
+    }
+
+    private static String readErrorBody(InputStream rawIn, String contentEncoding, String contentType) throws IOException {
+        if (rawIn == null) {
+            return null;
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        InputStream decoded = null;
+        try (InputStream stream = rawIn) {
+            try {
+                decoded = decodeContentStream(stream, contentEncoding);
+                byte[] buf = new byte[4096];
+                int read;
+                while (out.size() < MAX_ERROR_BODY_BYTES && (read = decoded.read(buf)) != -1) {
+                    int keep = Math.min(read, MAX_ERROR_BODY_BYTES - out.size());
+                    out.write(buf, 0, keep);
+                }
+            } catch (ZipException | EOFException ignored) {
+                // 异常错误页声明了压缩头但实际为空、明文或被截断时，保留已解码前缀且不影响按原状态码结束。
+            } finally {
+                try {
+                    byte[] skip = new byte[4096];
+                    int drained = 0;
+                    int read;
+                    while (drained < 64 * 1024 && (read = stream.read(skip)) != -1) {
+                        drained += read;
+                    }
+                } catch (IOException ignored) {
+                    // 排空阶段发生提前断连不应覆盖已拿到的 HTTP 状态码，也不应阻断解码流释放。
+                } finally {
+                    if (decoded != null && decoded != stream) {
+                        try {
+                            decoded.close();
+                        } catch (IOException ignored) {
+                            // 关闭解码包装流以释放底层 Inflater 句柄。
+                        }
+                    }
+                }
+            }
+        }
+        return decodeErrorText(out.toByteArray(), contentType);
+    }
+
+    static String decodeErrorText(byte[] bytes, String contentType) {
+        if (bytes == null || bytes.length == 0) {
+            return null;
+        }
+        Charset declared = charsetOf(contentType);
+        String text;
+        if (declared != null) {
+            text = new String(bytes, declared);
+        } else {
+            try {
+                CharsetDecoder strictUtf8 = StandardCharsets.UTF_8.newDecoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT);
+                text = strictUtf8.decode(ByteBuffer.wrap(bytes)).toString();
+            } catch (CharacterCodingException ex) {
+                // 国内企业内网服务常见未声明 charset 的 GBK/GB18030 错误报文。
+                text = new String(bytes, Charset.forName("GB18030"));
+            }
+        }
+        String trimmed = text.strip();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private static byte[] readLimited(InputStream in, int max) throws IOException {
@@ -575,10 +867,22 @@ public final class McpUpstreamClient implements AutoCloseable {
             String sessionId,
             JsonNode message,
             String detail,
-            Map<String, Object> transport
+            Map<String, Object> transport,
+            String errorBody
     ) {
         public RpcResult(RpcKind kind, int status, String sessionId, JsonNode message, String detail) {
-            this(kind, status, sessionId, message, detail, null);
+            this(kind, status, sessionId, message, detail, null, null);
+        }
+
+        public RpcResult(
+                RpcKind kind,
+                int status,
+                String sessionId,
+                JsonNode message,
+                String detail,
+                Map<String, Object> transport
+        ) {
+            this(kind, status, sessionId, message, detail, transport, null);
         }
 
         static RpcResult deadline() {

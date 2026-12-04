@@ -31,8 +31,9 @@ import io.modelcontextprotocol.spec.ProtocolVersions;
 final class McpUpstreamSessions implements AutoCloseable {
 
     /**
-     * 只提供最高版本。服务端回它自己的版本；不在这四份里就失败，不再换版本重试。
-     * initialize 不带 MCP-Protocol-Version 头：版本还没协商，较旧的上游会按头把更新的版本直接拒掉。
+     * 优先提供最高版本；服务端正常回自己支持的版本时直接协商（回不在这四份里的版本直接失败不重试）。
+     * 若老服务端在 initialize 里未向下协商、而是以 HTTP 400 或 JSON-RPC -32602/-32600 明确拒绝该协议版本，
+     * 则按此列表降序回退重试。initialize 不带 MCP-Protocol-Version 头，Mcp-Session-Id 按规范视为可选（兼容无状态上游）。
      */
     static final List<String> SUPPORTED = List.of(
             ProtocolVersions.MCP_2025_11_25,
@@ -309,42 +310,57 @@ final class McpUpstreamSessions implements AutoCloseable {
             boolean store,
             ExchangeSink sink
     ) {
-        long id = 1L;
-        ObjectNode body = JSON.createObjectNode();
-        body.put("jsonrpc", "2.0");
-        body.put("id", id);
-        body.put("method", "initialize");
-        ObjectNode params = body.putObject("params");
-        params.put("protocolVersion", OFFERED);
-        params.putObject("capabilities");
-        ObjectNode info = params.putObject("clientInfo");
-        info.put("name", "hermit-crab");
-        info.put("version", dev.hermit.crab.engine.CrabVersion.CURRENT.toString());
-        McpUpstreamClient.RpcResult response = post(
-                doc, headers, null, null, body, id, deadlineNanos, timeoutMs, allowLoopback, false, sink);
-        CallResult failed = transport(response);
-        if (failed != null) {
-            return failed;
+        McpUpstreamClient.RpcResult response = null;
+        for (int i = 0; i < SUPPORTED.size(); i++) {
+            String offered = SUPPORTED.get(i);
+            long id = i == 0 ? 1L : nextId();
+            ObjectNode body = JSON.createObjectNode();
+            body.put("jsonrpc", "2.0");
+            body.put("id", id);
+            body.put("method", "initialize");
+            ObjectNode params = body.putObject("params");
+            params.put("protocolVersion", offered);
+            params.putObject("capabilities");
+            ObjectNode info = params.putObject("clientInfo");
+            info.put("name", "hermit-crab");
+            info.put("version", dev.hermit.crab.engine.CrabVersion.CURRENT.toString());
+            response = post(
+                    doc, headers, null, null, body, id, deadlineNanos, timeoutMs, allowLoopback, false, sink);
+            CallResult failed = transport(response);
+            if (failed != null) {
+                return failed;
+            }
+            if (response.status() == 404) {
+                return CallResult.fail(SessionError.HTTP, 404, null);
+            }
+            if (response.status() == 400
+                    && i + 1 < SUPPORTED.size()
+                    && looksLikeProtocolRejection(response.errorBody())) {
+                continue;
+            }
+            if (response.status() != 200 || response.message() == null) {
+                return CallResult.fail(SessionError.HTTP, response.status(), response.message());
+            }
+            JsonNode message = response.message();
+            if (message.has("error")) {
+                if (i + 1 < SUPPORTED.size() && looksLikeProtocolRpcRejection(message.get("error"))) {
+                    continue;
+                }
+                return CallResult.fail(SessionError.RPC, response.status(), message);
+            }
+            break;
         }
-        if (response.status() == 404) {
-            return CallResult.fail(SessionError.HTTP, 404, null);
-        }
-        if (response.status() != 200 || response.message() == null) {
-            return CallResult.fail(SessionError.HTTP, response.status(), response.message());
+        if (response == null || response.message() == null) {
+            return CallResult.fail(SessionError.HTTP, response == null ? 0 : response.status(), null);
         }
         JsonNode message = response.message();
-        if (message.has("error")) {
-            return CallResult.fail(SessionError.RPC, response.status(), message);
-        }
         JsonNode result = message.path("result");
-        String protocol = result.path("protocolVersion").asText("");
+        String protocol = result.path("protocolVersion").asText("").trim();
         if (!SUPPORTED.contains(protocol)) {
             return CallResult.fail(SessionError.PROTOCOL, response.status(), message);
         }
-        String sessionId = response.sessionId();
-        if (sessionId == null || sessionId.isBlank()) {
-            return CallResult.fail(SessionError.HTTP, response.status(), message);
-        }
+        // MCP Streamable HTTP 规范允许无状态服务端不返回 Mcp-Session-Id（MAY）。
+        String sessionId = blankToNull(response.sessionId());
         ObjectNode notice = JSON.createObjectNode();
         notice.put("jsonrpc", "2.0");
         notice.put("method", "notifications/initialized");
@@ -354,7 +370,7 @@ final class McpUpstreamSessions implements AutoCloseable {
         if (ackFailed != null) {
             return ackFailed;
         }
-        if (ack.status() != 202 && ack.status() != 200) {
+        if (ack.status() != 202 && ack.status() != 200 && ack.status() != 204) {
             return CallResult.fail(SessionError.HTTP, ack.status(), ack.message());
         }
         JsonNode serverInfo = result.path("serverInfo");
@@ -396,6 +412,9 @@ final class McpUpstreamSessions implements AutoCloseable {
         McpUpstreamClient.RpcResult response = post(
                 doc, headers, handle.sessionId, handle.protocol, body, id, deadlineNanos, timeoutMs, allowLoopback, true, sink);
         if (response.status() == 404) {
+            if (handle.sessionId == null) {
+                return CallResult.fail(SessionError.HTTP, 404, response.message());
+            }
             if (!handle.ephemeral) {
                 handles.remove(key, handle);
             }
@@ -517,6 +536,9 @@ final class McpUpstreamSessions implements AutoCloseable {
         McpUpstreamClient.RpcResult response = post(
                 doc, headers, handle.sessionId, handle.protocol, body, id, deadlineNanos, timeoutMs, allowLoopback, false, sink);
         if (response.status() == 404) {
+            if (handle.sessionId == null) {
+                return CallResult.fail(SessionError.HTTP, 404, response.message());
+            }
             if (!handle.ephemeral) {
                 handles.remove(key, handle);
             }
@@ -574,7 +596,7 @@ final class McpUpstreamSessions implements AutoCloseable {
                 timeoutMs,
                 allowLoopback,
                 notifyCancel));
-        record(sink, body, response, sessionId, started);
+        record(sink, body, response, sessionId, protocol, started);
         return response;
     }
 
@@ -583,6 +605,7 @@ final class McpUpstreamSessions implements AutoCloseable {
             ObjectNode body,
             McpUpstreamClient.RpcResult response,
             String requestSession,
+            String requestProtocol,
             long startedNanos
     ) {
         if (sink == null || body == null) {
@@ -598,6 +621,9 @@ final class McpUpstreamSessions implements AutoCloseable {
             JsonNode message = response.message();
             Object result = message == null ? null : jsonValue(message.get("result"));
             Object error = message == null ? null : jsonValue(message.get("error"));
+            boolean okStatus = response.status() == 200
+                    || response.status() == 202
+                    || (id == null && response.status() == 204);
             if (error == null && response.kind() != McpUpstreamClient.RpcKind.MESSAGE
                     && response.kind() != McpUpstreamClient.RpcKind.EMPTY) {
                 if (response.transport() != null && !response.transport().isEmpty()) {
@@ -608,8 +634,18 @@ final class McpUpstreamSessions implements AutoCloseable {
                 } else {
                     error = Map.of("kind", response.kind().name());
                 }
-            } else if (error == null && response.status() != 200 && response.status() != 202) {
-                error = Map.of("httpStatus", response.status());
+            } else if (error == null && !okStatus) {
+                LinkedHashMap<String, Object> mapped = new LinkedHashMap<>();
+                mapped.put("httpStatus", response.status());
+                if (requestProtocol != null && !requestProtocol.isBlank()) {
+                    mapped.put("protocolHeader", requestProtocol);
+                }
+                if (response.errorBody() != null && !response.errorBody().isBlank()) {
+                    mapped.put("body", response.errorBody());
+                }
+                error = mapped;
+            } else if (error == null && id != null && message == null && response.detail() != null) {
+                error = Map.of("detail", response.detail());
             }
             String session = response.sessionId();
             if (session == null || session.isBlank()) {
@@ -620,6 +656,43 @@ final class McpUpstreamSessions implements AutoCloseable {
         } catch (RuntimeException ex) {
             // 追踪失败不影响这次调用。
         }
+    }
+
+    private static boolean looksLikeProtocolRpcRejection(JsonNode error) {
+        if (error == null || !error.isObject()) {
+            return false;
+        }
+        int code = error.path("code").asInt(0);
+        if (code != -32602 && code != -32600) {
+            return false;
+        }
+        if (looksLikeProtocolRejection(error.path("message").asText(""))) {
+            return true;
+        }
+        JsonNode data = error.get("data");
+        if (data == null || data.isNull()) {
+            return false;
+        }
+        return looksLikeProtocolRejection(data.isTextual() ? data.asText("") : data.toString());
+    }
+
+    private static boolean looksLikeProtocolRejection(String text) {
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        String lower = text.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("protocol")
+                || lower.contains("version")
+                || text.contains("协议")
+                || text.contains("版本");
+    }
+
+    private static String blankToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private static Object jsonValue(JsonNode node) {

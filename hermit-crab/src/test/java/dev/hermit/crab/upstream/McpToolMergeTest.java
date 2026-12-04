@@ -121,6 +121,38 @@ class McpToolMergeTest {
         assertThat(McpToolMerge.localName("A", used)).isEqualTo("a_");
     }
 
+    @Test
+    void nullAnnotationHintsAreStrippedWhileInvalidTypesStillFail() {
+        ObjectNode withNulls = JSON.createObjectNode();
+        withNulls.putNull("title");
+        withNulls.put("readOnlyHint", true);
+        withNulls.putNull("destructiveHint");
+        withNulls.putNull("idempotentHint");
+        withNulls.putNull("openWorldHint");
+
+        ArrayNode tools = JSON.createArrayNode();
+        tools.add(tool("fastmcp_tool", null, "FastMCP 风格工具", schema("q"), null, withNulls, null));
+
+        byte[] rewritten = McpToolMerge.rewrite(
+                yaml().getBytes(StandardCharsets.UTF_8), nodes(tools), "2025-06-18", "fastmcp", "2.0", FETCHED);
+        ConchDoc doc = ConchParser.parse(new String(rewritten, StandardCharsets.UTF_8));
+        assertThat(ConchValidator.validate(doc, ConchValidator.Context.of(null)).errors()).isEmpty();
+        assertThat(doc.snapshot().server().version()).isEqualTo("2.0");
+        Action added = doc.actions().get("fastmcp_tool");
+        assertThat(added.tool().upstreamAnnotations())
+                .containsEntry("readOnlyHint", true)
+                .doesNotContainKeys("title", "destructiveHint", "idempotentHint", "openWorldHint");
+
+        ObjectNode invalid = JSON.createObjectNode();
+        invalid.put("readOnlyHint", "yes");
+        ArrayNode badTools = JSON.createArrayNode();
+        badTools.add(tool("bad_tool", null, "无效注解", schema("q"), null, invalid, null));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> McpToolMerge.rewrite(
+                        yaml().getBytes(StandardCharsets.UTF_8), nodes(badTools), "2025-06-18", "bad", "1.0", FETCHED))
+                .isInstanceOf(McpToolMerge.Rejected.class)
+                .hasMessage("上游工具注解无效。");
+    }
+
     private static List<String> names(ConchDiff diff, String kind) {
         return diff.toolChanges().stream().filter(change -> kind.equals(change.kind())).map(ToolChange::name).toList();
     }

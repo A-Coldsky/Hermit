@@ -618,6 +618,8 @@ public final class McpToolMerge {
             throw new Rejected(ErrorCode.UPSTREAM_ERROR, "上游工具注解无效。");
         }
         Map<String, Object> annotations = objectMap(node);
+        // Python Pydantic/FastMCP、Spring AI/Jackson 等 SDK 常序列化出显式 null 的可选提示字段，按未提供处理。
+        annotations.values().removeIf(java.util.Objects::isNull);
         for (String key : List.of("readOnlyHint", "destructiveHint", "idempotentHint")) {
             if (annotations.containsKey(key) && !(annotations.get(key) instanceof Boolean)) {
                 throw new Rejected(ErrorCode.UPSTREAM_ERROR, "上游工具注解无效。");
@@ -709,6 +711,7 @@ public final class McpToolMerge {
         YAMLMapper mapper = new YAMLMapper(factory);
         mapper.disable(YAMLGenerator.Feature.WRITE_DOC_START_MARKER);
         mapper.enable(YAMLGenerator.Feature.MINIMIZE_QUOTES);
+        mapper.enable(YAMLGenerator.Feature.ALWAYS_QUOTE_NUMBERS_AS_STRINGS);
         return mapper;
     }
 

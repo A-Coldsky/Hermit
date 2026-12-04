@@ -280,6 +280,95 @@ class McpCatalogTest {
         java.util.Map<String, Object> activeItemProps = (java.util.Map<String, Object>)
                 ((java.util.Map<String, Object>) ((java.util.Map<String, Object>) listOutProps.get("activeCalls")).get("items")).get("properties");
         assertThat(activeItemProps).containsKey("waitingCount");
+
+        // validate/save_local/mcp_configure 共用的 issueOutputSchema 补全所有实际返回字段
+        McpSchema.Tool saveTool = catalog.devTools(devKey, true, true).stream()
+                .filter(t -> McpCatalog.SAVE_LOCAL.equals(t.name()))
+                .findFirst().orElseThrow();
+        java.util.Map<String, Object> saveOutProps = (java.util.Map<String, Object>) saveTool.outputSchema().get("properties");
+        assertThat(saveOutProps).containsKeys("previousVersion", "backupId", "removed", "requestId", "requestNote");
+
+        // dry_run_response outputSchema.assert 展开 6 个子键，capture_get.indices 声明边界与说明
+        McpSchema.Tool dryRunTool = catalog.devTools(devKey, true, true).stream()
+                .filter(t -> McpCatalog.DRY_RUN_RESPONSE.equals(t.name()))
+                .findFirst().orElseThrow();
+        java.util.Map<String, Object> dryOutProps = (java.util.Map<String, Object>) dryRunTool.outputSchema().get("properties");
+        java.util.Map<String, Object> assertProps = (java.util.Map<String, Object>)
+                ((java.util.Map<String, Object>) dryOutProps.get("assert")).get("properties");
+        assertThat(assertProps).containsKeys("passed", "sessionExpired", "businessError", "errorCode", "message", "failedIndex");
+
+        // describe_capability 对内置工具声明 supportsIdempotencyKey: false
+        assertThat(catalog.describe(devKey, McpCatalog.GUIDE, true).orElseThrow().get("supportsIdempotencyKey"))
+                .isEqualTo(false);
+        assertThat(catalog.describe(devKey, McpCatalog.CREATE_UPLOAD, true).orElseThrow().get("supportsIdempotencyKey"))
+                .isEqualTo(false);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void mcpGuideRendersInputAndOutputSchemasAndDirectIdempotencyOmitsDirectoryRefs() {
+        ConchRegistry registry = new ConchRegistry();
+        registry.put(ConchParser.parse("""
+                conch: vendor_crm
+                version: 1.0.0
+                driver: mcp
+                min_crab_version: 1.18.0
+                title: 客户系统
+                description: 源站 MCP。
+                credentials: {}
+                upstream:
+                  url: https://crm.example.com/mcp
+                  transport: streamable_http
+                  auth: {type: headers}
+                actions:
+                  search_customer:
+                    tool: searchCustomer
+                    title: 搜索客户
+                    description: 按关键字检索客户。
+                    mcp: {read_only: true}
+                    input_schema:
+                      type: object
+                      required: [keyword]
+                      properties:
+                        keyword: {type: string, description: 客户名称关键字}
+                        limit: {type: integer, description: 返回条数}
+                    output_schema:
+                      type: object
+                      properties:
+                        total: {type: integer, description: 命中总数}
+                  create_note:
+                    tool: createNote
+                    title: 新增跟进记录
+                    description: 写一条客户跟进。
+                    mcp: {read_only: false, destructive: false}
+                    input_schema:
+                      type: object
+                      properties:
+                        body: {type: string, description: 跟进内容}
+                """), Origin.OFFICIAL);
+
+        McpCatalog directCatalog = new McpCatalog(registry, (c, a) -> false, () -> false, 40);
+        String guide = directCatalog.guide(ALL_KEY, "hermit://conches/vendor_crm/guide").orElseThrow();
+        assertThat(guide)
+                .contains("- `keyword` (string)，必填: 客户名称关键字")
+                .contains("- `limit` (integer)，可选: 返回条数")
+                .contains("- `total` (integer): 命中总数")
+                .contains("- 由上游 MCP 工具返回（未声明固定 outputSchema）")
+                .doesNotContain("参数:\n- 无")
+                .doesNotContain("返回:\n- 无")
+                .doesNotContain("\n示例:\n");
+
+        McpSchema.Tool writeTool = directCatalog.tools(ALL_KEY, "2025-11-25").stream()
+                .filter(t -> "vendor_crm__create_note".equals(t.name()))
+                .findFirst().orElseThrow();
+        java.util.Map<String, Object> writeProps = (java.util.Map<String, Object>)
+                writeTool.inputSchema().get("properties");
+        java.util.Map<String, Object> idem = (java.util.Map<String, Object>)
+                writeProps.get("idempotencyKey");
+        assertThat(idem).isNotNull();
+        assertThat(String.valueOf(idem.get("description")))
+                .doesNotContain("describe_capability")
+                .doesNotContain("supportsIdempotencyKey");
     }
 
     private static String groupedYaml(String conch, int ungroupedCount) {

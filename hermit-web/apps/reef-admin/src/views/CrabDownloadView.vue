@@ -517,7 +517,7 @@ onMounted(load)
           <div class="step-num">03</div>
           <h4>打开本机控制台并接入 Reef</h4>
           <p class="hm-muted">
-            浏览器访问 <code class="mono">http://127.0.0.1:7777/console/</code>，进入「连接 Reef」，粘贴在 Reef
+            浏览器访问 <code class="mono">http://127.0.0.1:7777/console/</code>，进入「系统设置 → 连接 Reef」，粘贴在 Reef
             「我的令牌」页面生成的一次性接入配置 JSON，即可自动导入签名公钥与同步令牌。
           </p>
           <div class="step-links">

@@ -52,4 +52,19 @@ describe('文件暂存区页面', () => {
       maxTotalBytes: 1024 * MIB,
     })
   })
+
+  it('控制台试跑下载的文件标明仅控制台可见，不误标为创建它的 Key', async () => {
+    crab.files.mockResolvedValue({
+      settings: { ttlSeconds: 3600, maxFileBytes: 50 * MIB, maxTotalBytes: 1024 * MIB },
+      usage: { files: 2, bytes: 3072 },
+      files: [
+        { fileId: 'f_trial', name: '试跑导出.pdf', size: 1024, mime: 'application/pdf', expiresAt: '2026-11-20T10:00:00Z', shared: false, apiKeyId: '__console_trial__' },
+        { fileId: 'f_key', name: '接口上传.pdf', size: 2048, mime: 'application/pdf', expiresAt: '2026-11-20T10:00:00Z', shared: false, apiKeyId: 'k_1' },
+      ],
+    })
+    const wrapper = await mountPage(FilesView)
+    await flushPromises()
+    expect(wrapper.text()).toContain('控制台试跑（仅控制台）')
+    expect(wrapper.text()).toContain('创建它的 Key')
+  })
 })

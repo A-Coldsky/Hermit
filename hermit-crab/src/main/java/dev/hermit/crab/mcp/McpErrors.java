@@ -230,8 +230,11 @@ final class McpErrors {
             return "从本机连接 Crab 后再调用。不带 Origin 也不能从外部地址调用这些工具。";
         }
         if (AuthoringCalls.READ_ONLY_SAVE.equals(message)
-                || (message != null && message.startsWith(AuthoringCalls.READ_ONLY_TRIAL_PREFIX))) {
-            return "换一把没有勾选「只允许调用只读能力」的 Key。只读 Key 仍可以校验，也可以试跑 read_only 为 true 的能力。";
+                || AuthoringCalls.READ_ONLY_TEST_LOGIN.equals(message)
+                || AuthoringCalls.READ_ONLY_MCP_REFRESH.equals(message)
+                || (message != null && (message.startsWith(AuthoringCalls.READ_ONLY_TRIAL_PREFIX)
+                        || message.startsWith("这把 API Key 只允许调用只读能力，")))) {
+            return "换一把没有勾选「只允许调用只读能力」的 Key。只读 Key 仍可以校验、离线试炼，也可以试跑 read_only 为 true 的能力。";
         }
         if (McpCalls.TRACE_DENIED.equals(message)) {
             return "请使用点名该本地规则包的读写 Key，或本机全部权限读写 Key（可查自己试跑及控制台测试登录/试跑/刷新的本地调试追踪）。其他 API Key 和正式包的追踪不能读。";
@@ -320,7 +323,7 @@ final class McpErrors {
                     ? "在 Crab 控制台的规则包详情里重新启用该规则包后再调用。"
                     : "该规则包已在 Reef 停用，且本机没有可调用的已安装版本。管理员重新启用后同步即可装回；已安装的版本仍可调用。";
             case "ACCOUNT_NOT_FOUND" -> "在 Crab 控制台或 CLI 为该规则包创建账号，或改用已有账号名。";
-            case "NOT_CONFIGURED" -> "在 Crab 控制台补齐该规则包的配置和凭证。";
+            case "NOT_CONFIGURED" -> notConfiguredHint(message);
             case "AUTH_FAILED" -> "这是上游登录失败，不是 API Key 错误。请检查该账号的凭证，或在控制台执行测试登录。";
             case "SESSION_EXPIRED" -> "上游会话已失效，Crab 会在下一次调用时重新登录。只读能力可以原样重试一次；会修改数据的能力先用查询类能力确认上一次有没有生效，没有生效再重试，免得重复写入。仍然失败再到控制台检查该账号的凭证或执行测试登录，不要向用户索要口令。";
             case "TIMEOUT" -> message != null && message.contains("其中等待账号锁")
@@ -341,6 +344,27 @@ final class McpErrors {
             case "LOGIN_INPUT_REQUIRED" -> "到 Crab 控制台的账号页输入验证码后再试。不要把验证码发给 AI。";
             default -> "查看 error.code 后重试。";
         };
+    }
+
+    private static String notConfiguredHint(String message) {
+        if (message != null) {
+            if (dev.hermit.crab.runtime.ConchAdmin.MCP_NO_TEST_LOGIN.equals(message)) {
+                return "MCP 规则包没有登录步骤。OAuth 包请让用户在 Crab 控制台点「连接上游」，headers 包可直接用 hermit_dev__mcp_refresh 刷新工具列表验证。";
+            }
+            if (dev.hermit.crab.upstream.McpForwarder.OAUTH_NOT_CONNECTED.equals(message)) {
+                return "请让用户在 Crab 控制台为该 MCP 规则包账号点「连接上游」完成 OAuth 授权后再试。";
+            }
+            if (message.contains("只支持刷新 MCP")) {
+                return "hermit_dev__mcp_refresh 只用于 driver: mcp 的本地规则包；HTTP 包或授权器请改用 hermit_dev__test_login 或 hermit_dev__trial_run。";
+            }
+            if (message.contains("只支持 HTTP 或 MCP")) {
+                return "授权器（driver: auth）没有业务能力，不能用 hermit_dev__trial_run 试跑，请改用 hermit_dev__test_login 验证登录、探活与导出变量。";
+            }
+            if (message.contains("绑定") || message.contains("授权器")) {
+                return "请到 Crab 控制台的「规则包与账号」或「授权与身份」为该账号绑定可用的授权器账号（不要向用户索要密码发给 AI）。";
+            }
+        }
+        return "在 Crab 控制台补齐该规则包的配置和凭证。";
     }
 
     /** One parameter name when the message names exactly one field. */

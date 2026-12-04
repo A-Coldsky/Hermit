@@ -300,7 +300,7 @@ watch(reefConnectedSeq, () => {
         </router-link>
       </template>
       <template #default>
-        它们都访问 {{ pair.site }}，最近 10 分钟内轮流被对方的登录顶掉、又重新登录。如果两边是同一个人的账号，可以在「<router-link to="/identities" data-test="contention-identity-link">身份</router-link>」里绑到一起共用 Cookie；否则可改用不同账号或只保留其中一个。
+        它们都访问 {{ pair.site }}，最近 10 分钟内轮流被对方的登录顶掉、又重新登录。如果两边是同一个人的账号，可以在「<router-link to="/identities" data-test="contention-identity-link">授权与身份</router-link>」里绑到一起共用 Cookie；否则可改用不同账号或只保留其中一个。
       </template>
     </el-alert>
 

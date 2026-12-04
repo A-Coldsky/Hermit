@@ -328,11 +328,14 @@ final class McpCalls {
                     principal, session, headerAccount, arguments, localCaller, attempt, CapabilityKind.WRITE);
             case McpCatalog.CALL_SENSITIVE -> callCapability(
                     principal, session, headerAccount, arguments, localCaller, attempt, CapabilityKind.SENSITIVE);
-            case McpCatalog.CREATE_UPLOAD -> principal != null && principal.scope().readOnlyOnly()
-                    ? fail(attempt, "FORBIDDEN", CrabRuntime.READ_ONLY_FILE_UPLOAD)
-                    : failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null,
-                            "能力不直接出现在工具列表里。请用 " + McpCatalog.CALL_WRITE
-                                    + "(name=\"" + McpCatalog.CREATE_UPLOAD + "\", arguments={…}) 调用。");
+            case McpCatalog.CREATE_UPLOAD -> {
+                String denied = runtime.fileUploadDeniedReason(principal);
+                yield denied != null
+                        ? failAsRequest(attempt, "FORBIDDEN", denied)
+                        : failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null,
+                                "能力不直接出现在工具列表里。请用 " + McpCatalog.CALL_WRITE
+                                        + "(name=\"" + McpCatalog.CREATE_UPLOAD + "\", arguments={…}) 调用。");
+            }
             default -> catalog.find(principal, name).isPresent()
                     // 升级前的提示词会按「规则包__能力」直接调用。工具列表里只有目录工具，要告诉它怎么调。
                     ? failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null,

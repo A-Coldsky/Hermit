@@ -728,7 +728,7 @@ watch(reefConnectedSeq, () => {
             （{{ detail.authUse.version }}，{{ detail.authUse.source === 'LOCAL' ? '本地包' : '正式包' }}）登录。在「账号」里把每个账号绑到一个授权器账号后才能调用。
           </template>
           <template v-else>
-            这个包需要授权器 <span class="mono">{{ detail.authUse.conch }}</span><template v-if="detail.authUse.minVersion">（不低于 {{ detail.authUse.minVersion }}）</template>，本机还没有。订阅或导入它之前，这个包的调用会返回「尚未配置」。
+            这个包需要授权器 <span class="mono">{{ detail.authUse.conch }}</span><template v-if="detail.authUse.minVersion">（不低于 {{ detail.authUse.minVersion }}）</template>，本机还没有。订阅或导入它之前，这个包的调用会返回「待配置」（<span class="mono">NOT_CONFIGURED</span>）。
           </template>
         </template>
       </el-alert>
@@ -745,9 +745,9 @@ watch(reefConnectedSeq, () => {
             <template v-if="index > 0">、</template>
             <router-link :to="`/conches/${encodeURIComponent(name)}`" data-test="same-site-link">{{ name }}</router-link>
           </template>
-          也访问 {{ detail.site }}。没绑到同一个身份的账号各自登录、各存各的 Cookie，互不共用；同一个人的账号可以在<router-link to="/identities" data-test="identity-link">身份</router-link>里绑到一起共用。
+          也访问 {{ detail.site }}。没绑到同一个身份的账号各自登录、各存各的 Cookie，互不共用；同一个人的账号可以在<router-link to="/identities" data-test="identity-link">授权与身份</router-link>里绑到一起共用。
           <template v-if="sameSiteContending.length">
-            最近 {{ sameSiteContending.join('、') }} 和这个包轮流被对方的登录顶掉、又重新登录。同一个网站账号只允许一个会话时会这样：如果两边是同一个人的账号，可以在「身份」里绑到一起共用 Cookie；否则可以让两个包使用不同的网站账号，或只保留其中一个包。Crab 分不清两边是不是同一个人，所以这只是可能。
+            最近 {{ sameSiteContending.join('、') }} 和这个包轮流被对方的登录顶掉、又重新登录。同一个网站账号只允许一个会话时会这样：如果两边是同一个人的账号，可以在「授权与身份」里绑到一起共用 Cookie；否则可以让两个包使用不同的网站账号，或只保留其中一个包。Crab 分不清两边是不是同一个人，所以这只是可能。
           </template>
           <template v-else>
             如果网站同一账号只允许一个会话，轮流调用时会互相顶掉登录，表现为调用变慢或返回「会话已失效」。
@@ -779,9 +779,9 @@ watch(reefConnectedSeq, () => {
             </template>
             <template v-if="detail.authOrigins?.length">也经同一个认证地址登录。</template>
             <template v-else>登录时也要访问 {{ detail.site || '这个网站' }}，把它当门户或认证中心。</template>
-            没绑到同一个身份的账号各自登录、各存各的 Cookie，互不共用；同一个人的账号可以在<router-link to="/identities" data-test="identity-link">身份</router-link>里绑到一起共用。
+            没绑到同一个身份的账号各自登录、各存各的 Cookie，互不共用；同一个人的账号可以在<router-link to="/identities" data-test="identity-link">授权与身份</router-link>里绑到一起共用。
             <template v-if="sameAuthContending.length">
-              最近 {{ sameAuthContending.join('、') }} 和这个包轮流被对方的登录顶掉、又重新登录。认证中心同一账号只允许一个会话时会这样：如果两边是同一个人的账号，可以在「身份」里绑到一起共用 Cookie；否则可改用不同账号或只保留其中一个包。Crab 分不清两边是不是同一个人，所以这只是可能。
+              最近 {{ sameAuthContending.join('、') }} 和这个包轮流被对方的登录顶掉、又重新登录。认证中心同一账号只允许一个会话时会这样：如果两边是同一个人的账号，可以在「授权与身份」里绑到一起共用 Cookie；否则可改用不同账号或只保留其中一个包。Crab 分不清两边是不是同一个人，所以这只是可能。
             </template>
           </template>
         </template>

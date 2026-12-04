@@ -109,7 +109,7 @@ final class AuthoringCalls {
     static final String NEXT_CAPTURE_MULTI_ORIGIN =
             "检测到抓包跨越多个源站（如统一认证 SSO 与业务系统分离）：落盘前请先询问用户该登录是否会被多个内部系统共用——若多系统共用，建议拆分为可复用授权器（driver: auth）+ 业务包（auth.use）；若仅当前单一系统使用，直接在业务包配置 auth.origins 即可。";
     static final String NEXT_CAPTURE_FILES =
-            "检测到抓包包含文件上传或下载请求（hasUploads / hasDownloads）：编写前请调用 hermit_dev__guide(section=\"上传和下载文件\") 查阅选型与最佳实践（区分是否走暂存区、拆分上传普通写与正式发送敏感能力、用 input_files 读元数据、用 body_file 传原始二进制、用 download.from_json 流式解码 JSON 包装的 Base64/Data URI 文件，以及给易吐 200 报错的下载接口配 fallback_text_types），并和用户确认导出结果是要作为文件下载/转发还是直接解析文本。";
+            "检测到抓包包含文件上传或下载请求（hasUploads / hasDownloads）：编写前请依次调用 hermit_dev__guide 查阅「上传和下载文件」「上传下载：规则示例」「上传下载：规则编写与选型边界」（区分是否走暂存区、拆分上传普通写与正式发送敏感能力、用 input_files 读元数据、用 body_file 传原始二进制、用 download.from_json 流式解码 JSON 包装的 Base64/Data URI 文件，以及给易吐 200 报错的下载接口配 fallback_text_types），并和用户确认导出结果是要作为文件下载/转发还是直接解析文本。";
     static final String GUIDE_OVERVIEW_NOTE =
             "写规则按 workflow 的顺序做。建议直接复制 starterTemplate（或按 section 传 starter_auth / starter_auth_use / starter_mcp 获取授权器、引用授权器、MCP 起始模板）按抓包或接口结构修改，并对照 pitfalls 避坑；传 section（章节 id、章节标题、子标题，或 all 获取全文）按需阅读，大章节（如 steps、templates_scripts）建议直接按子标题或 matchedSubsections 精确读取以节省上下文；也可传 query 按关键词定位章节与子标题。同源资源 URI 为 hermit://conches/hermit_dev/guide。";
     static final String REEF_READ_ONLY_NOTE =
@@ -994,7 +994,7 @@ final class AuthoringCalls {
             String message = ex.getMessage();
             if (CredentialMessages.NO_ACCOUNT.equals(message) || "no account configured".equals(message)) {
                 if (AuthenticatorChecks.isAuthenticator(doc)) {
-                    message = "还没有账号。请到控制台的「授权器」为本地授权器 " + conch + " 新建账号并填写凭证。不要把口令、Cookie 或令牌发给 AI。";
+                    message = "还没有账号。请到控制台的「授权与身份 → 授权器」为本地授权器 " + conch + " 新建账号并填写凭证。不要把口令、Cookie 或令牌发给 AI。";
                 } else if (AuthenticatorChecks.uses(doc)) {
                     message = "还没有账号。请到控制台为本地规则包 " + conch + " 新建账号并绑定授权器账号。";
                 } else {
@@ -1540,7 +1540,15 @@ final class AuthoringCalls {
         } catch (TrialRejected ex) {
             String message = ex.getMessage();
             if (CredentialMessages.NO_ACCOUNT.equals(message) || "no account configured".equals(message)) {
-                message = "还没有账号。请到控制台为本地规则包 " + conch + " 新建账号并填写凭证。不要把口令、Cookie 或令牌发给 AI。";
+                if (local != null && AuthenticatorChecks.uses(local)) {
+                    message = "还没有账号。请到控制台为本地规则包 " + conch + " 新建账号并绑定授权器账号。";
+                } else if (local != null && "mcp".equals(local.driver())
+                        && local.upstream() != null && local.upstream().auth() != null
+                        && "oauth".equals(local.upstream().auth().type())) {
+                    message = "还没有账号。请到控制台为本地 MCP 规则包 " + conch + " 新建账号并点「连接上游」完成授权，再试跑。";
+                } else {
+                    message = "还没有账号。请到控制台为本地规则包 " + conch + " 新建账号并填写凭证。不要把口令、Cookie 或令牌发给 AI。";
+                }
             }
             if (ex.requestOnly()) {
                 return McpCalls.failAsRequest(attempt, ex.code().name(), message);
@@ -1911,8 +1919,8 @@ final class AuthoringCalls {
                     || msg.contains("content_type_json");
             switch (code) {
                 case "PARSE" -> {
-                    if (path.endsWith(".mcp.confirm") || path.endsWith(".mcp.readOnly")) {
-                        hints.add("actions.<name>.mcp 只支持 expose、read_only、destructive 三个键，键名是 read_only 不是 readOnly。没有 confirm 字段：调用前需要用户同意的敏感操作写 mcp.destructive: true。");
+                    if (path.endsWith(".confirm") || path.endsWith(".mcp.confirm") || path.endsWith(".mcp.readOnly")) {
+                        hints.add("actions.<name>.mcp 只支持 expose、read_only、destructive 三个键，键名是 read_only 不是 readOnly。能力上没有 confirm 字段：调用前需要用户同意的敏感操作写 mcp.destructive: true。");
                         sections.add("http_semantics");
                     }
                     hints.add("YAML 解析或层级结构有误：请检查缩进、冒号、引号（含 {{...}} 模板值建议加双引号）以及是否写了该层不支持的键，可对照 hermit_dev__guide(section=\"starter\") 核对骨架。");
@@ -1920,11 +1928,15 @@ final class AuthoringCalls {
                     sections.add("fields");
                 }
                 case ValidationCodes.MCP_UPSTREAM -> {
-                    if (path.startsWith("actions.")) {
-                        hints.add("driver: http 能力不支持 tool/input_schema 字段。是否敏感（调用前要用户同意）由 mcp: { expose: true, read_only: false, destructive: true/false } 中的 destructive 决定。");
+                    boolean httpMisuse = msg.contains("只有 driver 为 mcp");
+                    if (httpMisuse && path.startsWith("actions.")) {
+                        hints.add("driver: http 能力不支持 tool、input_schema、output_schema、upstream_annotations 或 schema_sha256 字段；是否敏感由 mcp: { expose: true, read_only: false, destructive: true/false } 中的 destructive 决定。");
                         sections.add("http_semantics");
+                    } else if (httpMisuse) {
+                        hints.add("upstream、tools、snapshot 只能用于 driver: mcp 的规则包；HTTP 规则包请写 base_url、auth 和 actions.<name>.steps。");
+                        sections.add("fields");
                     } else {
-                        hints.add("检查 driver: mcp 专属字段边界：upstream、tools、snapshot 以及 action 下的 tool/input_schema 只能用于 driver: mcp 的规则包。");
+                        hints.add("检查 driver: mcp 规则包写法：顶层须写 upstream，不能写 base_url/auth/health_check/scripts；每个 action 须写 tool 与 input_schema，不能写 method/input/output/steps。");
                         sections.add("mcp_upstream");
                         sections.add(AuthoringGuide.STARTER_MCP_SECTION);
                     }
@@ -1942,7 +1954,7 @@ final class AuthoringCalls {
                     sections.add("fields");
                 }
                 case ValidationCodes.AUTHENTICATOR -> {
-                    hints.add("检查可复用授权器写法：driver: auth 必须写 auth.origins 与 auth.alive_check（request 写完整 url），不能写 base_url/actions/groups；引用方业务包写 auth.use: <授权器名>，用 {{auth.xxx}} 读取导出值，不能写 credentials/auth.steps/auth.origins。");
+                    hints.add("检查可复用授权器写法：driver: auth 必须写 auth.origins、auth.steps 与 auth.alive_check（request 写完整 url），不能写 base_url/actions/groups/auth.expired_when；引用方业务包写 auth.use: <授权器名>，用 {{auth.xxx}} 读取导出值，不能写 credentials/auth.steps/auth.origins。");
                     sections.add("auth_component");
                     sections.add(AuthoringGuide.STARTER_AUTH_SECTION);
                     sections.add(AuthoringGuide.STARTER_AUTH_USE_SECTION);
@@ -1988,13 +2000,21 @@ final class AuthoringCalls {
                     if (fileRelated) {
                         hints.add("input_files.<参数名>.<字段> 只能引用当前 action 声明了 type: file 的入参（可用字段仅限 id、name、size、mime、sha256）。");
                         sections.add("上传和下载文件");
+                        sections.add("上传下载：规则示例");
+                        sections.add("上传下载：规则编写与选型边界");
                     } else {
                         hints.add("模板引用了未声明的 {{input.xxx}}，请先在该 action 的 input 下声明该入参字段。");
                         sections.add("fields");
                     }
                 }
                 case ValidationCodes.UNDECLARED_VARIABLE -> {
-                    hints.add("引用了未声明的变量：能力步骤读取登录阶段提取的值请改用 {{login.xxx}}（先在 auth.steps 产出或在 auth.cookies 映射）；本步骤列表内的变量须由前面的 extract/set/script.into 产出，或用 {{var | default('')}} 处理可选值。");
+                    if (path.startsWith("auth.steps") || path.startsWith("auth.exchange")) {
+                        hints.add("登录或换票步骤内部引用前面步骤产出的变量请直接写 {{var}}，不要写 {{login.var}}；auth.steps/auth.exchange 中的 {{login.xxx}} 仅允许引用 auth.cookies 映射名或 assert.cookie_exists 声明的 Cookie 名。");
+                    } else if (path.contains(".output")) {
+                        hints.add("output 字段省略 value 时会自动引用同名步骤变量：请确认前面步骤已通过 extract/set/script.into 声明该变量，或显式写 value: \"{{实际变量名}}\"。");
+                    } else {
+                        hints.add("引用了未声明的变量：能力步骤读取登录阶段提取的值请改用 {{login.xxx}}（先在 auth.steps 产出或在 auth.cookies 映射），读取文件元数据请用 {{input_files.<文件参数名>.<字段>}}；本步骤列表内的变量须由前面的 extract/set/script.into 产出，或用 {{var | default('')}} 处理可选值。");
+                    }
                     sections.add("templates_scripts");
                     sections.add("from_har");
                 }
@@ -2002,7 +2022,7 @@ final class AuthoringCalls {
                         ValidationCodes.LOGIN_DEFAULT,
                         ValidationCodes.LOGIN_IN_OUTPUT,
                         ValidationCodes.AUTH_COOKIES -> {
-                    hints.add("{{login.xxx}} 只能在能力步骤或 alive_check 中使用，须由 auth.steps 或 auth.cookies 声明；不能套 default 过滤器，也不能放进 output 返回。");
+                    hints.add("{{login.xxx}} 须由 auth.steps 或 auth.cookies 声明，{{auth.xxx}} 须由 auth.use 授权器的 auth.exports 声明；两者均不能套 default 过滤器，也不能放进 output 返回。");
                     sections.add("from_har");
                     sections.add("templates_scripts");
                 }
@@ -2015,13 +2035,15 @@ final class AuthoringCalls {
                     sections.add("templates_scripts");
                     if (fileRelated) {
                         sections.add("上传和下载文件");
+                        sections.add("上传下载：规则编写与选型边界");
                     }
                 }
                 case ValidationCodes.TEMPLATE_SYNTAX -> {
-                    hints.add("检查 {{ ... }} 模板语法：带连字符的头名请用点号加引号下标 {{response.headers['content-type']}}；credential/login/auth/config/input/input_files/now 后一律用点号。");
+                    hints.add("检查 {{ ... }} 模板与过滤器语法：核对过滤器名与参数个数；带连字符的头名请用点号加引号下标 {{response.headers['content-type']}}；credential/login/auth/config/input/input_files/now 后一律用点号。");
                     if (fileRelated) {
                         hints.add("input_files.<文件参数名>.<字段> 仅支持 id、name、size、mime、sha256 五个只读字段。");
                         sections.add("上传和下载文件");
+                        sections.add("上传下载：规则编写与选型边界");
                     }
                     sections.add("templates_scripts");
                 }
@@ -2031,7 +2053,7 @@ final class AuthoringCalls {
                     sections.add("request（请求与编码）");
                 }
                 case ValidationCodes.FLOW_STEP, ValidationCodes.RETRY -> {
-                    hints.add("检查流程与重试写法：分支和循环用 if / repeat（含 max、until、collect、delay_ms）；if/until 的变量判断键和 repeat.collect 直接写变量名不加 {{ }}；retry 写在 request 内，默认用于 GET/HEAD（支持 timeout/connect/5xx/429）。");
+                    hints.add("检查流程与重试写法：分支和循环用 if / repeat（含 max、until、collect、delay_ms）；if/until 的变量判断键和 repeat.collect 直接写变量名不加 {{ }}；retry 写在 request 内，默认用于 GET/HEAD（POST 等仅在能力标了 idempotent: true 或 mcp.read_only: true 时可用），on 支持 timeout、connect、429 或 500–599 整数状态码（不加引号）。");
                     sections.add(AuthoringGuide.QUICK_REFERENCE_ID);
                     sections.add("条件、循环和重试");
                 }
@@ -2059,6 +2081,8 @@ final class AuthoringCalls {
                     hints.add("request 中 body、form、json、multipart、body_file 五选一互斥，body 必须是字符串模板，download.fallback_text_types 需是非空 MIME 列表，download.from_json（及可选 filename_json、content_type_json）需是以 $ 开头的确定性 JSON 路径且不能与 fallback_text_types 同时使用；query_style 只允许 url 或 form。");
                     if (fileRelated) {
                         sections.add("上传和下载文件");
+                        sections.add("上传下载：规则示例");
+                        sections.add("上传下载：规则编写与选型边界");
                     } else {
                         sections.add("request（请求与编码）");
                     }
@@ -2072,7 +2096,7 @@ final class AuthoringCalls {
                     sections.add("session_expiry");
                 }
                 case ValidationCodes.AUTH_ORIGIN -> {
-                    hints.add("跨域名门户/SSO 登录地址须声明在 auth.origins（最多 4 个，仅登录步骤可用）；能力步骤和 alive_check 仍只能访问 base_url。");
+                    hints.add("跨域名门户/SSO 登录地址须声明在 auth.origins（最多 4 个，仅登录步骤可用）；driver: http 的能力步骤和 alive_check 只能访问 base_url（driver: auth 无 base_url，登录与 alive_check 均访问 auth.origins）。");
                     sections.add("sso_login");
                 }
                 case ValidationCodes.GROUP_NAME, ValidationCodes.GROUP_DEPTH, ValidationCodes.UNKNOWN_GROUP -> {

@@ -118,7 +118,7 @@ export const issueHints: Record<string, IssueHint> = {
   },
   REQUEST_BODY: {
     title: '请求正文无效',
-    hint: 'body、form、json、multipart 互斥；body 须是字符串模板，download / multipart / type: file 仅适用于 driver: http 且 min_crab_version 不低于 1.8.0。',
+    hint: 'body、body_file、form、json、multipart 五者互斥；body 须是字符串模板。type: file / multipart / download 仅适用于 driver: http（不低于 1.8.0）；body_file / download.fallback_text_types 需不低于 1.16.0；download.from_json（及 filename_json、content_type_json）需不低于 1.17.0。',
   },
   BODY_CONTENT_TYPE: {
     title: '未声明 Content-Type',

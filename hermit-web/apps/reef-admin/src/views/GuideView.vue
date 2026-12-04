@@ -82,10 +82,8 @@ const mcpConfigSnippet = `{
   }
 }`
 
-const curlSnippet = `curl -X POST http://127.0.0.1:7777/api/demo_oa/list_todo \\
-  -H "Authorization: Bearer hk_替换为本机创建的API_Key" \\
-  -H "Content-Type: application/json" \\
-  -d '{"page": 1}'`
+const curlSnippet = `curl "http://127.0.0.1:7777/api/demo_oa/list_todo?page=1" \\
+  -H "Authorization: Bearer hk_替换为本机创建的API_Key"`
 
 const sampleRuleYaml = `conch: demo_oa
 version: 1.0.0
@@ -318,7 +316,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
           <p class="step-text">
             在 Reef 左侧「我的令牌」新建一个令牌，复制或下载页面生成的<strong>初始化 JSON</strong>（内含 Reef
             地址、同步令牌和 Ed25519 公钥）。随后在浏览器打开本机 Crab 控制台
-            <code class="mono">http://127.0.0.1:7777/console/</code>，进入「连接 Reef」粘贴导入即可完成双向对接。
+            <code class="mono">http://127.0.0.1:7777/console/</code>，进入「系统设置 → 连接 Reef」粘贴导入即可完成双向对接。
           </p>
           <figure class="shot-card single">
             <el-image
@@ -330,7 +328,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
               alt="Crab 本机控制台连接 Reef 界面截图"
             />
             <figcaption>
-              <span>Crab「连接 Reef」页：粘贴初始化 JSON 后自动校验证书指纹并开始同步规则目录</span>
+              <span>Crab「系统设置 → 连接 Reef」页：粘贴初始化 JSON 后自动校验证书指纹并开始同步规则目录</span>
               <el-icon><ZoomIn /></el-icon>
             </figcaption>
           </figure>
@@ -608,19 +606,19 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
             老系统使用企业内部 CA 或自签证书时，不要关闭全局 TLS 校验，推荐以下两种安全做法：
           </p>
           <ul class="bullet-list">
-            <li><strong>组织根证书</strong>：把 PEM 格式内部 CA 证书放入 <code class="mono">$HERMIT_HOME/trust/ca/</code>，重启 Crab 自动信任。</li>
-            <li><strong>单站点证书固定</strong>：在 Crab 控制台「HTTPS 信任」页输入主机名拉取证书指纹，核对后点击信任即可。</li>
+            <li><strong>组织根证书</strong>：把 PEM 格式内部 CA 证书放入 <code class="mono">$HERMIT_HOME/trust/ca/</code>（或在 Crab 控制台「系统设置 → HTTPS 信任」导入），即可自动信任。</li>
+            <li><strong>单站点证书固定</strong>：先尝试连接或测试登录触发一次 TLS 校验，再到 Crab 控制台「系统设置 → HTTPS 信任」的「最近的连接问题」里核对指纹并点「信任这个站点」即可。</li>
           </ul>
         </article>
 
         <article class="hm-card tip-card">
           <div class="tip-icon"><el-icon :size="20"><Box /></el-icon></div>
-          <h3>3. 多系统共用 SSO 会话（「身份」绑定）</h3>
+          <h3>3. 多系统共用 SSO 会话（「授权与身份」绑定）</h3>
           <p class="step-text">
             如果 OA、报销、考勤拆成了多个规则包，但它们共用同一套单点登录且后端限制单会话登录，互相顶号怎么办？
           </p>
           <ul class="bullet-list">
-            <li>在 Crab 控制台「身份」页新建一个身份，把地址有交集的几个规则包账号绑定进去。</li>
+            <li>在 Crab 控制台「授权与身份」页新建一个身份，把地址有交集的几个规则包账号绑定进去（若多个系统复用同一套登录步骤，也可编写 <code class="mono">driver: auth</code> 授权器由业务包通过 <code class="mono">auth.use</code> 引用）。</li>
             <li>绑定后这些账号共享同一个 Cookie 罐、HTTP 客户端和账号锁，一处登录、多处免登。</li>
             <li>各包的凭证、探活与失败计数依然独立管理，不同身份之间严格隔离。</li>
           </ul>
@@ -634,7 +632,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
             或返回一段跳转登录页的 JS/HTML：
           </p>
           <ul class="bullet-list">
-            <li>将 <code class="mono">min_crab_version</code> 设为 <code class="mono">1.12.0</code>，使用 <code class="mono">auth.expired_when</code> 或断言 <code class="mono">on_fail: session_expired</code>，Crab 会自动重新登录并重试当前能力。</li>
+            <li>将 <code class="mono">min_crab_version</code> 设为 <code class="mono">1.12.0</code> 或以上，使用 <code class="mono">auth.expired_when</code> 或断言 <code class="mono">on_fail: session_expired</code>：标注了 <code class="mono">idempotent: true</code> 的能力会自动重新登录并重放一次；非幂等能力会清会话并返回 <code class="mono">SESSION_EXPIRED</code>（不会盲目重放写操作），下一次调用时重新登录。</li>
             <li>若目标服务本身已提供 Streamable HTTP MCP 端点，可直接编写 <code class="mono">driver: mcp</code> 规则包，由 Crab 统一处理请求头鉴权或 OAuth PKCE 登录并转发。</li>
           </ul>
         </article>

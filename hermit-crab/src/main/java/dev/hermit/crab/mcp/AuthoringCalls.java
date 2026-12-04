@@ -122,6 +122,10 @@ final class AuthoringCalls {
             "这是本地规则包，但当前生效的是同名 Reef 正式包；修改保存不会影响 Reef 正式包，试跑前需先在 Crab 控制台将来源切换为本地规则包。";
     static final String OMIT_SCHEMAS_NOTE_SUFFIX =
             "（已省略 MCP 工具 schema；修改分组或只读/敏感等元数据请直接用 hermit_dev__mcp_configure 原地更新，切勿将省略了 schema 的 YAML 传给 hermit_dev__save_local。）";
+    static final String NO_ACCOUNT_AUTH_PREFIX =
+            "还没有账号。请到控制台的「授权与身份 → 授权器」为本地授权器 ";
+    static final String NO_ACCOUNT_BIND_SUFFIX =
+            " 新建账号并绑定授权器账号。";
 
     private static final Pattern ACCOUNT = Pattern.compile(McpCatalog.ACCOUNT_PATTERN);
     private static final Pattern CONCH_NAME = Pattern.compile("^[a-z][a-z0-9_]{1,63}$");
@@ -146,7 +150,7 @@ final class AuthoringCalls {
 
     private final CrabRuntime runtime;
     private final dev.hermit.crab.engine.ResponseDryRunner dryRunner =
-            new dev.hermit.crab.engine.ResponseDryRunner(java.time.Clock.systemUTC());
+            new dev.hermit.crab.engine.ResponseDryRunner(java.time.Clock.systemDefaultZone());
 
     AuthoringCalls(CrabRuntime runtime) {
         this.runtime = runtime;
@@ -994,9 +998,9 @@ final class AuthoringCalls {
             String message = ex.getMessage();
             if (CredentialMessages.NO_ACCOUNT.equals(message) || "no account configured".equals(message)) {
                 if (AuthenticatorChecks.isAuthenticator(doc)) {
-                    message = "还没有账号。请到控制台的「授权与身份 → 授权器」为本地授权器 " + conch + " 新建账号并填写凭证。不要把口令、Cookie 或令牌发给 AI。";
+                    message = NO_ACCOUNT_AUTH_PREFIX + conch + " 新建账号并填写凭证。不要把口令、Cookie 或令牌发给 AI。";
                 } else if (AuthenticatorChecks.uses(doc)) {
-                    message = "还没有账号。请到控制台为本地规则包 " + conch + " 新建账号并绑定授权器账号。";
+                    message = "还没有账号。请到控制台为本地规则包 " + conch + NO_ACCOUNT_BIND_SUFFIX;
                 } else {
                     message = "还没有账号。请到控制台为本地规则包 " + conch + " 新建账号并填写凭证。不要把口令、Cookie 或令牌发给 AI。";
                 }
@@ -1541,7 +1545,7 @@ final class AuthoringCalls {
             String message = ex.getMessage();
             if (CredentialMessages.NO_ACCOUNT.equals(message) || "no account configured".equals(message)) {
                 if (local != null && AuthenticatorChecks.uses(local)) {
-                    message = "还没有账号。请到控制台为本地规则包 " + conch + " 新建账号并绑定授权器账号。";
+                    message = "还没有账号。请到控制台为本地规则包 " + conch + NO_ACCOUNT_BIND_SUFFIX;
                 } else if (local != null && "mcp".equals(local.driver())
                         && local.upstream() != null && local.upstream().auth() != null
                         && "oauth".equals(local.upstream().auth().type())) {
@@ -1919,7 +1923,7 @@ final class AuthoringCalls {
                     || msg.contains("content_type_json");
             switch (code) {
                 case "PARSE" -> {
-                    if (path.endsWith(".confirm") || path.endsWith(".mcp.confirm") || path.endsWith(".mcp.readOnly")) {
+                    if (isActionConfirmOrMcpPath(path)) {
                         hints.add("actions.<name>.mcp 只支持 expose、read_only、destructive 三个键，键名是 read_only 不是 readOnly。能力上没有 confirm 字段：调用前需要用户同意的敏感操作写 mcp.destructive: true。");
                         sections.add("http_semantics");
                     }
@@ -2127,6 +2131,19 @@ final class AuthoringCalls {
             }
         }
         return new Recovery(List.copyOf(hints), List.copyOf(sections));
+    }
+
+    private static boolean isActionConfirmOrMcpPath(String path) {
+        if (path == null || !path.startsWith("actions.")) {
+            return false;
+        }
+        String rest = path.substring("actions.".length());
+        int dot = rest.indexOf('.');
+        if (dot <= 0) {
+            return false;
+        }
+        String tail = rest.substring(dot + 1);
+        return "confirm".equals(tail) || "mcp.confirm".equals(tail) || "mcp.readOnly".equals(tail);
     }
 
     private static ConchDoc parseQuietly(String yaml) {

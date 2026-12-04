@@ -1580,6 +1580,10 @@ public final class ConchValidator {
         if (variables == null) {
             return;
         }
+        boolean strict118 = doc != null
+                && doc.minCrabVersion() != null
+                && doc.minCrabVersion().compareTo(V118Checks.MIN_CRAB_VERSION) >= 0;
+        List<ValidationIssue> target = strict118 ? errors : (warnings != null ? warnings : new ArrayList<>());
         Set<String> localDeclared = topLevel ? new LinkedHashSet<>(declared) : declared;
         for (Map.Entry<String, Object> entry : variables.entrySet()) {
             if (!(entry.getValue() instanceof Map<?, ?> raw)) {
@@ -1593,7 +1597,7 @@ public final class ConchValidator {
                 try {
                     canonical = TemplateEngine.validatePath(trimmed);
                 } catch (TemplateException ex) {
-                    errors.add(issue(ValidationCodes.TEMPLATE_SYNTAX, child + ".from", ex.getMessage()));
+                    target.add(issue(ValidationCodes.TEMPLATE_SYNTAX, child + ".from", ex.getMessage()));
                 }
                 if (canonical != null) {
                     if ("response".equals(canonical) || "input".equals(canonical)
@@ -1602,7 +1606,7 @@ public final class ConchValidator {
                     } else if ("login".equals(canonical)) {
                         usesLogin.set(true);
                         if (doc.auth() == null) {
-                            errors.add(issue(ValidationCodes.UNDECLARED_VARIABLE, child + ".from", "规则未声明 auth，不能引用 login"));
+                            target.add(issue(ValidationCodes.UNDECLARED_VARIABLE, child + ".from", "规则未声明 auth，不能引用 login"));
                         }
                     } else if ("auth".equals(canonical) && AuthenticatorChecks.uses(doc)) {
                         // auth.use 包的整根授权器导出对象合法。
@@ -1610,7 +1614,7 @@ public final class ConchValidator {
                         if (!LEGACY_INPUT_FILES.get()) {
                             usesInputFiles.set(true);
                             if (fileInputFields == null) {
-                                errors.add(issue(ValidationCodes.UNDECLARED_VARIABLE, child + ".from", FileTransfers.INPUT_FILES_AUTH));
+                                target.add(issue(ValidationCodes.UNDECLARED_VARIABLE, child + ".from", FileTransfers.INPUT_FILES_AUTH));
                             }
                         }
                     } else if (canonical.indexOf('[') >= 0
@@ -1620,20 +1624,24 @@ public final class ConchValidator {
                         noteQuotedSubscript(canonical, doc, errors);
                     } else {
                         classifyRef(child + ".from", canonical, false, doc, localDeclared, loginNames, loginVars, usesLogin,
-                                usesInputFiles, errors, warnings, inputFields, fileInputFields, allowImplicitVar);
+                                usesInputFiles, target, warnings, inputFields, fileInputFields, allowImplicitVar);
                     }
                 }
             }
             if (spec.get("filter") instanceof String chain && !chain.isBlank() && !chain.contains("{{")) {
                 try {
-                    checkFilterUses(child + ".filter", TEMPLATES.filterChainFilters(chain), doc, errors, warnings);
-                    for (TemplateRef ref : TEMPLATES.filterChainRefs(chain)) {
+                    TemplateEngine.FilterChainInfo info = TEMPLATES.inspectFilterChain(chain);
+                    if (info.trailingPipe()) {
+                        target.add(issue(ValidationCodes.TEMPLATE_SYNTAX, child + ".filter", "过滤器语法错误"));
+                    }
+                    checkFilterUses(child + ".filter", info.filters(), doc, errors, warnings);
+                    for (TemplateRef ref : info.refs()) {
                         classifyRef(child + ".filter", ref.path(), ref.handledByDefault(), doc, localDeclared, loginNames,
-                                loginVars, usesLogin, usesInputFiles, errors, warnings, inputFields, fileInputFields,
+                                loginVars, usesLogin, usesInputFiles, target, warnings, inputFields, fileInputFields,
                                 allowImplicitVar);
                     }
                 } catch (TemplateException ex) {
-                    errors.add(issue(ValidationCodes.TEMPLATE_SYNTAX, child + ".filter", ex.getMessage()));
+                    target.add(issue(ValidationCodes.TEMPLATE_SYNTAX, child + ".filter", ex.getMessage()));
                 }
             }
             if (spec.get("each") instanceof Map<?, ?> each) {

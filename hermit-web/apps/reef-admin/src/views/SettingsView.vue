@@ -162,12 +162,12 @@ onMounted(load)
             v-model="form.latestCrabVersion"
             maxlength="64"
             clearable
-            placeholder="例如：1.17.0，留空则不提示升级"
+            placeholder="例如：1.18.0，留空则不提示升级"
             class="setting-input mono"
             data-test="latest-version-input"
           />
           <div class="field-hint">
-            填写语义化版本号（如 <code class="mono">1.17.0</code> 或 <code class="mono">1.17.0-alpha.1</code>），客户端同步时会收到升级提醒，「下载 Crab」页也会显示推荐版本；留空并保存即关闭提示。
+            填写语义化版本号（如 <code class="mono">1.18.0</code> 或 <code class="mono">1.18.0-alpha.1</code>），客户端同步时会收到升级提醒，「下载 Crab」页也会显示推荐版本；留空并保存即关闭提示。
           </div>
         </el-form-item>
 

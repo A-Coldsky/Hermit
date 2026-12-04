@@ -436,6 +436,12 @@ class TemplateEngineTest {
 
         assertThat(engine.applyFilterChain("  hello  ", "trim | md5", vars))
                 .isEqualTo("5d41402abc4b2a76b9719d911017c592");
+        assertThat(engine.applyFilterChain("  hello  ", "trim |", vars)).isEqualTo("hello");
+        assertThat(engine.inspectFilterChain("trim |").trailingPipe()).isTrue();
+        assertThat(engine.inspectFilterChain("trim | md5").trailingPipe()).isFalse();
+        assertThatThrownBy(() -> engine.applyFilterChain("x", "|", vars)).isInstanceOf(TemplateException.class);
+        assertThatThrownBy(() -> engine.applyFilterChain("x", "| trim", vars)).isInstanceOf(TemplateException.class);
+        assertThatThrownBy(() -> engine.applyFilterChain("x", "trim || md5", vars)).isInstanceOf(TemplateException.class);
         assertThat(engine.applyFilterChain("", "default(response.headers['x-tok'])", vars)).isEqualTo("tok-99");
         assertThat(engine.applyFilterChain("keep", "default(missing.var)", vars)).isEqualTo("keep");
         assertThat(engine.applyFilterChain("", "default(missing.var) | default(false)", vars)).isEqualTo(Boolean.FALSE);

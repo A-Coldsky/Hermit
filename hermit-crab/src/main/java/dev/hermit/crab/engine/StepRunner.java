@@ -171,6 +171,28 @@ final class StepRunner {
             Collection<String> extraSecrets,
             Set<String> taintedVars
     ) {
+        return run(step, vars, expectPrefix, client, afterExchange, cookies, base, deadlineNanos, capture, libraries,
+                reach, expiredWhen, auth, extraSecrets, taintedVars, false);
+    }
+
+    Outcome run(
+            Step step,
+            Map<String, Object> vars,
+            String expectPrefix,
+            CloseableHttpClient client,
+            Runnable afterExchange,
+            BasicCookieStore cookies,
+            URI base,
+            long deadlineNanos,
+            boolean capture,
+            Map<String, String> libraries,
+            AuthReach reach,
+            List<Map<String, Object>> expiredWhen,
+            boolean auth,
+            Collection<String> extraSecrets,
+            Set<String> taintedVars,
+            boolean legacyJsonPath
+    ) {
         Object rendered = "script".equals(step.type())
                 ? renderScript(step.def(), vars)
                 : "assert".equals(step.type()) && step.def().containsKey("message")
@@ -184,7 +206,7 @@ final class StepRunner {
             case "request" -> request(
                     spec, vars, cookies, expectPrefix, client, afterExchange, base, deadlineNanos, capture, reach,
                     auth ? List.of() : expiredWhen, extraSecrets);
-            case "extract" -> extract(spec, step.def(), vars, deadlineNanos, capture, auth, taintedVars);
+            case "extract" -> extract(spec, step.def(), vars, deadlineNanos, capture, auth, taintedVars, legacyJsonPath);
             case "assert" -> check(spec, vars, cookies, base, reach, capture, !auth, taintedVars);
             case "set" -> set(spec, step.def(), vars, capture, auth, taintedVars);
             case "script" -> script(spec, vars, deadlineNanos, capture, libraries, auth, taintedVars);
@@ -419,14 +441,15 @@ final class StepRunner {
             long deadlineNanos,
             boolean capture,
             boolean auth,
-            Set<String> taintedVars
+            Set<String> taintedVars,
+            boolean legacyJsonPath
     ) {
         if (vars.get(ConchRegistry.AUTH_VAR) instanceof HttpCalls.SecretSource
                 && spec.containsKey(ConchRegistry.AUTH_VAR)) {
             throw new RuleProblem(ErrorCode.RULE_MISMATCH, "不能写入保留变量", null, null, null);
         }
         Map<String, Object> before = (capture || auth) ? new LinkedHashMap<>(vars) : null;
-        int count = Extractors.apply(spec, vars, filters, templates, deadlineNanos);
+        int count = Extractors.apply(spec, vars, filters, templates, deadlineNanos, legacyJsonPath);
         if (tracksSecrets(auth, vars) && taintedVars != null) {
             for (Map.Entry<String, Object> entry : spec.entrySet()) {
                 Set<String> currentTaint = withAuthView(taintedVars, vars);

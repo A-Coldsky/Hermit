@@ -626,6 +626,18 @@ class AuthoringGuideTest {
         }
         assertThat(checked).isGreaterThanOrEqualTo(15);
         assertThat(broken).as("docs/conch-reference.md 中无法解析的 见「...」 引用").isEmpty();
+
+        // 5. PARSE 路径 confirm 提示只命中 actions.<name>.confirm / mcp.confirm / mcp.readOnly，不误伤 input/config 同名字段
+        for (String matchedPath : List.of("actions.approve.confirm", "actions.approve.mcp.confirm", "actions.approve.mcp.readOnly")) {
+            AuthoringCalls.Recovery rec = AuthoringCalls.recoveryFor(List.of(
+                    new ValidationIssue("PARSE", matchedPath, "confirm 字段已删除", null)));
+            assertThat(rec.fixHints()).as(matchedPath).anyMatch(h -> h.contains("能力上没有 confirm 字段"));
+        }
+        for (String otherPath : List.of("actions.approve.input.confirm", "config.confirm", "actions.approve.output.confirm")) {
+            AuthoringCalls.Recovery rec = AuthoringCalls.recoveryFor(List.of(
+                    new ValidationIssue("PARSE", otherPath, "类型无效", null)));
+            assertThat(rec.fixHints()).as(otherPath).noneMatch(h -> h.contains("能力上没有 confirm 字段"));
+        }
     }
 
     private static List<String> codes(List<ValidationIssue> issues) {

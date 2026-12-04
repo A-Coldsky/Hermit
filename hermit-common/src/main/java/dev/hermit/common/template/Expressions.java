@@ -23,6 +23,9 @@ final class Expressions {
     record FilterCall(String name, List<Arg> args) {
     }
 
+    record ParsedFilterChain(List<FilterCall> calls, boolean trailingPipe) {
+    }
+
     sealed interface Arg permits Literal, PathArg {
     }
 
@@ -37,7 +40,7 @@ final class Expressions {
     private static final int CACHE_TEXT_CHARS = 8192;
     private static final java.util.concurrent.ConcurrentHashMap<String, Parsed> CACHE =
             new java.util.concurrent.ConcurrentHashMap<>();
-    private static final java.util.concurrent.ConcurrentHashMap<String, List<FilterCall>> CHAIN_CACHE =
+    private static final java.util.concurrent.ConcurrentHashMap<String, ParsedFilterChain> CHAIN_CACHE =
             new java.util.concurrent.ConcurrentHashMap<>();
 
     static Parsed parse(String original) {
@@ -60,21 +63,31 @@ final class Expressions {
 
     /** 解析 {@code extract.filter} 链式写法（如 {@code trim | default('N/A') | urlencode}），与模板共用词法。 */
     static List<FilterCall> parseFilterChain(String chain) {
+        return parseFilterChainDetail(chain).calls();
+    }
+
+    /** 解析 {@code extract.filter} 链并标记末尾多余管道符（旧包运行期容忍，1.18.0 起校验期报错）。 */
+    static ParsedFilterChain parseFilterChainDetail(String chain) {
         if (chain == null || chain.isBlank()) {
-            return List.of();
+            return new ParsedFilterChain(List.of(), false);
         }
         if (chain.length() <= CACHE_TEXT_CHARS) {
-            List<FilterCall> cached = CHAIN_CACHE.get(chain);
+            ParsedFilterChain cached = CHAIN_CACHE.get(chain);
             if (cached != null) {
                 return cached;
             }
         }
         Cursor cursor = new Cursor(chain);
         ArrayList<FilterCall> calls = new ArrayList<>();
+        boolean trailingPipe = false;
         while (true) {
             cursor.skipWs();
             if (cursor.done()) {
-                throw new TemplateException(null, "过滤器语法错误");
+                if (calls.isEmpty()) {
+                    throw new TemplateException(null, "过滤器语法错误");
+                }
+                trailingPipe = true;
+                break;
             }
             String name = cursor.identifier(null);
             cursor.skipWs();
@@ -92,7 +105,7 @@ final class Expressions {
             }
             cursor.bump();
         }
-        List<FilterCall> parsed = List.copyOf(calls);
+        ParsedFilterChain parsed = new ParsedFilterChain(List.copyOf(calls), trailingPipe);
         if (chain.length() <= CACHE_TEXT_CHARS) {
             if (CHAIN_CACHE.size() >= CACHE_ENTRIES) {
                 CHAIN_CACHE.clear();

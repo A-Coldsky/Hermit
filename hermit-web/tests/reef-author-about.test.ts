@@ -198,6 +198,8 @@ describe('Reef 作者署名、客户端版本提示与介绍文案', () => {
 
     expect(settings.find('[data-test="site-settings-load-failed"]').exists()).toBe(false)
     expect((settings.get('input[data-test="latest-version-input"]').element as HTMLInputElement).value).toBe('1.17.0')
+    expect(settings.get('input[data-test="latest-version-input"]').attributes('placeholder')).toContain('1.18.0')
+    expect(settings.text()).toContain('1.18.0-alpha.1')
     settings.unmount()
   })
 

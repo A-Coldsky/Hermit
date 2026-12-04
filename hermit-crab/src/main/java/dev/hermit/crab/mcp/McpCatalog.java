@@ -1019,7 +1019,9 @@ final class McpCatalog {
                     false));
         }
         tools.add(tool(DRY_RUN_RESPONSE,
-                "离线试炼单步响应解析：基于抓包快照条目（captureId + index）或内联模拟响应（response），用与引擎完全一致的规则求值器离线测试 auth.expired_when、extract、script（含 scripts 脚本库）、assert（含 on_fail 与 message）与 output 模板渲染，不发起任何网络请求，适合零副作用调试写接口或复杂提取逻辑。",
+                "离线试炼单步响应解析：基于抓包快照条目（captureId + index）或内联模拟响应（response），用与引擎完全一致的规则求值器离线测试 auth.expired_when、extract、script（含 scripts 脚本库）、assert（含 on_fail 与 message）与 output 模板渲染，不发起任何网络请求，适合零副作用调试写接口或复杂提取逻辑。按当前 Crab "
+                        + dev.hermit.crab.engine.CrabVersion.CURRENT
+                        + " 规则语义求值（如 jsonpath 切片保留数组与 each 逐项展开）。",
                 dryRunResponseSchema(includeCapture),
                 outputSchema ? dryRunResponseOutputSchema() : null,
                 true,

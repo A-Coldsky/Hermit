@@ -542,24 +542,77 @@ public final class Authenticators implements AuthBindings {
         return new BoundAuth(target, authenticator, secrets, DeclaredSettings.mergedConfig(authenticator, stored), siblings);
     }
 
+    public enum BindingHint {
+        NONE,
+        BINDING,
+        AUTH_ACCOUNT_SETUP
+    }
+
+    public static final String PROBLEM_NOT_BOUND = "还没有绑定授权器账号";
+    public static final String PROBLEM_ORIGIN_CHANGED = "授权器生效来源已变化，请重新绑定";
+    public static final String PROBLEM_SITE_CHANGED = "站点地址已变化，请重新绑定";
+    private static final String PROBLEM_NOT_INSTALLED_PREFIX = "本机没有授权器 ";
+    private static final String PROBLEM_AUTH_PREFIX = "授权器 ";
+    private static final String PROBLEM_AUTH_ACCOUNT_PREFIX = "授权器账号 ";
+    private static final String PROBLEM_DISABLED_SUFFIX = " 在本机已停用";
+    private static final String PROBLEM_HOST_DENIED_MARKER = " 不允许用于 ";
+    private static final String PROBLEM_HOST_DENIED_SUFFIX = "（auth.allow_hosts）";
+    private static final String PROBLEM_ACCOUNT_MISSING_SUFFIX = " 已不存在";
+    private static final String PROBLEM_AUTH_MISSING_CONFIG_SUFFIX = " 还缺配置项";
+    private static final String PROBLEM_AUTH_MISSING_CREDENTIALS_SUFFIX = " 还没填好凭证";
+    private static final String PROBLEM_AUTH_UNREADABLE_CREDENTIALS_SUFFIX = " 的凭证无法读取";
+
+    /**
+     * 识别 {@link #bindingProblem}（含 {@link AuthenticatorChecks#link}）产出的诊断文案类型，
+     * 供 MCP 错误提示精准区分「需检查/绑定授权器」与「需补齐授权器自身配置与凭证」，不误伤其它 NOT_CONFIGURED。
+     */
+    public static BindingHint classifyBindingProblem(String message) {
+        if (message == null || message.isEmpty()) {
+            return BindingHint.NONE;
+        }
+        if ((message.startsWith(PROBLEM_AUTH_PREFIX) && message.endsWith(PROBLEM_AUTH_MISSING_CONFIG_SUFFIX))
+                || (message.startsWith(PROBLEM_AUTH_ACCOUNT_PREFIX)
+                        && (message.endsWith(PROBLEM_AUTH_MISSING_CREDENTIALS_SUFFIX)
+                                || message.endsWith(PROBLEM_AUTH_UNREADABLE_CREDENTIALS_SUFFIX)))) {
+            return BindingHint.AUTH_ACCOUNT_SETUP;
+        }
+        if (PROBLEM_NOT_BOUND.equals(message)
+                || PROBLEM_ORIGIN_CHANGED.equals(message)
+                || PROBLEM_SITE_CHANGED.equals(message)
+                || message.startsWith(PROBLEM_NOT_INSTALLED_PREFIX)
+                || (message.startsWith(PROBLEM_AUTH_PREFIX) && message.endsWith(PROBLEM_DISABLED_SUFFIX))
+                || (message.startsWith(PROBLEM_AUTH_PREFIX)
+                        && message.contains(PROBLEM_HOST_DENIED_MARKER)
+                        && message.endsWith(PROBLEM_HOST_DENIED_SUFFIX))
+                || (message.startsWith(PROBLEM_AUTH_ACCOUNT_PREFIX) && message.endsWith(PROBLEM_ACCOUNT_MISSING_SUFFIX))
+                || message.startsWith("找不到授权器 ")
+                || message.endsWith(" 不是授权器（driver: auth）")
+                || (message.startsWith(PROBLEM_AUTH_PREFIX) && message.contains(" 的版本是 "))
+                || "auth.min_version 要写成 1.2.3 这样的版本号".equals(message)
+                || (message.startsWith(PROBLEM_AUTH_PREFIX) && message.contains(" 没有导出变量 "))) {
+            return BindingHint.BINDING;
+        }
+        return BindingHint.NONE;
+    }
+
     /**
      * 控制台展示用的就绪诊断：与 {@link #resolve} 保持同一组判定条件。返回 {@code null} 表示绑定完整且授权器凭证齐全。
      */
     public String bindingProblem(SessionKey key, ConchDoc conch) {
         AuthBinding binding = store.find(key);
         if (binding == null || conch == null || !AuthenticatorChecks.uses(conch)) {
-            return "还没有绑定授权器账号";
+            return PROBLEM_NOT_BOUND;
         }
         SessionKey target = binding.authenticator();
         ConchRegistry.Active active = registry.authenticator(conch.auth().use()).orElse(null);
         if (active == null) {
-            return "本机没有授权器 " + conch.auth().use();
+            return PROBLEM_NOT_INSTALLED_PREFIX + conch.auth().use();
         }
         if (active.origin() != target.origin() || !active.doc().conch().equals(target.conch())) {
-            return "授权器生效来源已变化，请重新绑定";
+            return PROBLEM_ORIGIN_CHANGED;
         }
         if (disabled.test(target.conch())) {
-            return "授权器 " + target.conch() + " 在本机已停用";
+            return PROBLEM_AUTH_PREFIX + target.conch() + PROBLEM_DISABLED_SUFFIX;
         }
         ConchDoc authenticator = active.doc();
         List<ValidationIssue> issues = AuthenticatorChecks.link(conch, authenticator);
@@ -568,26 +621,26 @@ public final class Authenticators implements AuthBindings {
         }
         String site = site(key.origin(), conch);
         if (site == null || !site.equals(binding.boundBaseUrl())) {
-            return "站点地址已变化，请重新绑定";
+            return PROBLEM_SITE_CHANGED;
         }
         if (!allowed(authenticator, target.origin(), site)) {
-            return "授权器 " + target.conch() + " 不允许用于 " + site + "（auth.allow_hosts）";
+            return PROBLEM_AUTH_PREFIX + target.conch() + PROBLEM_HOST_DENIED_MARKER + site + PROBLEM_HOST_DENIED_SUFFIX;
         }
         if (!hasAccount(target.origin(), target.conch(), target.account())) {
-            return "授权器账号 " + target.account() + " 已不存在";
+            return PROBLEM_AUTH_ACCOUNT_PREFIX + target.account() + PROBLEM_ACCOUNT_MISSING_SUFFIX;
         }
         Map<String, String> stored = conchConfig.all(target.origin(), target.conch());
         if (!DeclaredSettings.missingConfig(authenticator, stored).isEmpty()) {
-            return "授权器 " + target.conch() + " 还缺配置项";
+            return PROBLEM_AUTH_PREFIX + target.conch() + PROBLEM_AUTH_MISSING_CONFIG_SUFFIX;
         }
         if (!DeclaredSettings.missingCredentials(
                 authenticator, vault.fieldNames(target.origin(), target.conch(), target.account())).isEmpty()) {
-            return "授权器账号 " + target.account() + " 还没填好凭证";
+            return PROBLEM_AUTH_ACCOUNT_PREFIX + target.account() + PROBLEM_AUTH_MISSING_CREDENTIALS_SUFFIX;
         }
         try {
             vault.decryptForExecution(target.origin(), target.conch(), target.account());
         } catch (RuntimeException ex) {
-            return "授权器账号 " + target.account() + " 的凭证无法读取";
+            return PROBLEM_AUTH_ACCOUNT_PREFIX + target.account() + PROBLEM_AUTH_UNREADABLE_CREDENTIALS_SUFFIX;
         }
         return null;
     }

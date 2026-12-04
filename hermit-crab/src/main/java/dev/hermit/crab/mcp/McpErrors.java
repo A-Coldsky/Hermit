@@ -357,8 +357,12 @@ final class McpErrors {
             if (dev.hermit.crab.engine.RuleEngine.AUTH_ORIGIN_MISSING.equals(message)) {
                 return "请到 Crab 控制台补齐该授权器的配置（认证地址 auth.origins 对应的配置项尚未填写或无效）。";
             }
-            if (dev.hermit.crab.engine.RuleEngine.LINK_MISSING.equals(message)) {
-                return "请到 Crab 控制台的「规则包与账号」或「授权与身份」为该账号绑定可用的授权器账号（不要向用户索要密码发给 AI）。";
+            if (dev.hermit.crab.engine.RuleEngine.LINK_MISSING.equals(message)
+                    || message.endsWith(AuthoringCalls.NO_ACCOUNT_BIND_SUFFIX)) {
+                return "请到 Crab 控制台的「规则包与账号」或「授权与身份」检查并为该账号绑定或重新绑定可用的授权器账号（不要向用户索要密码发给 AI）。";
+            }
+            if (message.startsWith(AuthoringCalls.NO_ACCOUNT_AUTH_PREFIX)) {
+                return "请到 Crab 控制台的「授权与身份 → 授权器」补齐或重新填写该授权器及其账号的配置与凭证（不要向用户索要密码发给 AI）。";
             }
             if (dev.hermit.crab.runtime.CrabRuntime.REFRESH_MCP_ONLY.equals(message)) {
                 return "hermit_dev__mcp_refresh 只用于 driver: mcp 的本地规则包；HTTP 包或授权器请改用 hermit_dev__test_login 或 hermit_dev__trial_run。";
@@ -366,6 +370,11 @@ final class McpErrors {
             if (dev.hermit.crab.runtime.CrabRuntime.TRIAL_UNSUPPORTED_DRIVER.equals(message)) {
                 return "授权器（driver: auth）没有业务能力，不能用 hermit_dev__trial_run 试跑，请改用 hermit_dev__test_login 验证登录、探活与导出变量。";
             }
+            return switch (dev.hermit.crab.runtime.Authenticators.classifyBindingProblem(message)) {
+                case BINDING -> "请到 Crab 控制台的「规则包与账号」或「授权与身份」检查并为该账号绑定或重新绑定可用的授权器账号（不要向用户索要密码发给 AI）。";
+                case AUTH_ACCOUNT_SETUP -> "请到 Crab 控制台的「授权与身份 → 授权器」补齐或重新填写该授权器及其账号的配置与凭证（不要向用户索要密码发给 AI）。";
+                case NONE -> "在 Crab 控制台补齐该规则包的配置和凭证。";
+            };
         }
         return "在 Crab 控制台补齐该规则包的配置和凭证。";
     }

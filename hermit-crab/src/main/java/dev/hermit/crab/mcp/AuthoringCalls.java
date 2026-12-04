@@ -122,6 +122,10 @@ final class AuthoringCalls {
             "这是本地规则包，但当前生效的是同名 Reef 正式包；修改保存不会影响 Reef 正式包，试跑前需先在 Crab 控制台将来源切换为本地规则包。";
     static final String OMIT_SCHEMAS_NOTE_SUFFIX =
             "（已省略 MCP 工具 schema；修改分组或只读/敏感等元数据请直接用 hermit_dev__mcp_configure 原地更新，切勿将省略了 schema 的 YAML 传给 hermit_dev__save_local。）";
+    static final String NO_ACCOUNT_AUTH_PREFIX =
+            "还没有账号。请到控制台的「授权与身份 → 授权器」为本地授权器 ";
+    static final String NO_ACCOUNT_BIND_SUFFIX =
+            " 新建账号并绑定授权器账号。";
 
     private static final Pattern ACCOUNT = Pattern.compile(McpCatalog.ACCOUNT_PATTERN);
     private static final Pattern CONCH_NAME = Pattern.compile("^[a-z][a-z0-9_]{1,63}$");
@@ -994,9 +998,9 @@ final class AuthoringCalls {
             String message = ex.getMessage();
             if (CredentialMessages.NO_ACCOUNT.equals(message) || "no account configured".equals(message)) {
                 if (AuthenticatorChecks.isAuthenticator(doc)) {
-                    message = "还没有账号。请到控制台的「授权与身份 → 授权器」为本地授权器 " + conch + " 新建账号并填写凭证。不要把口令、Cookie 或令牌发给 AI。";
+                    message = NO_ACCOUNT_AUTH_PREFIX + conch + " 新建账号并填写凭证。不要把口令、Cookie 或令牌发给 AI。";
                 } else if (AuthenticatorChecks.uses(doc)) {
-                    message = "还没有账号。请到控制台为本地规则包 " + conch + " 新建账号并绑定授权器账号。";
+                    message = "还没有账号。请到控制台为本地规则包 " + conch + NO_ACCOUNT_BIND_SUFFIX;
                 } else {
                     message = "还没有账号。请到控制台为本地规则包 " + conch + " 新建账号并填写凭证。不要把口令、Cookie 或令牌发给 AI。";
                 }
@@ -1541,7 +1545,7 @@ final class AuthoringCalls {
             String message = ex.getMessage();
             if (CredentialMessages.NO_ACCOUNT.equals(message) || "no account configured".equals(message)) {
                 if (local != null && AuthenticatorChecks.uses(local)) {
-                    message = "还没有账号。请到控制台为本地规则包 " + conch + " 新建账号并绑定授权器账号。";
+                    message = "还没有账号。请到控制台为本地规则包 " + conch + NO_ACCOUNT_BIND_SUFFIX;
                 } else if (local != null && "mcp".equals(local.driver())
                         && local.upstream() != null && local.upstream().auth() != null
                         && "oauth".equals(local.upstream().auth().type())) {

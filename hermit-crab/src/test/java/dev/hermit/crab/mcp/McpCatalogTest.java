@@ -288,10 +288,13 @@ class McpCatalogTest {
         java.util.Map<String, Object> saveOutProps = (java.util.Map<String, Object>) saveTool.outputSchema().get("properties");
         assertThat(saveOutProps).containsKeys("previousVersion", "backupId", "removed", "requestId", "requestNote");
 
-        // dry_run_response outputSchema.assert 展开 6 个子键，capture_get.indices 声明边界与说明
+        // dry_run_response outputSchema.assert 展开 6 个子键，说明明确按当前 Crab 版本语义求值
         McpSchema.Tool dryRunTool = catalog.devTools(devKey, true, true).stream()
                 .filter(t -> McpCatalog.DRY_RUN_RESPONSE.equals(t.name()))
                 .findFirst().orElseThrow();
+        assertThat(dryRunTool.description())
+                .contains(dev.hermit.crab.engine.CrabVersion.CURRENT.toString())
+                .contains("jsonpath");
         java.util.Map<String, Object> dryOutProps = (java.util.Map<String, Object>) dryRunTool.outputSchema().get("properties");
         java.util.Map<String, Object> assertProps = (java.util.Map<String, Object>)
                 ((java.util.Map<String, Object>) dryOutProps.get("assert")).get("properties");

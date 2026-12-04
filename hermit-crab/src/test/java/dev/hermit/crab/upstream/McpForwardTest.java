@@ -779,6 +779,21 @@ class McpForwardTest {
     }
 
     @Test
+    void initializeCarriesNoProtocolHeaderSoOlderStrictUpstreamStillNegotiates() throws Exception {
+        try (Upstream upstream = new Upstream();
+                Lab lab = Lab.open(temp.resolve("strict-header"), upstream, 4, 30)) {
+            upstream.negotiated = "2025-06-18";
+            upstream.knownHeaders = List.of("2024-11-05", "2025-03-26", "2025-06-18");
+            JsonNode ok = lab.call("search_customer", Map.of("q", "ada"), null, null);
+            assertThat(ok.path("success").asBoolean()).isTrue();
+            Hit opened = upstream.initHits().get(0);
+            assertThat(opened.protocol).isNull();
+            assertThat(opened.body).contains("2025-11-25");
+            assertThat(upstream.toolHits().get(0).protocol).isEqualTo("2025-06-18");
+        }
+    }
+
+    @Test
     void perAccountConcurrencyIsConfigured() throws Exception {
         try (Upstream upstream = new Upstream()) {
             upstream.hold = new CountDownLatch(1);
@@ -1344,6 +1359,8 @@ class McpForwardTest {
         final int port;
         final List<Hit> hits = new CopyOnWriteArrayList<>();
         final List<String> sessions = new CopyOnWriteArrayList<>();
+        /** 非空时，带了不在这份名单里的 MCP-Protocol-Version 一律 400，initialize 也不例外。 */
+        volatile List<String> knownHeaders;
         final AtomicInteger initializes = new AtomicInteger();
         final AtomicInteger tools = new AtomicInteger();
         final AtomicInteger deletes = new AtomicInteger();
@@ -1450,6 +1467,12 @@ class McpForwardTest {
             }
             String method = node.path("method").asText("");
             record(ctx, method.isBlank() ? "post" : method);
+            String header = ctx.header("MCP-Protocol-Version");
+            if (knownHeaders != null && header != null && !knownHeaders.contains(header)) {
+                ctx.status(400);
+                ctx.result("{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"unsupported\"}}");
+                return;
+            }
             if ("notifications/cancelled".equals(method)) {
                 cancels.incrementAndGet();
                 ctx.status(202);

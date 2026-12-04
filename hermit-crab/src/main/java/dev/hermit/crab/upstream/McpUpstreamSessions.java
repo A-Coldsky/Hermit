@@ -30,7 +30,10 @@ import io.modelcontextprotocol.spec.ProtocolVersions;
  */
 final class McpUpstreamSessions implements AutoCloseable {
 
-    /** 只提供最高版本。服务端回它自己的版本；不在这四份里就失败，不再换版本重试。 */
+    /**
+     * 只提供最高版本。服务端回它自己的版本；不在这四份里就失败，不再换版本重试。
+     * initialize 不带 MCP-Protocol-Version 头：版本还没协商，较旧的上游会按头把更新的版本直接拒掉。
+     */
     static final List<String> SUPPORTED = List.of(
             ProtocolVersions.MCP_2025_11_25,
             ProtocolVersions.MCP_2025_06_18,
@@ -318,7 +321,7 @@ final class McpUpstreamSessions implements AutoCloseable {
         info.put("name", "hermit-crab");
         info.put("version", dev.hermit.crab.engine.CrabVersion.CURRENT.toString());
         McpUpstreamClient.RpcResult response = post(
-                doc, headers, null, OFFERED, body, id, deadlineNanos, timeoutMs, allowLoopback, false, sink);
+                doc, headers, null, null, body, id, deadlineNanos, timeoutMs, allowLoopback, false, sink);
         CallResult failed = transport(response);
         if (failed != null) {
             return failed;

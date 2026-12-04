@@ -535,7 +535,7 @@ actions:
 
 ## MCP 上游包
 
-`driver: mcp` 描述上游 MCP 服务。`transport` 只接受 `streamable_http`。`stdio` 与 `local_ref` 都拒绝，包里不能带要在 Crab 上执行的命令。Crab 对 `auth.type: headers` 按 Streamable HTTP 转发：渲染 `upstream.headers`，按账号复用会话，把 action 转成上游 `tools/call`。`oauth` 用授权码和 PKCE 在控制台登录，令牌放凭证库，调用前刷新。开发者模式打开时，本地规则包的 `tools/list` 刷新走同一条取令牌和 401 刷新路径。Reef 从包内读出上游和工具表，不连接上游。
+`driver: mcp` 描述上游 MCP 服务。`transport` 只接受 `streamable_http`。`stdio` 与 `local_ref` 都拒绝，包里不能带要在 Crab 上执行的命令。Crab 对 `auth.type: headers` 按 Streamable HTTP 转发：渲染 `upstream.headers`，按账号复用会话，把 action 转成上游 `tools/call`。协议版本只在 `initialize` 请求体里提 `2025-11-25`，这一请求不带 `MCP-Protocol-Version` 头；上游回 `2024-11-05`、`2025-03-26`、`2025-06-18`、`2025-11-25` 之一后，之后的请求才带上协商到的版本。`oauth` 用授权码和 PKCE 在控制台登录，令牌放凭证库，调用前刷新。开发者模式打开时，本地规则包的 `tools/list` 刷新走同一条取令牌和 401 刷新路径。Reef 从包内读出上游和工具表，不连接上游。
 
 ```yaml
 conch: vendor_crm

@@ -480,6 +480,25 @@ class ConchSubmissionApiTest {
                 .andExpect(jsonPath("$.error.code").value("INVALID_INPUT"))
                 .andExpect(jsonPath("$.error.message").value("请求体超出上限"));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM hermit_conch_submissions", Integer.class)).isZero();
+
+        // 解码后为 1 MiB 且含大量 JSON 转义字符（JSON 体积超旧 2 MiB 上限但小于新 3 MiB 上限）的请求体不会被请求体上限误杀
+        String baseYaml = sampleYaml("escaped_demo", "1.0.0", "list") + "\n# ";
+        int pad = ConchPaths.MAX_UPLOAD_BYTES - baseYaml.getBytes(StandardCharsets.UTF_8).length;
+        String paddedYaml = baseYaml + "\"".repeat(pad);
+        String jsonBody = objectMapper.writeValueAsString(
+                new AgentSubmissionController.SubmitRequest(paddedYaml, "\"".repeat(400)));
+        byte[] escapedPayload = jsonBody.getBytes(StandardCharsets.UTF_8);
+        assertThat(paddedYaml.getBytes(StandardCharsets.UTF_8).length).isEqualTo(ConchPaths.MAX_UPLOAD_BYTES);
+        assertThat(escapedPayload.length)
+                .isGreaterThan(ConchPaths.MAX_UPLOAD_BYTES * 2)
+                .isLessThanOrEqualTo(AgentSubmissionController.MAX_BODY_BYTES);
+        mockMvc.perform(post("/agent/submissions")
+                        .header(AgentAccessFilter.INSTANCE_HEADER, instanceId)
+                        .header(AgentAccessFilter.TOKEN_HEADER, aliceAgentSecret)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(escapedPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.conch").value("escaped_demo"));
     }
 
     private static String sampleYaml(String conch, String version, String actionName) {

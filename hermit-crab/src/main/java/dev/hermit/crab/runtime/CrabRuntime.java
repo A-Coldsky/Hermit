@@ -511,11 +511,11 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
     }
 
     public static CrabRuntime open(CrabPaths paths, CrabConfig config) {
-        return open(paths, config, System::getenv, Clock.systemUTC());
+        return open(paths, config, System::getenv, Clock.systemDefaultZone());
     }
 
     public static CrabRuntime open(CrabPaths paths, CrabConfig config, Function<String, String> environment) {
-        return open(paths, config, environment, Clock.systemUTC());
+        return open(paths, config, environment, Clock.systemDefaultZone());
     }
 
     public static CrabRuntime open(CrabPaths paths, CrabConfig config, Function<String, String> environment, Clock clock) {
@@ -692,7 +692,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
             throw new TrialRejected(409, ErrorCode.CONFLICT, Invoker.CHANGED_AFTER_CONFIRM, true);
         }
         if (!"http".equals(doc.driver()) && !"mcp".equals(doc.driver())) {
-            throw new TrialRejected(409, ErrorCode.NOT_CONFIGURED, "只支持 HTTP 或 MCP 规则包的试跑。", true);
+            throw new TrialRejected(409, ErrorCode.NOT_CONFIGURED, TRIAL_UNSUPPORTED_DRIVER, true);
         }
         Action capability = doc.actions().get(action);
         if (capability == null) {
@@ -784,7 +784,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         String id = traceId == null || traceId.isBlank() ? UUID.randomUUID().toString() : traceId;
         ConchDoc doc = requireLocalDebug(conch);
         if (!"mcp".equals(doc.driver())) {
-            throw new TrialRejected(409, ErrorCode.NOT_CONFIGURED, "只支持刷新 MCP 规则包。", true);
+            throw new TrialRejected(409, ErrorCode.NOT_CONFIGURED, REFRESH_MCP_ONLY, true);
         }
         ReadyAccount ready = openAccount(doc, account);
         ExecutionRequest request = new ExecutionRequest(
@@ -800,6 +800,8 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
 
     /** Official packages fail even when the debug switch is off. */
     public static final String LOCAL_INACTIVE = "同名的正式规则包正在生效，本地这份没有生效。先在控制台把来源切到本地。";
+    public static final String TRIAL_UNSUPPORTED_DRIVER = "只支持 HTTP 或 MCP 规则包的试跑。";
+    public static final String REFRESH_MCP_ONLY = "只支持刷新 MCP 规则包。";
 
     private ConchDoc requireLocalDebug(String conch) {
         ConchRegistry.Active live = registry.active(conch).orElse(null);

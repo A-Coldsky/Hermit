@@ -146,7 +146,7 @@ final class AuthoringCalls {
 
     private final CrabRuntime runtime;
     private final dev.hermit.crab.engine.ResponseDryRunner dryRunner =
-            new dev.hermit.crab.engine.ResponseDryRunner(java.time.Clock.systemUTC());
+            new dev.hermit.crab.engine.ResponseDryRunner(java.time.Clock.systemDefaultZone());
 
     AuthoringCalls(CrabRuntime runtime) {
         this.runtime = runtime;
@@ -1919,7 +1919,7 @@ final class AuthoringCalls {
                     || msg.contains("content_type_json");
             switch (code) {
                 case "PARSE" -> {
-                    if (path.endsWith(".confirm") || path.endsWith(".mcp.confirm") || path.endsWith(".mcp.readOnly")) {
+                    if (isActionConfirmOrMcpPath(path)) {
                         hints.add("actions.<name>.mcp 只支持 expose、read_only、destructive 三个键，键名是 read_only 不是 readOnly。能力上没有 confirm 字段：调用前需要用户同意的敏感操作写 mcp.destructive: true。");
                         sections.add("http_semantics");
                     }
@@ -2127,6 +2127,19 @@ final class AuthoringCalls {
             }
         }
         return new Recovery(List.copyOf(hints), List.copyOf(sections));
+    }
+
+    private static boolean isActionConfirmOrMcpPath(String path) {
+        if (path == null || !path.startsWith("actions.")) {
+            return false;
+        }
+        String rest = path.substring("actions.".length());
+        int dot = rest.indexOf('.');
+        if (dot <= 0) {
+            return false;
+        }
+        String tail = rest.substring(dot + 1);
+        return "confirm".equals(tail) || "mcp.confirm".equals(tail) || "mcp.readOnly".equals(tail);
     }
 
     private static ConchDoc parseQuietly(String yaml) {

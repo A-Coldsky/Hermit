@@ -3,6 +3,7 @@ package dev.hermit.crab.engine;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.net.URI;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.AbstractMap;
 import java.util.ArrayList;
@@ -103,7 +104,9 @@ public final class RuleEngine implements ConchExecutor {
     private volatile AuthBindings authBindings = AuthBindings.NONE;
 
     /** 业务包没绑定、绑定失效或授权器不可用时给调用方的说明。不带授权器的包名和账号名。 */
-    static final String LINK_MISSING = "这个账号还没有绑定可用的登录授权，请在 Crab 控制台里绑定";
+    public static final String LINK_MISSING = "这个账号还没有绑定可用的登录授权，请在 Crab 控制台里绑定";
+    /** 授权器没有有效认证地址时的说明。 */
+    public static final String AUTH_ORIGIN_MISSING = "授权器的认证地址尚未配置";
     static final String LINK_PAUSED = "该账号已暂停自动登录";
 
     public RuleEngine(ConchRegistry registry, SessionManager sessions) {
@@ -125,9 +128,21 @@ public final class RuleEngine implements ConchExecutor {
         this.settings = settings;
         this.capabilityTimeout = settings.capabilityTimeout();
         this.knownSecrets = knownSecrets == null ? KnownSecrets.empty() : knownSecrets;
-        this.filters = FilterRegistry.defaults(sessions.clock());
+        this.filters = FilterRegistry.defaults(dateClock(sessions.clock()));
         this.templates = new TemplateEngine(filters);
         this.steps = new StepRunner(templates, filters, sessions.clock(), settings.bodyIdleTimeout());
+    }
+
+    /**
+     * {@code date} 过滤器按主机本机时区格式化 {@code now} 与带时区偏移的 ISO 时间；
+     * 测试显式注入固定时钟（如 {@code Clock.fixed(..., zone)}）时保持其时区与瞬间不变，
+     * 仅将默认实时系统 UTC 时钟（{@code Clock.systemUTC()}）切回本机时区。
+     */
+    static Clock dateClock(Clock clock) {
+        if (clock == null || Clock.systemUTC().equals(clock)) {
+            return Clock.systemDefaultZone();
+        }
+        return clock;
     }
 
     /** 在线调整单个能力执行超时上限，仅作用于之后发起的新调用，不影响正在执行中的调用。 */
@@ -1887,6 +1902,8 @@ public final class RuleEngine implements ConchExecutor {
                 if ("request".equals(step.type()) && block.pendingStatus != null) {
                     throw block.pendingStatus.failure(logs);
                 }
+                boolean legacyJsonPath = conch != null
+                        && conch.minCrabVersion().compareTo(dev.hermit.common.validate.V118Checks.MIN_CRAB_VERSION) < 0;
                 Outcome outcome = steps.run(
                         step,
                         vars,
@@ -1902,7 +1919,8 @@ public final class RuleEngine implements ConchExecutor {
                         auth ? List.of() : expiredWhenOf(conch),
                         auth,
                         sessions.seenCookieValues(key),
-                        block.taintedVars);
+                        block.taintedVars,
+                        legacyJsonPath);
                 block.last = outcome;
                 if (outcome.capture() != null
                         && "request".equals(step.type())
@@ -2913,7 +2931,7 @@ public final class RuleEngine implements ConchExecutor {
                     // 看下一个
                 }
             }
-            throw new RuleProblem(ErrorCode.NOT_CONFIGURED, "授权器的认证地址尚未配置", null, null, null);
+            throw new RuleProblem(ErrorCode.NOT_CONFIGURED, AUTH_ORIGIN_MISSING, null, null, null);
         }
         String configured = config.get("base_url");
         String raw = configured == null || configured.isBlank() ? conch.baseUrl() : configured;

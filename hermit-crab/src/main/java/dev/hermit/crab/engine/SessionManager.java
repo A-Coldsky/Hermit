@@ -71,11 +71,11 @@ public final class SessionManager implements AutoCloseable {
     private volatile boolean closed;
 
     public SessionManager() {
-        this(new NopSessionPersistence(), EngineSettings.defaults(), Clock.systemUTC());
+        this(new NopSessionPersistence(), EngineSettings.defaults(), Clock.systemDefaultZone());
     }
 
     public SessionManager(SessionPersistence persistence) {
-        this(persistence, EngineSettings.defaults(), Clock.systemUTC());
+        this(persistence, EngineSettings.defaults(), Clock.systemDefaultZone());
     }
 
     public SessionManager(SessionPersistence persistence, EngineSettings settings, Clock clock) {

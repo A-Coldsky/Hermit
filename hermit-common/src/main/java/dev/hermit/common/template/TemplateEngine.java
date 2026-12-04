@@ -269,6 +269,28 @@ public final class TemplateEngine {
         return List.copyOf(uses);
     }
 
+    /** 一次解析 {@code extract.filter} 链，返回过滤器调用、引用变量路径及末尾多余管道符标记。 */
+    public FilterChainInfo inspectFilterChain(String chain) {
+        if (chain == null || chain.isBlank()) {
+            return new FilterChainInfo(List.of(), List.of(), false);
+        }
+        Expressions.ParsedFilterChain parsed = Expressions.parseFilterChainDetail(chain);
+        List<Expressions.FilterCall> calls = parsed.calls();
+        ArrayList<FilterUse> uses = new ArrayList<>(calls.size());
+        collectFilterUses(calls, uses);
+        ArrayList<TemplateRef> refs = new ArrayList<>();
+        for (int i = 0; i < calls.size(); i++) {
+            Expressions.FilterCall call = calls.get(i);
+            boolean argHandled = "default".equals(call.name()) && hasLaterDefault(calls, i);
+            for (Expressions.Arg arg : call.args()) {
+                if (arg instanceof Expressions.PathArg path) {
+                    refs.add(new TemplateRef(path.path(), argHandled));
+                }
+            }
+        }
+        return new FilterChainInfo(List.copyOf(uses), List.copyOf(refs), parsed.trailingPipe());
+    }
+
     private static void collectFilterUses(List<Expressions.FilterCall> calls, List<FilterUse> out) {
         for (Expressions.FilterCall call : calls) {
             boolean hasBool = false;
@@ -304,6 +326,9 @@ public final class TemplateEngine {
     }
 
     public record FilterUse(String name, int argCount, boolean booleanLiteral) {
+    }
+
+    public record FilterChainInfo(List<FilterUse> filters, List<TemplateRef> refs, boolean trailingPipe) {
     }
 
     public record Lookup(boolean found, Object value) {

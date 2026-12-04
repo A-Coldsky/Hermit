@@ -36,8 +36,8 @@ public final class ResponseDryRunner {
     private final Clock clock;
 
     public ResponseDryRunner(Clock clock) {
-        this.clock = clock == null ? Clock.systemUTC() : clock;
-        this.filters = FilterRegistry.defaults(this.clock);
+        this.clock = clock == null ? Clock.systemDefaultZone() : clock;
+        this.filters = FilterRegistry.defaults(RuleEngine.dateClock(this.clock));
         this.templates = new TemplateEngine(this.filters);
         this.scripts = new ScriptStep(this.clock);
         this.stepRunner = new StepRunner(this.templates, this.filters, this.clock);

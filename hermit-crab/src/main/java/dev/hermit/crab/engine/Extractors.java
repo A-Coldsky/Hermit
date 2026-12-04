@@ -73,6 +73,17 @@ final class Extractors {
             TemplateEngine templates,
             long deadlineNanos
     ) {
+        return apply(spec, vars, filters, templates, deadlineNanos, false);
+    }
+
+    static int apply(
+            Map<String, Object> spec,
+            Map<String, Object> vars,
+            FilterRegistry filters,
+            TemplateEngine templates,
+            long deadlineNanos,
+            boolean legacyJsonPath
+    ) {
         int count = 0;
         // 同一步骤里多个字段读同一份正文时共用一个来源，HTML、JSON 只解析一次。
         Sources sources = new Sources();
@@ -93,7 +104,8 @@ final class Extractors {
                         filters,
                         templates,
                         deadlineNanos,
-                        sources);
+                        sources,
+                        legacyJsonPath);
             } catch (RuleProblem ex) {
                 // 试跑失败时要能看出是哪个变量、哪条表达式没取到。
                 throw problem("提取 " + entry.getKey() + " 失败：" + ex.summary);
@@ -111,7 +123,8 @@ final class Extractors {
             FilterRegistry filters,
             TemplateEngine templates,
             long deadlineNanos,
-            Sources sources
+            Sources sources,
+            boolean legacyJsonPath
     ) {
         Source source = spec.get("from") == null
                 ? inherited
@@ -122,7 +135,7 @@ final class Extractors {
         List<Source> matches;
         boolean pathMissing = false;
         try {
-            matches = select(kind, selector, spec, source, deadlineNanos);
+            matches = select(kind, selector, spec, source, deadlineNanos, legacyJsonPath);
         } catch (PathMissing ignored) {
             matches = List.of();
             pathMissing = true;
@@ -147,7 +160,8 @@ final class Extractors {
                     if (child == null) {
                         throw problem("子规格必须是映射");
                     }
-                    row.put(entry.getKey(), extractSpec(child, match, vars, filters, templates, deadlineNanos, sources));
+                    row.put(entry.getKey(), extractSpec(
+                            child, match, vars, filters, templates, deadlineNanos, sources, legacyJsonPath));
                 }
                 rows.add(Collections.unmodifiableMap(row));
             }
@@ -201,14 +215,15 @@ final class Extractors {
             String selector,
             Map<String, Object> spec,
             Source source,
-            long deadlineNanos
+            long deadlineNanos,
+            boolean legacyJsonPath
     ) {
         boolean xml = resolveXmlMode(spec, source);
         boolean forEach = spec.get("each") != null;
         return switch (kind) {
             case "css" -> css(selector, source, xml);
             case "xpath" -> xpath(selector, source, xml);
-            case "jsonpath" -> jsonpath(selector, source, forEach);
+            case "jsonpath" -> jsonpath(selector, source, forEach, legacyJsonPath);
             case "regex" -> regex(selector, spec, source, deadlineNanos);
             default -> throw problem("提取规格必须且只能有一种选择器");
         };
@@ -274,7 +289,7 @@ final class Extractors {
         }
     }
 
-    private static List<Source> jsonpath(String selector, Source source, boolean forEach) {
+    private static List<Source> jsonpath(String selector, Source source, boolean forEach, boolean legacyJsonPath) {
         JsonPath compiled;
         try {
             compiled = JsonPath.compile(selector);
@@ -302,8 +317,21 @@ final class Extractors {
         } catch (JsonProcessingException | RuntimeException ex) {
             throw problem("响应不是 JSON");
         }
-        boolean indefinite = !compiled.isDefinite();
-        if ((indefinite || forEach) && read instanceof List<?> list) {
+        boolean expand;
+        if (legacyJsonPath) {
+            // 低于 1.18.0 的存量包保持原有展开判定，不改变已发布规则的数组/each 行为。
+            expand = selector.contains("*")
+                    || selector.contains("..")
+                    || selector.contains("[?")
+                    || selector.contains("[,");
+        } else if (forEach) {
+            // 1.18.0+ 配合 each 时，只要结果是数组（含 $.items、$.items[0:2]、$.items[0,1] 等）均逐条展开。
+            expand = true;
+        } else {
+            // 1.18.0+ 不带 each 时，切片 [0:2] 与索引联合 [0,1] 保留完整数组，仅通配/递归/过滤展开取首项。
+            expand = !compiled.isDefinite() && hasUnpackOperator(compiled.getPath());
+        }
+        if (expand && read instanceof List<?> list) {
             ArrayList<Source> matches = new ArrayList<>(list.size());
             for (Object item : list) {
                 matches.add(Source.json(item));
@@ -311,6 +339,42 @@ final class Extractors {
             return matches;
         }
         return List.of(Source.json(read));
+    }
+
+    /**
+     * 检查 Jayway 规范化路径在引号之外是否包含通配（{@code *}）、递归扫描（{@code ..}）或过滤谓词（{@code [?}）。
+     * 切片（{@code [0:2]}）与多索引联合（{@code [0,1]}）不含这些运算符，不带 {@code each} 时保留完整数组。
+     */
+    private static boolean hasUnpackOperator(String canonicalPath) {
+        if (canonicalPath == null) {
+            return false;
+        }
+        char quote = 0;
+        for (int i = 0; i < canonicalPath.length(); i++) {
+            char c = canonicalPath.charAt(i);
+            if (quote != 0) {
+                if (c == '\\' && i + 1 < canonicalPath.length()) {
+                    i++;
+                } else if (c == quote) {
+                    quote = 0;
+                }
+                continue;
+            }
+            if (c == '\'' || c == '"') {
+                quote = c;
+                continue;
+            }
+            if (c == '*') {
+                return true;
+            }
+            if (c == '.' && i + 1 < canonicalPath.length() && canonicalPath.charAt(i + 1) == '.') {
+                return true;
+            }
+            if (c == '[' && i + 1 < canonicalPath.length() && canonicalPath.charAt(i + 1) == '?') {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static List<Source> regex(

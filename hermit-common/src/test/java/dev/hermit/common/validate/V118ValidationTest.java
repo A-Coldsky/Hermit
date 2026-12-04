@@ -540,4 +540,34 @@ class V118ValidationTest {
                 .anyMatch(i -> ValidationCodes.TEMPLATE_SYNTAX.equals(i.code())
                         && i.path().equals("upstream.headers.X-Flag"));
     }
+
+    @Test
+    void legacyExtractFromFilterAndTrailingPipeAreWarningsBelow118AndErrorsAt118() {
+        String yaml117 = simple("1.17.0", """
+                      - request: { method: GET, path: /x }
+                      - extract:
+                          a: { jsonpath: "$.a", from: missing_source }
+                          b: { jsonpath: "$.b", filter: "default(missing_arg)" }
+                          c: { jsonpath: "$.c", filter: "trim |" }
+                """);
+        ValidationResult on117 = ConchValidator.validate(ConchParser.parse(yaml117), V118);
+        assertThat(on117.errors()).isEmpty();
+        assertThat(on117.warnings())
+                .anyMatch(w -> ValidationCodes.UNDECLARED_VARIABLE.equals(w.code())
+                        && w.path().endsWith(".a.from"))
+                .anyMatch(w -> ValidationCodes.UNDECLARED_VARIABLE.equals(w.code())
+                        && w.path().endsWith(".b.filter"))
+                .anyMatch(w -> ValidationCodes.TEMPLATE_SYNTAX.equals(w.code())
+                        && w.path().endsWith(".c.filter"));
+
+        ValidationResult on118 = ConchValidator.validate(
+                ConchParser.parse(yaml117.replace("min_crab_version: 1.17.0", "min_crab_version: 1.18.0")), V118);
+        assertThat(on118.errors())
+                .anyMatch(e -> ValidationCodes.UNDECLARED_VARIABLE.equals(e.code())
+                        && e.path().endsWith(".a.from"))
+                .anyMatch(e -> ValidationCodes.UNDECLARED_VARIABLE.equals(e.code())
+                        && e.path().endsWith(".b.filter"))
+                .anyMatch(e -> ValidationCodes.TEMPLATE_SYNTAX.equals(e.code())
+                        && e.path().endsWith(".c.filter"));
+    }
 }

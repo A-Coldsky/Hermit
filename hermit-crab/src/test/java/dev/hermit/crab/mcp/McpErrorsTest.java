@@ -135,10 +135,16 @@ class McpErrorsTest {
         assertThat(McpErrors.toolHint("NOT_CONFIGURED", dev.hermit.crab.upstream.McpForwarder.OAUTH_NOT_CONNECTED))
                 .contains("连接上游")
                 .doesNotContain("配置和凭证");
-        assertThat(McpErrors.toolHint("NOT_CONFIGURED", "这个账号还没有绑定可用的登录授权，请在 Crab 控制台里绑定"))
+        assertThat(McpErrors.toolHint("NOT_CONFIGURED", dev.hermit.crab.engine.RuleEngine.AUTH_ORIGIN_MISSING))
+                .contains("auth.origins")
+                .doesNotContain("绑定");
+        assertThat(McpErrors.toolHint("NOT_CONFIGURED", dev.hermit.crab.engine.RuleEngine.LINK_MISSING))
                 .contains("授权与身份")
                 .doesNotContain("配置和凭证");
-        assertThat(McpErrors.toolHint("NOT_CONFIGURED", "只支持 HTTP 或 MCP 规则包的试跑。"))
+        assertThat(McpErrors.toolHint("NOT_CONFIGURED", dev.hermit.crab.runtime.CrabRuntime.REFRESH_MCP_ONLY))
+                .contains("hermit_dev__mcp_refresh")
+                .doesNotContain("配置和凭证");
+        assertThat(McpErrors.toolHint("NOT_CONFIGURED", dev.hermit.crab.runtime.CrabRuntime.TRIAL_UNSUPPORTED_DRIVER))
                 .contains("hermit_dev__test_login")
                 .doesNotContain("配置和凭证");
     }

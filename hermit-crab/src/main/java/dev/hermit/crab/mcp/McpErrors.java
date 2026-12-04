@@ -354,14 +354,17 @@ final class McpErrors {
             if (dev.hermit.crab.upstream.McpForwarder.OAUTH_NOT_CONNECTED.equals(message)) {
                 return "请让用户在 Crab 控制台为该 MCP 规则包账号点「连接上游」完成 OAuth 授权后再试。";
             }
-            if (message.contains("只支持刷新 MCP")) {
+            if (dev.hermit.crab.engine.RuleEngine.AUTH_ORIGIN_MISSING.equals(message)) {
+                return "请到 Crab 控制台补齐该授权器的配置（认证地址 auth.origins 对应的配置项尚未填写或无效）。";
+            }
+            if (dev.hermit.crab.engine.RuleEngine.LINK_MISSING.equals(message)) {
+                return "请到 Crab 控制台的「规则包与账号」或「授权与身份」为该账号绑定可用的授权器账号（不要向用户索要密码发给 AI）。";
+            }
+            if (dev.hermit.crab.runtime.CrabRuntime.REFRESH_MCP_ONLY.equals(message)) {
                 return "hermit_dev__mcp_refresh 只用于 driver: mcp 的本地规则包；HTTP 包或授权器请改用 hermit_dev__test_login 或 hermit_dev__trial_run。";
             }
-            if (message.contains("只支持 HTTP 或 MCP")) {
+            if (dev.hermit.crab.runtime.CrabRuntime.TRIAL_UNSUPPORTED_DRIVER.equals(message)) {
                 return "授权器（driver: auth）没有业务能力，不能用 hermit_dev__trial_run 试跑，请改用 hermit_dev__test_login 验证登录、探活与导出变量。";
-            }
-            if (message.contains("绑定") || message.contains("授权器")) {
-                return "请到 Crab 控制台的「规则包与账号」或「授权与身份」为该账号绑定可用的授权器账号（不要向用户索要密码发给 AI）。";
             }
         }
         return "在 Crab 控制台补齐该规则包的配置和凭证。";

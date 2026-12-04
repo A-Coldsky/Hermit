@@ -557,6 +557,134 @@ class V118EngineTest {
         }
     }
 
+    @Test
+    void dateFilterUsesHostTimezoneByDefaultAndHonorsInjectedFixedZone() throws Exception {
+        java.util.TimeZone previous = java.util.TimeZone.getDefault();
+        try {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Asia/Shanghai"));
+            String yaml = actionConch("tz_check", "1.17.0", """
+                    - set: { iso: "2026-10-12T01:30:00Z" }
+                    """, """
+                    local_iso: { type: string, description: 本机时区格式化, value: "{{iso | date('yyyy-MM-dd HH:mm')}}" }
+                    today: { type: string, description: 当前日期, value: "{{now | date('yyyy-MM-dd')}}" }
+                    """);
+
+            // 1. 默认 SessionManager 与显式传 Clock.systemUTC() 的 SessionManager 在 RuleEngine 中都按本机时区格式化
+            try (SessionManager defaultSessions = new SessionManager();
+                 SessionManager utcSystemSessions = new SessionManager(
+                         new NopSessionPersistence(), EngineSettings.defaults(), Clock.systemUTC())) {
+                String expectedToday = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString();
+                for (SessionManager sessions : List.of(defaultSessions, utcSystemSessions)) {
+                    ExecutionResult res = execute(sessions, yaml, "http://127.0.0.1:1", "tz_check");
+                    assertThat(res.success()).isTrue();
+                    Map<String, Object> out = Values.map(res.data());
+                    assertThat(out).containsEntry("local_iso", "2026-10-12 09:30");
+                    assertThat(out).containsEntry("today", expectedToday);
+                }
+            }
+
+            // 2. ResponseDryRunner(null) 与 ResponseDryRunner(Clock.systemUTC()) 同样按本机时区格式化
+            ResponseDryRunner.MockResponse ok = new ResponseDryRunner.MockResponse(
+                    200, "https://oa.example/ping", "GET", null, Map.of(), "ok", null);
+            for (ResponseDryRunner dryRunner : List.of(
+                    new ResponseDryRunner(null), new ResponseDryRunner(Clock.systemUTC()))) {
+                ResponseDryRunner.DryRunResult dry = dryRunner.run(
+                        ok,
+                        Map.of("iso", "2026-10-12T01:30:00Z"),
+                        null,
+                        null,
+                        null,
+                        Map.of("local_iso", Map.of("type", "string", "value", "{{iso | date('yyyy-MM-dd HH:mm')}}")),
+                        null,
+                        null);
+                assertThat(dry.renderedOutput()).isEqualTo(Map.of("local_iso", "2026-10-12 09:30"));
+            }
+
+            // 3. 显式注入固定时钟（如 Clock.fixed）时严格尊重注入的瞬间与时区（Asia/Shanghai 跨日 vs UTC）
+            Instant crossDay = Instant.parse("2026-10-11T17:30:00Z");
+            try (SessionManager fixedShanghai = new SessionManager(
+                         new NopSessionPersistence(), EngineSettings.defaults(),
+                         Clock.fixed(crossDay, java.time.ZoneId.of("Asia/Shanghai")));
+                 SessionManager fixedUtc = new SessionManager(
+                         new NopSessionPersistence(), EngineSettings.defaults(),
+                         Clock.fixed(crossDay, ZoneOffset.UTC))) {
+                ExecutionResult shRes = execute(fixedShanghai, yaml, "http://127.0.0.1:1", "tz_check");
+                assertThat(Values.map(shRes.data())).containsEntry("today", "2026-10-12");
+                assertThat(Values.map(shRes.data())).containsEntry("local_iso", "2026-10-12 09:30");
+
+                ExecutionResult utcRes = execute(fixedUtc, yaml, "http://127.0.0.1:1", "tz_check");
+                assertThat(Values.map(utcRes.data())).containsEntry("today", "2026-10-11");
+                assertThat(Values.map(utcRes.data())).containsEntry("local_iso", "2026-10-12 01:30");
+            }
+        } finally {
+            java.util.TimeZone.setDefault(previous);
+        }
+    }
+
+    @Test
+    void jsonpathPreservesSlicesWithoutEachAndLegacyBehaviorBelow118() throws Exception {
+        String body = """
+                {"items":[{"id":"1","ok":false},{"id":"2","ok":true},{"id":"3","ok":true}]}
+                """;
+
+        // 1. 1.18.0：切片/联合不带 each 保留完整数组，带 each 逐项展开；通配/过滤/递归不带 each 取首项
+        try (ScriptedLoopback loop = ScriptedLoopback.start(); SessionManager sessions = new SessionManager()) {
+            loop.reply(ScriptedLoopback.response(200, "application/json", body.getBytes(StandardCharsets.UTF_8)));
+            String yaml118 = actionConch("jp_118", "1.18.0", """
+                    - request: { method: GET, path: /data }
+                    - extract:
+                        slice_raw: { jsonpath: "$.items[0:2]" }
+                        union_raw: { jsonpath: "$.items[0,2]" }
+                        slice_each: { jsonpath: "$.items[0:2]", each: { id: { jsonpath: "$.id" } } }
+                        arr_each: { jsonpath: "$.items", each: { id: { jsonpath: "$.id" } } }
+                        first_wild: { jsonpath: "$.items[*].id" }
+                        first_pred: { jsonpath: "$.items[?(@.ok==true)].id" }
+                        first_scan: { jsonpath: "$..id" }
+                    """, """
+                    slice_raw: { type: array, description: 切片数组, value: "{{slice_raw}}" }
+                    union_raw: { type: array, description: 联合数组, value: "{{union_raw}}" }
+                    slice_each: { type: array, description: 切片遍历, value: "{{slice_each}}" }
+                    arr_each: { type: array, description: 数组遍历, value: "{{arr_each}}" }
+                    first_wild: { type: string, description: 通配首项, value: "{{first_wild}}" }
+                    first_pred: { type: string, description: 过滤首项, value: "{{first_pred}}" }
+                    first_scan: { type: string, description: 递归首项, value: "{{first_scan}}" }
+                    """);
+            ExecutionResult res = execute(sessions, yaml118, loop.base(), "jp_118");
+            assertThat(res.success()).isTrue();
+            Map<String, Object> out = Values.map(res.data());
+            assertThat(out.get("slice_raw")).asList().hasSize(2);
+            assertThat(out.get("union_raw")).asList().hasSize(2);
+            assertThat(out.get("slice_each")).isEqualTo(List.of(Map.of("id", "1"), Map.of("id", "2")));
+            assertThat(out.get("arr_each"))
+                    .isEqualTo(List.of(Map.of("id", "1"), Map.of("id", "2"), Map.of("id", "3")));
+            assertThat(out.get("first_wild")).isEqualTo("1");
+            assertThat(out.get("first_pred")).isEqualTo("2");
+            assertThat(out.get("first_scan")).isEqualTo("1");
+        }
+
+        // 2. 低于 1.18.0 的存量包保持原有展开判定（$.items + each 仍整数组作 1 行，子路径 $[0].id 可用；切片无 each 返回整数组）
+        try (ScriptedLoopback loop = ScriptedLoopback.start(); SessionManager sessions = new SessionManager()) {
+            loop.reply(ScriptedLoopback.response(200, "application/json", body.getBytes(StandardCharsets.UTF_8)));
+            String yaml117 = actionConch("jp_117", "1.17.0", """
+                    - request: { method: GET, path: /data }
+                    - extract:
+                        slice_raw: { jsonpath: "$.items[0:2]" }
+                        legacy_each: { jsonpath: "$.items", each: { first_id: { jsonpath: "$[0].id" } } }
+                        legacy_trailing_pipe: { jsonpath: "$.items[0].id", filter: "trim |" }
+                    """, """
+                    slice_raw: { type: array, description: 切片数组, value: "{{slice_raw}}" }
+                    legacy_each: { type: array, description: 旧版each, value: "{{legacy_each}}" }
+                    legacy_trailing_pipe: { type: string, description: 尾随管道, value: "{{legacy_trailing_pipe}}" }
+                    """);
+            ExecutionResult res = execute(sessions, yaml117, loop.base(), "jp_117");
+            assertThat(res.success()).isTrue();
+            Map<String, Object> out = Values.map(res.data());
+            assertThat(out.get("slice_raw")).asList().hasSize(2);
+            assertThat(out.get("legacy_each")).isEqualTo(List.of(Map.of("first_id", "1")));
+            assertThat(out.get("legacy_trailing_pipe")).isEqualTo("1");
+        }
+    }
+
     private static ExecutionResult execute(SessionManager sessions, String yaml, String base, String conch) {
         ConchRegistry registry = new ConchRegistry();
         ConchDoc doc = ConchParser.parse(yaml);

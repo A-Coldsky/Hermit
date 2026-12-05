@@ -487,6 +487,137 @@ class FileStageHttpTest {
         }
     }
 
+    @Test
+    void consoleCanDownloadStagedFilesWithSecurityHeadersAndRejectsApiKeys() throws Exception {
+        CrabConfig config = CrabConfig.defaults().withListen("127.0.0.1", 0);
+        try (TestServer server = TestServer.open(temp.resolve("console-download"), PASSWORD, config)) {
+            String key = server.apiKey.plaintext();
+            byte[] sharedBytes = "console-shared-content".getBytes(StandardCharsets.UTF_8);
+            byte[] keyOwnedBytes = "<html><script>alert(1)</script></html>".getBytes(StandardCharsets.UTF_8);
+            dev.hermit.crab.files.StagedFile shared = server.runtime.fileStage()
+                    .store(sharedBytes, "月度报表.pdf", "application/pdf", null);
+            dev.hermit.crab.files.StagedFile owned = server.runtime.fileStage()
+                    .store(keyOwnedBytes, "report.html", "text/html", "k_other");
+
+            HttpClient client = HttpClient.newHttpClient();
+            // 清单依旧不泄露任何文件的免鉴权下载令牌
+            String listBody = server.console("GET", "/console/api/files", null, true).body();
+            assertThat(listBody).doesNotContain(shared.token()).doesNotContain(owned.token());
+
+            // 控制台可以下载共享文件与归属 API Key 的文件，并附带完整防 XSS/缓存响应头
+            HttpResponse<byte[]> sharedResp = client.send(
+                    HttpRequest.newBuilder(URI.create(server.base() + "/console/api/files/" + shared.fileId() + "/download"))
+                            .header("X-Hermit-Console", "1")
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            assertThat(sharedResp.statusCode()).isEqualTo(200);
+            assertThat(sharedResp.body()).isEqualTo(sharedBytes);
+            assertThat(sharedResp.headers().firstValue("Content-Type")).hasValue("application/pdf");
+            assertThat(sharedResp.headers().firstValue("Content-Disposition").orElse(""))
+                    .startsWith("attachment; filename*=UTF-8''")
+                    .contains("%E6%9C%88%E5%BA%A6%E6%8A%A5%E8%A1%A8.pdf");
+            assertThat(sharedResp.headers().firstValue("X-Content-Type-Options")).hasValue("nosniff");
+            assertThat(sharedResp.headers().firstValue("Content-Security-Policy"))
+                    .hasValue("default-src 'none'; sandbox");
+            assertThat(sharedResp.headers().firstValue("Referrer-Policy")).hasValue("no-referrer");
+            assertThat(sharedResp.headers().firstValue("Cache-Control")).hasValue("no-store");
+
+            HttpResponse<byte[]> ownedResp = client.send(
+                    HttpRequest.newBuilder(URI.create(server.base() + "/console/api/files/" + owned.fileId() + "/download"))
+                            .header("X-Hermit-Console", "1")
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            assertThat(ownedResp.statusCode()).isEqualTo(200);
+            assertThat(ownedResp.body()).isEqualTo(keyOwnedBytes);
+            assertThat(ownedResp.headers().firstValue("Content-Disposition").orElse(""))
+                    .isEqualTo("attachment; filename*=UTF-8''report.html");
+            assertThat(ownedResp.headers().firstValue("Content-Security-Policy"))
+                    .hasValue("default-src 'none'; sandbox");
+
+            // 缺少 X-Hermit-Console 头被拒绝（403）
+            HttpResponse<String> noHeader = client.send(
+                    HttpRequest.newBuilder(URI.create(server.base() + "/console/api/files/" + owned.fileId() + "/download"))
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            assertThat(noHeader.statusCode()).isEqualTo(403);
+
+            // 携带 API Key（无论 Authorization 还是 X-Hermit-Key）即使加上 X-Hermit-Console 也一律 403 拒绝
+            HttpResponse<String> withBearer = client.send(
+                    HttpRequest.newBuilder(URI.create(server.base() + "/console/api/files/" + owned.fileId() + "/download"))
+                            .header("X-Hermit-Console", "1")
+                            .header("Authorization", "Bearer " + key)
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            assertThat(withBearer.statusCode()).isEqualTo(403);
+            assertThat(withBearer.body()).contains("FORBIDDEN");
+
+            HttpResponse<String> withHermitKey = client.send(
+                    HttpRequest.newBuilder(URI.create(server.base() + "/console/api/files/" + owned.fileId() + "/download"))
+                            .header("X-Hermit-Console", "1")
+                            .header("X-Hermit-Key", key)
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            assertThat(withHermitKey.statusCode()).isEqualTo(403);
+            assertThat(withHermitKey.body()).contains("FORBIDDEN");
+
+            // 不存在或磁盘文件已删均返回干净 404 JSON，不携带 Content-Disposition
+            HttpResponse<String> missing = client.send(
+                    HttpRequest.newBuilder(URI.create(server.base() + "/console/api/files/f_missing/download"))
+                            .header("X-Hermit-Console", "1")
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            assertThat(missing.statusCode()).isEqualTo(404);
+            assertThat(missing.headers().firstValue("Content-Disposition")).isEmpty();
+            assertThat(missing.body()).contains("NOT_FOUND");
+
+            java.nio.file.Files.delete(shared.path());
+            HttpResponse<String> vanished = client.send(
+                    HttpRequest.newBuilder(URI.create(server.base() + "/console/api/files/" + shared.fileId() + "/download"))
+                            .header("X-Hermit-Console", "1")
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            assertThat(vanished.statusCode()).isEqualTo(404);
+            assertThat(vanished.headers().firstValue("Content-Disposition")).isEmpty();
+            assertThat(vanished.body()).contains("NOT_FOUND");
+
+            // 启用控制台口令后，未登录会话返回 401，携带登录 Cookie 则正常下载
+            HttpResponse<String> setPw = client.send(
+                    HttpRequest.newBuilder(URI.create(server.base() + "/console/api/session/password"))
+                            .header("X-Hermit-Console", "1")
+                            .header("Content-Type", "application/json")
+                            .POST(HttpRequest.BodyPublishers.ofString("{\"next\":\"console-secret-pass\"}"))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            assertThat(setPw.statusCode()).as(setPw.body()).isEqualTo(200);
+            String cookieHeader = setPw.headers().firstValue("Set-Cookie").orElseThrow().split(";", 2)[0];
+
+            HttpResponse<String> unauth = client.send(
+                    HttpRequest.newBuilder(URI.create(server.base() + "/console/api/files/" + owned.fileId() + "/download"))
+                            .header("X-Hermit-Console", "1")
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            assertThat(unauth.statusCode()).isEqualTo(401);
+
+            HttpResponse<byte[]> authed = client.send(
+                    HttpRequest.newBuilder(URI.create(server.base() + "/console/api/files/" + owned.fileId() + "/download"))
+                            .header("X-Hermit-Console", "1")
+                            .header("Cookie", cookieHeader)
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            assertThat(authed.statusCode()).isEqualTo(200);
+            assertThat(authed.body()).isEqualTo(keyOwnedBytes);
+        }
+    }
+
     private static List<Path> listFiles(Path dir) throws Exception {
         try (java.util.stream.Stream<Path> entries = java.nio.file.Files.list(dir)) {
             return entries.toList();

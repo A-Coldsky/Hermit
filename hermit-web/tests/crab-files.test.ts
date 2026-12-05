@@ -1,10 +1,12 @@
 import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '@shared/http'
 import { mountPage } from './helpers'
 
 const crab = vi.hoisted(() => ({
   files: vi.fn(),
   uploadFile: vi.fn(),
+  downloadFile: vi.fn(),
   deleteFile: vi.fn(),
   updateFileSettings: vi.fn(),
 }))
@@ -66,5 +68,36 @@ describe('文件暂存区页面', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('控制台试跑（仅控制台）')
     expect(wrapper.text()).toContain('创建它的 Key')
+  })
+
+  it('支持在页面上通过控制台下载接口保存暂存区文件，404 过期时自动刷新列表', async () => {
+    const blob = new Blob(['pdf-bytes'], { type: 'application/pdf' })
+    crab.downloadFile.mockResolvedValueOnce(blob)
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-file')
+    const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    const wrapper = await mountPage(FilesView)
+    await flushPromises()
+    const downloadBtn = wrapper.get('[data-test="file-download"]')
+    expect(downloadBtn.attributes('aria-label')).toBe('下载 报表.pdf')
+
+    await downloadBtn.trigger('click')
+    await flushPromises()
+    expect(crab.downloadFile).toHaveBeenCalledWith('f_abc')
+    expect(createUrl).toHaveBeenCalledWith(blob)
+    expect(clickSpy).toHaveBeenCalledTimes(1)
+
+    // 下载时文件恰好过期返回 404：自动刷新列表以移除过期项
+    crab.files.mockClear()
+    crab.downloadFile.mockRejectedValueOnce(new ApiError(404, 'NOT_FOUND', '文件不存在或已过期'))
+    await downloadBtn.trigger('click')
+    await flushPromises()
+    expect(crab.files).toHaveBeenCalledTimes(1)
+
+    createUrl.mockRestore()
+    revokeUrl.mockRestore()
+    clickSpy.mockRestore()
+    wrapper.unmount()
   })
 })

@@ -1421,6 +1421,8 @@ export const api = {
   files: () => http.get<FileStageView>(`${base}/files`),
   /** 请求体就是文件内容。上传的文件所有 API Key 都能用，返回里的 fileId 填进能力的文件参数。 */
   uploadFile: (file: File) => http.raw<StagedFile>(`${base}/files`, file, { name: file.name }),
+  /** 走控制台守卫下载暂存区文件，不暴露免鉴权下载令牌。 */
+  downloadFile: (fileId: string) => http.blob(`${base}/files/${seg(fileId)}/download`),
   deleteFile: (fileId: string) => http.del<unknown>(`${base}/files/${seg(fileId)}`),
   updateFileSettings: (body: FileStageSettings) => http.put<FileStageSettings>(`${base}/files/settings`, body),
   reportSettings: () => http.get<ReportSettings>(`${base}/reports/settings`),

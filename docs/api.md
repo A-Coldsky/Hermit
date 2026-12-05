@@ -249,6 +249,7 @@ curl -X POST "http://127.0.0.1:7777/api/-/files?name=a.pdf" \
 | GET | `/files` | 文件暂存区：`{settings, usage, files}`。`files` 每项 `{fileId, name, size, mime, expiresAt, createdAt, shared, apiKeyId}`，不带下载链接 |
 | POST | `/files?name=` | 上传文件，请求体就是文件内容。所有 API Key 都能用这个 `fileId` |
 | PUT | `/files/settings` | `{ttlSeconds, maxFileBytes, maxTotalBytes}`，三项都要给。有效期 60 秒到 7 天；新的有效期只对之后存入的文件生效 |
+| GET | `/files/{fileId}/download` | 仅限控制台回环会话（须带 `X-Hermit-Console: 1`，拒绝携带 API Key）。按 `fileId` 流式下载未过期的暂存区文件，复用 `Content-Disposition: attachment; filename*=UTF-8''...`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'none'; sandbox`、`Referrer-Policy: no-referrer` 与 `Cache-Control: no-store`；不存在或已过期返回 404 `NOT_FOUND` |
 | DELETE | `/files/{fileId}` | 删除一个文件 |
 
 `GET /console/api/local-conches` 的 `data.conches` 按包名排序。每一项：

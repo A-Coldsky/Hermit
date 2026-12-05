@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { Delete, Refresh, Upload } from '@element-plus/icons-vue'
+import { Delete, Download, Refresh, Upload } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onMounted, reactive, ref } from 'vue'
 import PageHeader from '@shared/components/PageHeader.vue'
 import TimeText from '@shared/components/TimeText.vue'
+import { ApiError } from '@shared/http'
 import { copyText, notifyError } from '@shared/format'
 import { api, type FileStageSettings, type FileStageView, type StagedFile } from '../api'
 
@@ -12,6 +13,7 @@ const loading = ref(true)
 const loadFailed = ref(false)
 const saving = ref(false)
 const uploading = ref(false)
+const downloadingIds = reactive<Record<string, boolean>>({})
 const view = ref<FileStageView | null>(null)
 const fileInput = ref<HTMLInputElement>()
 /** 页面上按分钟和 MiB 填，保存时换算成秒和字节。 */
@@ -84,6 +86,29 @@ async function picked(event: Event) {
     notifyError(error)
   } finally {
     uploading.value = false
+  }
+}
+
+async function download(file: StagedFile) {
+  if (downloadingIds[file.fileId]) return
+  downloadingIds[file.fileId] = true
+  try {
+    const blob = await api.downloadFile(file.fileId)
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = file.name || file.fileId
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
+  } catch (error) {
+    notifyError(error)
+    if (error instanceof ApiError && error.status === 404) {
+      void load()
+    }
+  } finally {
+    delete downloadingIds[file.fileId]
   }
 }
 
@@ -162,7 +187,7 @@ onMounted(load)
           {{ view.usage.files }} 个，共 {{ size(view.usage.bytes) }} / {{ size(view.settings.maxTotalBytes) }}
         </span>
       </div>
-      <p class="hm-scroll-hint">表格可以左右滑动，删除按钮固定在最右侧。</p>
+      <p class="hm-scroll-hint">表格可以左右滑动，下载和删除按钮固定在最右侧。</p>
       <el-table :data="view?.files ?? []">
         <template #empty>{{ loading ? '' : loadFailed ? '没有读到文件列表' : '暂存区是空的' }}</template>
         <el-table-column label="文件名" min-width="180">
@@ -186,9 +211,29 @@ onMounted(load)
         <el-table-column label="到期" width="200">
           <template #default="{ row }"><TimeText :value="row.expiresAt" /></template>
         </el-table-column>
-        <el-table-column label="" width="70" align="right" fixed="right">
+        <el-table-column label="操作" width="108" align="right" fixed="right">
           <template #default="{ row }">
-            <el-button link type="danger" :icon="Delete" :aria-label="`删除 ${row.name}`" @click="remove(row)" />
+            <div class="row-actions">
+              <el-button
+                link
+                type="primary"
+                :icon="Download"
+                :loading="Boolean(downloadingIds[row.fileId])"
+                :aria-label="`下载 ${row.name}`"
+                title="下载"
+                data-test="file-download"
+                @click="download(row)"
+              />
+              <el-button
+                link
+                type="danger"
+                :icon="Delete"
+                :aria-label="`删除 ${row.name}`"
+                title="删除"
+                data-test="file-delete"
+                @click="remove(row)"
+              />
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -252,5 +297,11 @@ onMounted(load)
 
 .id:hover {
   color: var(--el-color-primary);
+}
+
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 </style>

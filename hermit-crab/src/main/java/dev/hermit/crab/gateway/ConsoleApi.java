@@ -176,6 +176,7 @@ final class ConsoleApi {
         get(app, "/console/api/files", ctx -> files(runtime, ctx));
         post(app, "/console/api/files", ctx -> uploadFile(runtime, ctx));
         put(app, "/console/api/files/settings", ctx -> updateFileSettings(runtime, ctx));
+        get(app, "/console/api/files/{fileId}/download", ctx -> downloadFile(runtime, ctx));
         delete(app, "/console/api/files/{fileId}", ctx -> deleteFile(runtime, ctx));
         get(app, "/console/api/reports/settings", ctx -> reportSettings(runtime, ctx));
         put(app, "/console/api/reports/settings", ctx -> updateReportSettings(runtime, ctx));
@@ -2324,6 +2325,20 @@ final class ConsoleApi {
         } catch (dev.hermit.crab.files.FileStageException ex) {
             GatewayResponses.writeError(ctx, 400, ErrorCode.INVALID_INPUT, ex.getMessage());
         }
+    }
+
+    /** 仅限控制台回环会话按 fileId 流式下载暂存区文件，拒绝 API Key 借道读取其他 Key 的文件。 */
+    private static void downloadFile(CrabRuntime runtime, Context ctx) throws java.io.IOException {
+        if (apiKeyPresented(ctx)) {
+            GatewayResponses.writeError(ctx, 403, ErrorCode.FORBIDDEN, "API Key 不能通过控制台下载暂存区文件，请使用下载链接或到 Crab 控制台操作。");
+            return;
+        }
+        java.util.Optional<dev.hermit.crab.files.StagedFile> found = runtime.fileStage().byId(ctx.pathParam("fileId"));
+        if (found.isEmpty()) {
+            GatewayResponses.writeError(ctx, 404, ErrorCode.NOT_FOUND, "文件不存在或已过期");
+            return;
+        }
+        CrabHttpServer.writeFile(ctx, runtime.fileStage(), found.get());
     }
 
     private static void deleteFile(CrabRuntime runtime, Context ctx) {

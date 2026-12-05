@@ -507,6 +507,11 @@ public final class FileStage implements AutoCloseable {
         return Optional.of(file);
     }
 
+    /** 按 fileId 取尚未过期的文件，不按 API Key 归属过滤（仅限本机控制台下载使用）。 */
+    public Optional<StagedFile> byId(String fileId) {
+        return fileId == null ? Optional.empty() : Optional.ofNullable(live(byId.get(fileId)));
+    }
+
     public Optional<StagedFile> byToken(String token) {
         return token == null ? Optional.empty() : Optional.ofNullable(live(byToken.get(token)));
     }

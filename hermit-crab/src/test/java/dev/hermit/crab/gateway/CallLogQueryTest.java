@@ -92,6 +92,85 @@ class CallLogQueryTest {
             TestServer.Reply limitText = server.console("GET", "/console/api/calls?limit=abc", null, true);
             assertThat(limitText.status()).isEqualTo(400);
             assertThat(limitText.json().path("error").path("message").asText()).isEqualTo("每页条数超出范围。");
+
+            // 按 traceId 搜索（精确、前缀/子串、大小写不敏感，且转义 %/_ 通配符）
+            append(server, "Trace-Abc_100%Special", "legacy_oa", "list_todo", "HTTP");
+            TestServer.Reply exactTrace = server.console("GET", "/console/api/calls?traceId=trace-todo", null, true);
+            assertThat(exactTrace.status()).isEqualTo(200);
+            assertThat(exactTrace.json().path("data").path("calls")).hasSize(1);
+            assertThat(exactTrace.json().path("data").path("calls").get(0).path("traceId").asText()).isEqualTo("trace-todo");
+
+            TestServer.Reply partialTrace = server.console("GET", "/console/api/calls?traceId=ABC_100%25", null, true);
+            assertThat(partialTrace.status()).isEqualTo(200);
+            assertThat(partialTrace.json().path("data").path("calls")).hasSize(1);
+            assertThat(partialTrace.json().path("data").path("calls").get(0).path("traceId").asText())
+                    .isEqualTo("Trace-Abc_100%Special");
+
+            TestServer.Reply literalWildcard = server.console("GET", "/console/api/calls?traceId=%25", null, true);
+            assertThat(literalWildcard.status()).isEqualTo(200);
+            assertThat(literalWildcard.json().path("data").path("calls")).hasSize(1);
+            assertThat(literalWildcard.json().path("data").path("calls").get(0).path("traceId").asText())
+                    .isEqualTo("Trace-Abc_100%Special");
+
+            // 已安装本地规则包在列表、本地清单和详情响应里均返回 updatedAt
+            String yaml = """
+                    conch: local_time_demo
+                    version: 1.0.0
+                    driver: http
+                    min_crab_version: 1.0.0
+                    base_url: http://127.0.0.1:9
+                    title: 时间演示
+                    description: 验证更新时间返回
+                    credentials:
+                      username: { type: text, label: 登录名, required: true }
+                      password: { type: secret, label: 密码, required: true }
+                    auth:
+                      steps:
+                        - request:
+                            method: POST
+                            path: /login
+                            form: { username: "{{credential.username}}", password: "{{credential.password}}" }
+                        - assert: { cookie_exists: sid }
+                    actions:
+                      ping:
+                        title: 探测
+                        description: 探测接口
+                        idempotent: true
+                        mcp: { expose: true, read_only: true }
+                        steps:
+                          - request: { method: GET, path: /ping }
+                          - set: { ok: yes }
+                        output:
+                          ok: { type: string, description: 结果, value: yes }
+                        examples:
+                          - input: {}
+                            output: { ok: yes }
+                        notes: 测试
+                        related: []
+                    """;
+            server.runtime.localConches().importBytes(
+                    yaml.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    dev.hermit.crab.store.Actors.CONSOLE);
+
+            TestServer.Reply listed = server.console("GET", "/console/api/conches", null, true);
+            assertThat(listed.status()).isEqualTo(200);
+            var matchedSummary = listed.json().path("data").path("conches");
+            assertThat(matchedSummary.toString()).contains("local_time_demo");
+            for (var item : matchedSummary) {
+                if ("local_time_demo".equals(item.path("conch").asText())) {
+                    assertThat(item.path("updatedAt").asText()).isNotBlank();
+                    java.time.Instant.parse(item.path("updatedAt").asText());
+                }
+            }
+
+            TestServer.Reply conchDetail = server.console("GET", "/console/api/conches/local_time_demo", null, true);
+            assertThat(conchDetail.status()).isEqualTo(200);
+            assertThat(conchDetail.json().path("data").path("updatedAt").asText()).isNotBlank();
+            java.time.Instant.parse(conchDetail.json().path("data").path("updatedAt").asText());
+
+            TestServer.Reply localList = server.console("GET", "/console/api/local-conches", null, true);
+            assertThat(localList.status()).isEqualTo(200);
+            assertThat(localList.json().path("data").path("conches").get(0).path("updatedAt").asText()).isNotBlank();
         }
     }
 

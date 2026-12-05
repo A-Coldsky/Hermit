@@ -2612,7 +2612,8 @@ class AuthoringMcpTest {
             assertThat(toolError(unboundTrial).path("code").asText()).isEqualTo("NOT_CONFIGURED");
             assertThat(toolMessage(unboundTrial)).contains("还没有绑定授权器账号");
             assertThat(toolError(unboundTrial).path("hint").asText())
-                    .contains("授权与身份")
+                    .contains("规则包与账号")
+                    .contains("账号")
                     .contains("绑定")
                     .doesNotContain("补齐该规则包的配置和凭证");
             assertThat(toolError(unboundTrial).has("traceId")).isFalse();

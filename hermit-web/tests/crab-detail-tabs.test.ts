@@ -115,7 +115,7 @@ describe('Crab 规则包详情标签', () => {
   it('默认打开能力，数量写在标签上，并同步到地址', async () => {
     const wrapper = await mountDetail()
 
-    expect(tabLabels(wrapper)).toEqual(['能力（2）', '账号', '配置'])
+    expect(tabLabels(wrapper)).toEqual(['能力（2）', '账号', '配置', '版本'])
     expect(activeTab(wrapper)).toBe('能力（2）')
     expect(wrapper.find('[data-test="accounts-dot"]').exists()).toBe(false)
     expect(queryTab(wrapper)).toBe('capabilities')
@@ -137,12 +137,12 @@ describe('Crab 规则包详情标签', () => {
     wrapper.unmount()
   })
 
-  it('本地包在配置后面加开发者', async () => {
+  it('本地包在版本后面加开发者', async () => {
     crab.conch.mockResolvedValue(detail({ source: 'LOCAL', subscribed: false, credentials: [] }))
     crab.accounts.mockResolvedValue({ accounts: [account()] })
     const wrapper = await mountDetail()
 
-    expect(tabLabels(wrapper)).toEqual(['能力（2）', '账号', '配置', '开发者'])
+    expect(tabLabels(wrapper)).toEqual(['能力（2）', '账号', '配置', '版本', '开发者'])
     expect(activeTab(wrapper)).toBe('能力（2）')
     expect(wrapper.find('[data-test="developer-hint"]').exists()).toBe(true)
     wrapper.unmount()
@@ -252,6 +252,11 @@ describe('Crab 规则包详情标签', () => {
     expect(opened.vm.$route.query.from).toBe('list')
     opened.unmount()
 
+    const versions = await mountDetail('/?tab=versions')
+    expect(activeTab(versions)).toBe('版本')
+    expect(queryTab(versions)).toBe('versions')
+    versions.unmount()
+
     crab.accounts.mockResolvedValue({
       accounts: [account({ loginPaused: true })],
     })
@@ -261,7 +266,7 @@ describe('Crab 规则包详情标签', () => {
     expect(queryTab(kept)).toBe('capabilities')
     kept.unmount()
 
-    const invalid = await mountDetail('/?tab=versions')
+    const invalid = await mountDetail('/?tab=unknown')
     expect(activeTab(invalid)).toBe('账号')
     expect(queryTab(invalid)).toBe('accounts')
     invalid.unmount()
@@ -271,6 +276,26 @@ describe('Crab 规则包详情标签', () => {
     expect(activeTab(fallback)).toBe('能力（2）')
     expect(queryTab(fallback)).toBe('capabilities')
     fallback.unmount()
+  })
+
+  it('详情页头部与「版本」页签展示更新时间与正式包退回入口', async () => {
+    crab.conch.mockResolvedValue(detail({
+      version: '1.2.0',
+      updatedAt: '2026-12-01T08:00:00Z',
+      previousVersion: '1.1.0',
+      previousDisabled: false,
+      previousPresent: true,
+      previousUpdatedAt: '2026-11-28T06:00:00Z',
+    }))
+    const wrapper = await mountDetail('/?tab=versions')
+
+    expect(activeTab(wrapper)).toBe('版本')
+    expect(wrapper.get('[data-test="detail-updated-at"]').text()).toContain('更新于')
+    expect(wrapper.get('[data-test="version-current-updated"]').text()).toContain('最近更新：')
+    expect(wrapper.get('[data-test="official-rollback-section"]').text()).toContain('v1.1.0')
+    expect(wrapper.get('[data-test="official-rollback-section"]').text()).toContain('安装于')
+    expect(wrapper.get('[data-test="rollback"]').text()).toContain('退回 v1.1.0')
+    wrapper.unmount()
   })
 
   it('人在能力标签时，验证码弹窗仍然弹出', async () => {

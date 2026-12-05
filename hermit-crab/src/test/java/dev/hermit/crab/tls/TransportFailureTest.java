@@ -107,7 +107,7 @@ class TransportFailureTest {
         TransportFailure.View untrusted = TransportFailure.classify(prefixed, "lab.example", 443);
         assertThat(untrusted.kind()).isEqualTo(TransportFailure.Kind.TLS_UNTRUSTED);
         assertThat(prefixed.getMessage()).doesNotStartWith("PKIX");
-        assertThat(untrusted.message()).contains("Hermit Lab Root").contains("HTTPS 信任").doesNotContain("没有发送中间证书");
+        assertThat(untrusted.message()).contains("Hermit Lab Root").contains("控制台「系统设置 → HTTPS 信任」").doesNotContain("没有发送中间证书");
         assertThat(untrusted.chain()).hasSize(1);
         assertThat(untrusted.chain().get(0).get("sha256")).isEqualTo(leaf.sha256());
         assertThat(untrusted.fields()).containsKeys("kind", "host", "port", "cause", "chain");
@@ -121,7 +121,7 @@ class TransportFailureTest {
         HandshakeRecord.attach(missing, withIssuer);
         TransportFailure.View intermediateView = TransportFailure.classify(missing, "lab.example", 443);
         assertThat(intermediateView.kind()).isEqualTo(TransportFailure.Kind.TLS_INTERMEDIATE);
-        assertThat(intermediateView.message()).contains("没有发送中间证书").contains("Hermit Lab Intermediate");
+        assertThat(intermediateView.message()).contains("没有发送中间证书").contains("Hermit Lab Intermediate").contains("控制台「系统设置 → HTTPS 信任」");
 
         HandshakeRecord leafSignedByIntermediate = HandshakeRecord.of(
                 List.of(TrustCert.of(certs.intermediateLeaf())), Set.of(rootSubject), "lab.example", 443);

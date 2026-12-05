@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Delete, Download, Refresh, Upload } from '@element-plus/icons-vue'
+import { Clock, Delete, Download, Refresh, Upload } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -9,12 +9,20 @@ import KindBadge from '@shared/components/KindBadge.vue'
 import TimeText from '@shared/components/TimeText.vue'
 import { ApiError } from '@shared/http'
 import { notifyError } from '@shared/format'
-import { api, type Account, type ConfigValue, type ConchDetail, type DebugState } from '../api'
+import {
+  api,
+  type Account,
+  type ConfigValue,
+  type ConchDetail,
+  type DebugState,
+  type LocalConchHistoryEntry,
+} from '../api'
 import AccountsPanel from '../components/AccountsPanel.vue'
 import CapabilityToggles from '../components/CapabilityToggles.vue'
 import ConfigPanel from '../components/ConfigPanel.vue'
 import DeveloperPanel from '../components/DeveloperPanel.vue'
 import ShellSwapLoader from '../components/ShellSwapLoader.vue'
+import VersionHistoryPanel from '../components/VersionHistoryPanel.vue'
 import { refreshPending } from '../status'
 import { reefConnectedSeq } from '../reef-guide'
 import { unsubscribeAuthenticatorMessage, unsubscribeMessage } from '../copy'
@@ -27,7 +35,7 @@ const props = defineProps<{ conch: string }>()
 const route = useRoute()
 const router = useRouter()
 
-type DetailTab = 'capabilities' | 'accounts' | 'config' | 'developer'
+type DetailTab = 'capabilities' | 'accounts' | 'config' | 'versions' | 'developer'
 
 const tab = ref<DetailTab>('capabilities')
 /** 详情和账号都到齐之后才把标签写进地址，避免先写上「能力」再被待处理账号改掉。 */
@@ -39,6 +47,10 @@ const detail = ref<ConchDetail | null>(null)
 const accounts = ref<Account[]>([])
 const config = ref<Record<string, ConfigValue>>({})
 const partsFailed = ref(false)
+const localHistory = ref<LocalConchHistoryEntry[]>([])
+const historyLoading = ref(false)
+const historyError = ref<string | null>(null)
+const restoringId = ref<string | null>(null)
 
 const missingConfig = computed(() => Object.entries(config.value).filter(([, f]) => f.missing).map(([name]) => name))
 const incompleteAccounts = computed(() =>
@@ -120,8 +132,8 @@ const accountAttention = computed(() => {
 })
 
 function tabChoices(): DetailTab[] {
-  if (detail.value?.isAuthenticator) return ['accounts', 'config']
-  const names: DetailTab[] = ['capabilities', 'accounts', 'config']
+  if (detail.value?.isAuthenticator) return ['accounts', 'config', 'versions']
+  const names: DetailTab[] = ['capabilities', 'accounts', 'config', 'versions']
   if (detail.value?.source === 'LOCAL') names.push('developer')
   return names
 }
@@ -163,6 +175,62 @@ function settleTabs() {
   tabsReady.value = true
   if (tab.value !== next) tab.value = next
   else if (route.query.tab !== next) void router.replace({ query: { ...route.query, tab: next } })
+}
+
+function historyStamp(entry: LocalConchHistoryEntry): string {
+  const prefix = /^(\d{17})/.exec(entry.id)
+  if (prefix) return prefix[1]
+  return entry.savedAt ?? ''
+}
+
+function sortHistory(rows: LocalConchHistoryEntry[]): LocalConchHistoryEntry[] {
+  return [...rows].sort((a, b) => historyStamp(b).localeCompare(historyStamp(a)) || a.id.localeCompare(b.id))
+}
+
+async function loadLocalHistory(target: string, seq: number) {
+  if (typeof api.localConchHistory !== 'function') {
+    localHistory.value = []
+    historyError.value = null
+    historyLoading.value = false
+    return
+  }
+  historyLoading.value = true
+  historyError.value = null
+  try {
+    const body = await api.localConchHistory(target)
+    if (unmounted || seq !== loadSeq) return
+    localHistory.value = sortHistory(Array.isArray(body?.history) ? body.history : [])
+  } catch (error) {
+    if (unmounted || seq !== loadSeq) return
+    localHistory.value = []
+    historyError.value = error instanceof Error ? error.message : '历史版本没有载入'
+  } finally {
+    if (!unmounted && seq === loadSeq) historyLoading.value = false
+  }
+}
+
+async function restoreLocalHistory(entry: LocalConchHistoryEntry) {
+  const target = props.conch
+  try {
+    await ElMessageBox.confirm(
+      `回退 ${target} 到 v${entry.version}。回退前会先备份当前版本。地址变化时会清空登录会话。要回退吗？`,
+      `回退 ${target}`,
+      { confirmButtonText: '回退', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  restoringId.value = entry.id
+  try {
+    const done = await api.restoreLocalConch(target, entry.id)
+    ElMessage.success(`已回退 ${target} 到 v${entry.version}`)
+    notifySameSite(target, done)
+    if (!unmounted && props.conch === target) await load()
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    if (restoringId.value === entry.id) restoringId.value = null
+  }
 }
 
 function blockReason(account: Account): string | null {
@@ -265,6 +333,8 @@ async function load() {
   } catch (error) {
     if (unmounted || seq !== loadSeq) return
     detail.value = null
+    localHistory.value = []
+    historyError.value = null
     if (error instanceof ApiError && error.status === 404) {
       missing.value = true
     } else {
@@ -278,6 +348,8 @@ async function load() {
     accounts.value = []
     config.value = {}
     partsFailed.value = false
+    localHistory.value = []
+    historyError.value = null
     detail.value = next
     loading.value = false
     return
@@ -297,6 +369,13 @@ async function load() {
   detail.value = next
   settleTabs()
   loading.value = false
+  if (next.source === 'LOCAL') {
+    void loadLocalHistory(target, seq)
+  } else {
+    localHistory.value = []
+    historyError.value = null
+    historyLoading.value = false
+  }
 }
 
 const local = computed(() => detail.value?.source === 'LOCAL')
@@ -561,6 +640,10 @@ watch(
     accounts.value = []
     config.value = {}
     partsFailed.value = false
+    localHistory.value = []
+    historyError.value = null
+    historyLoading.value = false
+    restoringId.value = null
     toReef.open = false
     toLocal.open = false
     submitDialog.open = false
@@ -590,6 +673,10 @@ watch(reefConnectedSeq, () => {
       <template #badge>
         <KindBadge v-if="detail" :kind="detail.isAuthenticator ? 'auth' : detail.driver ?? 'http'" large />
         <el-tag v-if="detail?.version && !detail.repairRequired" type="info" effect="light" round class="mono">v{{ detail.version }}</el-tag>
+        <span v-if="detail?.updatedAt && !detail.repairRequired" class="hm-muted header-updated" data-test="detail-updated-at">
+          <el-icon><Clock /></el-icon>
+          <span>更新于 <TimeText :value="detail.updatedAt" /></span>
+        </span>
         <el-tag v-if="local" type="info" effect="plain" round>本地</el-tag>
         <el-tag v-if="detail?.officialOffline" type="info" effect="plain" round data-test="official-offline-tag">已离线（不上报）</el-tag>
         <el-tag v-if="detail?.ruleDisabled" type="danger" effect="plain" round>已停用</el-tag>
@@ -649,7 +736,7 @@ watch(reefConnectedSeq, () => {
       >
         <template #default>
           本机已安装版本已通过原 Reef 签名校验，仍可正常调用；因当前未连接原 Reef<template v-if="detail.sourceReefLabel">（{{ detail.sourceReefLabel }}）</template>，同步更新与 Tide 上报已暂停。
-          <router-link to="/settings/reef">前往「连接 Reef」</router-link>
+          <router-link to="/settings/reef">前往「系统设置 → 连接 Reef」</router-link>
         </template>
       </el-alert>
       <el-alert
@@ -821,9 +908,9 @@ watch(reefConnectedSeq, () => {
       >
         <template #default>
           <div v-if="detail.ruleDisabled">当前版本已经停用，不能继续调用。更新到能通过校验的版本后才能再用。</div>
-          <div v-else>可以暂不更新，当前版本照常使用。更新后本机会留着现在这一版，不合适可以退回；只保留最近换下的一版。</div>
+          <div v-else>可以暂不更新，当前版本照常使用。更新后本机会留着现在这一版，不合适可在「版本」页签退回；只保留最近换下的一版。</div>
           <div v-if="detail.newRequiredCredentials.length">
-            新版本需要这些凭证：<span class="mono">{{ detail.newRequiredCredentials.join('、') }}</span>。先在下方默认账号里填好，再点更新。
+            新版本需要这些凭证：<span class="mono">{{ detail.newRequiredCredentials.join('、') }}</span>。先切到下方「账号」页签在默认账号里填好，再点「更新到 v{{ detail.latestVersion }}」。
           </div>
           <div class="update-row">
             <el-button type="primary" class="update-btn" :loading="working" @click="update">更新到 v{{ detail.latestVersion }}</el-button>
@@ -831,17 +918,6 @@ watch(reefConnectedSeq, () => {
           </div>
         </template>
       </el-alert>
-      <el-alert
-        v-if="!detail.ruleDisabled && previousNote"
-        type="info"
-        show-icon
-        :closable="false"
-        :title="previousNote"
-        data-test="previous-note"
-      />
-      <div v-if="!detail.ruleDisabled && rollbackable">
-        <el-button class="update-btn" data-test="rollback" :loading="working" @click="rollback">退回 v{{ detail.previousVersion }}</el-button>
-      </div>
       <el-alert
         v-if="local"
         type="info"
@@ -851,11 +927,11 @@ watch(reefConnectedSeq, () => {
       >
         <template #default>
           <template v-if="detail.isAuthenticator">
-            授权器没有能力，不能被 API Key 调用；本机引用它的业务包把账号绑到它的账号后共用登录，不会上报 Reef。导出的 YAML 可以直接在 Reef「上传规则包」或「提交审核」上传。
+            授权器没有能力，不能被 API Key 调用；本机引用它的业务包把账号绑到它的账号后共用登录，不会上报 Reef。已连接 Reef 时可直接点上方「提交到 Reef 审批」，或导出 YAML 在 Reef「规则提交」/「规则审批」（管理员也可在「上传规则包」）上传。
           </template>
           <template v-else>
             <template v-if="!detail.switchedOff">全部权限的 Key 可以调用这个本地规则包。</template><template v-else>规则包启用时，全部权限的 Key 可以调用这个本地规则包。</template>在范围里点名了它的 Key 也可以调用。调用不会上报 Reef。
-            导出的 YAML 可以直接在 Reef「上传规则包」页面上传，校验签名后发布给其他 Crab。
+            已连接 Reef 时可直接点上方「提交到 Reef 审批」，或导出 YAML 在 Reef「规则提交」/「规则审批」（管理员也可在「上传规则包」）上传，校验签名后发布给其他 Crab。
           </template>
         </template>
       </el-alert>
@@ -886,7 +962,9 @@ watch(reefConnectedSeq, () => {
             账号 <span class="mono">{{ a.name }}</span> 绑定的授权器暂不可用：{{ a.authBinding?.problem || '请前往授权器检查账号与配置' }}
           </div>
           <div v-for="a in pausedBoundAccounts" :key="`paused-bound-${a.name}`" data-test="paused-bound-account">
-            账号 <span class="mono">{{ a.name }}</span> 绑定的授权器账号已暂停自动登录，请前往授权器账号页填写凭证并点「测试登录」恢复。
+            账号 <span class="mono">{{ a.name }}</span> 绑定的授权器账号已暂停自动登录，请前往
+            <router-link v-if="detail.authUse?.conch" :to="`/conches/${encodeURIComponent(detail.authUse.conch)}?tab=accounts`">授权器「账号」页签</router-link>
+            <template v-else>授权器「账号」页签</template>填写凭证并点「测试登录」恢复。
           </div>
           <div v-if="incompleteAccounts.length">账号缺少凭证：<span class="mono">{{ incompleteAccounts.join('、') }}</span></div>
           <div v-for="a in pausedAccounts" :key="a.name">
@@ -920,6 +998,19 @@ watch(reefConnectedSeq, () => {
               :fields="config"
               :empty-text="detail.ruleDisabled && detail.declarationsLoaded !== true && !detail.config.length ? '这版已停用，配置项先不展示' : '这个规则包没有配置项'"
               @changed="reloadDetailAndParts"
+            />
+          </el-tab-pane>
+          <el-tab-pane label="版本" name="versions">
+            <VersionHistoryPanel
+              :detail="detail"
+              :working="working"
+              :local-history="localHistory"
+              :history-loading="historyLoading"
+              :history-error="historyError"
+              :restoring-id="restoringId"
+              @update="update"
+              @rollback="rollback"
+              @restore="restoreLocalHistory"
             />
           </el-tab-pane>
           <el-tab-pane v-if="local && !detail.isAuthenticator" label="开发者" name="developer">
@@ -1011,6 +1102,13 @@ watch(reefConnectedSeq, () => {
   flex-direction: column;
   gap: 16px;
   min-width: 0;
+}
+
+.header-updated {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
 }
 
 /* 标签条跟着内容区变窄，放不下时由 Element Plus 在条内横向滚动，不把页面撑出去。 */

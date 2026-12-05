@@ -116,7 +116,7 @@ watch(reefConnectedSeq, refresh)
         <el-button type="primary" :icon="Promotion" :loading="sending" :disabled="!configured || empty" @click="send">立即上报</el-button>
       </div>
     </div>
-    <PageHeader v-else title="上报" description="上报开关与下次发给 Reef 的内容。只包含计数、耗时和失败摘要，不包含请求参数、返回数据或凭证">
+    <PageHeader v-else title="指标上报" description="上报开关与下次发给 Reef 的内容。只包含计数、耗时和失败摘要，不包含请求参数、返回数据或凭证">
       <el-button :icon="Refresh" @click="refresh">刷新</el-button>
       <el-button type="primary" :icon="Promotion" :loading="sending" :disabled="!configured || empty" @click="send">立即上报</el-button>
     </PageHeader>
@@ -151,7 +151,7 @@ watch(reefConnectedSeq, refresh)
       </template>
       <template v-else>
         <strong>还没有连接 Reef</strong>
-        <span class="hm-muted">在「<router-link to="/settings/reef">连接 Reef</router-link>」页导入初始化 JSON 后开始上报。</span>
+        <span class="hm-muted">在「<router-link to="/settings/reef">系统设置 → 连接 Reef</router-link>」导入初始化 JSON 后开始上报。</span>
       </template>
     </div>
 

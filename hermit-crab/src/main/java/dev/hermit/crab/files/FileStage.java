@@ -47,7 +47,7 @@ public final class FileStage implements AutoCloseable {
     /** 控制台/CLI 本地试跑时使用的归属标记：隔离真实 API Key，同时仍可读控制台显式上传（owner 为 null）的文件。 */
     public static final String CONSOLE_TRIAL_OWNER = "__console_trial__";
     public static final String TOO_LARGE = "文件超过暂存区的单文件上限";
-    public static final String FULL = "文件暂存区已满，等已有文件过期后再试，或在 Crab 控制台调大总容量";
+    public static final String FULL = "文件暂存区已满，等已有文件过期后再试，或在 Crab 控制台「文件暂存区」调大总容量";
     public static final String MISSING = "文件不存在、已过期，或不属于这个 API Key";
     public static final String PENDING_UPLOAD = "文件尚未上传完成，请先通过上传链接完成上传后再重试";
     public static final String TICKET_MISSING = "上传链接不存在、已过期或已使用";

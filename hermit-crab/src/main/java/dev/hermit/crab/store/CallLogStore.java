@@ -50,7 +50,7 @@ public final class CallLogStore {
      * The message names the parameters and does not repeat the query values.
      */
     public List<CallSummary> list(String conch, String action, int limit) {
-        return list(conch, action, null, limit);
+        return list(conch, action, null, null, limit);
     }
 
     /**
@@ -58,10 +58,20 @@ public final class CallLogStore {
      * {@code MCP}, or {@code CONSOLE}.
      */
     public List<CallSummary> list(String conch, String action, String channel, int limit) {
+        return list(conch, action, channel, null, limit);
+    }
+
+    /**
+     * {@code traceId} blank means no trace filter; otherwise matches {@code trace_id} case-insensitively
+     * (supporting both full IDs and prefixes/substrings).
+     */
+    public List<CallSummary> list(String conch, String action, String channel, String traceId, int limit) {
         int capped = Math.min(LIST_LIMIT, Math.max(1, limit));
         CallFilter filter = callFilter(blankToNull(conch), blankToNull(action));
         CallChannel parsedChannel = CallChannel.parseFilter(channel);
         String channelName = parsedChannel == null ? null : parsedChannel.name();
+        String traceNeedle = blankToNull(traceId);
+        String traceLike = traceNeedle == null ? null : "%" + escapeLike(traceNeedle.toLowerCase(java.util.Locale.ROOT)) + "%";
         return Db.transaction(dataSource, connection -> {
             try (PreparedStatement statement = connection.prepareStatement("""
                     SELECT id, trace_id, at, origin, conch, action, account, conch_version,
@@ -70,6 +80,7 @@ public final class CallLogStore {
                     WHERE (? IS NULL OR conch = ?)
                       AND (? IS NULL OR action = ?)
                       AND (? IS NULL OR channel = ?)
+                      AND (? IS NULL OR LOWER(trace_id) LIKE ? ESCAPE '\\')
                     ORDER BY at DESC, id DESC
                     LIMIT ?
                     """)) {
@@ -79,7 +90,9 @@ public final class CallLogStore {
                 statement.setString(4, filter.action());
                 statement.setString(5, channelName);
                 statement.setString(6, channelName);
-                statement.setInt(7, capped);
+                statement.setString(7, traceLike);
+                statement.setString(8, traceLike);
+                statement.setInt(9, capped);
                 try (ResultSet resultSet = statement.executeQuery()) {
                     List<CallSummary> rows = new ArrayList<>();
                     while (resultSet.next()) {
@@ -89,6 +102,18 @@ public final class CallLogStore {
                 }
             }
         });
+    }
+
+    private static String escapeLike(String value) {
+        StringBuilder out = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '\\' || c == '%' || c == '_') {
+                out.append('\\');
+            }
+            out.append(c);
+        }
+        return out.toString();
     }
 
     public Optional<CallDetail> findByTraceId(String traceId) {

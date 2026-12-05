@@ -130,7 +130,7 @@ describe('Crab 开发者模式', () => {
     expect(prompt).toContain('不要索要')
     expect(prompt).toContain('/mcp')
     expect(prompt).toContain('Bearer <API Key>')
-    expect(prompt).toContain('使用勾选了「开发者工具」、全部权限且未勾选只读的本机 API Key')
+    expect(prompt).toContain('使用勾选了「开发者工具（写规则包用）」、全部权限且未勾选「只允许调用只读能力」的本机 API Key')
     expect(prompt).toContain('先和我确认要做哪些功能')
     expect(prompt).not.toContain('必须点名')
     expect(prompt).not.toContain('hk_')

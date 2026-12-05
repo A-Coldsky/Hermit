@@ -770,8 +770,8 @@ final class AuthoringGuide {
         sb.append("## 授权器开发与验收要点\n\n");
         sb.append("1. 授权器只负责登录：必须写 `auth.origins`、`auth.steps`、`auth.alive_check`（请求写完整 `url`），**不能**写 `base_url`、`actions`、`groups`、`auth.expired_when`。\n");
         sb.append("2. `auth.exports` 可以不写。业务站点只靠登录后的 Cookie 就能用时，删掉模板里的 `exports`、提取 `access_token` 的 `extract` 和 `alive_check` 里的 `Authorization` 头：绑到这个授权器的业务包自动共用它的 Cookie。业务包的请求要带令牌（如 `Authorization` 头）时才写 `exports`，并在 `auth.alive_check.request` 中引用至少一个 `{{login.导出名}}`，避免令牌早于会话过期时探活误判通过。只能用一次的票据（如 CAS 的 ticket）不导出，由业务包在自己的 `auth.exchange` 里带着授权器的 Cookie 去换。\n");
-        sb.append("3. 用 `hermit_dev__save_local` 保存后，让用户在 Crab 控制台「授权器」新建账号并填写凭证，随后调用 `hermit_dev__test_login`（或在控制台点「测试登录」）：Crab 会依次验证 `auth.steps`、`auth.alive_check`，以及声明了的 `auth.exports` 全部非空。\n");
-        sb.append("4. 编写和调试 `driver: auth` 需要勾选了「开发者工具」的全部权限 API Key。\n");
+        sb.append("3. 用 `hermit_dev__save_local` 保存后，让用户在 Crab 控制台「规则包与账号」（筛选「授权器」）或「授权与身份」点进该授权器详情的「账号」页签新建账号并填写凭证，随后调用 `hermit_dev__test_login`（或在控制台点「测试登录」）：Crab 会依次验证 `auth.steps`、`auth.alive_check`，以及声明了的 `auth.exports` 全部非空。\n");
+        sb.append("4. 编写和调试 `driver: auth` 需要勾选了「开发者工具（写规则包用）」的全部权限 API Key。\n");
         return sb.toString().stripTrailing();
     }
 
@@ -789,7 +789,7 @@ final class AuthoringGuide {
         sb.append("1. 先调用 `hermit_dev__auth_list` 查看本机已安装的授权器名称、版本、`allowHosts` 与 `exports` 导出变量名。\n");
         sb.append("2. 写了 `auth.use` 的业务包**不能**声明顶层 `credentials`，也**不能**写 `auth.steps` 或 `auth.origins`；读取授权器导出值统一写 `{{auth.导出名}}`。\n");
         sb.append("3. 若业务系统直接认授权器的同域 Cookie 或 `Bearer {{auth.xxx}}`，可省略 `auth.exchange`；若需用导出票据换取本系统独立会话，写在 `auth.exchange` 中。\n");
-        sb.append("4. 用 `hermit_dev__save_local` 保存后，请用户在 Crab 控制台该业务包「账号」页新建账号并点「绑定授权器」确认站点地址，随后可用 `hermit_dev__test_login` 测换票、用 `hermit_dev__trial_run` 试跑业务能力。\n");
+        sb.append("4. 用 `hermit_dev__save_local` 保存后，请用户在 Crab 控制台「规则包与账号」打开该业务包详情的「账号」页签新建账号并点「绑定授权器」确认站点地址，随后可用 `hermit_dev__test_login` 测换票、用 `hermit_dev__trial_run` 试跑业务能力。\n");
         return sb.toString().stripTrailing();
     }
 

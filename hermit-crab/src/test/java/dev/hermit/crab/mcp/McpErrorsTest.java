@@ -155,7 +155,9 @@ class McpErrorsTest {
                 .contains("auth.origins")
                 .doesNotContain("绑定");
         assertThat(McpErrors.toolHint("NOT_CONFIGURED", dev.hermit.crab.engine.RuleEngine.LINK_MISSING))
-                .contains("授权与身份")
+                .contains("规则包与账号")
+                .contains("账号")
+                .contains("绑定")
                 .doesNotContain("配置和凭证");
         assertThat(McpErrors.toolHint("NOT_CONFIGURED", dev.hermit.crab.runtime.CrabRuntime.REFRESH_MCP_ONLY))
                 .contains("hermit_dev__mcp_refresh")
@@ -186,14 +188,16 @@ class McpErrorsTest {
                     .isEqualTo(dev.hermit.crab.runtime.Authenticators.BindingHint.BINDING);
             assertThat(McpErrors.toolHint("NOT_CONFIGURED", bindingMessage))
                     .as(bindingMessage)
-                    .contains("授权与身份")
+                    .contains("规则包与账号")
+                    .contains("账号")
                     .contains("绑定")
                     .doesNotContain("补齐该规则包的配置和凭证");
         }
 
         String noAccountBind = "还没有账号。请到控制台为本地规则包 oa" + AuthoringCalls.NO_ACCOUNT_BIND_SUFFIX;
         assertThat(McpErrors.toolHint("NOT_CONFIGURED", noAccountBind))
-                .contains("授权与身份")
+                .contains("规则包与账号")
+                .contains("账号")
                 .contains("绑定")
                 .doesNotContain("补齐该规则包的配置和凭证");
 
@@ -207,15 +211,17 @@ class McpErrorsTest {
                     .isEqualTo(dev.hermit.crab.runtime.Authenticators.BindingHint.AUTH_ACCOUNT_SETUP);
             assertThat(McpErrors.toolHint("NOT_CONFIGURED", setupMessage))
                     .as(setupMessage)
-                    .contains("授权与身份 → 授权器")
-                    .contains("配置与凭证")
+                    .contains("规则包与账号")
+                    .contains("授权与身份")
+                    .contains("配置与账号凭证")
                     .doesNotContain("绑定或重新绑定");
         }
 
         String noAccountAuth = AuthoringCalls.NO_ACCOUNT_AUTH_PREFIX + "sso 新建账号并填写凭证。不要把口令、Cookie 或令牌发给 AI。";
         assertThat(McpErrors.toolHint("NOT_CONFIGURED", noAccountAuth))
-                .contains("授权与身份 → 授权器")
-                .contains("配置与凭证")
+                .contains("规则包与账号")
+                .contains("授权与身份")
+                .contains("配置与账号凭证")
                 .doesNotContain("绑定或重新绑定");
 
         // 非绑定诊断不能被误分类，尤其是 AUTH_ORIGIN_MISSING 必须继续指向 auth.origins
@@ -224,6 +230,7 @@ class McpErrorsTest {
                 .isEqualTo(dev.hermit.crab.runtime.Authenticators.BindingHint.NONE);
         assertThat(McpErrors.toolHint("NOT_CONFIGURED", dev.hermit.crab.engine.RuleEngine.AUTH_ORIGIN_MISSING))
                 .contains("auth.origins")
+                .contains("配置")
                 .doesNotContain("绑定");
 
         for (String generic : new String[] {

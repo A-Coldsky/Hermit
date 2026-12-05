@@ -3,9 +3,11 @@ import {
   ArrowRight,
   CircleCheckFilled,
   CircleCloseFilled,
+  Clock,
   Delete,
   FolderOpened,
   Refresh,
+  RefreshLeft,
   Upload,
   User,
   WarningFilled,
@@ -18,6 +20,7 @@ import ConchAvatar from '@shared/components/ConchAvatar.vue'
 import KindBadge from '@shared/components/KindBadge.vue'
 import KindShell from '@shared/components/KindShell.vue'
 import HermitMark from '@shared/components/HermitMark.vue'
+import TimeText from '@shared/components/TimeText.vue'
 import { ApiError } from '@shared/http'
 import { formatTime, notifyError } from '@shared/format'
 import {
@@ -37,7 +40,6 @@ import LocalHistoryList from '../components/LocalHistoryList.vue'
 import { formatImportIssue } from '../import-issue'
 import { reefConnectedSeq } from '../reef-guide'
 import { refreshPending } from '../status'
-import { canRollback, previousBlockedNote, type PreviousFields } from '../previous'
 import { disabledReasonOnly } from '../disabled'
 import { updateConch } from '../update'
 
@@ -94,6 +96,7 @@ const grants = ref<LocalOverrideGrant[]>([])
 const rememberChoice = reactive<Record<string, boolean>>({})
 const histories = ref<Record<string, LocalConchHistoryEntry[]>>({})
 const historyErrors = ref<Record<string, string>>({})
+const historyDialog = reactive({ open: false, conch: '' })
 const pendingConflicts = reactive<Record<string, string>>({})
 /** 磁盘已变的 409 会丢掉待确认。卡片随之消失，这句话留在列表上方。 */
 const pendingDropped = ref('')
@@ -254,23 +257,20 @@ function historyOf(conch: string): LocalConchHistoryEntry[] {
   return histories.value[conch] ?? []
 }
 
-function localNames(
-  installed: ConchSummary[],
-  authRows: AuthenticatorView[],
-  brokenRows: LocalConchEntry[],
-): string[] {
+function brokenNames(brokenRows: LocalConchEntry[]): string[] {
   const names = new Set<string>()
-  for (const row of installed) {
-    if (row.source === 'LOCAL') names.add(row.conch)
+  for (const row of brokenRows) {
+    if (!row.ruleDisabled) names.add(row.conch)
   }
-  for (const row of authRows) {
-    if (row.source === 'LOCAL') names.add(row.conch)
-  }
-  for (const row of brokenRows) names.add(row.conch)
   return [...names]
 }
 
 async function loadHistories(names: string[]) {
+  if (!names.length || typeof api.localConchHistory !== 'function') {
+    histories.value = {}
+    historyErrors.value = {}
+    return
+  }
   const entries: Record<string, LocalConchHistoryEntry[]> = {}
   const errors: Record<string, string> = {}
   await Promise.all(names.map(async (conch) => {
@@ -284,6 +284,11 @@ async function loadHistories(names: string[]) {
   }))
   histories.value = entries
   historyErrors.value = errors
+}
+
+function openBrokenHistory(conch: string) {
+  historyDialog.conch = conch
+  historyDialog.open = true
 }
 
 function rememberPending(rows: PendingLocalOverwrite[]) {
@@ -334,7 +339,7 @@ async function load() {
     const nextBroken = local ? local.conches.filter((row) => row.broken) : []
     const nextPending = Array.isArray(pendingResult?.pending) ? pendingResult.pending : []
     grants.value = Array.isArray(grantResult?.grants) ? grantResult.grants : []
-    await loadHistories(localNames(nextConches, nextAuth, nextBroken))
+    await loadHistories(brokenNames(nextBroken))
     conches.value = nextConches
     if (authResult) authenticators.value = nextAuth
     broken.value = nextBroken
@@ -363,10 +368,6 @@ function rejectKey(conch: string) {
 
 function restoreKey(conch: string, id: string) {
   return `restore:${conch}:${id}`
-}
-
-function rollbackKey(conch: string) {
-  return `rollback:${conch}`
 }
 
 function updateKey(conch: string) {
@@ -457,6 +458,7 @@ async function restoreHistory(conch: string, entry: LocalConchHistoryEntry) {
     const done = await api.restoreLocalConch(conch, entry.id)
     ElMessage.success(`已回退 ${conch} 到 v${entry.version}`)
     notifySameSite(conch, done)
+    historyDialog.open = false
     await load()
   } catch (error) {
     notifyError(error)
@@ -497,30 +499,6 @@ function open(row: { conch: string }) {
 function openBroken(row: LocalConchEntry) {
   if (!row.ruleDisabled) return
   void router.push(`/conches/${encodeURIComponent(row.conch)}`)
-}
-
-async function rollbackListed(row: PreviousFields & { conch: string }) {
-  if (!canRollback(row)) return
-  try {
-    await ElMessageBox.confirm(
-      `退回 v${row.previousVersion}。当前版本会留作下一次可退回的版本。`,
-      `退回 ${row.conch}`,
-      { confirmButtonText: '退回', cancelButtonText: '取消', type: 'warning' },
-    )
-  } catch {
-    return
-  }
-  const key = rollbackKey(row.conch)
-  acting.value = key
-  try {
-    await api.rollback(row.conch)
-    ElMessage.success(`已退回 v${row.previousVersion}`)
-    await load()
-  } catch (error) {
-    notifyError(error)
-  } finally {
-    if (acting.value === key) acting.value = null
-  }
 }
 
 async function updateListed(row: ConchSummary) {
@@ -741,21 +719,17 @@ watch(reefConnectedSeq, () => {
             </div>
             <p v-if="row.ruleDisabled && disabledReasonOnly(row.message)" class="broken-reason" data-test="rule-message">{{ disabledReasonOnly(row.message) }}</p>
             <p v-if="row.fixHint" class="broken-reason" data-test="fix-hint">{{ row.fixHint }}</p>
-            <p v-if="previousBlockedNote(row)" class="broken-reason" data-test="previous-note">{{ previousBlockedNote(row) }}</p>
             <p v-if="row.officialOffline" class="offline-note" data-test="official-offline-note">
               当前未连原 Reef<template v-if="row.sourceReefLabel">（{{ row.sourceReefLabel }}）</template>：本机版本仍可调用，暂不同步与上报
             </p>
             <p v-if="row.reefDisabled" class="reef-off-note">Reef 已停用：本机版本仍可调用，但不会再更新</p>
             <p v-else-if="row.updateAvailable" class="update-note">
-              可以更新到 v{{ row.latestVersion }}<template v-if="row.newRequiredCredentials.length">，新版本需要凭证 {{ row.newRequiredCredentials.join('、') }}</template>。进入详情更新
+              可以更新到 v{{ row.latestVersion }}<template v-if="row.newRequiredCredentials.length">，新版本需要凭证 {{ row.newRequiredCredentials.join('、') }}</template>。可点下方「更新」或进入详情查看
             </p>
-            <LocalHistoryList
-              v-if="row.source === 'LOCAL'"
-              :entries="historyOf(row.conch)"
-              :error="historyErrors[row.conch] ?? null"
-              :loading-id="restoreLoadingId(row.conch)"
-              @restore="restoreHistory(row.conch, $event)"
-            />
+            <p v-if="row.updatedAt" class="updated-meta hm-muted" data-test="conch-updated-at">
+              <el-icon><Clock /></el-icon>
+              <span>更新于 <TimeText :value="row.updatedAt" /></span>
+            </p>
           </div>
           <KindShell :kind="row.driver" :size="56" class="hm-kind-water" aria-hidden="true" />
         </div>
@@ -763,16 +737,6 @@ watch(reefConnectedSeq, () => {
           <span v-if="!(row.ruleDisabled && row.capabilityCount === 0)"><b class="num">{{ row.capabilityCount }}</b> 个能力</span>
           <span><b class="num">{{ row.accountCount }}</b> 个账号</span>
           <span class="spacer" />
-          <el-button
-            v-if="canRollback(row)"
-            link
-            type="primary"
-            class="card-action"
-            data-test="rollback"
-            :loading="acting === rollbackKey(row.conch)"
-            @click.stop="rollbackListed(row)"
-            @keyup.enter.stop
-          >退回 v{{ row.previousVersion }}</el-button>
           <el-button
             v-if="row.updateAvailable"
             link
@@ -836,7 +800,6 @@ watch(reefConnectedSeq, () => {
             </div>
             <p v-if="row.ruleDisabled && disabledReasonOnly(row.message)" class="broken-reason" data-test="rule-message">{{ disabledReasonOnly(row.message) }}</p>
             <p v-if="row.fixHint" class="broken-reason" data-test="fix-hint">{{ row.fixHint }}</p>
-            <p v-if="previousBlockedNote(row)" class="broken-reason" data-test="previous-note">{{ previousBlockedNote(row) }}</p>
             <p v-if="row.officialOffline" class="offline-note" data-test="official-offline-note">
               当前未连原 Reef<template v-if="row.sourceReefLabel">（{{ row.sourceReefLabel }}）</template>：本机版本仍可使用，暂不同步与上报
             </p>
@@ -844,13 +807,10 @@ watch(reefConnectedSeq, () => {
             <p v-else-if="row.updateAvailable" class="update-note">
               可以更新到 v{{ row.latestVersion }}<template v-if="row.newRequiredCredentials?.length">，新版本需要凭证 {{ row.newRequiredCredentials.join('、') }}</template>。更新后绑到它的业务包都用新版本登录。
             </p>
-            <LocalHistoryList
-              v-if="row.source === 'LOCAL'"
-              :entries="historyOf(row.conch)"
-              :error="historyErrors[row.conch] ?? null"
-              :loading-id="restoreLoadingId(row.conch)"
-              @restore="restoreHistory(row.conch, $event)"
-            />
+            <p v-if="row.updatedAt" class="updated-meta hm-muted" data-test="conch-updated-at">
+              <el-icon><Clock /></el-icon>
+              <span>更新于 <TimeText :value="row.updatedAt" /></span>
+            </p>
           </div>
           <KindShell kind="auth" :size="56" class="hm-kind-water" aria-hidden="true" />
         </div>
@@ -858,16 +818,6 @@ watch(reefConnectedSeq, () => {
           <span><b class="num">{{ row.accountCount ?? row.accounts.length }}</b> 个账号</span>
           <span><b class="num">{{ consumerCount(row) }}</b> 个业务包在用</span>
           <span class="spacer" />
-          <el-button
-            v-if="canRollback(row)"
-            link
-            type="primary"
-            class="card-action"
-            data-test="rollback"
-            :loading="acting === rollbackKey(row.conch)"
-            @click.stop="rollbackListed(row)"
-            @keyup.enter.stop
-          >退回 v{{ row.previousVersion }}</el-button>
           <el-button
             v-if="row.updateAvailable"
             link
@@ -909,15 +859,21 @@ watch(reefConnectedSeq, () => {
             {{ row.ruleDisabled ? disabledReasonOnly(row.reason) : row.reason }}
           </p>
           <p v-if="row.fixHint" class="broken-reason" data-test="fix-hint">{{ row.fixHint }}</p>
-          <LocalHistoryList
-            :entries="historyOf(row.conch)"
-            :error="historyErrors[row.conch] ?? null"
-            :loading-id="restoreLoadingId(row.conch)"
-            @restore="restoreHistory(row.conch, $event)"
-          />
+          <p v-if="row.updatedAt" class="updated-meta hm-muted" data-test="conch-updated-at">
+            <el-icon><Clock /></el-icon>
+            <span>更新于 <TimeText :value="row.updatedAt" /></span>
+          </p>
         </div>
         <div class="foot hm-muted">
           <span class="spacer" />
+          <el-button
+            v-if="!row.ruleDisabled && (historyOf(row.conch).length || historyErrors[row.conch])"
+            size="small"
+            :icon="RefreshLeft"
+            data-test="broken-history-btn"
+            @click.stop="openBrokenHistory(row.conch)"
+            @keyup.enter.stop
+          >历史版本{{ historyOf(row.conch).length ? `（${historyOf(row.conch).length}）` : '' }}</el-button>
           <el-button
             type="danger"
             plain
@@ -942,6 +898,20 @@ watch(reefConnectedSeq, () => {
       <span v-else-if="tab === 'reef'">还没有订阅规则包。到<router-link to="/catalog">可订阅规则包</router-link>订阅 Reef 上的规则包</span>
       <span v-else>还没有本地规则包。可以导入本地规则包</span>
     </div>
+
+    <el-dialog v-model="historyDialog.open" :title="`历史版本 · ${historyDialog.conch}`" width="min(520px, 94vw)" data-test="broken-history-dialog">
+      <LocalHistoryList
+        v-if="historyDialog.conch"
+        :entries="historyOf(historyDialog.conch)"
+        :error="historyErrors[historyDialog.conch] ?? null"
+        :loading-id="restoreLoadingId(historyDialog.conch)"
+        :show-title="false"
+        @restore="restoreHistory(historyDialog.conch, $event)"
+      />
+      <template #footer>
+        <el-button @click="historyDialog.open = false">关闭</el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="report.open" :title="report.title" width="600px">
       <p v-if="report.summary" class="summary">{{ report.summary }}</p>
@@ -1000,9 +970,17 @@ watch(reefConnectedSeq, () => {
   margin-bottom: 16px;
 }
 
-/* 卡片上的「退回」「更新到」和正文同一字号。 */
+/* 卡片上的「更新到」和正文同一字号。 */
 .card-action {
   font-size: 12.5px;
+}
+
+.updated-meta {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
 }
 
 .filters {

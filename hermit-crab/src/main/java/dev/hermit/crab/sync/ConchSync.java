@@ -305,7 +305,7 @@ public final class ConchSync {
             }
             if (sourceTracker.isFromOtherReef(conch)) {
                 throw new SubscriptionException(409, ErrorCode.CONFLICT,
-                        "本机已安装另一台 Reef 的同名规则包，请先在「规则包与账号」退订旧包后再订阅。");
+                        "本机已安装另一台 Reef 的同名规则包，请先在「规则包与账号」进入该包详情点击「取消订阅」后再订阅。");
             }
             boolean already = subscriptions.contains(conch);
             refreshCatalog();

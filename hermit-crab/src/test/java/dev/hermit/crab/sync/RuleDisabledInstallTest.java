@@ -507,25 +507,33 @@ class RuleDisabledInstallTest {
                 JsonNode detail = data(send(http, server.port(), "GET", "/console/api/conches/legacy_oa", null));
                 assertThat(detail.path("version").asText()).isEqualTo("1.0.0");
                 assertThat(detail.path("ruleDisabled").asBoolean()).isFalse();
+                assertThat(detail.path("updatedAt").asText()).isNotBlank();
+                java.time.Instant.parse(detail.path("updatedAt").asText());
                 assertThat(detail.path("previousVersion").asText()).isEqualTo("1.0.1");
                 assertThat(detail.path("previousDisabled").asBoolean()).isTrue();
                 assertThat(detail.path("previousPresent").asBoolean()).isTrue();
+                assertThat(detail.path("previousUpdatedAt").asText()).isNotBlank();
+                java.time.Instant.parse(detail.path("previousUpdatedAt").asText());
                 JsonNode listed = data(send(http, server.port(), "GET", "/console/api/conches", null))
                         .path("conches").get(0);
                 assertThat(listed.path("conch").asText()).isEqualTo("legacy_oa");
+                assertThat(listed.path("updatedAt").asText()).isNotBlank();
                 assertThat(listed.path("previousVersion").asText()).isEqualTo("1.0.1");
                 assertThat(listed.path("previousDisabled").asBoolean()).isTrue();
                 assertThat(listed.path("previousPresent").asBoolean()).isTrue();
+                assertThat(listed.path("previousUpdatedAt").asText()).isNotBlank();
 
                 Files.delete(new CrabPaths(home).conches().resolve("legacy_oa/1.0.1/package.zip"));
                 JsonNode missing = data(send(http, server.port(), "GET", "/console/api/conches/legacy_oa", null));
                 assertThat(missing.path("previousVersion").asText()).isEqualTo("1.0.1");
                 assertThat(missing.path("previousDisabled").asBoolean()).isFalse();
                 assertThat(missing.path("previousPresent").asBoolean()).isFalse();
+                assertThat(missing.path("previousUpdatedAt").isNull()).isTrue();
                 JsonNode missingList = data(send(http, server.port(), "GET", "/console/api/conches", null))
                         .path("conches").get(0);
                 assertThat(missingList.path("previousPresent").asBoolean()).isFalse();
                 assertThat(missingList.path("previousDisabled").asBoolean()).isFalse();
+                assertThat(missingList.path("previousUpdatedAt").isNull()).isTrue();
                 HttpResponse<String> blocked = send(
                         http, server.port(), "POST", "/console/api/conches/legacy_oa/rollback", "{}");
                 assertThat(blocked.statusCode()).isEqualTo(409);

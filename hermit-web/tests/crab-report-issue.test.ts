@@ -181,7 +181,7 @@ describe('Crab 控制台主动向规则作者反馈与脱敏诊断复制', () =>
     })
     crab.callIssuePreview.mockResolvedValue({
       canReport: false,
-      reason: '当前未连接 Reef 服务，请先在「Reef 连接」配置连接后再提交',
+      reason: '当前未连接 Reef 服务，请先在「系统设置 → 连接 Reef」配置连接后再提交',
       alreadyReported: false,
       reportedIssueId: null,
       payload: null,

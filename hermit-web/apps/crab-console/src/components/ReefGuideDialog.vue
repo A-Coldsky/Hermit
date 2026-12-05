@@ -163,7 +163,7 @@ function onDialogClose() {
               v-model="text"
               type="textarea"
               :rows="5"
-              placeholder="把 Reef「我的令牌」里复制的初始化 JSON 整份粘贴到这里，或点右上角选择文件"
+              placeholder="把 Reef「我的令牌」里复制的初始化 JSON 整份粘贴到这里，或点右上角「选择 JSON 文件」"
               class="mono guide-textarea"
               data-test="reef-guide-text"
             />
@@ -195,7 +195,7 @@ function onDialogClose() {
             data-test="reef-guide-goto"
             @click="goToReefPage"
           >
-            前往「连接 Reef」页
+            前往「系统设置 → 连接 Reef」
             <el-icon class="reentry-arrow"><ArrowRight /></el-icon>
           </el-button>
         </div>

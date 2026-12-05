@@ -376,7 +376,9 @@ class ConchSubmissionApiTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of("yaml", authYaml, "note", "静态令牌尝试"))))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
+                .andExpect(jsonPath("$.error.code").value("FORBIDDEN"))
+                .andExpect(jsonPath("$.error.message").value(org.hamcrest.Matchers.containsString("Reef「我的令牌」")))
+                .andExpect(jsonPath("$.error.message").value(org.hamcrest.Matchers.containsString("Crab 控制台「系统设置 → 连接 Reef」")));
 
         // Alice 生成个人归属的数据库 Agent 令牌
         MvcResult issuedRes = mockMvc.perform(post("/api/admin/tokens")

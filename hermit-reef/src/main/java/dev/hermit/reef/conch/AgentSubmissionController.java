@@ -24,7 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/agent/submissions")
 public class AgentSubmissionController {
 
-    static final String OWNER_REQUIRED = "当前连接令牌为无归属用户的静态令牌，无法提交审批；请在 Reef 个人设置生成个人连接令牌重新连接";
+    static final String OWNER_REQUIRED = "当前连接令牌为无归属用户的静态令牌，无法提交审批；请在 Reef「我的令牌」生成个人连接令牌，再到 Crab 控制台「系统设置 → 连接 Reef」重新连接";
     /** 允许 1 MiB YAML 经高密度 JSON 转义并附带审批备注，同时阻断无界 chunked 灌包。 */
     static final int MAX_BODY_BYTES = ConchPaths.MAX_UPLOAD_BYTES * 3;
 

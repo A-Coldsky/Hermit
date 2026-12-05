@@ -239,10 +239,10 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
         <article class="hm-card step-block">
           <div class="step-header">
             <span class="step-index">步骤 1</span>
-            <h3>查看 Reef 首页「公共公告」并下载 Crab 可执行 JAR</h3>
+            <h3>查看 Reef「概览」页「公共公告」并下载 Crab 可执行 JAR</h3>
           </div>
           <p class="step-text">
-            登录 Reef 后，首页顶部的「公共公告」会第一时间同步团队的客户端更新、维护窗口和规则变更。
+            登录 Reef 后，「概览」页顶部的「公共公告」会第一时间同步团队的客户端更新、维护窗口和规则变更。
             确认后进入左侧「下载 Crab」页面，直接下载独立可执行的 <code class="mono">hermit-crab-*-all.jar</code>。
           </p>
           <div class="shot-grid cols-2">
@@ -253,7 +253,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
                 :initial-index="0"
                 fit="cover"
                 class="shot-img"
-                alt="Reef 首页公共公告与概览截图"
+                alt="Reef 概览页公共公告与概览截图"
               />
               <figcaption>
                 <span>Reef 概览页：置顶公共公告与运行总览</span>
@@ -314,7 +314,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
             <h3>一次性导入初始化 JSON，连接 Reef</h3>
           </div>
           <p class="step-text">
-            在 Reef 左侧「我的令牌」新建一个令牌，复制或下载页面生成的<strong>初始化 JSON</strong>（内含 Reef
+            在 Reef 左侧「我的令牌」点击「生成令牌」，复制或下载页面生成的<strong>初始化 JSON</strong>（内含 Reef
             地址、同步令牌和 Ed25519 公钥）。随后在浏览器打开本机 Crab 控制台
             <code class="mono">http://127.0.0.1:7777/console/</code>，进入「系统设置 → 连接 Reef」粘贴导入即可完成双向对接。
           </p>
@@ -411,7 +411,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
             <h3>按最小权限创建 API Key 并接入 MCP / OpenAPI</h3>
           </div>
           <p class="step-text">
-            进入 Crab「API Key」点击「创建 API Key」，建议为 AI 工具勾选<strong>仅只读能力</strong>并限定允许访问的规则包
+            进入 Crab「API Key」点击「创建 API Key」，建议保持勾选<strong>只允许调用只读能力</strong>（默认已勾选）并限定允许访问的规则包
             （如只开放 <code class="mono">demo_oa</code>），避免 AI 误触发审批或删除操作。创建后既可以直接复制页面内置的
             「Agent 接入提示词」发给 AI，也可以手动填入以下配置：
           </p>
@@ -536,11 +536,11 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
         <article class="hm-card step-block">
           <div class="step-header">
             <span class="step-index">步骤 2</span>
-            <h3>本机试跑与导出 YAML（或参考最小模板手写）</h3>
+            <h3>本机试跑与提交 / 导出 YAML（或参考最小模板手写）</h3>
           </div>
           <p class="step-text">
             无论是 AI 通过 MCP 保存还是在 Crab「规则包与账号」手动导入本地 YAML，都可以先配置本机测试账号并在开发者模式下试跑、查看每步请求与提取结果；
-            验证无误后在规则包详情页点击「导出 YAML」。下面是一份可直接通过校验的最小示例模板：
+            验证无误后可在规则包详情页直接点击「提交到 Reef 审批」（已连接 Reef 时），或点击「导出 YAML」手动上传。下面是一份可直接通过校验的最小示例模板：
           </p>
           <div class="code-card">
             <div class="code-head">
@@ -573,7 +573,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
               alt="Reef 规则审批详情抽屉截图"
             />
             <figcaption>
-              <span>Reef「规则审批」抽屉：展示版本 Diff、警告明细、YAML 原文与批准发布 / 驳回按钮</span>
+              <span>Reef「规则审批」抽屉：展示版本 Diff、警告明细、YAML 原文与「批准并发布」/「驳回」按钮</span>
               <el-icon><ZoomIn /></el-icon>
             </figcaption>
           </figure>

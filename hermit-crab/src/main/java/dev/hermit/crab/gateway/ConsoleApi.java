@@ -1,7 +1,11 @@
 package dev.hermit.crab.gateway;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -236,6 +240,7 @@ final class ConsoleApi {
             putReefDisabled(runtime, source, doc.conch(), row);
             putUpdateFields(catalog.get(doc.conch()), row);
             putPrevious(runtime, doc.conch(), row);
+            row.put("updatedAt", conchUpdatedAt(runtime, source, doc.conch(), doc.version().toString()));
             rows.add(row);
         }
         appendDisabled(runtime, rows);
@@ -320,6 +325,7 @@ final class ConsoleApi {
         putReefDisabled(runtime, source, doc.conch(), body);
         putUpdateFields(catalogByName(runtime).get(doc.conch()), body);
         putPrevious(runtime, doc.conch(), body);
+        body.put("updatedAt", conchUpdatedAt(runtime, source, doc.conch(), doc.version().toString()));
         body.put("isAuthenticator", AuthenticatorChecks.isAuthenticator(doc));
         if (AuthenticatorChecks.uses(doc)) {
             LinkedHashMap<String, Object> use = new LinkedHashMap<>();
@@ -370,6 +376,8 @@ final class ConsoleApi {
         body.put("previousVersion", null);
         body.put("previousDisabled", false);
         body.put("previousPresent", false);
+        body.put("previousUpdatedAt", null);
+        body.put("updatedAt", null);
         return body;
     }
 
@@ -407,6 +415,10 @@ final class ConsoleApi {
         body.put("previousVersion", disabled.previousVersion());
         body.put("previousDisabled", disabled.previousDisabled());
         body.put("previousPresent", disabled.previousPresent());
+        body.put("previousUpdatedAt", disabled.previousPresent()
+                ? officialVersionUpdatedAt(runtime, disabled.conch(), disabled.previousVersion())
+                : null);
+        body.put("updatedAt", conchUpdatedAt(runtime, Origin.OFFICIAL, disabled.conch(), disabled.version()));
         body.put("fixHint", disabled.fixHint());
         ConchCatalog.Entry row = catalogByName(runtime).get(disabled.conch());
         body.put("updateAvailable", row != null && row.updateAvailable());
@@ -476,6 +488,10 @@ final class ConsoleApi {
         row.put("previousVersion", disabled.previousVersion());
         row.put("previousDisabled", disabled.previousDisabled());
         row.put("previousPresent", disabled.previousPresent());
+        row.put("previousUpdatedAt", disabled.previousPresent()
+                ? officialVersionUpdatedAt(runtime, disabled.conch(), disabled.previousVersion())
+                : null);
+        row.put("updatedAt", conchUpdatedAt(runtime, Origin.OFFICIAL, disabled.conch(), disabled.version()));
         row.put("fixHint", disabled.fixHint());
         return row;
     }
@@ -528,6 +544,8 @@ final class ConsoleApi {
         body.put("previousVersion", null);
         body.put("previousDisabled", false);
         body.put("previousPresent", false);
+        body.put("previousUpdatedAt", null);
+        body.put("updatedAt", localFileUpdatedAt(runtime, pkg.file()));
         body.put("fixHint", RuleDisabled.fixHint(true, false));
         body.put("updateAvailable", false);
         body.put("latestVersion", null);
@@ -646,6 +664,85 @@ final class ConsoleApi {
         row.put("previousVersion", previous.version());
         row.put("previousDisabled", previous.disabled());
         row.put("previousPresent", previous.present());
+        row.put("previousUpdatedAt", previous.present()
+                ? officialVersionUpdatedAt(runtime, conch, previous.version())
+                : null);
+    }
+
+    /**
+     * 读取规则包在本机的最近更新/安装时间（ISO-8601）：
+     * 本地包取 {@code local-conches/{conch}.yaml} 的修改时间；
+     * 正式包优先取 {@code conches/{conch}/current} 的修改时间（覆盖订阅、更新、修复与退回），
+     * 缺失时回退到当前版本 {@code package.zip} 的修改时间。全程拒绝符号链接与路径穿越。
+     */
+    private static String conchUpdatedAt(CrabRuntime runtime, Origin source, String conch, String version) {
+        if (runtime == null || runtime.paths() == null || !safePathSegment(conch)) {
+            return null;
+        }
+        if (source == Origin.LOCAL) {
+            return localFileUpdatedAt(runtime, conch + ".yaml");
+        }
+        Path root = runtime.paths().conches();
+        String currentTime = fileModifiedIso(root, root.resolve(conch).resolve("current"));
+        if (currentTime != null) {
+            return currentTime;
+        }
+        return officialVersionUpdatedAt(runtime, conch, version);
+    }
+
+    private static String officialVersionUpdatedAt(CrabRuntime runtime, String conch, String version) {
+        if (runtime == null || runtime.paths() == null || !safePathSegment(conch) || !safePathSegment(version)) {
+            return null;
+        }
+        Path root = runtime.paths().conches();
+        return fileModifiedIso(root, root.resolve(conch).resolve(version).resolve("package.zip"));
+    }
+
+    private static String localFileUpdatedAt(CrabRuntime runtime, String fileName) {
+        if (runtime == null || runtime.paths() == null || !safePathSegment(fileName)) {
+            return null;
+        }
+        Path root = runtime.paths().localConches();
+        return fileModifiedIso(root, root.resolve(fileName));
+    }
+
+    private static String fileModifiedIso(Path root, Path target) {
+        if (root == null || target == null) {
+            return null;
+        }
+        Path normRoot = root.toAbsolutePath().normalize();
+        Path normTarget = target.toAbsolutePath().normalize();
+        if (!normTarget.startsWith(normRoot) || normTarget.equals(normRoot)) {
+            return null;
+        }
+        Path cursor = normRoot;
+        for (Path segment : normRoot.relativize(normTarget)) {
+            cursor = cursor.resolve(segment);
+            if (Files.isSymbolicLink(cursor)) {
+                return null;
+            }
+        }
+        if (!Files.isRegularFile(normTarget, LinkOption.NOFOLLOW_LINKS)) {
+            return null;
+        }
+        try {
+            return Files.getLastModifiedTime(normTarget, LinkOption.NOFOLLOW_LINKS).toInstant().toString();
+        } catch (IOException ex) {
+            return null;
+        }
+    }
+
+    private static boolean safePathSegment(String value) {
+        if (value == null || value.isEmpty() || value.length() > 128 || ".".equals(value) || "..".equals(value)) {
+            return false;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '/' || c == '\\' || c == '\0' || Character.isISOControl(c)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static void putRuleHint(CrabRuntime runtime, String conch, Map<String, Object> row) {
@@ -854,7 +951,9 @@ final class ConsoleApi {
                 row.put("previousVersion", null);
                 row.put("previousDisabled", false);
                 row.put("previousPresent", false);
+                row.put("previousUpdatedAt", null);
             }
+            row.put("updatedAt", conchUpdatedAt(runtime, source, doc.conch(), doc.version().toString()));
             ArrayList<Map<String, Object>> accounts = new ArrayList<>();
             for (Account account : accountList) {
                 LinkedHashMap<String, Object> entry = new LinkedHashMap<>();
@@ -941,6 +1040,10 @@ final class ConsoleApi {
         row.put("previousVersion", disabled.previousVersion());
         row.put("previousDisabled", disabled.previousDisabled());
         row.put("previousPresent", disabled.previousPresent());
+        row.put("previousUpdatedAt", disabled.previousPresent()
+                ? officialVersionUpdatedAt(runtime, disabled.conch(), disabled.previousVersion())
+                : null);
+        row.put("updatedAt", conchUpdatedAt(runtime, Origin.OFFICIAL, disabled.conch(), disabled.version()));
         row.put("accounts", List.of());
         return row;
     }
@@ -1468,7 +1571,11 @@ final class ConsoleApi {
     private static void calls(CrabRuntime runtime, Context ctx) {
         int limit = limit(ctx);
         List<CallLogStore.CallSummary> rows = runtime.callLogs().list(
-                ctx.queryParam("conch"), ctx.queryParam("action"), ctx.queryParam("channel"), limit);
+                ctx.queryParam("conch"),
+                ctx.queryParam("action"),
+                ctx.queryParam("channel"),
+                ctx.queryParam("traceId"),
+                limit);
         ArrayList<Map<String, Object>> calls = new ArrayList<>();
         for (CallLogStore.CallSummary row : rows) {
             calls.add(summary(row));
@@ -2592,6 +2699,7 @@ final class ConsoleApi {
             row.put("conch", pkg.conch());
             row.put("file", pkg.file());
             row.put("version", pkg.version());
+            row.put("updatedAt", localFileUpdatedAt(runtime, pkg.file()));
             row.put("driver", readable == null ? null : driver(readable));
             row.put("loaded", pkg.loaded());
             row.put("active", pkg.loaded() && runtime.registry().origin(pkg.conch()) == Origin.LOCAL);

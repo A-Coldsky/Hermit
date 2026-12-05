@@ -331,8 +331,8 @@ public final class TransportFailure {
             case REFUSED -> refusedMessage(name, port, failure);
             case TIMEOUT -> "上游超时";
             case TLS_UNTRUSTED -> "上游证书不受信任：颁发者 " + issuer(record)
-                    + "。可在控制台「HTTPS 信任」导入这个颁发者的根证书，或信任这张证书";
-            case TLS_INTERMEDIATE -> "上游没有发送中间证书：请把颁发者 " + issuer(record) + " 的证书导入「HTTPS 信任」";
+                    + "。可在控制台「系统设置 → HTTPS 信任」导入这个颁发者的根证书，或信任这张证书";
+            case TLS_INTERMEDIATE -> "上游没有发送中间证书：请把颁发者 " + issuer(record) + " 的证书导入控制台「系统设置 → HTTPS 信任」";
             case TLS_HOSTNAME -> name.isEmpty() ? "上游证书与主机名不符" : "上游证书与主机名 " + name + " 不符";
             case TLS_EXPIRED -> expiryMessage(record, failure);
             case TLS_PROTOCOL -> "对方只支持 TLS 1.0/1.1 等旧协议，Crab 默认不连。";

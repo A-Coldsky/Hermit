@@ -58,6 +58,67 @@ describe('Crab 调用记录', () => {
     await flushPromises()
     expect(wrapper.findComponent({ name: 'ElDrawer' }).props('size')).toBe('min(560px, 100vw)')
   })
+
+  it('支持按 traceId 搜索调用记录，列表展示追踪编号，无列表命中时可直接按该编号打开详情', async () => {
+    crab.calls.mockResolvedValueOnce({
+      calls: [
+        {
+          traceId: 'trace-abc-999',
+          at: '2026-12-01T00:00:00Z',
+          origin: 'OFFICIAL',
+          source: 'REEF',
+          channel: 'HTTP',
+          conch: 'legacy_oa',
+          action: 'list_todo',
+          account: 'zhangsan',
+          conchVersion: '1.0.0',
+          success: true,
+          errorCode: null,
+          errorMessage: null,
+          durationMs: 42,
+          apiKeyId: null,
+        },
+      ],
+    })
+    const wrapper = await mountPage(CallsView)
+    await flushPromises()
+    expect(wrapper.text()).toContain('trace-abc-999')
+
+    crab.calls.mockResolvedValueOnce({ calls: [] })
+    const input = wrapper.get('[data-test="trace-filter"]')
+    await input.setValue('dev-trace-only-1')
+    await wrapper.get('[data-test="search-calls"]').trigger('click')
+    await flushPromises()
+
+    expect(crab.calls).toHaveBeenLastCalledWith(
+      expect.objectContaining({ traceId: 'dev-trace-only-1' }),
+    )
+    expect(wrapper.get('[data-test="empty-trace"]').text()).toContain('按该编号直接查看追踪详情')
+
+    crab.call.mockResolvedValueOnce({
+      traceId: 'dev-trace-only-1',
+      at: '2026-12-01T00:01:00Z',
+      origin: 'LOCAL',
+      source: 'LOCAL',
+      channel: 'CONSOLE',
+      conch: 'local_oa',
+      action: 'test_login',
+      account: 'alice',
+      conchVersion: '1.0.0',
+      success: true,
+      errorCode: null,
+      errorMessage: null,
+      durationMs: 18,
+      apiKeyId: null,
+      steps: [],
+      devTrace: null,
+    })
+    await wrapper.get('[data-test="open-searched-trace"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.vm.$route.query.trace).toBe('dev-trace-only-1')
+    expect(crab.call).toHaveBeenCalledWith('dev-trace-only-1')
+    wrapper.unmount()
+  })
 })
 
 describe('Crab API Keys', () => {

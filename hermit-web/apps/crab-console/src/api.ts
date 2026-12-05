@@ -111,6 +111,10 @@ export interface ConchSummary {
   previousDisabled?: boolean
   /** 上一版的 package.zip 还在本机。没有这个字段时，页面按不能退回处理。 */
   previousPresent?: boolean
+  /** 上一版包文件的修改时间，ISO-8601。文件不在时为 null。 */
+  previousUpdatedAt?: string | null
+  /** 当前生效版本在本机的最近更新/安装时间，ISO-8601。 */
+  updatedAt?: string | null
   fixHint?: string | null
   /** 正式包所属 Reef 未连接或与当前 Reef 公钥不同：本机验签通过仍可离线调用，不同步也不上报。 */
   officialOffline?: boolean
@@ -261,6 +265,10 @@ export interface ConchDetail {
   previousDisabled?: boolean
   /** 上一版的 package.zip 还在本机。没有这个字段时，页面按不能退回处理。 */
   previousPresent?: boolean
+  /** 上一版包文件的修改时间，ISO-8601。文件不在时为 null。 */
+  previousUpdatedAt?: string | null
+  /** 当前生效版本在本机的最近更新/安装时间，ISO-8601。 */
+  updatedAt?: string | null
   /** 下一步。正式包是更新、退回或等发布方出新版，本地规则包是到「规则包与账号」重新导入。 */
   fixHint?: string | null
   /** 正式包所属 Reef 未连接或与当前 Reef 公钥不同：本机验签通过仍可离线调用，不同步也不上报。 */
@@ -372,6 +380,8 @@ export interface AuthenticatorView {
   previousVersion?: string | null
   previousDisabled?: boolean
   previousPresent?: boolean
+  previousUpdatedAt?: string | null
+  updatedAt?: string | null
   updateAvailable: boolean
   latestVersion: string | null
   newRequiredCredentials: string[]
@@ -1015,6 +1025,8 @@ export interface LocalConchEntry {
   file: string
   /** 已载入的版本。坏包为 null，不表示已安装。 */
   version: string | null
+  /** 文件最近修改时间，ISO-8601。 */
+  updatedAt?: string | null
   /** 能解析出文档时为 `http`、`mcp` 或 `auth`；解析失败时为 null。 */
   driver?: string | null
   loaded: boolean
@@ -1329,9 +1341,9 @@ export const api = {
 
   /**
    * `action` 可以是能力名，或 `conch.action`（按第一个 `.` 拆开）。与 `conch` 同时给出且包名不同时，接口返回 400。
-   * `channel` 为 `HTTP`、`MCP` 或 `CONSOLE`。不传 `limit` 时服务端默认 100，最大 500。
+   * `channel` 为 `HTTP`、`MCP` 或 `CONSOLE`。`traceId` 支持完整或前缀/子串不区分大小写匹配。不传 `limit` 时服务端默认 100，最大 500。
    */
-  calls: (query: { conch?: string; action?: string; channel?: 'HTTP' | 'MCP' | 'CONSOLE'; limit?: number }) =>
+  calls: (query: { conch?: string; action?: string; channel?: 'HTTP' | 'MCP' | 'CONSOLE'; traceId?: string; limit?: number }) =>
     http.get<{ calls: CallSummary[] }>(`${base}/calls`, query),
   audit: (query: { conch?: string; account?: string; page?: number; limit?: number } = {}) =>
     http.get<ConfigAuditPage>(`${base}/audit`, query),

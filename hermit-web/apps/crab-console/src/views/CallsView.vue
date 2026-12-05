@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import TimeText from '@shared/components/TimeText.vue'
-import { CopyDocument, Refresh, Warning } from '@element-plus/icons-vue'
+import { CopyDocument, Refresh, Search, Warning } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -23,6 +23,7 @@ const filter = reactive({
   conch: '',
   action: '',
   channel: '' as '' | CallSummary['channel'],
+  traceId: '',
   limit: 100,
   failedOnly: route.query.failed === '1',
 })
@@ -175,12 +176,17 @@ async function load() {
   const seq = ++loadSeq
   loading.value = true
   try {
-    const result = await api.calls({
+    const trace = filter.traceId.trim()
+    const query: Parameters<typeof api.calls>[0] = {
       conch: filter.conch || undefined,
       action: filter.action.trim() || undefined,
       channel: filter.channel || undefined,
       limit: filter.limit,
-    })
+    }
+    if (trace) {
+      query.traceId = trace
+    }
+    const result = await api.calls(query)
     if (seq !== loadSeq) return
     calls.value = result.calls
     loadFailed.value = false
@@ -191,6 +197,12 @@ async function load() {
   } finally {
     if (seq === loadSeq) loading.value = false
   }
+}
+
+function openSearchedTrace() {
+  const id = filter.traceId.trim()
+  if (!id) return
+  void router.replace({ query: { ...route.query, trace: id } })
 }
 
 async function openTrace(traceId: string) {
@@ -352,6 +364,15 @@ onMounted(async () => {
           <el-option v-for="s in conches" :key="s.conch" :label="s.conch" :value="s.conch" />
         </el-select>
         <el-input v-model="filter.action" placeholder="能力名" clearable class="pick" @keyup.enter="load" @clear="load" />
+        <el-input
+          v-model="filter.traceId"
+          placeholder="追踪编号 traceId"
+          clearable
+          class="pick trace-pick"
+          data-test="trace-filter"
+          @keyup.enter="load"
+          @clear="load"
+        />
         <el-select v-model="filter.channel" placeholder="全部渠道" clearable class="limit" data-test="channel-filter">
           <el-option v-for="(label, key) in channelLabels" :key="key" :label="label" :value="key" />
         </el-select>
@@ -359,6 +380,7 @@ onMounted(async () => {
           <el-option v-for="n in [50, 100, 200, 500]" :key="n" :label="`最近 ${n} 条`" :value="n" />
         </el-select>
         <el-checkbox v-model="filter.failedOnly">只看失败</el-checkbox>
+        <el-button :icon="Search" data-test="search-calls" @click="load">查询</el-button>
       </div>
 
       <div v-if="summary.total" class="summary">
@@ -370,29 +392,56 @@ onMounted(async () => {
       </div>
 
       <el-table v-loading="loading" :data="paged" row-class-name="clickable" @row-click="onRow">
-        <template #empty>{{ loading ? '' : loadFailed ? '没有读到调用记录' : '没有调用记录' }}</template>
-        <el-table-column label="时间" width="230">
+        <template #empty>
+          <span v-if="loading" />
+          <span v-else-if="loadFailed">没有读到调用记录</span>
+          <div v-else-if="filter.traceId.trim()" class="empty-trace" data-test="empty-trace">
+            <span>没有匹配的调用记录</span>
+            <el-button
+              link
+              type="primary"
+              data-test="open-searched-trace"
+              @click="openSearchedTrace"
+            >按该编号直接查看追踪详情</el-button>
+          </div>
+          <span v-else>没有调用记录</span>
+        </template>
+        <el-table-column label="时间" width="210">
           <template #default="{ row }"><TimeText :value="row.at" /></template>
         </el-table-column>
-        <el-table-column label="结果" width="90">
+        <el-table-column label="结果" width="84">
           <template #default="{ row }">
             <span class="result" :class="row.success ? 'ok' : 'bad'"><i />{{ row.success ? '成功' : '失败' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="能力" min-width="200">
+        <el-table-column label="能力" min-width="190">
           <template #default="{ row }">
             <span class="mono">{{ row.conch }}.{{ row.action }}</span>
             <span class="mono hm-muted"> v{{ row.conchVersion }}</span>
             <el-tag v-if="row.source === 'LOCAL'" type="info" effect="plain" size="small" class="local">本地</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="渠道" width="100">
+        <el-table-column label="追踪编号" width="150">
+          <template #default="{ row }">
+            <span class="trace-cell" @click.stop>
+              <span class="mono trace-id" :title="row.traceId">{{ row.traceId }}</span>
+              <el-button
+                link
+                size="small"
+                :icon="CopyDocument"
+                title="复制 traceId"
+                @click="copyText(row.traceId, 'traceId 已复制')"
+              />
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="渠道" width="90">
           <template #default="{ row }">{{ channelLabels[row.channel] ?? row.channel ?? '—' }}</template>
         </el-table-column>
-        <el-table-column label="账号" width="120">
+        <el-table-column label="账号" width="110">
           <template #default="{ row }"><span class="mono">{{ row.account ?? '—' }}</span></template>
         </el-table-column>
-        <el-table-column label="耗时" width="150">
+        <el-table-column label="耗时" width="140">
           <template #default="{ row }">
             <div class="dur">
               <span class="bar"><span :class="{ slow: row.durationMs >= 1000 }" :style="{ width: `${(row.durationMs / slowest) * 100}%` }" /></span>
@@ -400,7 +449,7 @@ onMounted(async () => {
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="错误" min-width="220" show-overflow-tooltip>
+        <el-table-column label="错误" min-width="200" show-overflow-tooltip>
           <template #default="{ row }">
             <template v-if="!row.success">
               <span class="err">{{ errorCodeLabels[row.errorCode ?? ''] ?? row.errorCode }}</span>
@@ -654,8 +703,34 @@ onMounted(async () => {
   width: 200px;
 }
 
+.trace-pick {
+  width: 220px;
+}
+
 .limit {
   width: 140px;
+}
+
+.trace-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.trace-id {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+
+.empty-trace {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
 }
 
 .err {

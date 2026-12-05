@@ -123,7 +123,7 @@ final class AuthoringCalls {
     static final String OMIT_SCHEMAS_NOTE_SUFFIX =
             "（已省略 MCP 工具 schema；修改分组或只读/敏感等元数据请直接用 hermit_dev__mcp_configure 原地更新，切勿将省略了 schema 的 YAML 传给 hermit_dev__save_local。）";
     static final String NO_ACCOUNT_AUTH_PREFIX =
-            "还没有账号。请到控制台的「授权与身份 → 授权器」为本地授权器 ";
+            "还没有账号。请到控制台「规则包与账号」（筛选「授权器」）或「授权与身份」点进本地授权器 ";
     static final String NO_ACCOUNT_BIND_SUFFIX =
             " 新建账号并绑定授权器账号。";
 
@@ -899,33 +899,33 @@ final class AuthoringCalls {
     ) {
         if (boundary.sameBoundary() && !authChanged && !willUnbindAuth) {
             if (boundIdentity) {
-                return "该本地规则包已绑定共享身份，覆盖需要用户到 Crab 控制台确认，确认覆盖后会自动将其移出共享身份。请把这句话转告用户，不要换包名重新保存。";
+                return "该本地规则包已绑定共享身份，覆盖需要用户到 Crab 控制台「规则包与账号」顶部确认，确认覆盖后会自动将其移出共享身份。请把这句话转告用户，不要换包名重新保存。";
             }
             if (boundOfficialAuth) {
-                return "该本地规则包存在正式授权器绑定，覆盖需要用户到 Crab 控制台确认（同边界确认覆盖后会保留现有授权器绑定；勾选“本次开发者模式内不再询问”后后续同源同授权器修改无需重复确认）。请把这句话转告用户，不要换包名重新保存。";
+                return "该本地规则包存在正式授权器绑定，覆盖需要用户到 Crab 控制台「规则包与账号」顶部确认（同边界确认覆盖后会保留现有授权器绑定；勾选「本次开发者模式内不再询问」后后续同源同授权器修改无需重复确认）。请把这句话转告用户，不要换包名重新保存。";
             }
         }
         String base;
         if (boundary.addedDestinations().isEmpty() && !boundary.undetermined() && (boundary.authChanged() || authChanged)) {
-            base = "这次修改调整了认证方式或授权器配置，需要用户到 Crab 控制台确认。请把这句话转告用户，不要换包名重新保存。";
+            base = "这次修改调整了认证方式或授权器配置，需要用户到 Crab 控制台「规则包与账号」顶部确认。请把这句话转告用户，不要换包名重新保存。";
         } else if (boundary.addedDestinations().isEmpty() && !boundary.undetermined() && willUnbindAuth) {
-            base = "这次修改会使现有授权器绑定失效，需要用户到 Crab 控制台确认。请把这句话转告用户，不要换包名重新保存。";
+            base = "这次修改会使现有授权器绑定失效，需要用户到 Crab 控制台「规则包与账号」顶部确认。请把这句话转告用户，不要换包名重新保存。";
         } else {
             String list = ConchDestinations.describe(boundary);
             base = "这次修改让规则包访问新的地址 " + list
-                    + "，需要用户到 Crab 控制台确认。请把这句话转告用户，不要换包名重新保存。";
+                    + "，需要用户到 Crab 控制台「规则包与账号」顶部确认。请把这句话转告用户，不要换包名重新保存。";
         }
         if (boundIdentity) {
-            return "该本地规则包已绑定共享身份，覆盖需要用户到 Crab 控制台确认，确认覆盖后会自动将其移出共享身份。" + base;
+            return "该本地规则包已绑定共享身份，覆盖需要用户到 Crab 控制台「规则包与账号」顶部确认，确认覆盖后会自动将其移出共享身份。" + base;
         }
         if (willUnbindAuth) {
-            return "该本地规则包存在授权器绑定，覆盖需要用户到 Crab 控制台确认，确认覆盖后会自动解除现有授权器绑定。" + base;
+            return "该本地规则包存在授权器绑定，覆盖需要用户到 Crab 控制台「规则包与账号」顶部确认，确认覆盖后会自动解除现有授权器绑定。" + base;
         }
         if (boundOfficialAuth) {
-            return "该本地规则包存在正式授权器绑定，覆盖需要用户到 Crab 控制台确认（确认覆盖后会保留现有授权器绑定；勾选“本次开发者模式内不再询问”后后续同源同授权器修改无需重复确认）。" + base;
+            return "该本地规则包存在正式授权器绑定，覆盖需要用户到 Crab 控制台「规则包与账号」顶部确认（确认覆盖后会保留现有授权器绑定；勾选「本次开发者模式内不再询问」后后续同源同授权器修改无需重复确认）。" + base;
         }
         if (boundAnyAuth) {
-            return "该本地规则包存在授权器绑定，覆盖需要用户到 Crab 控制台确认（确认覆盖后会保留现有授权器绑定）。" + base;
+            return "该本地规则包存在授权器绑定，覆盖需要用户到 Crab 控制台「规则包与账号」顶部确认（确认覆盖后会保留现有授权器绑定）。" + base;
         }
         return base;
     }
@@ -1631,7 +1631,7 @@ final class AuthoringCalls {
             } catch (RuntimeException ignored) {
             }
             if (!Boolean.TRUE.equals(result.replaced()) || existing.isEmpty()) {
-                next = "请到控制台的「授权器」为这个本地授权器新建账号并填写凭证，随后调用 hermit_dev__test_login 或在控制台点「测试登录」验证登录、探活与导出变量（授权器没有能力，不能用 hermit_dev__trial_run 试跑）。"
+                next = "请到控制台「规则包与账号」（筛选「授权器」）或「授权与身份」点进这个本地授权器详情的「账号」页签新建账号并填写凭证，随后调用 hermit_dev__test_login 或在控制台点「测试登录」验证登录、探活与导出变量（授权器没有能力，不能用 hermit_dev__trial_run 试跑）。"
                         + "不要把口令、Cookie 或令牌发给 AI。";
             } else if (beforeKeys == null || !beforeKeys.equals(credentialNames(after))) {
                 next = "凭证字段有变化。请到控制台补齐该授权器账号的凭证，随后调用 hermit_dev__test_login 或在控制台点「测试登录」验证（授权器不能用 hermit_dev__trial_run 试跑）。"

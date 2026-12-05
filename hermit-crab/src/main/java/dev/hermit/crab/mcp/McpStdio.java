@@ -349,7 +349,7 @@ public final class McpStdio {
         JsonNode id = requestId(requestLine);
         String idJson = id == null || id.isNull() ? "null" : McpJson.write(id);
         return "{\"jsonrpc\":\"2.0\",\"id\":" + idJson
-                + ",\"error\":{\"code\":-32000,\"message\":\"等待 Crab 响应超时，请稍后重试或在 Crab 控制台检查运行参数\"}}";
+                + ",\"error\":{\"code\":-32000,\"message\":\"等待 Crab 响应超时，请稍后重试或在 Crab 控制台「系统设置 → 运行与安全」检查运行参数\"}}";
     }
 
     /**

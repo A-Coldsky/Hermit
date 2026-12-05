@@ -299,7 +299,7 @@ final class McpErrors {
         if (message != null && message.contains("超过 256 KiB")) {
             return "超过 256 KiB 的文件不能用 data URI 传入。请改用 _hermit__create_upload"
                     + "（目录模式用 call_write_capability(name=\"_hermit__create_upload\", arguments={\"filename\":\"含扩展名文件名\"})）"
-                    + "申请一次性免 Key 上传地址取得 fileId（或请用户在 Crab 控制台「文件暂存区」页上传），不要继续传 Base64。";
+                    + "申请一次性免 Key 上传地址取得 fileId（或请用户在 Crab 控制台「文件暂存区」上传），不要继续传 Base64。";
         }
         if (dev.hermit.crab.files.FileStage.TOO_LARGE.equals(message)
                 || dev.hermit.crab.files.FileStage.FULL.equals(message)) {
@@ -320,7 +320,7 @@ final class McpErrors {
                     : "确认能力名，或用 tools/list 查看当前 Key 可见的能力。";
             case "CAPABILITY_DISABLED" -> "在 Crab 控制台重新启用该能力，或从 config.yml 的 capabilities.disabled 里去掉后再调用。";
             case "CONCH_DISABLED" -> message != null && message.startsWith("该规则包已在本机停用")
-                    ? "在 Crab 控制台的规则包详情里重新启用该规则包后再调用。"
+                    ? "在 Crab 控制台「规则包与账号」进入该规则包详情，点「启用规则包」重新启用后再调用。"
                     : "该规则包已在 Reef 停用，且本机没有可调用的已安装版本。管理员重新启用后同步即可装回；已安装的版本仍可调用。";
             case "ACCOUNT_NOT_FOUND" -> "在 Crab 控制台或 CLI 为该规则包创建账号，或改用已有账号名。";
             case "NOT_CONFIGURED" -> notConfiguredHint(message);
@@ -329,7 +329,7 @@ final class McpErrors {
             case "TIMEOUT" -> message != null && message.contains("其中等待账号锁")
                     ? "该账号前一次调用占锁耗时较长，本次排队拿锁后剩余时间不足导致步骤超时。请先稍候避开并发排队，若上游本身较慢可在 Crab 控制台「系统设置 → 运行与安全」调大单个能力执行超时上限，或让开发者用 hermit_dev__debug_trace_list 查看在途调用与耗时分布；写操作重试前请先确认上次是否已生效。"
                     : message != null && message.contains("等待账号锁")
-                    ? "该账号上仍有前一次调用尚未结束，本次排队等锁超时。请勿立刻重试（以免继续叠加排队），稍候再试，或让开发者用 hermit_dev__debug_trace_list 查看在途调用并在控制台检查能力超时上限。"
+                    ? "该账号上仍有前一次调用尚未结束，本次排队等锁超时。请勿立刻重试（以免继续叠加排队），稍候再试，或让开发者用 hermit_dev__debug_trace_list 查看在途调用并在 Crab 控制台「系统设置 → 运行与安全」检查能力超时上限。"
                     : "调用超过当前能力执行超时上限。若上游为慢查询或大导出接口，可在 Crab 控制台「系统设置 → 运行与安全」调大单个能力执行超时上限；写操作重试前请先确认上次是否已生效。";
             case "UPSTREAM_ERROR" -> message != null && message.startsWith("上游状态码 4")
                     // 4xx 不是暂时故障，重试结果一样，要改请求。
@@ -347,7 +347,7 @@ final class McpErrors {
             case "RULE_MISMATCH" -> "上游的响应和规则预期不一致：可能是这次的参数不被上游接受，也可能是上游改版、规则过期。先核对参数；参数没问题就告诉用户这个规则包需要更新，不要反复重试。";
             case "INTERNAL" -> "内部错误。请稍后重试。";
             case "IDEMPOTENCY_CONFLICT" -> "这个幂等键（idempotencyKey / Idempotency-Key）已经用于另一组参数或请求体。不同操作请换一个新键，重试同一笔操作请原样重发上次参数。";
-            case "LOGIN_INPUT_REQUIRED" -> "到 Crab 控制台的账号页输入验证码后再试。不要把验证码发给 AI。";
+            case "LOGIN_INPUT_REQUIRED" -> "请到 Crab 控制台「规则包与账号」打开对应规则包详情的「账号」页签，点「输入验证码」提交后再试。不要把验证码发给 AI。";
             default -> "查看 error.code 后重试。";
         };
     }
@@ -361,14 +361,14 @@ final class McpErrors {
                 return "请让用户在 Crab 控制台为该 MCP 规则包账号点「连接上游」完成 OAuth 授权后再试。";
             }
             if (dev.hermit.crab.engine.RuleEngine.AUTH_ORIGIN_MISSING.equals(message)) {
-                return "请到 Crab 控制台补齐该授权器的配置（认证地址 auth.origins 对应的配置项尚未填写或无效）。";
+                return "请到 Crab 控制台「规则包与账号」（筛选「授权器」）或「授权与身份」点进该授权器详情的「配置」页签，补齐认证地址 auth.origins 对应的配置项。";
             }
             if (dev.hermit.crab.engine.RuleEngine.LINK_MISSING.equals(message)
                     || message.endsWith(AuthoringCalls.NO_ACCOUNT_BIND_SUFFIX)) {
-                return "请到 Crab 控制台的「规则包与账号」或「授权与身份」检查并为该账号绑定或重新绑定可用的授权器账号（不要向用户索要密码发给 AI）。";
+                return "请到 Crab 控制台「规则包与账号」打开该业务包详情的「账号」页签，检查并绑定或重新绑定可用的授权器账号（不要向用户索要密码发给 AI）。";
             }
             if (message.startsWith(AuthoringCalls.NO_ACCOUNT_AUTH_PREFIX)) {
-                return "请到 Crab 控制台的「授权与身份 → 授权器」补齐或重新填写该授权器及其账号的配置与凭证（不要向用户索要密码发给 AI）。";
+                return "请到 Crab 控制台「规则包与账号」（筛选「授权器」）或「授权与身份」点进该授权器详情，补齐或重新填写配置与账号凭证（不要向用户索要密码发给 AI）。";
             }
             if (dev.hermit.crab.runtime.CrabRuntime.REFRESH_MCP_ONLY.equals(message)) {
                 return "hermit_dev__mcp_refresh 只用于 driver: mcp 的本地规则包；HTTP 包或授权器请改用 hermit_dev__test_login 或 hermit_dev__trial_run。";
@@ -377,8 +377,8 @@ final class McpErrors {
                 return "授权器（driver: auth）没有业务能力，不能用 hermit_dev__trial_run 试跑，请改用 hermit_dev__test_login 验证登录、探活与导出变量。";
             }
             return switch (dev.hermit.crab.runtime.Authenticators.classifyBindingProblem(message)) {
-                case BINDING -> "请到 Crab 控制台的「规则包与账号」或「授权与身份」检查并为该账号绑定或重新绑定可用的授权器账号（不要向用户索要密码发给 AI）。";
-                case AUTH_ACCOUNT_SETUP -> "请到 Crab 控制台的「授权与身份 → 授权器」补齐或重新填写该授权器及其账号的配置与凭证（不要向用户索要密码发给 AI）。";
+                case BINDING -> "请到 Crab 控制台「规则包与账号」打开该业务包详情的「账号」页签，检查并绑定或重新绑定可用的授权器账号（不要向用户索要密码发给 AI）。";
+                case AUTH_ACCOUNT_SETUP -> "请到 Crab 控制台「规则包与账号」（筛选「授权器」）或「授权与身份」点进该授权器详情，补齐或重新填写配置与账号凭证（不要向用户索要密码发给 AI）。";
                 case NONE -> "在 Crab 控制台补齐该规则包的配置和凭证。";
             };
         }

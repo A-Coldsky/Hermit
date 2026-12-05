@@ -2371,7 +2371,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         prepare();
         ConchSync sync = conchSync;
         if (sync == null) {
-            throw new dev.hermit.crab.sync.SyncException("尚未连接 Reef 服务，请先在「Reef 连接」配置连接后再提交审批");
+            throw new dev.hermit.crab.sync.SyncException("尚未连接 Reef 服务，请先在「系统设置 → 连接 Reef」配置连接后再提交审批");
         }
         LocalConches.Export exported = localConches.export(conch);
         LocalConches.CheckResult checked = localConches.check(exported.bytes());
@@ -2422,7 +2422,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         if (conchSync == null) {
             return Optional.of(new IssueReportPreview(
                     false,
-                    "当前未连接 Reef 服务，请先在「Reef 连接」配置连接后再提交",
+                    "当前未连接 Reef 服务，请先在「系统设置 → 连接 Reef」配置连接后再提交",
                     null,
                     alreadyReported,
                     reportedId));
@@ -2493,7 +2493,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         }
         ConchSync sync = conchSync;
         if (sync == null) {
-            throw new dev.hermit.crab.sync.SyncException("当前未连接 Reef 服务，请先在「Reef 连接」配置连接后再提交");
+            throw new dev.hermit.crab.sync.SyncException("当前未连接 Reef 服务，请先在「系统设置 → 连接 Reef」配置连接后再提交");
         }
         ConchSync.IssueReportPayload base = preview.payload();
         ConchSync.IssueReportPayload finalPayload = new ConchSync.IssueReportPayload(

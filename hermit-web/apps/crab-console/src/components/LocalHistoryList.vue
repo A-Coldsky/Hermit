@@ -1,12 +1,17 @@
 <script setup lang="ts">
+import { RefreshLeft } from '@element-plus/icons-vue'
 import { formatTime, formatUtc } from '@shared/format'
 import type { LocalConchHistoryEntry } from '../api'
 
-defineProps<{
-  entries: LocalConchHistoryEntry[]
-  error: string | null
-  loadingId: string | null
-}>()
+withDefaults(
+  defineProps<{
+    entries: LocalConchHistoryEntry[]
+    error: string | null
+    loadingId: string | null
+    showTitle?: boolean
+  }>(),
+  { showTitle: true },
+)
 
 const emit = defineEmits<{ restore: [entry: LocalConchHistoryEntry] }>()
 
@@ -22,17 +27,17 @@ function when(entry: LocalConchHistoryEntry): string {
 
 <template>
   <div class="history" data-test="local-history" @click.stop @keyup.enter.stop>
-    <div class="history-title">历史版本</div>
+    <div v-if="showTitle" class="history-title">历史版本</div>
     <p v-if="error" class="history-error" data-test="history-error">{{ error }}</p>
     <p v-else-if="!entries.length" class="hm-muted history-empty">还没有历史版本</p>
     <ul v-else>
       <li v-for="entry in entries" :key="entry.id" data-test="history-entry">
-        <span class="mono" data-test="history-version">v{{ entry.version }}</span>
-        <span class="hm-muted" :title="formatUtc(when(entry))">{{ formatTime(when(entry)) }}</span>
+        <span class="mono version-tag" data-test="history-version">v{{ entry.version }}</span>
+        <span class="hm-muted time-text" :title="formatUtc(when(entry))">备份于 {{ formatTime(when(entry)) }}</span>
         <span class="spacer" />
         <el-button
-          link
-          type="primary"
+          size="small"
+          :icon="RefreshLeft"
           data-test="restore"
           :loading="loadingId === entry.id"
           @click.stop="emit('restore', entry)"
@@ -46,11 +51,11 @@ function when(entry: LocalConchHistoryEntry): string {
 .history {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .history-title {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -60,17 +65,33 @@ function when(entry: LocalConchHistoryEntry): string {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 8px;
 }
 
 .history li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  font-size: 12.5px;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--hm-border);
+  border-radius: 10px;
+  background: var(--hm-subtle);
+  font-size: 13px;
 }
 
-.history :deep(.el-button) {
+.version-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: var(--hm-surface);
+  border: 1px solid var(--hm-border);
+}
+
+.time-text {
   font-size: 12.5px;
 }
 
@@ -81,7 +102,7 @@ function when(entry: LocalConchHistoryEntry): string {
 .history-empty,
 .history-error {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .history-error {

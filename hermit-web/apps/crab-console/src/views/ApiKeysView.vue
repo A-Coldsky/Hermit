@@ -446,7 +446,7 @@ onMounted(load)
             title="本机还没有规则包，现在没有可选的范围"
             data-test="no-conches"
           >
-            先<router-link to="/catalog">订阅规则包</router-link>，或在<router-link to="/conches">规则包</router-link>页导入本地规则包，再回来创建 Key。不建议为了跳过这一步改选「全部权限」。
+            先<router-link to="/catalog">订阅规则包</router-link>，或在<router-link to="/conches">规则包与账号</router-link>页导入本地规则包，再回来创建 Key。不建议为了跳过这一步改选「全部权限」。
           </el-alert>
           <el-select v-model="form.conches" multiple clearable placeholder="不选表示按下面的分组或能力限定" class="full" data-test="select-conches">
             <el-option v-for="s in conchDetails" :key="s.conch" :label="conchLabel(s)" :value="s.conch">

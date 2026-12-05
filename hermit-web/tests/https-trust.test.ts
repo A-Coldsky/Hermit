@@ -122,7 +122,7 @@ function failures() {
         host: 'newmail.dev.bos',
         port: 443,
         kind: 'TLS_UNTRUSTED',
-        message: '上游证书不受信任：颁发者 CN=www.bosc.cn, O=BOS。可在控制台「HTTPS 信任」导入这个颁发者的根证书，或信任这张证书',
+        message: '上游证书不受信任：颁发者 CN=www.bosc.cn, O=BOS。可在控制台「系统设置 → HTTPS 信任」导入这个颁发者的根证书，或信任这张证书',
         at: '2026-11-18T01:00:00Z',
         chain: [LEAF, ISSUER],
       },

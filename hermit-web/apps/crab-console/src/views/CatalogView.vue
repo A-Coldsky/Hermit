@@ -243,7 +243,7 @@ watch(reefConnectedSeq, () => {
     <el-result
       v-if="catalog && !catalog.configured"
       title="还没有连接 Reef"
-      sub-title="在「连接 Reef」导入初始化 JSON 后才能看到可订阅的规则包。本地规则包不受影响"
+      sub-title="在「系统设置 → 连接 Reef」导入初始化 JSON 后才能看到可订阅的规则包。本地规则包不受影响"
     >
       <template #icon>
         <HermitDuet variant="scene" :size="96" status="disconnected" />
@@ -330,7 +330,7 @@ watch(reefConnectedSeq, () => {
                 已安装 v{{ row.installedVersion }}
               </el-tag>
               <span v-if="row.otherReefConflict" class="conflict-hint" data-test="other-reef-conflict-hint">
-                本机已安装其他 Reef 的同名包，请先在「规则包与账号」取消订阅后再订阅此包
+                本机已安装其他 Reef 的同名包，请先在「规则包与账号」进入该包详情点击「取消订阅」后再订阅此包
               </span>
               <span v-if="row.message" class="damage" data-test="repair-message">{{ row.message }}</span>
               <span v-if="row.fixHint" class="damage" data-test="fix-hint">{{ row.fixHint }}</span>

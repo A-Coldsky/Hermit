@@ -546,7 +546,7 @@ public final class RecorderManager implements AutoCloseable {
                 System.getProperty("user.home", ""));
         if (detected.isEmpty()) {
             throw new RecorderException(409, ErrorCode.NOT_CONFIGURED,
-                    "未自动检测到本机 Chrome / Edge / Chromium 浏览器。请手动填写浏览器可执行文件路径，或改用「连接本机调试浏览器」/「导入 HAR 文件」。");
+                    "未自动检测到本机 Chrome / Edge / Chromium 浏览器。请手动填写浏览器可执行文件路径，或改用「连接本机已开启的调试浏览器」/「导入本地 .har 文件」。");
         }
         return BrowserDetector.validateExecutable(detected.get(0).path());
     }

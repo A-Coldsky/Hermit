@@ -63,10 +63,28 @@ public final class CaptureRedactor {
             "(?i)(;(?:jsessionid|phpsessid|aspsessionid|sid|sessionid)=)([^;/?#]+)");
 
     private static final Pattern XML_SENSITIVE_TAG = Pattern.compile(
-            "(?is)<([a-zA-Z0-9_:-]*(?:password|passwd|pwd|secret|token|ticket|session|cookie|credential|otp)[a-zA-Z0-9_:-]*)([^>]*)>([^<]+)</\\1>");
+            "(?is)<([a-zA-Z0-9_:-]*(?:password|passwd|pwd|secret|token|ticket|session|cookie|credential|otp)[a-zA-Z0-9_:-]*)([^>]*)>(\\s*<!\\[CDATA\\[.*?\\]\\]>\\s*|[^<]+)</\\1>");
 
     private static final Pattern HTML_SENSITIVE_INPUT = Pattern.compile(
             "(?is)<input\\b([^>]*?)>");
+
+    private static final Pattern HTML_META = Pattern.compile(
+            "(?is)<meta\\b([^>]*?)>");
+
+    private static final Pattern HTML_ATTR_PROPERTY = Pattern.compile(
+            "(?i)\\bproperty\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
+
+    private static final Pattern HTML_ATTR_CONTENT = Pattern.compile(
+            "(?i)(\\bcontent\\s*=\\s*)(?:\"[^\"]*\"|'[^']*'|[^\\s\"'=<>`]+)");
+
+    private static final Pattern XSSI_PREFIX = Pattern.compile(
+            "^\\s*(?:\\)\\]\\}'\\s*,?|while\\s*\\(\\s*1\\s*\\)\\s*;|for\\s*\\(\\s*;\\s*;\\s*\\)\\s*;)\\s*");
+
+    private static final Set<String> URL_HEADERS = Set.of("location", "referer", "content-location");
+
+    private static final Pattern LINK_TARGET = Pattern.compile("<([^>]*)>");
+
+    private static final Pattern REFRESH_URL = Pattern.compile("(?i)(\\burl\\s*=\\s*['\"]?)([^'\"]*)");
 
     private static final Pattern HTML_ATTR_NAME = Pattern.compile(
             "(?i)\\bname\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
@@ -301,10 +319,12 @@ public final class CaptureRedactor {
             respHeaders.add(redactHeader(header, secretRedactor));
         }
 
-        TruncatedText reqBody = redactBody(raw.requestBody(), reqContentType, false, secretRedactor, maxBodyChars);
+        TruncatedText reqBody = redactBody(raw.requestBody(), reqContentType, false,
+                raw.requestBodyTruncated(), secretRedactor, maxBodyChars);
         TruncatedText respBody = raw.binary()
                 ? new TruncatedText(null, false)
-                : redactBody(raw.responseBody(), raw.mimeType(), true, secretRedactor, maxBodyChars);
+                : redactBody(raw.responseBody(), raw.mimeType(), true,
+                        raw.responseBodyTruncated(), secretRedactor, maxBodyChars);
 
         String redactedDisposition = raw.contentDisposition() == null
                 ? null
@@ -390,13 +410,37 @@ public final class CaptureRedactor {
         if ("authorization".equals(lower) || "proxy-authorization".equals(lower)) {
             return new RecordedEntry.HeaderPair(name, redactAuthorization(value));
         }
-        if ("location".equals(lower)) {
+        if (URL_HEADERS.contains(lower)) {
             return new RecordedEntry.HeaderPair(name, redactUrl(value, secretRedactor));
+        }
+        if ("link".equals(lower)) {
+            return new RecordedEntry.HeaderPair(name, redactEmbeddedUrls(LINK_TARGET, value, secretRedactor));
+        }
+        if ("refresh".equals(lower)) {
+            return new RecordedEntry.HeaderPair(name, redactEmbeddedUrls(REFRESH_URL, value, secretRedactor));
         }
         if (isSensitiveHeader(lower)) {
             return new RecordedEntry.HeaderPair(name, value.isEmpty() ? "" : MASK);
         }
         return new RecordedEntry.HeaderPair(name, secretRedactor.redact(value));
+    }
+
+    private static String redactEmbeddedUrls(Pattern pattern, String value, Redactor secretRedactor) {
+        if (value == null || value.isEmpty()) {
+            return value;
+        }
+        Matcher m = pattern.matcher(value);
+        StringBuilder out = new StringBuilder(value.length());
+        int last = 0;
+        while (m.find()) {
+            int start = m.start(m.groupCount());
+            int end = m.end(m.groupCount());
+            out.append(secretRedactor.redact(value.substring(last, start)));
+            out.append(redactUrl(value.substring(start, end), secretRedactor));
+            last = end;
+        }
+        out.append(secretRedactor.redact(value.substring(last)));
+        return out.toString();
     }
 
     private static String redactCookieHeader(String value) {
@@ -490,6 +534,7 @@ public final class CaptureRedactor {
             String body,
             String contentType,
             boolean isResponse,
+            boolean alreadyTruncated,
             Redactor secretRedactor,
             int maxBodyChars
     ) {
@@ -498,20 +543,24 @@ public final class CaptureRedactor {
         }
         String mime = baseMime(contentType);
         String redacted;
-        if ("application/json".equals(mime) || mime.endsWith("+json") || looksLikeJson(body)) {
+        if ("application/json".equals(mime) || mime.endsWith("+json") || looksLikeJson(body)
+                || (alreadyTruncated && looksLikeJsonStart(body))) {
             redacted = redactJsonOrFallback(body, isResponse, secretRedactor);
-        } else if (!isResponse && "application/x-www-form-urlencoded".equals(mime)) {
-            redacted = redactFormLike(body, secretRedactor);
+        } else if ("application/x-www-form-urlencoded".equals(mime)) {
+            redacted = redactFormLike(body, isResponse, secretRedactor);
         } else if (!isResponse && mime.startsWith("multipart/")) {
             redacted = redactMultipart(body, contentType, secretRedactor);
         } else if ("text/html".equals(mime) || "application/xhtml+xml".equals(mime)) {
             redacted = redactHtml(body, secretRedactor);
         } else if ("application/xml".equals(mime) || "text/xml".equals(mime) || mime.endsWith("+xml")) {
             redacted = redactXml(body, secretRedactor);
+        } else if ("application/javascript".equals(mime) || "text/javascript".equals(mime)
+                || "application/x-javascript".equals(mime)) {
+            redacted = secretRedactor.redact(redactJsonLikeText(body, isResponse));
         } else {
             String temp = redactXml(body, secretRedactor);
-            if (!isResponse && looksLikeForm(temp)) {
-                temp = redactFormLike(temp, secretRedactor);
+            if (looksLikeForm(temp)) {
+                temp = redactFormLike(temp, isResponse, secretRedactor);
             }
             redacted = secretRedactor.redact(temp);
         }
@@ -522,18 +571,100 @@ public final class CaptureRedactor {
     }
 
     private static String redactJsonOrFallback(String body, boolean isResponse, Redactor secretRedactor) {
+        Matcher xssi = XSSI_PREFIX.matcher(body);
+        String prefix = xssi.find() ? body.substring(0, xssi.end()) : "";
         try {
-            JsonNode tree = ApiJson.tree(body);
-            JsonNode clean = redactJsonNode(tree, isResponse, secretRedactor);
-            return ApiJson.write(clean);
+            JsonNode tree = ApiJson.tree(body.substring(prefix.length()));
+            JsonNode clean = redactJsonNode(tree, isResponse, false, secretRedactor);
+            return prefix + ApiJson.write(clean);
         } catch (RuntimeException ex) {
-            return secretRedactor.redact(body);
+            return secretRedactor.redact(redactJsonLikeText(body, isResponse));
         }
     }
 
-    private static JsonNode redactJsonNode(JsonNode node, boolean isResponse, Redactor secretRedactor) {
+    /**
+     * Masks values of sensitive keys in text that is not parseable JSON (truncated JSON, JSONP, unknown prefixes)
+     * with a linear scan over double-quoted strings, numbers and brackets; everything else is copied as-is.
+     */
+    static String redactJsonLikeText(String text, boolean isResponse) {
+        StringBuilder out = new StringBuilder(text.length());
+        ArrayList<Boolean> sensitiveScopes = new ArrayList<>();
+        boolean pendingSensitive = false;
+        int n = text.length();
+        int i = 0;
+        while (i < n) {
+            char c = text.charAt(i);
+            boolean inSensitive = !sensitiveScopes.isEmpty() && sensitiveScopes.get(sensitiveScopes.size() - 1);
+            if (c == '"') {
+                int end = i + 1;
+                while (end < n && text.charAt(end) != '"') {
+                    end += text.charAt(end) == '\\' ? 2 : 1;
+                }
+                boolean closed = end < n;
+                int after = closed ? end + 1 : n;
+                int look = after;
+                while (look < n && Character.isWhitespace(text.charAt(look))) {
+                    look++;
+                }
+                if (look < n && text.charAt(look) == ':') {
+                    String key = text.substring(i + 1, Math.min(end, n));
+                    boolean responseStatusCode = isResponse && "code".equalsIgnoreCase(key);
+                    pendingSensitive = !responseStatusCode && isSensitiveKey(key);
+                    out.append(text, i, after);
+                } else {
+                    if (pendingSensitive || inSensitive) {
+                        out.append('"').append(MASK);
+                        if (closed) {
+                            out.append('"');
+                        }
+                    } else {
+                        out.append(text, i, after);
+                    }
+                    pendingSensitive = false;
+                }
+                i = after;
+            } else if (c == '{' || c == '[') {
+                sensitiveScopes.add(inSensitive || pendingSensitive);
+                pendingSensitive = false;
+                out.append(c);
+                i++;
+            } else if (c == '}' || c == ']') {
+                if (!sensitiveScopes.isEmpty()) {
+                    sensitiveScopes.remove(sensitiveScopes.size() - 1);
+                }
+                pendingSensitive = false;
+                out.append(c);
+                i++;
+            } else if ((c == '-' || (c >= '0' && c <= '9')) && (pendingSensitive || inSensitive)) {
+                int end = i + 1;
+                while (end < n && "0123456789.eE+-".indexOf(text.charAt(end)) >= 0) {
+                    end++;
+                }
+                out.append('"').append(MASK).append('"');
+                pendingSensitive = false;
+                i = end;
+            } else {
+                if (c != ':' && !Character.isWhitespace(c)) {
+                    pendingSensitive = false;
+                }
+                out.append(c);
+                i++;
+            }
+        }
+        return out.toString();
+    }
+
+    private static JsonNode redactJsonNode(
+            JsonNode node,
+            boolean isResponse,
+            boolean underSensitive,
+            Redactor secretRedactor
+    ) {
         if (node == null || node.isNull()) {
             return node;
+        }
+        if (underSensitive && (node.isTextual() || node.isNumber())) {
+            return TextNode.valueOf(MASK);
         }
         if (node.isObject()) {
             ObjectNode copy = ((ObjectNode) node).objectNode();
@@ -543,11 +674,11 @@ public final class CaptureRedactor {
                 String key = entry.getKey();
                 JsonNode value = entry.getValue();
                 boolean responseStatusCode = isResponse && "code".equalsIgnoreCase(key);
-                if (!responseStatusCode && isSensitiveKey(key)
-                        && !value.isNull() && !value.isContainerNode() && !value.isBoolean()) {
+                boolean sensitive = underSensitive || (!responseStatusCode && isSensitiveKey(key));
+                if (sensitive && !value.isNull() && !value.isContainerNode() && !value.isBoolean()) {
                     copy.set(key, TextNode.valueOf(MASK));
                 } else {
-                    copy.set(key, redactJsonNode(value, isResponse, secretRedactor));
+                    copy.set(key, redactJsonNode(value, isResponse, sensitive, secretRedactor));
                 }
             }
             return copy;
@@ -555,7 +686,7 @@ public final class CaptureRedactor {
         if (node.isArray()) {
             ArrayNode copy = ((ArrayNode) node).arrayNode();
             for (JsonNode item : node) {
-                copy.add(redactJsonNode(item, isResponse, secretRedactor));
+                copy.add(redactJsonNode(item, isResponse, underSensitive, secretRedactor));
             }
             return copy;
         }
@@ -566,6 +697,10 @@ public final class CaptureRedactor {
     }
 
     private static String redactFormLike(String raw, Redactor secretRedactor) {
+        return redactFormLike(raw, false, secretRedactor);
+    }
+
+    private static String redactFormLike(String raw, boolean isResponse, Redactor secretRedactor) {
         if (raw == null || raw.isEmpty()) {
             return raw;
         }
@@ -584,7 +719,8 @@ public final class CaptureRedactor {
             String rawKey = pair.substring(0, eq);
             String rawValue = pair.substring(eq + 1);
             String decodedKey = safeUrlDecode(rawKey);
-            if (isSensitiveKey(decodedKey) && !rawValue.isEmpty()) {
+            boolean responseStatusCode = isResponse && "code".equalsIgnoreCase(decodedKey.trim());
+            if (!responseStatusCode && isSensitiveKey(decodedKey) && !rawValue.isEmpty()) {
                 out.append(rawKey).append('=').append(MASK);
             } else {
                 out.append(rawKey).append('=').append(secretRedactor.redact(rawValue));
@@ -661,7 +797,21 @@ public final class CaptureRedactor {
             }
         }
         m.appendTail(out);
-        return secretRedactor.redact(out.toString());
+        Matcher meta = HTML_META.matcher(out.toString());
+        StringBuilder metaOut = new StringBuilder(out.length());
+        while (meta.find()) {
+            String attrs = meta.group(1);
+            String name = firstGroup(HTML_ATTR_NAME, attrs);
+            String property = firstGroup(HTML_ATTR_PROPERTY, attrs);
+            if ((name != null && isSensitiveKey(name)) || (property != null && isSensitiveKey(property))) {
+                String maskedAttrs = HTML_ATTR_CONTENT.matcher(attrs).replaceAll("$1\"" + MASK + "\"");
+                meta.appendReplacement(metaOut, Matcher.quoteReplacement("<meta" + maskedAttrs + ">"));
+            } else {
+                meta.appendReplacement(metaOut, Matcher.quoteReplacement(meta.group(0)));
+            }
+        }
+        meta.appendTail(metaOut);
+        return secretRedactor.redact(metaOut.toString());
     }
 
     private static String redactXml(String body, Redactor secretRedactor) {
@@ -708,6 +858,11 @@ public final class CaptureRedactor {
         String trimmed = body.trim();
         return (trimmed.startsWith("{") && trimmed.endsWith("}"))
                 || (trimmed.startsWith("[") && trimmed.endsWith("]"));
+    }
+
+    private static boolean looksLikeJsonStart(String body) {
+        String trimmed = body.trim();
+        return trimmed.startsWith("{") || trimmed.startsWith("[");
     }
 
     private static boolean looksLikeForm(String body) {

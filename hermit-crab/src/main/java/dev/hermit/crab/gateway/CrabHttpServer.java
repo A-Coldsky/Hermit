@@ -111,6 +111,10 @@ public final class CrabHttpServer implements AutoCloseable {
             GatewayResponses.trace(ctx);
             FileScope.publicBase(publicBase(ctx));
             String path = ctx.path();
+            if (consolePage(path)) {
+                ctx.header("X-Frame-Options", "DENY");
+                ctx.header("Content-Security-Policy", "frame-ancestors 'none'");
+            }
             if (consolePage(path) && Loopback.address(ctx.req().getRemoteAddr()) && !ConsoleHosts.allowed(ctx.req())) {
                 // 回环连接但浏览器解析的是别的名字：DNS rebinding。页面和 API 都挡。
                 GatewayResponses.writeError(ctx, 403, ErrorCode.FORBIDDEN, ConsoleHosts.DENIED);

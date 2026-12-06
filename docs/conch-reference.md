@@ -605,7 +605,7 @@ actions:
 外部方法：显式 method 优先；否则 `mcp.read_only` 或 `idempotent` 为 true 时选 GET，其余 POST。方法枚举只支持 GET/POST，这与步骤内可配置的上游 HTTP method 不同。
 
 - 权限中的只读仅由 `mcp.read_only` 决定，不能因为 GET 或 idempotent 就推断只读。
-- `idempotent` 决定能力步骤执行中检测到会话失效后，是否允许重新登录并重放一次，默认 false。会话失效包括重定向到 `alive_check.expect_not_redirect` 前缀或 `auth.origins` 认证地址、能力请求返回 HTTP 401/403、命中 `auth.expired_when` 规则（1.12.0 起），以及能力步骤里带 `on_fail: session_expired` 的 `assert` 未通过（1.12.0 起）。重放前清掉登录快照；重新登录成功后换成新快照，重放使用新值。第二次仍失效则 `SESSION_EXPIRED`，快照再次删掉，不再重放。执行前的首次登录或 alive_check 失效后登录不受此开关限制。
+- `idempotent` 决定能力步骤执行中检测到会话失效后，是否允许重新登录并重放一次，默认 false。会话失效包括重定向到 `alive_check.expect_not_redirect` 前缀（匹配规则见「会话失效的声明」）或 `auth.origins` 认证地址、能力请求返回 HTTP 401/403、命中 `auth.expired_when` 规则（1.12.0 起），以及能力步骤里带 `on_fail: session_expired` 的 `assert` 未通过（1.12.0 起）。重放前清掉登录快照；重新登录成功后换成新快照，重放使用新值。第二次仍失效则 `SESSION_EXPIRED`，快照再次删掉，不再重放。执行前的首次登录或 alive_check 失效后登录不受此开关限制。
 - 幂等键（HTTP 的 `Idempotency-Key`、MCP 的 `idempotencyKey`）是另一套防重复提交的缓存，和 `idempotent` 无关：只有外部方法是 POST 的非只读能力支持，`describe_capability` 里是 `supportsIdempotencyKey: true`，其它能力传了返回 `INVALID_INPUT`。所以要让调用方能防重复提交的写能力，不要标 `idempotent: true`，也不要把 `method` 写成 GET。同键同参回放上一次的结果，失败也会回放，要重新执行得换新键；同键换参数返回 `IDEMPOTENCY_CONFLICT`。
 - `mcp.expose` 默认 true，read_only/destructive 默认 false。能力工具的 `destructiveHint` 用有效破坏性：HTTP 包就是 `mcp.destructive` 的值；MCP 包没写 `mcp.destructive` 时取上游的 `destructiveHint`，上游也没给时非只读的算 true（见「MCP 上游包」）。能力按这两个字段分三类：`read_only: true` 是只读；两个都不写是普通写；`destructive: true` 是敏感（做了撤不回、涉及钱、影响别人或一次影响很多条，满足任意一条就标）。保存草稿、提交审查、打卡、标记已读这类后果小、能撤回的写操作不标。两个都写 true 按敏感处理，校验给不阻断的警告 `READ_ONLY_DESTRUCTIVE`。`driver: http` 的能力步骤里有 `method: DELETE` 的请求、又没标只读也没写 `mcp.destructive` 时，校验给不阻断的警告 `UNMARKED_DELETE`（path 是 `actions.<name>.mcp`）；删除后撤不回的写 `mcp.destructive: true`，确认只是普通写的写 `mcp.destructive: false`，写了任意一个就不再提示。别的方法（例如用 POST 删除、付款）不会被提醒，仍要作者自己按上面的标准标。目录模式下三类分别经 `call_capability`（`readOnlyHint: true`）、`call_write_capability`、`call_sensitive_capability`（`destructiveHint: true`）调用；更严的工具可以调更松的能力，反过来不执行并在 `hint` 里指明该用的工具。敏感能力在 HTTP 上要同时带 `X-Hermit-Confirm: true` 和与当前规则包一致的 `X-Hermit-Confirm-Token`；在 MCP 上 Crab 不发起确认，由 AI 客户端的工具审批负责，敏感调用工具的说明要求 AI 先向用户说明操作和参数并取得同意。
 
@@ -856,7 +856,7 @@ auth:
 
 ### 会话失效的声明
 
-默认情况下，Crab 只把 HTTP 401/403、重定向到 `alive_check.expect_not_redirect` 前缀以及重定向到 `auth.origins` 认证地址视为会话失效。许多传统 OA、ERP 或前后端分离系统在会话过期时返回 **HTTP 200 加 JSON 业务错误码**、**HTTP 200 的 JS/HTML 跳转登录页**、**自定义响应头**，或 **419 / 440 / 400** 等状态码。可用下面三项声明覆盖这些场景（`driver: mcp` 不能用）：
+默认情况下，Crab 只把 HTTP 401/403、重定向到 `alive_check.expect_not_redirect` 前缀以及重定向到 `auth.origins` 认证地址视为会话失效。`expect_not_redirect` 和 `assert` 的 `not_redirected_to` 一样按路径段匹配前缀：`/login` 命中 `/login`、`/login?from=x`、`/login/`、`/login/index.do`、`/login.jsp`、`/login;jsessionid=…`，不命中 `/loginPage.jsp`、`/login_history.do`、`/loginfo`、`/login-log`；前缀以 `/` 或 `.` 结尾时按原样比较开头。跳转目标还须与当前请求同源（同主机 http 升 https 也算）或在 `auth.origins` 里，跳到其它站点上以 `/login` 开头的地址不算。这条规则对所有版本的包都生效，不按 `min_crab_version` 区分：以前靠纯文本前缀命中的包要把登录页路径写全（如 `/loginPage.jsp`），登录页在别的主机上的要把那台主机写进 `auth.origins`。许多传统 OA、ERP 或前后端分离系统在会话过期时返回 **HTTP 200 加 JSON 业务错误码**、**HTTP 200 的 JS/HTML 跳转登录页**、**自定义响应头**，或 **419 / 440 / 400** 等状态码。可用下面三项声明覆盖这些场景（`driver: mcp` 不能用）：
 
 ```yaml
 auth:

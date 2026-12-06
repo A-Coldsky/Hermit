@@ -65,7 +65,16 @@ public final class InstalledConches {
         List<String> loaded = new ArrayList<>();
         List<ConchOutcome> failures = new ArrayList<>();
         try (Stream<Path> children = Files.list(paths.conches())) {
-            for (Path child : children.filter(Files::isDirectory).sorted().toList()) {
+            for (Path child : children.sorted().toList()) {
+                if (Files.isSymbolicLink(child)) {
+                    String conch = child.getFileName().toString();
+                    failures.add(new ConchOutcome(conch, null, OutcomeKind.REJECTED, SyncReasons.PATH_UNSAFE));
+                    LOG.log(Level.WARNING, "skip installed conch {0} because path contains a symlink", conch);
+                    continue;
+                }
+                if (!Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) {
+                    continue;
+                }
                 String conch = child.getFileName().toString();
                 if (!ConchFiles.safeSegment(conch)) {
                     failures.add(new ConchOutcome(conch, null, OutcomeKind.REJECTED, SyncReasons.PATH_UNSAFE));
@@ -91,7 +100,13 @@ public final class InstalledConches {
             List<ConchOutcome> failures
     ) {
         Path current = ConchFiles.conchDir(paths, conch).resolve("current");
-        if (!Files.isRegularFile(current)) {
+        try {
+            ConchFiles.requireNoSymlink(paths, current);
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            failures.add(failure(conch, null, SyncReasons.PATH_UNSAFE));
+            return;
+        }
+        if (!Files.isRegularFile(current, LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
         String version;
@@ -112,16 +127,24 @@ public final class InstalledConches {
             return;
         }
         Path zip = ConchFiles.versionDir(paths, conch, version).resolve("package.zip");
-        if (!Files.isRegularFile(zip)) {
+        try {
+            ConchFiles.requireNoSymlink(paths, zip);
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            failures.add(failure(conch, version, SyncReasons.PATH_UNSAFE));
+            return;
+        }
+        if (!Files.isRegularFile(zip, LinkOption.NOFOLLOW_LINKS)) {
             failures.add(failure(conch, version, SyncReasons.PACKAGE_MISSING));
             return;
         }
+        byte[] zipBytes = null;
         try {
             if (Files.size(zip) > ConchFiles.MAX_ZIP_BYTES) {
                 failures.add(failure(conch, version, SyncReasons.ZIP_TOO_LARGE));
                 return;
             }
-            VerifiedConch verified = ConchPackage.readVerified(Files.readAllBytes(zip), key);
+            zipBytes = ConchFiles.readZip(paths, zip);
+            VerifiedConch verified = ConchPackage.readVerified(zipBytes, key);
             if (!conch.equals(verified.manifest().conch()) || !version.equals(verified.manifest().version())) {
                 failures.add(failure(conch, version, SyncReasons.MANIFEST_ENTRY_MISMATCH));
                 return;
@@ -142,9 +165,9 @@ public final class InstalledConches {
             failures.add(failure(conch, version, reason));
             String yaml = "";
             try {
-                VerifiedConch verified = ConchPackage.readVerified(Files.readAllBytes(zip), key);
+                VerifiedConch verified = ConchPackage.readVerified(zipBytes, key);
                 yaml = new String(verified.conchYaml(), StandardCharsets.UTF_8);
-            } catch (RuntimeException | IOException ignored) {
+            } catch (RuntimeException ignored) {
                 yaml = "";
             }
             List<ValidationIssue> located = ImportIssueLines.locate(yaml, ex.issues());
@@ -152,6 +175,8 @@ public final class InstalledConches {
                     + " reason " + reason
                     + " codes=" + RuleDisabled.codes(located)
                     + " lines=" + RuleDisabled.lines(located));
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            failures.add(failure(conch, version, SyncReasons.PATH_UNSAFE));
         } catch (IOException ex) {
             failures.add(failure(conch, version, SyncReasons.PACKAGE_MISSING));
         }
@@ -167,6 +192,11 @@ public final class InstalledConches {
         }
         synchronized (ConchFileLocks.of(conch)) {
             Path current = ConchFiles.conchDir(paths, conch).resolve("current");
+            try {
+                ConchFiles.requireNoSymlink(paths, current);
+            } catch (IllegalArgumentException | IllegalStateException ex) {
+                return Optional.empty();
+            }
             if (Files.isSymbolicLink(current) || !Files.isRegularFile(current, LinkOption.NOFOLLOW_LINKS)) {
                 return Optional.empty();
             }
@@ -180,19 +210,14 @@ public final class InstalledConches {
                 return Optional.empty();
             }
             Path zip = ConchFiles.versionDir(paths, conch, version).resolve("package.zip");
-            if (Files.isSymbolicLink(zip) || !Files.isRegularFile(zip, LinkOption.NOFOLLOW_LINKS)) {
-                return Optional.empty();
-            }
             try {
-                if (Files.size(zip) > ConchFiles.MAX_ZIP_BYTES) {
-                    return Optional.empty();
-                }
-                VerifiedConch verified = ConchPackage.readVerified(Files.readAllBytes(zip), key);
+                byte[] bytes = ConchFiles.readZip(paths, zip);
+                VerifiedConch verified = ConchPackage.readVerified(bytes, key);
                 if (!conch.equals(verified.manifest().conch()) || !version.equals(verified.manifest().version())) {
                     return Optional.empty();
                 }
                 return Optional.of(new VerifiedYaml(conch, version, verified.conchYaml()));
-            } catch (PackageVerificationException | IOException ex) {
+            } catch (PackageVerificationException | IllegalArgumentException | IllegalStateException | IOException ex) {
                 return Optional.empty();
             }
         }

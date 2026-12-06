@@ -162,7 +162,7 @@ final class ConchFiles {
      * Segments that already exist between the conches root and {@code target} must not be symlinks.
      * The walk does not resolve links. {@code ..} and absolute paths are still rejected lexically.
      */
-    private static void requireNoSymlink(CrabPaths paths, Path target) {
+    static void requireNoSymlink(CrabPaths paths, Path target) {
         Path root = paths.conches().toAbsolutePath().normalize();
         Path absolute = target.toAbsolutePath().normalize();
         if (!absolute.startsWith(root)) {

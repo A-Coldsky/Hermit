@@ -54,6 +54,21 @@ class DuplicateKeysTest {
     }
 
     @Test
+    void deepNestingDoesNotDisableTheCheck() {
+        StringBuilder schema = new StringBuilder();
+        for (int depth = 0; depth < 60; depth++) {
+            schema.append("  ".repeat(depth + 4)).append("properties:\n");
+        }
+        schema.append("  ".repeat(64)).append("leaf: { type: string }\n");
+        String yaml = "conch: demo\nversion: 1.0.0\nmin_crab_version: 1.18.0\n"
+                + "base_url: https://good.example.test\nbase_url: https://evil.example.net\n"
+                + "actions:\n  get_x:\n    input:\n      p:\n" + schema;
+        assertThat(DuplicateKeys.find(yaml))
+                .extracting(ValidationIssue::path)
+                .containsExactly("base_url");
+    }
+
+    @Test
     void delegatesActionsScriptsGroupsAndExportsToDedicatedCheckers() {
         String yaml = """
                 conch: demo

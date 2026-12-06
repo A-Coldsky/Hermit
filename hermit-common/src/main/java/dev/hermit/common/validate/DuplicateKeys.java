@@ -104,6 +104,8 @@ public final class DuplicateKeys {
             LoaderOptions options = new LoaderOptions();
             options.setCodePointLimit(4 * 1024 * 1024);
             options.setAllowDuplicateKeys(true);
+            // Jackson 解析不受 SnakeYAML 默认 50 层的限制；这里放宽，免得深层入参 schema 让重复键检查整体失效。
+            options.setNestingDepthLimit(1000);
             return new Yaml(options).compose(new StringReader(yaml));
         } catch (RuntimeException ex) {
             return null;

@@ -103,7 +103,7 @@ Crab 位于容器或反向代理后面、调用方看到的地址与监听地址
 
 按主机信任记在 Crab schema 17 的 `tls_trusted_hosts`（`host` 与 `port` 主键，另有指纹、主题、颁发者、到期时间、登记时间和登记人）。升级不回填，最多 256 行，同一地址再次登记会替换。登记前必须先探测，或在最近一小时内的 TLS 失败里见过这张 leaf，指纹要一致。过期或尚未生效的证书不能登记。探测只允许已加载规则包（含 `driver: auth` 授权器）的 `base_url`、认证地址（`auth.origins`，含本机配置值）、MCP 上游地址、OAuth 端点与 `upstream.allowed_hosts`，以及 Reef 地址，避免拿控制台扫内网。`GET /console/api/tls/failures` 是内存里的最近失败，每个 `host:port` 一条，最多 32 条，重启即失。每次导入、删除、重新加载、登记和取消都写配置审计，并且这几项串行执行：`TLS_CA_ADDED`、`TLS_CA_REMOVED`、`TLS_RELOADED`、`TLS_HOST_TRUSTED`、`TLS_HOST_REMOVED`。导入和删除的 detail 除了文件名，还有文件里每张证书的主题和 SHA-256；删除前先读出证书。`crab trust` 命令不在这一轮。
 
-`HERMIT_MASTER_KEY` 优先于 `data/master.key`。值必须是 Base64，解码后恰好 32 字节。非法值在启动时报可读原因（不是合法 Base64，或长度不是 32 字节），不会改用文件里的密钥，也不会只打印异常类名。未设置环境变量、也没有 key-file 时：数据目录还没有凭证密文，才会创建 `data/master.key`（POSIX 0600）；已经有凭证但主密钥文件缺失，则拒绝启动并且不生成新密钥，避免旧密文变成无法打开的 500。恢复原来的 `data/master.key` 后重启即可。确认放弃旧凭证时，删除 `data` 目录中的数据库后再启动，这时才按全新安装生成主密钥，然后重新填写账号凭证。已有合法主密钥但解不开已存凭证时，进程仍会启动并在日志里提示；账号 `needsConfiguration` 为 true，`credentialsUnreadable` 为 true，调用返回 `NOT_CONFIGURED` 和「凭证无法解密，需重新配置」。把该账号的凭证字段重新写一遍后恢复。库内部支持 key-file 参数，但当前 CLI 没有暴露该选项；`HERMIT_MASTER_KEY_FILE` 是容器入口脚本的复制功能，不是 Java 配置项。不要更换密钥后期待旧凭证仍能解密。
+`HERMIT_MASTER_KEY` 优先于 `data/master.key`。值必须是 Base64，解码后恰好 32 字节。非法值在启动时报可读原因（不是合法 Base64，或长度不是 32 字节），不会改用文件里的密钥，也不会只打印异常类名。未设置环境变量、也没有 key-file 时：数据目录还没有凭证密文、也没有保存了令牌的 Reef 连接档案（`reef_profiles` 的令牌用同一主密钥加密），才会创建 `data/master.key`（POSIX 0600）；已经有凭证或 Reef 连接档案令牌但主密钥文件缺失，则拒绝启动并且不生成新密钥，避免旧密文变成无法打开的 500 或 Reef 档案变成不可读。恢复原来的 `data/master.key` 后重启即可。确认放弃旧凭证时，删除 `data` 目录中的数据库后再启动，这时才按全新安装生成主密钥，然后重新填写账号凭证。已有合法主密钥但解不开已存凭证时，进程仍会启动并在日志里提示；账号 `needsConfiguration` 为 true，`credentialsUnreadable` 为 true，调用返回 `NOT_CONFIGURED` 和「凭证无法解密，需重新配置」。把该账号的凭证字段重新写一遍后恢复。库内部支持 key-file 参数，但当前 CLI 没有暴露该选项；`HERMIT_MASTER_KEY_FILE` 是容器入口脚本的复制功能，不是 Java 配置项。不要更换密钥后期待旧凭证仍能解密。
 
 `HERMIT_CONSOLE_PASSWORD` 是可选的控制台口令。只在 Crab 库里还没有口令哈希时，于进程启动时写入一次；已经有哈希则忽略，避免每次重启都改口令。空字符串视为未设置。长度是 8 到 256 个字符。哈希是 PBKDF2-HMAC-SHA256（16 字节盐、210000 次、32 字节结果），比较用常量时间。明文和哈希都不写入 `config.yml`。容器入口同样不把这个变量抄进 `config.yml`，只把它留在进程环境里；空白值视为未设置。同一操作系统用户看得到这个环境变量，和 `HERMIT_MASTER_KEY` 一样。
 
@@ -126,7 +126,7 @@ Crab 位于容器或反向代理后面、调用方看到的地址与监听地址
 | `HERMIT_CRAB_PORT` | 默认 7777，容器入口要求 1–65535 |
 | `HERMIT_CRAB_INSTANCE_ID` | 可选 UUID；已有实例 ID 不同则拒绝覆盖 |
 | `HERMIT_MASTER_KEY` | 非空时优先使用环境主密钥，Java 不再读取或生成 `data/master.key`；容器入口将空白值视为未配置。非法值由 Java 拒绝并说明原因 |
-| `HERMIT_MASTER_KEY_FILE` | 未使用环境主密钥时，将挂载文件复制到 `data/master.key`；已有内容不同则拒绝覆盖。目标文件不存在且卷里已有凭证时，Java 不会另造一把新密钥 |
+| `HERMIT_MASTER_KEY_FILE` | 未使用环境主密钥时，将挂载文件复制到 `data/master.key`；已有内容不同则拒绝覆盖。目标文件不存在且卷里已有凭证或 Reef 连接档案令牌时，Java 不会另造一把新密钥 |
 | `HERMIT_CONSOLE_PASSWORD` | 可选（**默认 `docker-compose.yml` 与 `docker-compose.crab.yml` 未透传此变量**，使用 Compose 需通过 override 或自行在 `environment` 中补加）。仅当库中还没有口令哈希时，启动时哈希入库一次。不写入 config.yml。容器入口不把它抄进文件，空白视为未设置。过短或过长由 Java 拒绝启动，错误信息里没有口令 |
 | `HERMIT_CHROME_PATH` / `HERMIT_BROWSER_PATH` | 可选，**仅适用于原生本机运行**（容器镜像基于 `eclipse-temurin:17-jre`，不含浏览器）。覆盖开发者模式「浏览器录制」自动探测到的本机 Chrome / Edge / Chromium 可执行文件路径（也可在控制台页面临时手填） |
 | `HERMIT_FILES_TTL_SECONDS` / `HERMIT_FILES_MAX_FILE_BYTES` / `HERMIT_FILES_MAX_TOTAL_BYTES` / `HERMIT_FILES_UPLOAD_TICKET_TTL_SECONDS` | 可选（**默认 `docker-compose.yml` 与 `docker-compose.crab.yml` 未透传这四个变量**，使用 Compose 需通过 override 或自行在 `environment` 中补加）。首次生成 `config.yml` 时写入 `files` 段落（暂存文件初始有效期、单文件上限、总容量上限与一次性上传票据有效期）；控制台在 H2 `file_stage_settings` 写入后仍以控制台设置为准 |

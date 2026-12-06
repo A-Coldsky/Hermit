@@ -605,11 +605,16 @@ class FlowStepsEngineTest {
             connectIgnoredCalls.incrementAndGet();
             throw new ConnectTimeoutException("connect timed out");
         });
+        // 连不上是上游问题：不论有没有写 timeout_ms，都是 UPSTREAM_ERROR，不是能力超时。
         assertThatThrownBy(() -> runner.run(
                 requestWithRetry(1, List.of("timeout")),
                 new LinkedHashMap<>(), null, connectAlways, () -> { }, new BasicCookieStore(),
                 target, System.nanoTime() + TimeUnit.SECONDS.toNanos(10), true, Map.of()))
-                .isInstanceOf(DeadlineExceeded.class);
+                .isInstanceOfSatisfying(RuleProblem.class, problem -> {
+                    assertThat(problem.code).isEqualTo(ErrorCode.UPSTREAM_ERROR);
+                    assertThat(problem.summary).isEqualTo(HttpCalls.CONNECT_TIMEOUT);
+                    assertThat(problem.retryReason).isEqualTo("connect");
+                });
         assertThat(connectIgnoredCalls.get()).isEqualTo(1);
 
         // 2) 未写 timeout_ms 时，SocketTimeoutException（读超时）按 timeout 重试，不按 connect 重试。

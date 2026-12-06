@@ -35,6 +35,7 @@ import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import dev.hermit.common.error.ErrorCode;
 import dev.hermit.common.parse.ConchParser;
 import dev.hermit.crab.http.HttpMessageLimits;
 import dev.hermit.crab.http.OutboundHttp;
@@ -593,7 +594,9 @@ class ConnectionBehaviorTest {
                             Duration.ofSeconds(5));
                     long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
                     assertThat(problem.summary).as("elapsed %s ms, summary %s", elapsed, problem.summary)
-                            .isEqualTo(HttpCalls.STEP_TIMEOUT);
+                            .isEqualTo(HttpCalls.CONNECT_TIMEOUT);
+                    assertThat(problem.code).isEqualTo(ErrorCode.UPSTREAM_ERROR);
+                    assertThat(problem.retryReason).isEqualTo("connect");
                     assertThat(elapsed).isBetween(250L, 2_000L);
                 }
             } finally {

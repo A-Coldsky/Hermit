@@ -1517,8 +1517,8 @@ public final class SessionManager implements AutoCloseable {
                 settings.connectTimeout(),
                 OutboundHttp.ENGINE_SOCKET,
                 null,
-                0,
-                0);
+                OutboundHttp.ENGINE_MAX_PER_ROUTE,
+                OutboundHttp.ENGINE_MAX_TOTAL);
         state.tls = tls;
         state.pool = pool;
         state.cookies = state.identity == null ? new BasicCookieStore() : new SharedCookieStore();

@@ -605,7 +605,7 @@ actions:
 外部方法：显式 method 优先；否则 `mcp.read_only` 或 `idempotent` 为 true 时选 GET，其余 POST。方法枚举只支持 GET/POST，这与步骤内可配置的上游 HTTP method 不同。
 
 - 权限中的只读仅由 `mcp.read_only` 决定，不能因为 GET 或 idempotent 就推断只读。
-- `idempotent` 决定能力步骤执行中检测到会话失效后，是否允许重新登录并重放一次，默认 false。会话失效包括重定向到 `alive_check.expect_not_redirect` 前缀或 `auth.origins` 认证地址、能力请求返回 HTTP 401/403、命中 `auth.expired_when` 规则（1.12.0 起），以及能力步骤里带 `on_fail: session_expired` 的 `assert` 未通过（1.12.0 起）。重放前清掉登录快照；重新登录成功后换成新快照，重放使用新值。第二次仍失效则 `SESSION_EXPIRED`，快照再次删掉，不再重放。执行前的首次登录或 alive_check 失效后登录不受此开关限制。
+- `idempotent` 决定能力步骤执行中检测到会话失效后，是否允许重新登录并重放一次，默认 false。会话失效包括重定向到 `alive_check.expect_not_redirect` 前缀（匹配规则见「会话失效的声明」）或 `auth.origins` 认证地址、能力请求返回 HTTP 401/403、命中 `auth.expired_when` 规则（1.12.0 起），以及能力步骤里带 `on_fail: session_expired` 的 `assert` 未通过（1.12.0 起）。重放前清掉登录快照；重新登录成功后换成新快照，重放使用新值。第二次仍失效则 `SESSION_EXPIRED`，快照再次删掉，不再重放。执行前的首次登录或 alive_check 失效后登录不受此开关限制。
 - 幂等键（HTTP 的 `Idempotency-Key`、MCP 的 `idempotencyKey`）是另一套防重复提交的缓存，和 `idempotent` 无关：只有外部方法是 POST 的非只读能力支持，`describe_capability` 里是 `supportsIdempotencyKey: true`，其它能力传了返回 `INVALID_INPUT`。所以要让调用方能防重复提交的写能力，不要标 `idempotent: true`，也不要把 `method` 写成 GET。同键同参回放上一次的结果，失败也会回放，要重新执行得换新键；同键换参数返回 `IDEMPOTENCY_CONFLICT`。
 - `mcp.expose` 默认 true，read_only/destructive 默认 false。能力工具的 `destructiveHint` 用有效破坏性：HTTP 包就是 `mcp.destructive` 的值；MCP 包没写 `mcp.destructive` 时取上游的 `destructiveHint`，上游也没给时非只读的算 true（见「MCP 上游包」）。能力按这两个字段分三类：`read_only: true` 是只读；两个都不写是普通写；`destructive: true` 是敏感（做了撤不回、涉及钱、影响别人或一次影响很多条，满足任意一条就标）。保存草稿、提交审查、打卡、标记已读这类后果小、能撤回的写操作不标。两个都写 true 按敏感处理，校验给不阻断的警告 `READ_ONLY_DESTRUCTIVE`。`driver: http` 的能力步骤里有 `method: DELETE` 的请求、又没标只读也没写 `mcp.destructive` 时，校验给不阻断的警告 `UNMARKED_DELETE`（path 是 `actions.<name>.mcp`）；删除后撤不回的写 `mcp.destructive: true`，确认只是普通写的写 `mcp.destructive: false`，写了任意一个就不再提示。别的方法（例如用 POST 删除、付款）不会被提醒，仍要作者自己按上面的标准标。目录模式下三类分别经 `call_capability`（`readOnlyHint: true`）、`call_write_capability`、`call_sensitive_capability`（`destructiveHint: true`）调用；更严的工具可以调更松的能力，反过来不执行并在 `hint` 里指明该用的工具。敏感能力在 HTTP 上要同时带 `X-Hermit-Confirm: true` 和与当前规则包一致的 `X-Hermit-Confirm-Token`；在 MCP 上 Crab 不发起确认，由 AI 客户端的工具审批负责，敏感调用工具的说明要求 AI 先向用户说明操作和参数并取得同意。
 
@@ -626,6 +626,7 @@ actions:
 - 并行只发生在会话可以直接用的时候。没登录、登录失败已暂停、有等待输入的 `ask`、空闲超时要跑 `alive_check`、能力引用的 `{{login.名字}}` 取不到，这些情况都改成独占执行，和没打开时一样；同时到达的调用只登录一次。
 - 并行的调用发现会话失效（401/403、跳回登录页、命中 `auth.expired_when` 或 `assert` 的 `on_fail: session_expired`）时，各自改成独占再处理：第一个清会话并重新登录，其余的看到已经重新登录过，直接重跑。能力没写 `idempotent: true` 时仍返回 `SESSION_EXPIRED`，不重跑。
 - 并行的调用共用同一个 Cookie 罐。**上游每次响应都换 Cookie 或令牌（滚动会话、一次性 CSRF 令牌）时不要打开**，并行的请求会互相顶掉。只读能力里也不要依赖上一步请求在服务器上留下的状态（例如「先选部门，再查列表」靠服务器会话记住部门），两个调用会串。
+- 同一账号的 HTTP 连接池每个上游地址（协议、主机、端口）最多 16 条连接、总共最多 32 条。同时在上游的只读调用超过这个数时，多出来的请求排队等空闲连接，等待时间算进能力总超时（写了 `timeout_ms` 时不超过它）；写了 `timeout_ms` 而在它之内没等到连接是 `UPSTREAM_ERROR`，message 为「同一账号并行请求过多，等待连接超时」。
 - 没有任何能力写 `mcp.read_only: true` 时是警告 `CONCURRENT_READS`，message 为「没有能力写 mcp.read_only: true，concurrent_reads 不起作用」。`min_crab_version` 低于 1.9.0 是 `MIN_CRAB_VERSION`，message 为「使用 auth.concurrent_reads 时 min_crab_version 必须不低于 1.9.0」。值不是布尔是解析错误。`driver: mcp` 的包不能写 `auth`。
 
 ## 门户和 SSO 登录
@@ -855,7 +856,7 @@ auth:
 
 ### 会话失效的声明
 
-默认情况下，Crab 只把 HTTP 401/403、重定向到 `alive_check.expect_not_redirect` 前缀以及重定向到 `auth.origins` 认证地址视为会话失效。许多传统 OA、ERP 或前后端分离系统在会话过期时返回 **HTTP 200 加 JSON 业务错误码**、**HTTP 200 的 JS/HTML 跳转登录页**、**自定义响应头**，或 **419 / 440 / 400** 等状态码。可用下面三项声明覆盖这些场景（`driver: mcp` 不能用）：
+默认情况下，Crab 只把 HTTP 401/403、重定向到 `alive_check.expect_not_redirect` 前缀以及重定向到 `auth.origins` 认证地址视为会话失效。`expect_not_redirect` 和 `assert` 的 `not_redirected_to` 一样按路径段匹配前缀：`/login` 命中 `/login`、`/login?from=x`、`/login/`、`/login/index.do`、`/login.jsp`、`/login;jsessionid=…`，不命中 `/login_history.do`、`/loginfo`、`/login-log`；前缀以 `/` 或 `.` 结尾时按原样比较开头。跳转目标还须与当前请求同源（同主机 http 升 https 也算）或在 `auth.origins` 里，跳到其它站点上以 `/login` 开头的地址不算。许多传统 OA、ERP 或前后端分离系统在会话过期时返回 **HTTP 200 加 JSON 业务错误码**、**HTTP 200 的 JS/HTML 跳转登录页**、**自定义响应头**，或 **419 / 440 / 400** 等状态码。可用下面三项声明覆盖这些场景（`driver: mcp` 不能用）：
 
 ```yaml
 auth:
@@ -1059,7 +1060,7 @@ auth:
 | --- | --- |
 | `times` | 必填。失败后再试的次数，1 到 3。`times: 2` 最多一共发 3 次 |
 | `delay_ms` | 可选。两次之间等多久，0 到 5000，默认 0 |
-| `on` | 可选。哪些失败要再试：`timeout`（这一步的 `timeout_ms` 到了）、`connect`（连不上或连接中断）、`429`（1.18.0 起，限流重试）、500 到 599 的状态码（数字）。收到 `429` 或 `503` 且响应带 `Retry-After` 秒数或 HTTP 日期头时，优先按它等待（不超过 5000 毫秒与剩余超时）。默认 `[timeout, connect, 502, 503, 504]` |
+| `on` | 可选。哪些失败要再试：`timeout`（这一步的响应读取超过 `timeout_ms`）、`connect`（连不上、建连超过 `engine.connect_timeout_ms` 或连接中断）、`429`（1.18.0 起，限流重试）、500 到 599 的状态码（数字）。收到 `429` 或 `503` 且响应带 `Retry-After` 秒数或 HTTP 日期头时，优先按它等待（不超过 5000 毫秒与剩余超时）。默认 `[timeout, connect, 502, 503, 504]` |
 
 `retry` 只能写在 GET、HEAD 请求上。会重复提交的请求不能自动再试；能力确实可以重复提交或仅做查询时，在能力上写 `idempotent: true` 或 `mcp.read_only: true`，这个能力里的其它方法才能写 `retry`。登录步骤里只有 GET、HEAD 能写，`alive_check` 不能写。
 
@@ -1223,7 +1224,7 @@ actions:
 
 ### 请求超时、重定向与状态码处理
 
-- **超时与连接复用**：未写 `timeout_ms` 时，有 Content-Length 或分块编码的空闲读超时等于剩余的能力 deadline（`engine.capability_timeout_seconds`，默认 60 秒），到点是 `TIMEOUT`；写了 `timeout_ms` 时使用该毫秒数且不超过剩余 deadline，更短的空闲读到点是 `UPSTREAM_ERROR`「步骤超时」。没有 Content-Length、也不是分块编码、并且响应会保持连接（HTTP/1.1 且没有 `Connection: close`，或 HTTP/1.0 且有 `Connection: keep-alive`）时，正文改按相邻读取的空闲计时（`engine.body_idle_timeout_ms`，默认 5 秒），到点就把已读到的内容当作正文，开发追踪记一条 `body_ended_by_idle`（不把这次当成步骤超时；这段空闲比 `timeout_ms` 更长时仍以步骤超时为准）；`Connection: close` 和没有 keep-alive 的 HTTP/1.0 一直读到对端关闭。连接池里闲置超过 2 秒的连接借出前会先确认存活；GET、HEAD 和 OPTIONS 仅在复用已完成过请求的连接且遇到对端关闭或连接重置时换连接重试一次（新连接失败、POST/其他方法、503 和超时不自动重试）。响应头单行默认 64 KiB、最多 500 个（`engine.max_header_line_bytes` / `engine.max_header_count`），TCP 连接超时默认 15 秒（`engine.connect_timeout_ms`）。
+- **超时与连接复用**：未写 `timeout_ms` 时，有 Content-Length 或分块编码的空闲读超时等于剩余的能力 deadline（`engine.capability_timeout_seconds`，默认 60 秒），到点是 `TIMEOUT`；写了 `timeout_ms` 时使用该毫秒数且不超过剩余 deadline，更短的空闲读到点是 `UPSTREAM_ERROR`「步骤超时」。没有 Content-Length、也不是分块编码、并且响应会保持连接（HTTP/1.1 且没有 `Connection: close`，或 HTTP/1.0 且有 `Connection: keep-alive`）时，正文改按相邻读取的空闲计时（`engine.body_idle_timeout_ms`，默认 5 秒），到点就把已读到的内容当作正文，开发追踪记一条 `body_ended_by_idle`（不把这次当成步骤超时；这段空闲比 `timeout_ms` 更长时仍以步骤超时为准）；`Connection: close` 和没有 keep-alive 的 HTTP/1.0 一直读到对端关闭。连接池里闲置超过 2 秒的连接借出前会先确认存活；GET、HEAD 和 OPTIONS 仅在复用已完成过请求的连接且遇到对端关闭或连接重置时换连接重试一次（新连接失败、POST/其他方法、503 和超时不自动重试）。响应头单行默认 64 KiB、最多 500 个（`engine.max_header_line_bytes` / `engine.max_header_count`），TCP 连接超时默认 15 秒（`engine.connect_timeout_ms`）。`timeout_ms` 和能力 deadline 都不缩短建立 TCP 连接的时间：建连超过 `engine.connect_timeout_ms` 是 `UPSTREAM_ERROR`，message 为「连接上游超时：在 engine.connect_timeout_ms 内没有建立 TCP 连接」，不是 `TIMEOUT` 或「步骤超时」，可以用 `retry.on: [connect]` 再试。普通响应超过 5 MiB、下载超过暂存区单文件上限或写暂存区失败时，Crab 立即中止这条连接，不把剩下的正文读完。
 - **账号锁与超时诊断**：同一 `(origin, conch, account)` 的调用按账号锁串行执行（共用身份或绑定同一授权器账号的包共享同一把锁；声明 `auth.concurrent_reads: true` 的只读能力在会话就绪时并行持共享读锁），等待账号锁的时间计入能力总超时。能力 deadline 到点时，Crab 会主动取消在途的底层 HTTP 请求并在退出阶段释放账号锁，错误信息会明确区分「等待账号锁超时」与「停在第 N 步（含步骤类型、已耗时、显著等锁时的等待账号锁耗时及当前超时上限）」，并将超时步骤（含 `timedOut: true`、已发送报文摘要、`lockWaitMs` 与顶层 `timeout` 元数据）写入开发追踪。如果外部 MCP 客户端的超时短于本机 `engine.capability_timeout_seconds`，客户端提前断开并不会中断本机正在跑的调用，立即重试会排队等锁；开发者可调用 `hermit_dev__debug_trace_list`（返回最近追踪的 `ok`/`errorCode`/`timedOut`/`durationMs` 摘要、`engine.capabilityTimeoutSeconds` 与含 `waitingCount` 的 `activeCalls`）或 `hermit_dev__guide` 核对生效超时上限与在途占锁状态，避免盲目连环重试。
 - **响应解码与重定向**：写了步骤 `encoding` 时响应用它解码（盖过 Content-Type charset 和 HTML meta），没写或空白则依次用 Content-Type、meta、UTF-8，并去掉开头的 U+FEFF；请求的 query、form 和 JSON 没写 `encoding` 时仍是 UTF-8。`follow_redirects` 默认 false；写成 true 时最多跟随 10 次，第 11 个响应仍是 3xx 则 `UPSTREAM_ERROR`「重定向过多」。同源跳转保留规则请求头；301、302、303 改成 GET 并去掉 `Content-Type`、`Content-Length` 和正文；307、308 保留方法、正文和这些头。同一主机、默认端口的 http 到 https（80 到 443，没写端口也算默认端口）可以跟随，这一跳不发送 `Authorization`、`Proxy-Authorization`、`Cookie` 及值里含凭证/登录变量/Cookie 值的头；其它跨源不跟随，把 3xx 交回规则并记追踪 `cross_origin`「跳转到不同源 scheme://host[:port]，未跟随」（不含路径和查询）。`Location` 无法按 URI 解析时不跟随并记追踪 `location_unresolved`「Location 无法解析，未跟随」；这种 GET 若后面没有覆盖该状态码的 `assert.status`，调用错误为 `UPSTREAM_ERROR`「重定向地址无法解析，未跟随」，非 GET 仅在开发追踪里警告。`Location` 里的裸 UTF-8 会按 UTF-8 收回并对空格及非 IPv6 主机的方括号 `[` `]` 等非法字符百分号编码（IPv6 地址字面量的方括号保留），已有 `%HH` 不动。
 - **Cookie 管理与解析**：Cookie 由账号客户端管理，按 `(origin, conch, account)` 隔离，规则不能自行覆盖 Cookie 头。全名星期加两位年的 `Expires`（例如 `Wednesday, 09-Nov-99 23:12:40 GMT`）按 RFC 6265 解析（70–99 为 19xx、00–69 为 20xx），星期和日期对不上也不拒绝；`Path` 没有前导斜杠时不覆盖默认路径。明文连接上的 Secure cookie 会记下但不发回，追踪警告 `secure_cookie`「收到 Secure cookie 名字，明文连接不会发送」；解析不了的 `Set-Cookie` 记 `cookie_rejected`（不写值）。

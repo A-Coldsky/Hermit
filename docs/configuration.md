@@ -25,7 +25,7 @@
 | `engine.session_idle_minutes` | `10` | 空闲超过此阈值且配置 alive_check 时检测会话。最小 1，对本机所有规则包生效，规则包里不能改；站点会话更短时的行为见 [规则包参考](conch-reference.md) 的「探活的时机」 |
 | `engine.max_login_failures` | `3` | 连续登录失败后暂停该账号自动登录；只有测试登录成功才解除，失败不会清掉暂停 |
 | `engine.mcp_max_concurrency_per_account` | `4` | 整数 1–32。每个 `(origin, conch, account)` 同时进行的上游 `tools/call` 上限。启动时读取，不热更新。排队也算进能力 deadline |
-| `engine.connect_timeout_ms` | `15000` | 整数 1–600000。只作用于规则引擎建立 TCP 连接。MCP 转发、MCP OAuth、同步、上报和引导仍是 10 秒，不读这个键 |
+| `engine.connect_timeout_ms` | `15000` | 整数 1–600000。只作用于规则引擎建立 TCP 连接，步骤 `timeout_ms` 不缩短它。到点是 `UPSTREAM_ERROR`，message 为「连接上游超时：在 engine.connect_timeout_ms 内没有建立 TCP 连接」，不是 `TIMEOUT`。MCP 转发、MCP OAuth、同步、上报和引导仍是 10 秒，不读这个键 |
 | `engine.body_idle_timeout_ms` | `5000` | 整数 1–600000。只作用于规则引擎里看起来会保持连接的响应：HTTP/1.1 且没有 `Connection: close`，或 HTTP/1.0 且有 `Connection: keep-alive`，并且没有 Content-Length、也不是分块编码。相邻两次读取的空闲到点就把已经读到的内容当作正文，开发追踪记 `body_ended_by_idle`，并打一行警告日志（方法、scheme、主机和端口；能拿到时再加规则包和能力。不含路径、查询、正文和请求头）。`Connection: close` 和没有 keep-alive 的 HTTP/1.0 一直读到对端关闭，仍受步骤 `timeout_ms` 或能力 deadline 约束。比步骤 `timeout_ms` 更短时按这里截断；步骤超时更短时仍是「步骤超时」。有长度或分块的正文不走这个计时 |
 | `engine.max_header_line_bytes` | `65536` | 整数 256–1048576。响应头单行字节上限。规则 HTTP、MCP 转发和 MCP OAuth 共用 |
 | `engine.max_header_count` | `500` | 整数 1–10000。响应头个数上限。同样三个客户端共用 |

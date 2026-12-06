@@ -134,7 +134,10 @@ async function subscribe(row: CatalogConch) {
       }
       const firstKind = first.outcome?.kind
       if (firstKind !== 'INSTALLED' && firstKind !== 'SKIPPED_SAME') {
-        const why = firstKind ? outcomeLabels[firstKind] : null
+        const firstReason = first.outcome?.reason
+        const why = firstKind
+          ? `${outcomeLabels[firstKind]?.text ?? firstKind}${firstReason ? `：${syncReasonLabels[firstReason] ?? firstReason}` : ''}`
+          : null
         ElMessage.warning(
           `已订阅授权器 ${needed.conch}，但没有安装到本机${why ? `（${why}）` : ''}；${row.conch} 没有订阅，授权器装好后再订阅它`,
         )

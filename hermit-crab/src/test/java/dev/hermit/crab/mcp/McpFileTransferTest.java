@@ -432,6 +432,9 @@ class McpFileTransferTest {
     private static JsonNode structured(HttpResponse<String> response) throws Exception {
         JsonNode result = ApiJson.tree(response.body()).path("result");
         assertThat(result.path("isError").asBoolean(true)).as(response.body()).isFalse();
+        if (!result.has("structuredContent")) {
+            return ApiJson.tree(result.path("content").get(0).path("text").asText());
+        }
         return result.path("structuredContent");
     }
 

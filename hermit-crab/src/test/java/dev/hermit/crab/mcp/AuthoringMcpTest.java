@@ -302,6 +302,136 @@ class AuthoringMcpTest {
         }
     }
 
+    /** 等待 elicitation 确认期间关掉开发者模式：用户随后接受也不再写入。 */
+    @org.junit.jupiter.api.Test
+    void saveConfirmedAfterDeveloperModeClosedIsRefused() throws Exception {
+        try (Harness server = Harness.open(temp.resolve("save-closed"))) {
+            server.runtime.debug().setEnabled(true, Actors.CONSOLE);
+            String yaml = LocalConchBehaviorTest.ping("closing_ping", "1.0.0");
+            String session = server.initialize(false);
+            assertThat(structured(server.call(session, "hermit_dev__save_local", Map.of("yaml", yaml)))
+                    .path("ok").asBoolean()).isTrue();
+            Path file = server.runtime.paths().localConches().resolve("closing_ping.yaml");
+            String widened = yaml.replace("version: 1.0.0", "version: 1.0.1")
+                    .replace("base_url: http://127.0.0.1:9/", "base_url: http://127.0.0.1:10/");
+
+            String confirming = server.initialize(true);
+            try (Sse sse = Sse.open(server, confirming)) {
+                sse.awaitPrefix(": open");
+                AtomicReference<JsonNode> accepted = new AtomicReference<>();
+                Thread accept = new Thread(() -> accepted.set(
+                        server.callUnchecked(confirming, "hermit_dev__save_local", Map.of("yaml", widened))));
+                accept.start();
+                JsonNode question = sse.awaitMethod("elicitation/create");
+                server.runtime.debug().setEnabled(false, Actors.CONSOLE);
+                server.answer(confirming, question, "accept", true);
+                accept.join(15_000);
+                assertThat(toolError(accepted.get()).path("code").asText())
+                        .as(String.valueOf(accepted.get())).isEqualTo("NOT_CONFIGURED");
+                assertThat(toolMessage(accepted.get())).isEqualTo(AuthoringCalls.DEV_MODE_CLOSED);
+            }
+            assertThat(Files.readString(file)).isEqualTo(yaml);
+        }
+    }
+
+    /** 本地包因校验未通过停用时，test_login 和 trial_run 都说明要修好后重新保存，不让人等 Reef。 */
+    @org.junit.jupiter.api.Test
+    void locallyRuleDisabledPackagePointsToFixAndResave() throws Exception {
+        try (Harness server = Harness.open(temp.resolve("rule-disabled"))) {
+            server.runtime.debug().setEnabled(true, Actors.CONSOLE);
+            String yaml = LocalConchBehaviorTest.ping("bad_pkg", "1.0.0");
+            assertThat(server.consoleImport(yaml).statusCode()).isEqualTo(200);
+            server.runtime.admin().createAccount("bad_pkg", "main", Actors.CONSOLE);
+            Path file = server.runtime.paths().localConches().resolve("bad_pkg.yaml");
+            Files.writeString(file, yaml.replace("    title: 探测\n    description: 返回标记。\n", ""));
+            server.runtime.localConches().reload(Actors.CONSOLE);
+            assertThat(server.runtime.localRuleDisabled("bad_pkg")).isTrue();
+            String session = server.initialize(false);
+            String expected = AuthoringCalls.localRuleDisabled("bad_pkg");
+
+            JsonNode login = server.call(session, "hermit_dev__test_login", Map.of("conch", "bad_pkg"));
+            JsonNode trial = server.call(session, "hermit_dev__trial_run", Map.of("conch", "bad_pkg", "action", "ping"));
+            for (JsonNode response : List.of(login, trial)) {
+                assertThat(toolError(response).path("code").asText()).as(response.toString()).isEqualTo("CONCH_DISABLED");
+                assertThat(toolMessage(response)).isEqualTo(expected);
+                assertThat(toolError(response).path("hint").asText())
+                        .contains("hermit_dev__validate")
+                        .contains("hermit_dev__save_local")
+                        .doesNotContain("Reef");
+            }
+            // hint 让人先读出原文：停用的本地包仍能读到。
+            assertThat(structured(server.call(session, "hermit_dev__read_yaml", Map.of("conch", "bad_pkg")))
+                    .path("yaml").asText()).contains("conch: bad_pkg");
+        }
+    }
+
+    /** read_yaml 只在 content 里放一份 YAML，不再在 structuredContent 里重复。 */
+    @org.junit.jupiter.api.Test
+    void readYamlReturnsTheYamlOnlyOnce() throws Exception {
+        try (Harness server = Harness.open(temp.resolve("read-once"))) {
+            server.runtime.debug().setEnabled(true, Actors.CONSOLE);
+            String yaml = LocalConchBehaviorTest.ping("once_ping", "1.0.0");
+            assertThat(server.consoleImport(yaml).statusCode()).isEqualTo(200);
+            String session = server.initialize(false);
+            JsonNode read = server.call(session, "hermit_dev__read_yaml", Map.of("conch", "once_ping"));
+            JsonNode result = read.path("result");
+            assertThat(result.path("isError").asBoolean(true)).as(read.toString()).isFalse();
+            assertThat(result.has("structuredContent")).isFalse();
+            assertThat(result.path("content")).hasSize(1);
+            assertThat(ApiJson.tree(result.path("content").get(0).path("text").asText()).path("yaml").asText())
+                    .isEqualTo(yaml);
+            String once = read.toString();
+            assertThat(once.indexOf("本地探测")).isEqualTo(once.lastIndexOf("本地探测"));
+        }
+    }
+
+    /** capture_get 有累计大小上限：超出时返回 truncated 和剩余序号，结果只放一份。 */
+    @org.junit.jupiter.api.Test
+    void captureGetStopsAtTheTotalSizeCapAndListsRemainingIndices() throws Exception {
+        try (Harness server = Harness.open(temp.resolve("capture-cap"))) {
+            server.runtime.debug().setEnabled(true, Actors.CONSOLE);
+            String big = "a".repeat(30_000);
+            List<Map<String, Object>> harEntries = new ArrayList<>();
+            for (int i = 0; i < 10; i++) {
+                harEntries.add(Map.of(
+                        "startedDateTime", "2026-11-26T12:00:%02dZ".formatted(i),
+                        "time", 5,
+                        "request", Map.of("method", "GET", "url", "https://oa.corp.local/api/item" + i, "headers", List.of()),
+                        "response", Map.of("status", 200, "statusText", "OK",
+                                "headers", List.of(Map.of("name", "Content-Type", "value", "text/plain")),
+                                "content", Map.of("size", big.length(), "mimeType", "text/plain", "text", big))));
+            }
+            String har = ApiJson.write(Map.of("log", Map.of("version", "1.2", "entries", harEntries)));
+            server.runtime.recorder().importHar(har.getBytes(StandardCharsets.UTF_8), "big.har");
+            var entries = server.runtime.recorder().listSessionEntries(false);
+            var snap = server.runtime.recorder().createSnapshot(
+                    "大正文", entries.stream().map(dev.hermit.crab.recorder.RecordedEntry::id).toList(), List.of());
+            String session = server.initialize(false);
+
+            JsonNode got = server.call(session, "hermit_dev__capture_get",
+                    Map.of("captureId", snap.id(), "maxBodyChars", 32_000));
+            JsonNode result = got.path("result");
+            assertThat(result.path("isError").asBoolean(true)).as(got.toString()).isFalse();
+            assertThat(result.has("structuredContent")).isFalse();
+            assertThat(result.path("content")).hasSize(1);
+            String text = result.path("content").get(0).path("text").asText();
+            assertThat(text.length()).isLessThan(AuthoringCalls.MAX_CAPTURE_TOTAL_CHARS + 8_000);
+            JsonNode body = ApiJson.tree(text);
+            assertThat(body.path("truncated").asBoolean()).isTrue();
+            List<Integer> remaining = new ArrayList<>();
+            body.path("remainingIndices").forEach(n -> remaining.add(n.asInt()));
+            assertThat(remaining).isNotEmpty();
+            assertThat(body.path("entries").size() + remaining.size()).isEqualTo(10);
+            assertThat(body.path("next").asText()).contains(AuthoringCalls.CAPTURE_GET_TRUNCATED);
+
+            JsonNode rest = structured(server.call(session, "hermit_dev__capture_get",
+                    Map.of("captureId", snap.id(), "indices", remaining, "includeBody", false)));
+            assertThat(rest.path("truncated").asBoolean()).isFalse();
+            assertThat(rest.path("remainingIndices")).isEmpty();
+            assertThat(rest.path("entries")).hasSize(remaining.size());
+        }
+    }
+
     @org.junit.jupiter.api.Test
     void saveRequiresUserConfirmationAndRefusesOfficialPackages() throws Exception {
         try (Harness server = Harness.open(temp.resolve("save"))) {
@@ -1259,8 +1389,13 @@ class AuthoringMcpTest {
         return found;
     }
 
+    /** 结果只放一份在 content 里的工具（guide、read_yaml、capture_get）从 content 文本读。 */
     private static JsonNode structured(JsonNode response) {
-        return response.path("result").path("structuredContent");
+        JsonNode result = response.path("result");
+        if (!result.has("structuredContent") && result.path("content").isArray() && !result.path("content").isEmpty()) {
+            return ApiJson.tree(result.path("content").get(0).path("text").asText());
+        }
+        return result.path("structuredContent");
     }
 
     /** hermit_dev__guide 的正文只在 content 的文本里（JSON），没有 structuredContent。 */
@@ -1514,6 +1649,74 @@ class AuthoringMcpTest {
             JsonNode tried = server.call(session, "call_sensitive_capability", trial);
             assertThat(structured(tried).path("data").path("message").asText())
                     .as(tried.toString()).isEqualTo("wrote-write_pkg");
+        }
+    }
+
+    /** 目录模式经调用工具调开发者工具：顶层 account 和请求头 X-Hermit-Account 不再被静默丢掉。 */
+    @org.junit.jupiter.api.Test
+    void directoryDevToolsHonourTopLevelAccountAndAccountHeader() throws Exception {
+        CrabConfig config = CrabConfig.defaults().withListen("127.0.0.1", 0).withMcpDirectLimit(0);
+        try (Harness server = Harness.open(temp.resolve("trial-account"), config)) {
+            server.runtime.debug().setEnabled(true, Actors.CONSOLE);
+            assertThat(server.consoleImport(writable("write_pkg", "1.0.0")).statusCode()).isEqualTo(200);
+            server.runtime.admin().createAccount("write_pkg", "alpha", Actors.CONSOLE);
+            String session = server.initialize(false);
+            Map<String, Object> target = Map.of("conch", "write_pkg", "action", "write_note");
+
+            JsonNode top = server.call(session, "call_sensitive_capability", Map.of(
+                    "name", "hermit_dev__trial_run", "account", "ghost", "arguments", target));
+            assertThat(toolError(top).path("code").asText()).as(top.toString()).isEqualTo("ACCOUNT_NOT_FOUND");
+
+            HttpResponse<String> headed = server.postRaw(server.key.plaintext(), session, ApiJson.write(Map.of(
+                    "jsonrpc", "2.0", "id", 7, "method", "tools/call", "params", Map.of(
+                            "name", "call_sensitive_capability",
+                            "arguments", Map.of("name", "hermit_dev__trial_run", "arguments", target)))),
+                    Map.of("X-Hermit-Account", "ghost"));
+            JsonNode headedBody = ApiJson.tree(headed.body());
+            assertThat(toolError(headedBody).path("code").asText()).as(headed.body()).isEqualTo("ACCOUNT_NOT_FOUND");
+
+            JsonNode mismatch = server.call(session, "call_sensitive_capability", Map.of(
+                    "name", "hermit_dev__trial_run", "account", "alpha",
+                    "arguments", Map.of("conch", "write_pkg", "action", "write_note", "account", "ghost")));
+            assertThat(toolError(mismatch).path("code").asText()).isEqualTo("INVALID_INPUT");
+            assertThat(toolError(mismatch).path("field").asText()).isEqualTo("account");
+            assertThat(toolMessage(mismatch)).isEqualTo(McpCalls.ACCOUNT_MISMATCH);
+            assertThat(server.runtime.callLogs().list("write_pkg", "write_note", 5)).isEmpty();
+
+            JsonNode noAccountTool = server.call(session, "call_capability", Map.of(
+                    "name", "hermit_dev__read_yaml", "account", "alpha", "arguments", Map.of("conch", "write_pkg")));
+            assertThat(toolError(noAccountTool).path("code").asText()).isEqualTo("INVALID_INPUT");
+            assertThat(toolError(noAccountTool).path("field").asText()).isEqualTo("account");
+            assertThat(toolMessage(noAccountTool)).contains("不选账号");
+            JsonNode upload = server.call(session, "call_write_capability", Map.of(
+                    "name", McpCatalog.CREATE_UPLOAD, "account", "alpha",
+                    "arguments", Map.of("filename", "a.txt", "mimeType", "text/plain")));
+            assertThat(toolError(upload).path("code").asText()).as(upload.toString()).isEqualTo("INVALID_INPUT");
+            assertThat(toolError(upload).path("field").asText()).isEqualTo("account");
+
+            JsonNode tried = server.call(session, "call_sensitive_capability", Map.of(
+                    "name", "hermit_dev__trial_run", "account", "alpha", "arguments", target));
+            assertThat(structured(tried).path("data").path("message").asText())
+                    .as(tried.toString()).isEqualTo("wrote-write_pkg");
+        }
+    }
+
+    /** 目录模式按名字直接调 trial_run 和直接调普通能力一致：敏感能力要走 call_sensitive_capability。 */
+    @org.junit.jupiter.api.Test
+    void directoryDirectTrialRunOfSensitiveCapabilityPointsToSensitiveEntry() throws Exception {
+        CrabConfig config = CrabConfig.defaults().withListen("127.0.0.1", 0).withMcpDirectLimit(0);
+        try (Harness server = Harness.open(temp.resolve("trial-direct"), config)) {
+            server.runtime.debug().setEnabled(true, Actors.CONSOLE);
+            assertThat(server.consoleImport(writable("write_pkg", "1.0.0")).statusCode()).isEqualTo(200);
+            server.runtime.admin().createAccount("write_pkg", "main", Actors.CONSOLE);
+            String session = server.initialize(false);
+            JsonNode direct = server.call(session, "hermit_dev__trial_run",
+                    Map.of("conch", "write_pkg", "action", "write_note"));
+            assertThat(direct.path("result").path("isError").asBoolean()).as(direct.toString()).isTrue();
+            assertThat(direct.toString())
+                    .contains("call_sensitive_capability(name=\\\"hermit_dev__trial_run\\\"")
+                    .doesNotContain("wrote-write_pkg");
+            assertThat(server.runtime.callLogs().list("write_pkg", "write_note", 5)).isEmpty();
         }
     }
 

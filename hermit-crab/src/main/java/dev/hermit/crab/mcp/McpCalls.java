@@ -44,6 +44,10 @@ final class McpCalls {
             "这个能力不支持 idempotencyKey（describe_capability 的 supportsIdempotencyKey 为 false），本次没有执行。"
                     + "请去掉该参数再调用；调用超时或断连后，先查询确认上一次是否已生效再重试。";
     private static final List<String> WRITE_CALL_FIELDS = List.of("name", "arguments", "account", "idempotencyKey");
+    /** 入参里有 account 的开发者工具：目录调用的顶层 account 与请求头 X-Hermit-Account 转给它们。 */
+    private static final Set<String> DEV_ACCOUNT_TOOLS =
+            Set.of(McpCatalog.TRIAL_RUN, McpCatalog.TEST_LOGIN, McpCatalog.MCP_REFRESH);
+    static final String ACCOUNT_MISMATCH = "顶层 account 和 arguments.account 不一致。账号只写一处。";
     private static final List<String> CREATE_UPLOAD_FIELDS = List.of("filename", "mimeType");
     private static final com.fasterxml.jackson.databind.ObjectMapper CANONICAL_JSON =
             com.fasterxml.jackson.databind.json.JsonMapper.builder()
@@ -174,10 +178,19 @@ final class McpCalls {
         }
         Map<String, Object> arguments = request.arguments() == null ? Map.of() : request.arguments();
         if (McpCatalog.DEV_CONCH.equals(name)) {
-            return devEntry(principal, session, arguments, localCaller, attempt);
+            return devEntry(principal, session, headerAccount, arguments, localCaller, attempt);
         }
         if (McpCatalog.devToolName(name)) {
-            return devCall(principal, session, name, arguments, localCaller, attempt, CapabilityKind.SENSITIVE);
+            LinkedHashMap<String, Object> devInput = new LinkedHashMap<>(arguments);
+            McpSchema.CallToolResult accountFailure = devAccount(attempt, name, devInput, null, headerAccount);
+            if (accountFailure != null) {
+                return accountFailure;
+            }
+            // 目录模式不列出 trial_run，按名字直接调时没有 destructiveHint：和普通能力一样，敏感能力要走 call_sensitive_capability。
+            CapabilityKind entry = attempt.directory() && McpCatalog.TRIAL_RUN.equals(name)
+                    ? CapabilityKind.WRITE
+                    : CapabilityKind.SENSITIVE;
+            return devCall(principal, session, name, devInput, localCaller, attempt, entry);
         }
         if (attempt.directory()) {
             return directory(principal, session, headerAccount, name, arguments, localCaller, attempt);
@@ -200,6 +213,7 @@ final class McpCalls {
     private McpSchema.CallToolResult devEntry(
             ApiKeyPrincipal principal,
             McpSession session,
+            Optional<String> headerAccount,
             Map<String, Object> arguments,
             boolean localCaller,
             Attempt attempt
@@ -227,9 +241,13 @@ final class McpCalls {
         if (raw != null && input == null) {
             return fail(attempt, "INVALID_INPUT", "arguments must be an object");
         }
+        Map<String, Object> devInput = input == null ? new LinkedHashMap<>() : input;
+        McpSchema.CallToolResult accountFailure = devAccount(attempt, text, devInput, null, headerAccount);
+        if (accountFailure != null) {
+            return accountFailure;
+        }
         // 入口工具自己标成有破坏性，客户端按最严的一类审批。
-        return devCall(principal, session, text, input == null ? Map.of() : input, localCaller, attempt,
-                CapabilityKind.SENSITIVE);
+        return devCall(principal, session, text, devInput, localCaller, attempt, CapabilityKind.SENSITIVE);
     }
 
     /**
@@ -507,8 +525,15 @@ final class McpCalls {
             if (raw != null && devInput == null) {
                 return fail(attempt, "INVALID_INPUT", "arguments must be an object");
             }
-            return devCall(
-                    principal, session, text, devInput == null ? Map.of() : devInput, localCaller, attempt, entry);
+            if (devInput == null) {
+                devInput = new LinkedHashMap<>();
+            }
+            McpSchema.CallToolResult accountFailure =
+                    devAccount(attempt, text, devInput, arguments.get("account"), headerAccount);
+            if (accountFailure != null) {
+                return accountFailure;
+            }
+            return devCall(principal, session, text, devInput, localCaller, attempt, entry);
         }
         if (McpCatalog.CREATE_UPLOAD.equals(text)) {
             if (idempotencyKey.isPresent()) {
@@ -519,6 +544,11 @@ final class McpCalls {
             Map<String, Object> uploadInput = copyObject(raw);
             if (raw != null && uploadInput == null) {
                 return fail(attempt, "INVALID_INPUT", "arguments must be an object");
+            }
+            McpSchema.CallToolResult accountFailure =
+                    devAccount(attempt, text, new LinkedHashMap<>(), arguments.get("account"), headerAccount);
+            if (accountFailure != null) {
+                return accountFailure;
             }
             return createUpload(principal, uploadInput == null ? Map.of() : uploadInput, attempt, entry);
         }
@@ -1187,6 +1217,38 @@ final class McpCalls {
         return Map.of("value", McpJson.mapper().convertValue(data, Object.class));
     }
 
+    /**
+     * 内置工具的账号选择。要选账号的开发者工具（试跑、测试登录、刷新 MCP）：顶层 {@code account}
+     * 等同 {@code arguments.account}，两处不一致时拒绝；都没写时用请求头。其它内置工具不选账号，
+     * 顶层写了 account 就拒绝，免得调用方以为选中了账号。请求头是会话级默认值，对它们不报错。
+     * 返回 {@code null} 表示通过，{@code input} 可能被补上 account。
+     */
+    private static McpSchema.CallToolResult devAccount(
+            Attempt attempt, String tool, Map<String, Object> input, Object top, Optional<String> header) {
+        if (top != null && !(top instanceof String)) {
+            return failAsRequest(attempt, "INVALID_INPUT", Invoker.INVALID_ACCOUNT_NAME, "account");
+        }
+        String explicit = top instanceof String text && !text.isBlank() ? text : null;
+        if (!DEV_ACCOUNT_TOOLS.contains(tool)) {
+            if (explicit != null) {
+                return failAsRequest(attempt, "INVALID_INPUT", tool + " 不选账号，请去掉 account。", "account");
+            }
+            return null;
+        }
+        Object inner = input.get("account");
+        if (explicit != null) {
+            if (inner != null && !explicit.equals(inner)) {
+                return failAsRequest(attempt, "INVALID_INPUT", ACCOUNT_MISMATCH, "account");
+            }
+            input.put("account", explicit);
+            return null;
+        }
+        if (inner == null && header != null && header.isPresent() && !header.get().isBlank()) {
+            input.put("account", header.get());
+        }
+        return null;
+    }
+
     /** {@code null} means the selector was not a string. Blank falls back to the header. */
     private static Optional<String> account(Optional<String> header, Object raw) {
         if (raw == null) {
@@ -1217,6 +1279,14 @@ final class McpCalls {
         return McpSchema.CallToolResult.builder()
                 .addTextContent(ApiJson.write(body))
                 .structuredContent(body)
+                .isError(false)
+                .build();
+    }
+
+    /** 只放 content 一份（不带 structuredContent）：正文很大的工具两份都交给模型会多占一倍上下文。 */
+    static McpSchema.CallToolResult okTextOnly(Object body) {
+        return McpSchema.CallToolResult.builder()
+                .addTextContent(ApiJson.write(body == null ? Map.of() : body))
                 .isError(false)
                 .build();
     }

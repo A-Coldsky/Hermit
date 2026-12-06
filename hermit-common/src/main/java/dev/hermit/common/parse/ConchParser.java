@@ -3,10 +3,12 @@ package dev.hermit.common.parse;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.exc.StreamConstraintsException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
@@ -15,6 +17,7 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.error.Mark;
 import org.yaml.snakeyaml.error.MarkedYAMLException;
+import org.yaml.snakeyaml.error.YAMLException;
 
 import dev.hermit.common.mcp.McpAddresses;
 import dev.hermit.common.model.Action;
@@ -88,7 +91,7 @@ public final class ConchParser {
         try {
             root = YAML.readTree(yaml);
         } catch (JsonProcessingException ex) {
-            throw new ConchParseException("", "YAML 无法解析（第 " + lineOf(ex) + " 行）");
+            throw parseFailure(ex);
         }
         if (root == null || root.isNull() || root.isMissingNode()) {
             throw new ConchParseException("", "YAML 为空");
@@ -879,6 +882,51 @@ public final class ConchParser {
             return key;
         }
         return path + "." + key;
+    }
+
+    private static ConchParseException parseFailure(JsonProcessingException ex) {
+        StreamConstraintsException constraint = findCause(ex, StreamConstraintsException.class);
+        if (constraint != null) {
+            String msg = constraint.getMessage();
+            if (msg != null && msg.toLowerCase(Locale.ROOT).contains("nesting depth")) {
+                return new ConchParseException("", "YAML 嵌套超过 1000 层");
+            }
+            return new ConchParseException("", "YAML 超过解析限制");
+        }
+        YAMLException yamlEx = findCause(ex, YAMLException.class);
+        if (yamlEx != null && isCodePointLimit(yamlEx)) {
+            return new ConchParseException("", "YAML 超过 4M 字符");
+        }
+        int line = lineOf(ex);
+        if (line > 0) {
+            return new ConchParseException("", "YAML 无法解析（第 " + line + " 行）");
+        }
+        return new ConchParseException("", "YAML 无法解析");
+    }
+
+    private static boolean isCodePointLimit(YAMLException ex) {
+        Throwable current = ex;
+        while (current != null) {
+            String msg = current.getMessage();
+            if (msg != null && msg.contains("code points") && msg.contains("exceeds the limit")) {
+                return true;
+            }
+            Throwable next = current.getCause();
+            current = next == current ? null : next;
+        }
+        return false;
+    }
+
+    private static <T extends Throwable> T findCause(Throwable failure, Class<T> type) {
+        Throwable current = failure;
+        while (current != null) {
+            if (type.isInstance(current)) {
+                return type.cast(current);
+            }
+            Throwable next = current.getCause();
+            current = next == current ? null : next;
+        }
+        return null;
     }
 
     // Jackson 的 location 停在上一个成功事件的结尾，行首 TAB 和更深的缩进会早一行。

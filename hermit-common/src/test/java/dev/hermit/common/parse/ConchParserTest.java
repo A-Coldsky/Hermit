@@ -259,6 +259,25 @@ class ConchParserTest {
         assertThat(bad.path()).isEqualTo("scripts.lib");
     }
 
+    @Test
+    void reportsClearMessageForCodePointLimitAndNestingDepthWithoutLineZero() {
+        String big = "conch: demo\nversion: 1.0.0\nmin_crab_version: 1.0.0\nchangelog: "
+                + "a".repeat(4 * 1024 * 1024 + 100) + "\n";
+        assertThatThrownBy(() -> ConchParser.parse(big))
+                .isInstanceOf(ConchParseException.class)
+                .hasMessageContaining("超过")
+                .hasMessageContaining("4M")
+                .hasMessageNotContaining("第 0 行");
+
+        StringBuilder deep = new StringBuilder("conch: demo\nversion: 1.0.0\nmin_crab_version: 1.0.0\ntags: ");
+        deep.append("[".repeat(1200)).append("1").append("]".repeat(1200)).append("\n");
+        assertThatThrownBy(() -> ConchParser.parse(deep.toString()))
+                .isInstanceOf(ConchParseException.class)
+                .hasMessageContaining("嵌套")
+                .hasMessageContaining("1000")
+                .hasMessageNotContaining("第 0 行");
+    }
+
     private static void assertReportedLine(String yaml, int snakeLine, boolean jacksonIsEarlier) {
         JsonProcessingException failure = yamlFailure(yaml);
         int jackson = failure.getLocation().getLineNr();

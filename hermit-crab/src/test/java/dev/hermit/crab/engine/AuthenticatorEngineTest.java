@@ -74,6 +74,8 @@ class AuthenticatorEngineTest {
     private volatile boolean oaRejectsTickets;
     /** 登录要短信验证码。 */
     private volatile boolean wantsOtp;
+    /** 认证中心的 /me 一律回 401（授权器 alive_check 探活不通过）。 */
+    private volatile boolean probeRejects;
 
     @BeforeEach
     void start() throws IOException {
@@ -141,7 +143,8 @@ class AuthenticatorEngineTest {
             }
             case "/me" -> {
                 probes.incrementAndGet();
-                reply(exchange, live ? 200 : 401, "{\"ok\":" + live + "}");
+                boolean ok = live && !probeRejects;
+                reply(exchange, ok ? 200 : 401, "{\"ok\":" + ok + "}");
             }
             case "/ticket" -> {
                 if (!live) {
@@ -871,6 +874,60 @@ class AuthenticatorEngineTest {
         } finally {
             wantsOtp = false;
         }
+    }
+
+    @Test
+    void authenticatorTestLoginAndCaptchaContinueKeepThePauseWhenVerificationFails() throws Exception {
+        try (Fixture fixture = new Fixture()) {
+            pause(fixture.sessions, SSO);
+            probeRejects = true;
+            ExecutionResult failedProbe = fixture.engine.testLogin(fixture.request(SSO, "run"));
+            assertThat(failedProbe.success()).isFalse();
+            assertThat(failedProbe.error().code()).isEqualTo(ErrorCode.AUTH_FAILED);
+            assertThat(fixture.sessions.loginPaused(SSO)).as("探活不通过不解除暂停").isTrue();
+            probeRejects = false;
+
+            fixture.install(authenticator().replace("\"$.token\"", "\"$.nonexistent_field\", optional: true"));
+            ExecutionResult failedExport = fixture.engine.testLogin(fixture.request(SSO, "run"));
+            assertThat(failedExport.success()).isFalse();
+            assertThat(failedExport.error().code()).isEqualTo(ErrorCode.AUTH_FAILED);
+            assertThat(fixture.sessions.loginPaused(SSO)).as("缺导出变量不解除暂停").isTrue();
+            int before = passwordLogins.get();
+            assertThat(fixture.call(OA).error().code()).isEqualTo(ErrorCode.AUTH_FAILED);
+            assertThat(passwordLogins.get()).as("暂停期间业务包不自动登录").isEqualTo(before);
+
+            fixture.install(authenticator());
+            ExecutionResult ok = fixture.engine.testLogin(fixture.request(SSO, "run"));
+            assertThat(ok.success()).as(String.valueOf(ok.error())).isTrue();
+            assertThat(fixture.sessions.loginPaused(SSO)).isFalse();
+        }
+
+        wantsOtp = true;
+        try (Fixture otpFixture = new Fixture(true)) {
+            ExecutionResult waiting = otpFixture.engine.testLogin(otpFixture.request(SSO, "run"));
+            assertThat(waiting.error().code()).isEqualTo(ErrorCode.LOGIN_INPUT_REQUIRED);
+            pause(otpFixture.sessions, SSO);
+            probeRejects = true;
+            ExecutionResult resumed = otpFixture.engine.continueLogin(otpFixture.request(SSO, "run"), "246810");
+            assertThat(resumed.success()).isFalse();
+            assertThat(resumed.error().code()).isEqualTo(ErrorCode.AUTH_FAILED);
+            assertThat(otpFixture.sessions.loginPaused(SSO)).as("续登后探活不通过不解除暂停").isTrue();
+        } finally {
+            wantsOtp = false;
+            probeRejects = false;
+        }
+    }
+
+    private static void pause(SessionManager sessions, SessionKey key) throws InterruptedException {
+        assertThat(sessions.tryLock(key, System.nanoTime() + TimeUnit.SECONDS.toNanos(5))).isTrue();
+        try {
+            for (int i = 0; i < 3; i++) {
+                sessions.recordAuthFailure(key);
+            }
+        } finally {
+            sessions.unlock(key);
+        }
+        assertThat(sessions.loginPaused(key)).isTrue();
     }
 
     @Test

@@ -84,6 +84,18 @@ public final class ReefProfileStore {
         this.cipher = Objects.requireNonNull(cipher, "cipher");
     }
 
+    /** True when any saved Reef profile holds a token ciphertext. Used before generating a missing master key. */
+    public static boolean hasCiphertext(DataSource dataSource) {
+        Objects.requireNonNull(dataSource, "dataSource");
+        return Db.transaction(dataSource, connection -> {
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "SELECT COUNT(*) FROM reef_profiles WHERE token_ciphertext IS NOT NULL");
+                 ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next() && resultSet.getInt(1) > 0;
+            }
+        });
+    }
+
     public static String normalizeName(String raw) {
         if (raw == null) {
             throw new IllegalArgumentException("连接名称不能为空");

@@ -2013,6 +2013,95 @@ class AuthoringMcpTest {
     }
 
     @org.junit.jupiter.api.Test
+    void narrowKeyBindingErrorsDoNotNameTheAuthenticatorOrItsAccount() throws Exception {
+        String sso = """
+                conch: hidden_sso
+                version: 1.0.0
+                driver: auth
+                min_crab_version: 1.13.0
+                title: 统一登录
+                description: SSO 登录
+                credentials:
+                  username: { type: text, label: 用户名, required: true }
+                  password: { type: secret, label: 密码, required: true }
+                auth:
+                  origins: ["https://sso.corp.example"]
+                  steps:
+                    - request:
+                        method: POST
+                        url: https://sso.corp.example/login
+                        form: { username: "{{credential.username}}", password: "{{credential.password}}" }
+                    - extract: { access_token: { jsonpath: "$.token" } }
+                  alive_check:
+                    request: { method: GET, url: https://sso.corp.example/me }
+                  exports:
+                    access_token: { description: 访问令牌 }
+                """;
+        String app = """
+                conch: bound_app
+                version: 1.0.0
+                driver: http
+                min_crab_version: 1.13.0
+                base_url: https://app.corp.example
+                title: 应用
+                description: 用授权器登录的包。
+                auth:
+                  use: hidden_sso
+                actions:
+                  read:
+                    title: 读
+                    description: 读一条数据。
+                    idempotent: true
+                    mcp: {expose: true, read_only: true}
+                    steps:
+                      - request:
+                          method: GET
+                          path: /data
+                          headers: { Authorization: "Bearer {{auth.access_token}}" }
+                      - extract: { echo: { jsonpath: "$.echo" } }
+                    output:
+                      echo: { type: string, description: 回显 }
+                    examples:
+                      - input: {}
+                        output: { echo: x }
+                    notes: 无
+                    related: []
+                """;
+        try (Harness server = Harness.open(temp.resolve("binding-problem"))) {
+            server.runtime.debug().setEnabled(true, Actors.CONSOLE);
+            String session = server.initialize(false);
+            assertThat(structured(server.call(session, "hermit_dev__save_local", Map.of("yaml", sso))).path("ok").asBoolean())
+                    .isTrue();
+            assertThat(structured(server.call(session, "hermit_dev__save_local", Map.of("yaml", app))).path("ok").asBoolean())
+                    .isTrue();
+            server.runtime.admin().createAccount(dev.hermit.crab.store.Origin.LOCAL, "hidden_sso", "zhangsan_secret_name", Actors.CONSOLE);
+            server.runtime.admin().createAccount(dev.hermit.crab.store.Origin.LOCAL, "bound_app", "main", Actors.CONSOLE);
+            String site = server.runtime.authenticators()
+                    .check(dev.hermit.crab.store.Origin.LOCAL, "bound_app", "main", "zhangsan_secret_name").baseUrl();
+            server.runtime.authenticators().bind(dev.hermit.crab.store.Origin.LOCAL, "bound_app", "main", "zhangsan_secret_name",
+                    site, Actors.CONSOLE);
+
+            CreatedApiKey narrow = server.runtime.apiKeys().create(
+                    "only-app", new ApiKeyScope(Set.of("bound_app"), Set.of(), false, false, Set.of(), true), Actors.CONSOLE);
+            String narrowSession = server.initialize(narrow.plaintext(), false);
+            for (Map.Entry<String, Map<String, Object>> call : List.of(
+                    Map.entry("hermit_dev__test_login", Map.<String, Object>of("conch", "bound_app", "account", "main")),
+                    Map.entry("hermit_dev__trial_run",
+                            Map.<String, Object>of("conch", "bound_app", "action", "read", "account", "main")))) {
+                JsonNode response = server.rpc(narrow.plaintext(), narrowSession, 6, "tools/call",
+                        Map.of("name", call.getKey(), "arguments", call.getValue()));
+                assertThat(toolError(response).path("code").asText()).as(call.getKey()).isEqualTo("NOT_CONFIGURED");
+                assertThat(toolMessage(response)).as(call.getKey())
+                        .isEqualTo(dev.hermit.crab.runtime.Authenticators.PUBLIC_AUTH_ACCOUNT_SETUP);
+                assertThat(response.toString()).as(call.getKey())
+                        .doesNotContain("zhangsan_secret_name")
+                        .doesNotContain("hidden_sso")
+                        .contains("授权与身份");
+            }
+        }
+    }
+
+    @org.junit.jupiter.api.Test
     void conchGuideReturnsQuickReferenceSectionsSubsectionsSearchAndRejectsBadInput() throws Exception {
         CrabConfig directoryConfig = CrabConfig.defaults().withListen("127.0.0.1", 0).withMcpDirectLimit(0);
         try (Harness server = Harness.open(temp.resolve("guide-tool"), directoryConfig)) {

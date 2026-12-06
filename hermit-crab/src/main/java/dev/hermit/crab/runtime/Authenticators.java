@@ -561,6 +561,26 @@ public final class Authenticators implements AuthBindings {
     private static final String PROBLEM_AUTH_MISSING_CONFIG_SUFFIX = " 还缺配置项";
     private static final String PROBLEM_AUTH_MISSING_CREDENTIALS_SUFFIX = " 还没填好凭证";
     private static final String PROBLEM_AUTH_UNREADABLE_CREDENTIALS_SUFFIX = " 的凭证无法读取";
+    /** 对外（MCP）版的「授权器账号缺配置或凭证」：不写授权器名和它的账号名。 */
+    public static final String PUBLIC_AUTH_ACCOUNT_SETUP = "绑定的授权器账号还没有配置好（缺配置项或凭证，或凭证无法读取），请在 Crab 控制台处理";
+    /** 对外（MCP）版的其它绑定问题：不写授权器名、账号名和授权器的状态。 */
+    public static final String PUBLIC_BINDING_UNAVAILABLE = "绑定的授权器当前不可用，请在 Crab 控制台检查这个账号的授权器绑定";
+
+    /**
+     * 把 {@link #bindingProblem} 的控制台诊断换成对外文案，保留 {@link #classifyBindingProblem} 的分类；
+     * 不写授权器名和账号名的诊断原样返回，其它消息不变。
+     */
+    public static String publicBindingProblem(String message) {
+        return switch (classifyBindingProblem(message)) {
+            case AUTH_ACCOUNT_SETUP -> PUBLIC_AUTH_ACCOUNT_SETUP;
+            case BINDING -> PROBLEM_NOT_BOUND.equals(message)
+                    || PROBLEM_ORIGIN_CHANGED.equals(message)
+                    || PROBLEM_SITE_CHANGED.equals(message)
+                    || PUBLIC_BINDING_UNAVAILABLE.equals(message)
+                    ? message : PUBLIC_BINDING_UNAVAILABLE;
+            case NONE -> message;
+        };
+    }
 
     /**
      * 识别 {@link #bindingProblem}（含 {@link AuthenticatorChecks#link}）产出的诊断文案类型，
@@ -570,13 +590,15 @@ public final class Authenticators implements AuthBindings {
         if (message == null || message.isEmpty()) {
             return BindingHint.NONE;
         }
-        if ((message.startsWith(PROBLEM_AUTH_PREFIX) && message.endsWith(PROBLEM_AUTH_MISSING_CONFIG_SUFFIX))
+        if (PUBLIC_AUTH_ACCOUNT_SETUP.equals(message)
+                || (message.startsWith(PROBLEM_AUTH_PREFIX) && message.endsWith(PROBLEM_AUTH_MISSING_CONFIG_SUFFIX))
                 || (message.startsWith(PROBLEM_AUTH_ACCOUNT_PREFIX)
                         && (message.endsWith(PROBLEM_AUTH_MISSING_CREDENTIALS_SUFFIX)
                                 || message.endsWith(PROBLEM_AUTH_UNREADABLE_CREDENTIALS_SUFFIX)))) {
             return BindingHint.AUTH_ACCOUNT_SETUP;
         }
         if (PROBLEM_NOT_BOUND.equals(message)
+                || PUBLIC_BINDING_UNAVAILABLE.equals(message)
                 || PROBLEM_ORIGIN_CHANGED.equals(message)
                 || PROBLEM_SITE_CHANGED.equals(message)
                 || message.startsWith(PROBLEM_NOT_INSTALLED_PREFIX)

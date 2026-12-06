@@ -41,6 +41,7 @@ class RegexDeadlineTest {
             registry.put(ConchParser.parse(conch(payload)));
             RuleEngine engine = new RuleEngine(registry, sessions, settings);
             AccountContext account = EngineTestSupport.account("alice", EngineTestSupport.PASSWORD, "http://127.0.0.1");
+            warmUp(registry, account, "regex_lock");
 
             ExecutionResult stuck = engine.execute(EngineTestSupport.request(
                     Origin.OFFICIAL, "regex_lock", "stuck", "alice", Map.of(), account));
@@ -96,15 +97,20 @@ class RegexDeadlineTest {
     @Test
     @Timeout(value = 15, unit = TimeUnit.SECONDS)
     void repeatedFindsStopAtTheDeadline() {
-        Map<String, Object> spec = Map.of("bit", Map.of("regex", "a", "group", 0));
-        Map<String, Object> warm = response("aaaa");
+        // 不带 each 取到第一条就停；带 each 才会一次次 find。这个正则没有量词，在调用线程上匹配，
+        // 每次 find 都要在几千个位置上试二十多个分支。
+        String alternatives = "(?:bc|cd|de|ef|fg|gh|hi|ij|jk|kl|lm|mn|no|op|pq|qr|rs|st|tu|uv|vw|wx|xy)z";
+        assertThat(Extractors.callerSafeRegex(alternatives)).isTrue();
+        Map<String, Object> spec = Map.of("bit", Map.of(
+                "regex", alternatives, "group", 0, "each", Map.of("v", Map.of("regex", "(z)"))));
+        Map<String, Object> warm = response("aabcz");
         Extractors.apply(spec, warm, filters, templates, System.nanoTime() + TimeUnit.SECONDS.toNanos(5));
-        assertThat(warm.get("bit")).isEqualTo("a");
+        assertThat(warm.get("bit")).isEqualTo(java.util.List.of(Map.of("v", "z")));
 
-        Map<String, Object> vars = response("a".repeat(4_000_000));
+        Map<String, Object> vars = response(("a".repeat(3_997) + "bcz").repeat(1_000));
         long started = System.nanoTime();
         assertThatThrownBy(() -> Extractors.apply(
-                spec, vars, filters, templates, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(30)))
+                spec, vars, filters, templates, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(20)))
                 .isInstanceOf(DeadlineExceeded.class);
         assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)).isLessThan(1_000L);
         assertThat(vars).doesNotContainKey("bit");
@@ -152,6 +158,16 @@ class RegexDeadlineTest {
                 .isInstanceOf(DeadlineExceeded.class)
                 .satisfies(ex -> assertThat(((DeadlineExceeded) ex).type).isEqualTo("request"));
         assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)).isLessThan(1_000L);
+    }
+
+    /** 冷 JVM 第一次调用的类加载可能就超过 200ms 的能力上限，先用宽松上限的另一套会话预热一次。 */
+    private static void warmUp(ConchRegistry registry, AccountContext account, String conch) {
+        EngineSettings relaxed = new EngineSettings(Duration.ofSeconds(30), Duration.ofMinutes(10), 3);
+        try (SessionManager warm = new SessionManager(new NopSessionPersistence(), relaxed, Clock.systemUTC())) {
+            ExecutionResult result = new RuleEngine(registry, warm, relaxed).execute(EngineTestSupport.request(
+                    Origin.OFFICIAL, conch, "plain", "alice", Map.of(), account));
+            assertThat(result.success()).isTrue();
+        }
     }
 
     private static Map<String, Object> response(String body) {

@@ -548,9 +548,16 @@ class ConchSyncTest {
                 assertThat(change.addedRequired()).containsExactly("otp");
                 assertThat(change.removed()).containsExactly("password");
             });
-            assertThat(crab.vault.fieldNames(Origin.OFFICIAL, "legacy_oa", "alice")).containsExactlyInAnyOrder("otp", "username");
+            assertThat(crab.vault.fieldNames(Origin.OFFICIAL, "legacy_oa", "alice"))
+                    .containsExactlyInAnyOrder("otp", "password", "username");
             assertThat(crab.vault.decryptForExecution(Origin.LOCAL, "legacy_oa", "alice")).containsEntry("password", SECRET);
             assertThat(updated.toString()).doesNotContain(SECRET);
+
+            reef.publish(ConchTexts.withoutPassword("legacy_oa", "1.0.2"));
+            assertThat(outcome(sync.syncOnce(), "legacy_oa").kind()).isEqualTo(OutcomeKind.UPDATE_AVAILABLE);
+            assertThat(sync.update("legacy_oa", Actors.CONSOLE).outcome().version()).isEqualTo("1.0.2");
+            assertThat(crab.vault.fieldNames(Origin.OFFICIAL, "legacy_oa", "alice")).containsExactlyInAnyOrder("otp", "username");
+            assertThat(crab.vault.decryptForExecution(Origin.LOCAL, "legacy_oa", "alice")).containsEntry("password", SECRET);
         }
     }
 
@@ -598,6 +605,12 @@ class ConchSyncTest {
             reef.publish(ConchTexts.withoutPassword("legacy_oa", "1.0.1"));
             crab.vault.write(Origin.OFFICIAL, "legacy_oa", "alice", Map.of("otp", "123456"), "cli");
             sync.syncOnce();
+            assertThat(sync.update("legacy_oa", Actors.CONSOLE).outcome().kind()).isEqualTo(OutcomeKind.INSTALLED);
+            assertThat(crab.vault.decryptForExecution(Origin.OFFICIAL, "legacy_oa", "alice"))
+                    .containsEntry("password", SECRET);
+
+            reef.publish(ConchTexts.withoutPassword("legacy_oa", "1.0.2"));
+            sync.syncOnce();
             sync.failNextCredentialDelete();
 
             Logger logger = Logger.getLogger(ConchSync.class.getName());
@@ -623,7 +636,7 @@ class ConchSyncTest {
             try {
                 UpdateResult updated = sync.update("legacy_oa", Actors.CONSOLE);
                 assertThat(updated.outcome().kind()).isEqualTo(OutcomeKind.INSTALLED);
-                assertThat(registry.find("legacy_oa").orElseThrow().version().toString()).isEqualTo("1.0.1");
+                assertThat(registry.find("legacy_oa").orElseThrow().version().toString()).isEqualTo("1.0.2");
                 assertThat(crab.vault.decryptForExecution(Origin.OFFICIAL, "legacy_oa", "alice"))
                         .containsEntry("password", SECRET);
 
@@ -900,9 +913,15 @@ class ConchSyncTest {
             assertThat(updated.outcome().version()).isEqualTo("1.0.1");
             assertThat(updated.credentialChange().orElseThrow().removed()).containsExactly("password");
             assertThat(crab.vault.fieldNames(Origin.OFFICIAL, "legacy_oa", "alice"))
+                    .contains("pin", "username", "otp", "password");
+
+            reef.publish(ConchTexts.withoutPassword("legacy_oa", "1.0.2"));
+            assertThat(outcome(sync.syncOnce(), "legacy_oa").kind()).isEqualTo(OutcomeKind.UPDATE_AVAILABLE);
+            assertThat(sync.update("legacy_oa", Actors.CONSOLE).outcome().version()).isEqualTo("1.0.2");
+            assertThat(crab.vault.fieldNames(Origin.OFFICIAL, "legacy_oa", "alice"))
                     .contains("pin", "username", "otp")
                     .doesNotContain("password");
-            assertThat(registry.find("legacy_oa").orElseThrow().version().toString()).isEqualTo("1.0.1");
+            assertThat(registry.find("legacy_oa").orElseThrow().version().toString()).isEqualTo("1.0.2");
         }
     }
 
@@ -998,6 +1017,64 @@ class ConchSyncTest {
             assertThat(Files.readString(crab.paths.conches().resolve("legacy_oa/current")).trim()).isEqualTo("1.0.1");
             assertThat(registry.find("legacy_oa").orElseThrow().version().toString()).isEqualTo("1.0.1");
             assertThat(Files.size(zip)).isEqualTo(ConchFiles.MAX_ZIP_BYTES + 1L);
+        }
+    }
+
+    @Test
+    void rollbackKeepsRemovedCredentialsForAllAccountsUntilPreviousIsReplaced() throws Exception {
+        try (FakeReef reef = new FakeReef(); OpenCrab crab = OpenCrab.open(temp.resolve("rollback-creds"))) {
+            crab.accounts.create(Origin.OFFICIAL, "legacy_oa", "alice", "cli");
+            crab.accounts.create(Origin.OFFICIAL, "legacy_oa", "bob", "cli");
+            crab.vault.write(Origin.OFFICIAL, "legacy_oa", "alice", Map.of("username", "alice", "password", SECRET), "cli");
+            crab.vault.write(Origin.OFFICIAL, "legacy_oa", "bob", Map.of("username", "bob", "password", "bob-secret"), "cli");
+            reef.publish(ConchTexts.standard("legacy_oa", "1.0.0"));
+            ConchRegistry registry = new ConchRegistry();
+            ConchSync sync = sync(reef, crab, registry, Optional.empty(), Clock.systemUTC());
+            sync.syncOnce();
+
+            reef.publish(ConchTexts.withoutPassword("legacy_oa", "1.0.1"));
+            sync.syncOnce();
+            crab.vault.write(Origin.OFFICIAL, "legacy_oa", "alice", Map.of("otp", "123456"), "cli");
+            UpdateResult updated = sync.update("legacy_oa", Actors.CONSOLE);
+            assertThat(updated.outcome().kind()).isEqualTo(OutcomeKind.INSTALLED);
+            assertThat(updated.outcome().version()).isEqualTo("1.0.1");
+            assertThat(crab.vault.decryptForExecution(Origin.OFFICIAL, "legacy_oa", "alice"))
+                    .containsEntry("password", SECRET);
+            assertThat(crab.vault.decryptForExecution(Origin.OFFICIAL, "legacy_oa", "bob"))
+                    .containsEntry("password", "bob-secret");
+
+            UpdateResult rolled = sync.rollback("legacy_oa", Actors.CONSOLE);
+            assertThat(rolled.outcome().kind()).isEqualTo(OutcomeKind.INSTALLED);
+            assertThat(rolled.outcome().version()).isEqualTo("1.0.0");
+            assertThat(registry.find("legacy_oa").orElseThrow().version().toString()).isEqualTo("1.0.0");
+            assertThat(crab.vault.decryptForExecution(Origin.OFFICIAL, "legacy_oa", "alice"))
+                    .containsEntry("password", SECRET)
+                    .containsEntry("otp", "123456");
+            assertThat(crab.vault.decryptForExecution(Origin.OFFICIAL, "legacy_oa", "bob"))
+                    .containsEntry("password", "bob-secret");
+        }
+    }
+
+    @Test
+    void rollbackProceedsWhenDefaultAccountLacksPreviousRequiredCredentials() throws Exception {
+        try (FakeReef reef = new FakeReef(); OpenCrab crab = OpenCrab.open(temp.resolve("rollback-missing-cred"))) {
+            crab.accounts.create(Origin.OFFICIAL, "legacy_oa", "alice", "cli");
+            crab.vault.write(Origin.OFFICIAL, "legacy_oa", "alice", Map.of("username", "alice", "password", SECRET), "cli");
+            reef.publish(ConchTexts.standard("legacy_oa", "1.0.0"));
+            ConchRegistry registry = new ConchRegistry();
+            ConchSync sync = sync(reef, crab, registry, Optional.empty(), Clock.systemUTC());
+            sync.syncOnce();
+
+            reef.publish(ConchTexts.withoutPassword("legacy_oa", "1.0.1"));
+            sync.syncOnce();
+            crab.vault.write(Origin.OFFICIAL, "legacy_oa", "alice", Map.of("otp", "123456"), "cli");
+            assertThat(sync.update("legacy_oa", Actors.CONSOLE).outcome().version()).isEqualTo("1.0.1");
+
+            crab.vault.deleteFields(Origin.OFFICIAL, "legacy_oa", Set.of("password"));
+            // 上一版才声明的凭证只有装回上一版之后才能在控制台填，回退不能因为缺它被拒。
+            assertThat(sync.rollback("legacy_oa", Actors.CONSOLE).outcome().version()).isEqualTo("1.0.0");
+            assertThat(registry.find("legacy_oa").orElseThrow().version().toString()).isEqualTo("1.0.0");
+            assertThat(registry.find("legacy_oa").orElseThrow().credentials()).containsKey("password");
         }
     }
 

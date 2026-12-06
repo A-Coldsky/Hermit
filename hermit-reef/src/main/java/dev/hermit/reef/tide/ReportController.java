@@ -12,6 +12,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -20,10 +21,12 @@ public class ReportController {
 
     private final ReportIngestService ingestService;
     private final AgentPresence presence;
+    private final Clock clock;
 
-    public ReportController(ReportIngestService ingestService, AgentPresence presence) {
+    public ReportController(ReportIngestService ingestService, AgentPresence presence, Clock clock) {
         this.ingestService = ingestService;
         this.presence = presence;
+        this.clock = clock;
     }
 
     @PostMapping("/agent/reports")
@@ -35,7 +38,7 @@ public class ReportController {
         } catch (IllegalArgumentException ex) {
             throw TideErrors.unprocessable();
         }
-        ReportRules.check(batch, request.getHeader(AgentAccessFilter.INSTANCE_HEADER));
+        ReportRules.check(batch, request.getHeader(AgentAccessFilter.INSTANCE_HEADER), clock.instant());
         AgentPrincipal principal = AgentAccessFilter.principal(request);
         Long ownerUserId = principal == null ? null : principal.userId();
         ReportAccepted accepted = ingestService.ingest(batch, ownerUserId);

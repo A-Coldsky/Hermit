@@ -221,6 +221,164 @@ class CaptureRedactorTest {
                 .contains("\"version\":\"1.2\"");
     }
 
+    @Test
+    void redactsFormEncodedAndPlainTextFormResponsesLikeRequests() {
+        RecordedEntry form = entry(List.of(), null, false,
+                "application/x-www-form-urlencoded; charset=utf-8",
+                List.of(new RecordedEntry.HeaderPair("Content-Type", "application/x-www-form-urlencoded")),
+                "access_token=FAKE_FORM_RESP_TOKEN&scope=repo&token_type=bearer&code=0", false);
+        RecordedEntry cleanForm = CaptureRedactor.redactEntry(form, 1, Set.of(), 4096);
+        assertThat(cleanForm.responseBody())
+                .isEqualTo("access_token=***&scope=repo&token_type=***&code=0");
+
+        RecordedEntry plain = entry(List.of(), null, false, "text/plain", List.of(),
+                "access_token=FAKE_PLAIN_RESP_TOKEN&scope=repo", false);
+        assertThat(CaptureRedactor.redactEntry(plain, 1, Set.of(), 4096).responseBody())
+                .isEqualTo("access_token=***&scope=repo");
+    }
+
+    @Test
+    void redactsUrlQueriesInsideRefererContentLocationRefreshAndLinkHeaders() {
+        RecordedEntry raw = entry(
+                List.of(new RecordedEntry.HeaderPair("Referer",
+                        "https://oa.example/cas/callback?ticket=ST-FAKE-REFERER&code=FAKECODE999&page=2")),
+                null, false, "text/html",
+                List.of(
+                        new RecordedEntry.HeaderPair("Content-Location", "https://oa.example/a?access_token=FAKETOK1&x=1"),
+                        new RecordedEntry.HeaderPair("Refresh", "0; url=https://oa.example/b?ticket=ST-FAKE-REFRESH"),
+                        new RecordedEntry.HeaderPair("Link",
+                                "<https://oa.example/c?token=FAKELINKTOK&p=2>; rel=next, <https://oa.example/d>; rel=prev")),
+                "", false);
+        RecordedEntry clean = CaptureRedactor.redactEntry(raw, 1, Set.of(), 4096);
+        assertThat(header(clean.requestHeaders(), "Referer"))
+                .isEqualTo("https://oa.example/cas/callback?ticket=***&code=***&page=2");
+        assertThat(header(clean.responseHeaders(), "Content-Location"))
+                .isEqualTo("https://oa.example/a?access_token=***&x=1");
+        assertThat(header(clean.responseHeaders(), "Refresh"))
+                .isEqualTo("0; url=https://oa.example/b?ticket=***");
+        assertThat(header(clean.responseHeaders(), "Link"))
+                .isEqualTo("<https://oa.example/c?token=***&p=2>; rel=next, <https://oa.example/d>; rel=prev");
+        assertThat(header(CaptureRedactor.scrubWireHeaders(raw.requestHeaders()), "Referer"))
+                .doesNotContain("ST-FAKE-REFERER");
+    }
+
+    @Test
+    void masksScalarsNestedUnderSensitiveJsonKeys() {
+        RecordedEntry raw = entry(
+                List.of(new RecordedEntry.HeaderPair("Content-Type", "application/json")),
+                "{\"user\":\"a\",\"password\":[\"FAKE_PWD_IN_ARRAY\"],\"credential\":{\"value\":\"FAKE_CRED\"}}",
+                false, "application/json", List.of(),
+                "{\"token\":{\"value\":\"FAKE_TOKEN_IN_OBJ\",\"expires\":1,\"renewable\":true,\"scope\":null},"
+                        + "\"secret\":{\"key\":\"FAKE_SEC_KEY\"},\"data\":{\"access_token\":\"FAKE_NESTED\",\"name\":\"n\"}}",
+                false);
+        RecordedEntry clean = CaptureRedactor.redactEntry(raw, 1, Set.of(), 4096);
+        JsonNode req = ApiJson.tree(clean.requestBody());
+        assertThat(req.path("user").asText()).isEqualTo("a");
+        assertThat(req.path("password").get(0).asText()).isEqualTo("***");
+        assertThat(req.path("credential").path("value").asText()).isEqualTo("***");
+        JsonNode resp = ApiJson.tree(clean.responseBody());
+        assertThat(resp.path("token").path("value").asText()).isEqualTo("***");
+        assertThat(resp.path("token").path("expires").asText()).isEqualTo("***");
+        assertThat(resp.path("token").path("renewable").asBoolean()).isTrue();
+        assertThat(resp.path("token").path("scope").isNull()).isTrue();
+        assertThat(resp.path("secret").path("key").asText()).isEqualTo("***");
+        assertThat(resp.path("data").path("access_token").asText()).isEqualTo("***");
+        assertThat(resp.path("data").path("name").asText()).isEqualTo("n");
+    }
+
+    @Test
+    void redactsJsonBehindXssiPrefixAndJsonp() {
+        RecordedEntry xssi = entry(List.of(), null, false, "application/json", List.of(),
+                ")]}',\n{\"access_token\":\"FAKE_XSSI_SECRET\",\"user\":\"u\",\"code\":0}", false);
+        String body = CaptureRedactor.redactEntry(xssi, 1, Set.of(), 4096).responseBody();
+        assertThat(body).startsWith(")]}',\n").doesNotContain("FAKE_XSSI_SECRET");
+        JsonNode tree = ApiJson.tree(body.substring(body.indexOf('{')));
+        assertThat(tree.path("access_token").asText()).isEqualTo("***");
+        assertThat(tree.path("user").asText()).isEqualTo("u");
+        assertThat(tree.path("code").asInt()).isZero();
+
+        RecordedEntry loop = entry(List.of(), null, false, "application/json", List.of(),
+                "while(1);{\"password\":\"FAKE_LOOP_PWD\"}", false);
+        assertThat(CaptureRedactor.redactEntry(loop, 1, Set.of(), 4096).responseBody())
+                .startsWith("while(1);").contains("\"password\":\"***\"").doesNotContain("FAKE_LOOP_PWD");
+
+        RecordedEntry jsonp = entry(List.of(), null, false, "application/javascript", List.of(),
+                "cb({\"token\":\"FAKE_JSONP_SECRET\",\"items\":[1,2],\"pwd\":123456});", false);
+        assertThat(CaptureRedactor.redactEntry(jsonp, 1, Set.of(), 4096).responseBody())
+                .isEqualTo("cb({\"token\":\"***\",\"items\":[1,2],\"pwd\":\"***\"});");
+    }
+
+    @Test
+    void redactsSensitiveKeysInTruncatedJsonBodies() {
+        String pad = "A".repeat(2000);
+        String truncatedReq = "{\"user\":\"a\",\"password\":\"FAKE_TRUNC_PWD\",\"pad\":\"" + pad;
+        String truncatedResp = "{\"code\":0,\"data\":{\"token\":{\"v\":\"FAKE_TRUNC_TOK\"},\"list\":[\"" + pad;
+        RecordedEntry raw = entry(List.of(), truncatedReq, true, "application/json", List.of(), truncatedResp, true);
+        RecordedEntry clean = CaptureRedactor.redactEntry(raw, 1, Set.of(), 0);
+        assertThat(clean.requestBody())
+                .startsWith("{\"user\":\"a\",\"password\":\"***\",\"pad\":\"AAAA")
+                .doesNotContain("FAKE_TRUNC_PWD");
+        assertThat(clean.requestBodyTruncated()).isTrue();
+        assertThat(clean.responseBody())
+                .startsWith("{\"code\":0,\"data\":{\"token\":{\"v\":\"***\"},\"list\":[\"AAAA")
+                .doesNotContain("FAKE_TRUNC_TOK");
+
+        RecordedEntry viaHar = HarImporter.parse(("""
+                {"log":{"version":"1.2","entries":[{"startedDateTime":"2026-11-24T12:00:00Z","time":1,
+                "request":{"method":"POST","url":"https://oa.local/api","headers":[],
+                "postData":{"text":"{\\"user\\":\\"a\\",\\"password\\":\\"FAKE_HAR_TRUNC_PWD\\",\\"pad\\":\\"%s\\"}"}},
+                "response":{"status":200,"statusText":"OK","headers":[],"content":{"mimeType":"text/plain","text":"ok"}}}]}}
+                """.formatted("B".repeat(600_000))).getBytes(StandardCharsets.UTF_8), 10).get(0);
+        assertThat(viaHar.requestBodyTruncated()).isTrue();
+        assertThat(CaptureRedactor.redactEntry(viaHar, 1, Set.of(), CaptureRedactor.DEFAULT_SNAPSHOT_BODY_CHARS)
+                .requestBody())
+                .contains("\"password\":\"***\"")
+                .doesNotContain("FAKE_HAR_TRUNC_PWD");
+    }
+
+    @Test
+    void masksXmlCdataSensitiveTagsInBothDirections() {
+        RecordedEntry raw = entry(
+                List.of(new RecordedEntry.HeaderPair("Content-Type", "text/xml; charset=utf-8")),
+                "<Envelope><password><![CDATA[FAKE_CDATA_REQ<x>]]></password><token>FAKE_PLAIN_TOK</token>"
+                        + "<user><![CDATA[alice]]></user></Envelope>",
+                false, "application/soap+xml", List.of(),
+                "<r><sessionToken>\n  <![CDATA[FAKE_CDATA_RESP]]>\n</sessionToken></r>", false);
+        RecordedEntry clean = CaptureRedactor.redactEntry(raw, 1, Set.of(), 4096);
+        assertThat(clean.requestBody())
+                .isEqualTo("<Envelope><password>***</password><token>***</token>"
+                        + "<user><![CDATA[alice]]></user></Envelope>");
+        assertThat(clean.responseBody()).isEqualTo("<r><sessionToken>***</sessionToken></r>");
+    }
+
+    @Test
+    void masksSensitiveHtmlMetaContent() {
+        RecordedEntry raw = entry(List.of(), null, false, "text/html", List.of(),
+                "<head><meta name=\"csrf-token\" content=\"FAKE_META_CSRF\"><meta content='FAKE_SPRING_CSRF' name='_csrf'>"
+                        + "<meta property=\"og:title\" content=\"Portal\"><meta name=\"viewport\" content=\"width=device-width\">"
+                        + "</head><input type=\"hidden\" name=\"lt\" value=\"FAKE_LT\">", false);
+        assertThat(CaptureRedactor.redactEntry(raw, 1, Set.of(), 4096).responseBody())
+                .isEqualTo("<head><meta name=\"csrf-token\" content=\"***\"><meta content=\"***\" name='_csrf'>"
+                        + "<meta property=\"og:title\" content=\"Portal\"><meta name=\"viewport\" content=\"width=device-width\">"
+                        + "</head><input type=\"hidden\" name=\"lt\" value=\"***\">");
+    }
+
+    private static RecordedEntry entry(
+            List<RecordedEntry.HeaderPair> requestHeaders,
+            String requestBody,
+            boolean requestTruncated,
+            String mimeType,
+            List<RecordedEntry.HeaderPair> responseHeaders,
+            String responseBody,
+            boolean responseTruncated
+    ) {
+        return new RecordedEntry(
+                "e9", 1, Instant.EPOCH, 5L, requestBody == null ? "GET" : "POST", "https://oa.example/api",
+                "https://oa.example", "/api", "XHR", false, 200, "OK", mimeType,
+                null, false, null, 10L, null, requestHeaders, requestBody, requestTruncated,
+                responseHeaders, responseBody, responseTruncated);
+    }
+
     private static String header(List<RecordedEntry.HeaderPair> headers, String name) {
         return headers.stream()
                 .filter(h -> h.name().equalsIgnoreCase(name))

@@ -2821,13 +2821,16 @@ final class ConsoleApi {
     private static byte[] localBody(Context ctx) throws Exception {
         String type = ctx.contentType();
         if (type != null && isYaml(type)) {
-            return LocalConches.readLimited(ctx.req().getInputStream());
+            return RequestBodies.read(ctx.req());
         }
         if (type != null && type.toLowerCase(Locale.ROOT).startsWith("multipart/")) {
+            if (ctx.req().getContentLengthLong() > RequestBodies.MAX_BYTES) {
+                throw new RequestBodies.BodyTooLargeException();
+            }
             UploadedFile file = ctx.uploadedFile("file");
             if (file != null) {
                 try (InputStream in = file.content()) {
-                    return LocalConches.readLimited(in);
+                    return RequestBodies.read(in);
                 }
             }
         }

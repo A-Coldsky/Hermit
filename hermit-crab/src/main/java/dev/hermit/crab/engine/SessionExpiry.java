@@ -97,9 +97,9 @@ final class SessionExpiry {
                 case "regex" -> view.hasTextBody()
                         && expected instanceof String text && !text.isEmpty()
                         && Extractors.regexFind(text, view.body(), deadlineNanos);
-                case "json_equals" -> jsonEquals(view, expected, true);
-                case "json_not_equals" -> jsonEquals(view, expected, false);
-                case "json_exists" -> jsonExists(view, expected);
+                case "json_equals" -> jsonEquals(view, expected, true, deadlineNanos);
+                case "json_not_equals" -> jsonEquals(view, expected, false, deadlineNanos);
+                case "json_exists" -> jsonExists(view, expected, deadlineNanos);
                 default -> false;
             };
             if (!holds) {
@@ -178,7 +178,7 @@ final class SessionExpiry {
         return false;
     }
 
-    private static boolean jsonEquals(ResponseView view, Object expected, boolean wantEqual) {
+    private static boolean jsonEquals(ResponseView view, Object expected, boolean wantEqual, long deadlineNanos) {
         if (!view.hasTextBody() || !(expected instanceof Map<?, ?> map) || map.isEmpty()) {
             return false;
         }
@@ -192,7 +192,9 @@ final class SessionExpiry {
             }
             Object actual;
             try {
-                actual = view.readJson(expr);
+                actual = view.readJson(expr, deadlineNanos);
+            } catch (DeadlineExceeded ex) {
+                throw ex;
             } catch (PathNotFoundException ex) {
                 return false;
             } catch (InvalidPathException ex) {
@@ -207,7 +209,7 @@ final class SessionExpiry {
         return true;
     }
 
-    private static boolean jsonExists(ResponseView view, Object expected) {
+    private static boolean jsonExists(ResponseView view, Object expected, long deadlineNanos) {
         if (!view.hasTextBody()) {
             return false;
         }
@@ -224,7 +226,9 @@ final class SessionExpiry {
             }
             Object actual;
             try {
-                actual = view.readJson(raw.trim());
+                actual = view.readJson(raw.trim(), deadlineNanos);
+            } catch (DeadlineExceeded ex) {
+                throw ex;
             } catch (PathNotFoundException ex) {
                 return false;
             } catch (InvalidPathException ex) {
@@ -375,6 +379,14 @@ final class SessionExpiry {
 
         private String body() {
             return result.body() == null ? "" : result.body();
+        }
+
+        private Object readJson(String expr, long deadlineNanos) {
+            if (Extractors.jsonPathRunsRegex(expr)) {
+                // 过滤器里的 =~ 由 Jayway 在内部跑正则，不看 deadline，放到有等待上限的线程上。
+                return Extractors.boundedRegexSelect(() -> readJson(expr), deadlineNanos, "request");
+            }
+            return readJson(expr);
         }
 
         private Object readJson(String expr) {

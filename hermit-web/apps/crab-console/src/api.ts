@@ -1410,9 +1410,17 @@ export const api = {
   /** 只检查，不绑定。 */
   checkIdentityMember: (id: string, conch: string, account: string) =>
     http.post<IdentityCheck>(`${base}/identities/${seg(id)}/check`, { conch, account }),
-  /** 绑定要使用者确认过，所以总是带 confirm。 */
-  bindIdentityMember: (id: string, conch: string, account: string) =>
-    http.post<IdentityCheck>(`${base}/identities/${seg(id)}/members`, { conch, account, confirm: true }),
+  /**
+   * 绑定要使用者确认过，所以总是带 confirm。`expectedOrigin` 是检查时看到的生效来源；
+   * 这之间同名包换了来源会返回 409 CONFLICT，需要重新检查。
+   */
+  bindIdentityMember: (id: string, conch: string, account: string, expectedOrigin?: 'LOCAL' | 'OFFICIAL') =>
+    http.post<IdentityCheck>(`${base}/identities/${seg(id)}/members`, {
+      conch,
+      account,
+      confirm: true,
+      ...(expectedOrigin ? { expectedOrigin } : {}),
+    }),
   unbindIdentityMember: (id: string, member: { origin: string; conch: string; account: string }) =>
     http.del<{ unbound: boolean }>(
       `${base}/identities/${seg(id)}/members/${seg(member.origin)}/${seg(member.conch)}/${seg(member.account)}`,

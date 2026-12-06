@@ -161,8 +161,14 @@ function syncBrowserDefault(next: RecorderStatus) {
   }
 }
 
+/** 卸载后不再起轮询；pollSeq 在开始、停止、清空、重新读取时递增，晚到的轮询结果不再写回。 */
+let unmounted = false
+let pollSeq = 0
+let detailSeq = 0
+
 function startPolling() {
   stopPolling()
+  if (unmounted) return
   pollTimer = setInterval(() => {
     void refreshQuietly()
   }, 2000)
@@ -176,11 +182,15 @@ function stopPolling() {
 }
 
 async function refreshQuietly() {
+  const seq = pollSeq
+  const stale = () => unmounted || seq !== pollSeq
   try {
     const next = await api.recorderStatus()
+    if (stale()) return
     status.value = next
     if (next.devMode && next.state !== 'IDLE') {
       const loaded = await api.recorderEntries(!hideStatic.value)
+      if (stale()) return
       entries.value = loaded.entries
     } else {
       entries.value = []
@@ -195,13 +205,17 @@ async function refreshQuietly() {
 }
 
 async function load() {
+  const seq = ++pollSeq
+  const stale = () => unmounted || seq !== pollSeq
   loading.value = true
   try {
     const next = await api.recorderStatus()
+    if (stale()) return
     status.value = next
     syncBrowserDefault(next)
     if (next.devMode && next.state !== 'IDLE') {
       const loaded = await api.recorderEntries(!hideStatic.value)
+      if (stale()) return
       entries.value = loaded.entries
     } else {
       entries.value = []
@@ -234,6 +248,7 @@ async function loadEntries() {
 
 async function startRecording() {
   busy.value = true
+  pollSeq += 1
   try {
     const browserPath =
       form.mode === 'launch'
@@ -267,6 +282,7 @@ async function startRecording() {
 
 async function stopRecording() {
   busy.value = true
+  pollSeq += 1
   stopPolling()
   try {
     const next = await api.recorderStop()
@@ -284,6 +300,7 @@ async function stopRecording() {
 
 async function clearSession() {
   busy.value = true
+  pollSeq += 1
   stopPolling()
   try {
     status.value = await api.recorderClearSession()
@@ -342,16 +359,20 @@ function clearSelection() {
 }
 
 async function openDetail(row: RecorderEntrySummary) {
+  const seq = ++detailSeq
   detailOpen.value = true
   detailLoading.value = true
   detail.value = null
   try {
-    detail.value = await api.recorderEntry(row.id)
+    const loaded = await api.recorderEntry(row.id)
+    if (seq !== detailSeq) return
+    detail.value = loaded
   } catch (error) {
+    if (seq !== detailSeq) return
     notifyError(error)
     detailOpen.value = false
   } finally {
-    detailLoading.value = false
+    if (seq === detailSeq) detailLoading.value = false
   }
 }
 
@@ -433,7 +454,10 @@ watch(hideStatic, () => {
 })
 
 onMounted(load)
-onBeforeUnmount(stopPolling)
+onBeforeUnmount(() => {
+  unmounted = true
+  stopPolling()
+})
 </script>
 
 <template>

@@ -345,6 +345,36 @@ class McpOAuthTest {
     }
 
     @Test
+    void transientTokenEndpointFailureKeepsTheTokens() throws Exception {
+        try (Upstream upstream = new Upstream();
+                Harness harness = Harness.open(temp.resolve("token-transient"), upstream.port, null)) {
+            harness.importLocal(harness.oauthYaml(true).getBytes(StandardCharsets.UTF_8));
+            harness.account("alice");
+            harness.apiKey("vendor_oauth");
+            harness.connect("alice", "code-alice");
+            String refresh = upstream.issued.get(upstream.issued.size() - 1).refresh;
+            for (int status : new int[] {503, 429, 500, 408}) {
+                upstream.tokenStatus = status;
+                upstream.tokenBody = "{\"error\":\"temporarily_unavailable\",\"echo\":\"" + refresh + "\"}";
+                int tokens = upstream.tokenPosts.get();
+                Reply failed = harness.call("alice", "ada");
+                assertThat(failed.status).as(failed.body).isEqualTo(502);
+                assertThat(failed.json.path("error").path("code").asText()).isEqualTo("UPSTREAM_ERROR");
+                assertThat(failed.json.path("error").path("message").asText()).isEqualTo("令牌端点暂时不可用，HTTP " + status + "。请稍后重试。");
+                SecretChecks.absent(failed.body, refresh);
+                assertThat(upstream.tokenPosts.get()).isEqualTo(tokens + 1);
+                assertThat(upstream.tools.get()).isZero();
+            }
+            upstream.tokenStatus = null;
+            upstream.tokenBody = null;
+            Reply recovered = harness.call("alice", "ada");
+            assertThat(recovered.status).as(recovered.body).isEqualTo(200);
+            assertThat(upstream.tools.get()).isEqualTo(1);
+            assertThat(upstream.issued.get(upstream.issued.size() - 1).refreshUsed).isEqualTo(refresh);
+        }
+    }
+
+    @Test
     void discoveryHonorsTheAllowlist() throws Exception {
         try (Upstream upstream = new Upstream();
                 Harness harness = Harness.open(temp.resolve("discover"), upstream.port, null)) {

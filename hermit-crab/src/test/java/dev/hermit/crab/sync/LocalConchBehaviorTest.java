@@ -642,6 +642,32 @@ public class LocalConchBehaviorTest {
     }
 
     @Test
+    void duplicateKeysFailOn118AndWarnOnOlderPackagesLocally() throws Exception {
+        try (OpenCrab crab = OpenCrab.open(temp.resolve("duplicate-keys"))) {
+            LocalConches local = new LocalConches(crab.paths, new ConchRegistry(), crab.dataSource);
+            String base = ping("dup_key", "1.0.0")
+                    .replace("base_url: http://127.0.0.1:9",
+                            "base_url: http://127.0.0.1:9\nbase_url: http://127.0.0.1:10");
+            String strict = base.replace("min_crab_version: 1.0.0", "min_crab_version: 1.18.0");
+            LocalConches.CheckResult strictResult = local.check(strict.getBytes(StandardCharsets.UTF_8));
+            assertThat(strictResult.ok()).isFalse();
+            assertThat(strictResult.errors()).anySatisfy(issue -> {
+                assertThat(issue.code()).isEqualTo("DUPLICATE_KEY");
+                assertThat(issue.path()).isEqualTo("base_url");
+                assertThat(issue.line()).isNotNull();
+            });
+
+            LocalConches.CheckResult legacyResult = local.check(base.getBytes(StandardCharsets.UTF_8));
+            assertThat(legacyResult.ok()).isTrue();
+            assertThat(legacyResult.warnings()).anySatisfy(issue -> {
+                assertThat(issue.code()).isEqualTo("DUPLICATE_KEY");
+                assertThat(issue.path()).isEqualTo("base_url");
+                assertThat(issue.line()).isNotNull();
+            });
+        }
+    }
+
+    @Test
     void authenticatorPackagesLoadButStayOutOfTheCallableView() throws Exception {
         // 授权器能载入，但不在普通视图里（不能被调用、不进 OpenAPI 和 MCP）；引用它的业务包照常是普通包。
         try (OpenCrab crab = OpenCrab.open(temp.resolve("authenticator"))) {

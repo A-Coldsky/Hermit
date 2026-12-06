@@ -141,6 +141,8 @@ final class AuthoringCalls {
     private static final int MAX_CAPTURE_BATCH = 10;
     private static final int DEFAULT_CAPTURE_BODY_CHARS = 8_000;
     private static final int MAX_CAPTURE_BODY_CHARS = 32_000;
+    /** capture_get 一次返回的条目（序列化后）累计上限；超出的序号放进 remainingIndices。 */
+    static final int MAX_CAPTURE_TOTAL_CHARS = 128_000;
     private static final Set<String> YAML_ONLY = Set.of("yaml");
     /** 这些字段都不能创建自动确认。大小写按客户端传来的键名，不另做折叠。 */
     private static final Set<String> GRANT_FIELDS = Set.of(
@@ -440,7 +442,7 @@ final class AuthoringCalls {
             body.put("schemasOmitted", stripped);
             body.put("yaml", stripped ? compact : new String(bytes, StandardCharsets.UTF_8));
             body.put("note", stripped ? baseNote + OMIT_SCHEMAS_NOTE_SUFFIX : baseNote);
-            return McpCalls.ok(body);
+            return McpCalls.okTextOnly(body);
         }
         Optional<InstalledConches.VerifiedYaml> verified = runtime.readOfficialYaml(conch);
         if (verified.isEmpty()) {
@@ -464,7 +466,7 @@ final class AuthoringCalls {
         body.put("schemasOmitted", stripped);
         body.put("yaml", stripped ? compact : new String(bytes, StandardCharsets.UTF_8));
         body.put("note", stripped ? baseNote + OMIT_SCHEMAS_NOTE_SUFFIX : baseNote);
-        return McpCalls.ok(body);
+        return McpCalls.okTextOnly(body);
     }
 
     McpSchema.CallToolResult captureList(ApiKeyPrincipal principal, Map<String, Object> arguments, McpCalls.Attempt attempt) {
@@ -617,13 +619,27 @@ final class AuthoringCalls {
 
         ArrayList<Map<String, Object>> details = new ArrayList<>();
         ArrayList<Integer> missing = new ArrayList<>();
+        ArrayList<Integer> remaining = new ArrayList<>();
+        long total = 0;
         for (Integer idx : requestedIndices) {
             if (idx < 1 || idx > snapshot.entries().size()) {
                 missing.add(idx);
                 continue;
             }
+            if (!remaining.isEmpty()) {
+                remaining.add(idx);
+                continue;
+            }
             RecordedEntry entry = snapshot.entries().get(idx - 1);
-            details.add(captureEntryDetail(entry, includeBody, maxBodyChars));
+            Map<String, Object> detail = captureEntryDetail(entry, includeBody, maxBodyChars);
+            int size = ApiJson.write(detail).length();
+            // 第一条总要返回；之后超出累计上限就停，剩下的让调用方分批再读。
+            if (!details.isEmpty() && total + size > MAX_CAPTURE_TOTAL_CHARS) {
+                remaining.add(idx);
+                continue;
+            }
+            total += size;
+            details.add(detail);
         }
         LinkedHashMap<String, Object> body = new LinkedHashMap<>();
         body.put("captureId", snapshot.id());
@@ -632,9 +648,13 @@ final class AuthoringCalls {
         body.put("cookieNames", snapshot.cookieNames());
         body.put("entries", details);
         body.put("missingIndices", missing);
+        body.put("truncated", !remaining.isEmpty());
+        body.put("remainingIndices", remaining);
         body.put("note", UNTRUSTED);
         body.put("untrusted", true);
-        String nextText = NEXT_CAPTURE_GET;
+        String nextText = remaining.isEmpty()
+                ? NEXT_CAPTURE_GET
+                : CAPTURE_GET_TRUNCATED + remaining + "。" + NEXT_CAPTURE_GET;
         if (snapshot.origins().size() > 1) {
             nextText = nextText + " " + NEXT_CAPTURE_MULTI_ORIGIN;
         }
@@ -642,8 +662,11 @@ final class AuthoringCalls {
             nextText = nextText + " " + NEXT_CAPTURE_FILES;
         }
         body.put("next", nextText);
-        return McpCalls.ok(body);
+        return McpCalls.okTextOnly(body);
     }
+
+    static final String CAPTURE_GET_TRUNCATED =
+            "本次结果已到单次上限，没有返回全部条目。需要时用 indices 分批读取剩下的序号（或调小 maxBodyChars、设 includeBody=false）：";
 
     private static Map<String, Object> captureEntryDetail(RecordedEntry entry, boolean includeBody, int maxBodyChars) {
         LinkedHashMap<String, Object> map = new LinkedHashMap<>();
@@ -823,6 +846,10 @@ final class AuthoringCalls {
                 if (confirmed.failure() != null) {
                     return confirmed.failure();
                 }
+                // 等待用户确认期间可能关掉了开发者模式：关掉后不再写入。
+                if (!devMode()) {
+                    return McpCalls.fail(attempt, "NOT_CONFIGURED", DEV_MODE_CLOSED);
+                }
                 try {
                     return saved(runtime.localConches().importConfirmedByElicitation(
                             raw, Actors.MCP, new LocalConches.ReplaceOptions(baseSha, keyName, null),
@@ -930,6 +957,12 @@ final class AuthoringCalls {
         return base;
     }
 
+    static final String LOCAL_RULE_DISABLED_SUFFIX = " 因校验未通过已停用，请先修复并重新保存。";
+
+    static String localRuleDisabled(String conch) {
+        return "本地规则包 " + conch + LOCAL_RULE_DISABLED_SUFFIX;
+    }
+
     McpSchema.CallToolResult testLogin(
             ApiKeyPrincipal principal,
             Map<String, Object> arguments,
@@ -969,8 +1002,7 @@ final class AuthoringCalls {
         ConchRegistry.Active live = runtime.registry().installed(conch).orElse(null);
         if (live == null) {
             if (runtime.localRuleDisabled(conch)) {
-                return McpCalls.failAsRequest(attempt, "CONCH_DISABLED",
-                        "本地规则包 " + conch + " 因校验未通过已停用，请先修复并重新保存。");
+                return McpCalls.failAsRequest(attempt, "CONCH_DISABLED", localRuleDisabled(conch));
             }
             return McpCalls.failAsRequest(attempt, "NOT_FOUND", CrabRuntime.TRIAL_NOT_FOUND);
         }
@@ -1038,6 +1070,9 @@ final class AuthoringCalls {
         }
         String code = result.error() == null ? "INTERNAL" : result.error().code().name();
         String message = result.error() == null || result.error().message() == null ? "" : result.error().message();
+        if ("NOT_CONFIGURED".equals(code)) {
+            message = dev.hermit.crab.runtime.Authenticators.publicBindingProblem(message);
+        }
         if ("LOGIN_INPUT_REQUIRED".equals(code)) {
             message = message + "（请让用户在 Crab 控制台对应账号旁点「输入验证码」完成提交，不要向用户索要验证码发给 AI）";
         }
@@ -1515,6 +1550,9 @@ final class AuthoringCalls {
             return McpCalls.failAsRequest(attempt, "FORBIDDEN", notInScope(conch));
         }
         ConchRegistry.Active active = runtime.registry().active(conch).orElse(null);
+        if (active == null && runtime.localRuleDisabled(conch)) {
+            return McpCalls.failAsRequest(attempt, "CONCH_DISABLED", localRuleDisabled(conch));
+        }
         ConchDoc local = active != null && active.origin() == Origin.LOCAL ? active.doc() : null;
         Action capability = local == null ? null : local.actions().get(action);
         if (principal != null && capability != null) {
@@ -1543,6 +1581,9 @@ final class AuthoringCalls {
                     local, principal, confirmed);
         } catch (TrialRejected ex) {
             String message = ex.getMessage();
+            if ("NOT_CONFIGURED".equals(ex.code().name())) {
+                message = dev.hermit.crab.runtime.Authenticators.publicBindingProblem(message);
+            }
             if (CredentialMessages.NO_ACCOUNT.equals(message) || "no account configured".equals(message)) {
                 if (local != null && AuthenticatorChecks.uses(local)) {
                     message = "还没有账号。请到控制台为本地规则包 " + conch + NO_ACCOUNT_BIND_SUFFIX;

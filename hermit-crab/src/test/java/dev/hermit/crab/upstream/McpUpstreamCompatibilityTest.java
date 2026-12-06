@@ -356,6 +356,115 @@ class McpUpstreamCompatibilityTest {
     }
 
     @Test
+    void sseSkipsBracketSentinelsBeforeTheMatchingResponse() throws Exception {
+        Javalin server = Javalin.create();
+        server.post("/mcp", ctx -> {
+            JsonNode req = JSON.readTree(ctx.body());
+            String method = req.path("method").asText("");
+            String id = req.path("id").asText("1");
+            if ("initialize".equals(method)) {
+                ctx.status(200).contentType("application/json").result(
+                        "{\"jsonrpc\":\"2.0\",\"id\":" + id
+                                + ",\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"serverInfo\":{\"name\":\"done-mcp\",\"version\":\"1\"}}}");
+                return;
+            }
+            if ("notifications/initialized".equals(method)) {
+                ctx.status(204).result("");
+                return;
+            }
+            ctx.status(200).contentType("text/event-stream").result(
+                    "data: [DONE]\n\n"
+                            + "data: [done]\n\n"
+                            + "data: {\"jsonrpc\":\"2.0\",\"id\":" + id
+                            + ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"after-done-ok\"}]}}\n\n"
+                            + "data: [DONE]\n\n");
+        });
+        server.start("127.0.0.1", 0);
+        try (SessionManager accounts = new SessionManager();
+                McpForwarder forwarder = new McpForwarder(accounts, KnownSecrets.empty(), Duration.ofSeconds(5), 2)) {
+            ExecutionResult res = forwarder.execute(request("trace-done", "ping"), conch(server.port()));
+            assertThat(res.success()).as(String.valueOf(res.error())).isTrue();
+            assertThat(((McpCallPayload) res.data()).httpData().toString()).contains("after-done-ok");
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    void singleJsonResponseMustMatchTheRequestIdAndReverseRequestsGetMethodNotFound() throws Exception {
+        AtomicInteger mode = new AtomicInteger();
+        CopyOnWriteArrayList<String> replies = new CopyOnWriteArrayList<>();
+        Javalin server = Javalin.create();
+        server.post("/mcp", ctx -> {
+            JsonNode req = JSON.readTree(ctx.body());
+            String method = req.path("method").asText("");
+            String id = req.path("id").asText("1");
+            if ("initialize".equals(method)) {
+                ctx.status(200).contentType("application/json").result(
+                        "{\"jsonrpc\":\"2.0\",\"id\":" + id
+                                + ",\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"serverInfo\":{\"name\":\"json-mcp\",\"version\":\"1\"}}}");
+                return;
+            }
+            if ("notifications/initialized".equals(method)) {
+                ctx.status(204).result("");
+                return;
+            }
+            if (method.isEmpty() && req.has("error")) {
+                replies.add(req.path("id").asText() + ":" + req.path("error").path("code").asInt());
+                ctx.status(202).result("");
+                return;
+            }
+            String body = switch (mode.get()) {
+                case 0 -> "{\"jsonrpc\":\"2.0\",\"id\":99999,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"other-response\"}]}}";
+                case 1 -> "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"sampling/createMessage\",\"params\":{}}";
+                case 4 -> "{\"jsonrpc\":\"2.0\",\"id\":99999,\"error\":{\"code\":-32000,\"message\":\"other-error\"}}";
+                case 2 -> "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}";
+                default -> "{\"jsonrpc\":\"2.0\",\"id\":" + id
+                        + ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"matched-ok\"}]}}";
+            };
+            ctx.status(200).contentType("application/json").result(body);
+        });
+        server.start("127.0.0.1", 0);
+        try (SessionManager accounts = new SessionManager();
+                McpForwarder forwarder = new McpForwarder(accounts, KnownSecrets.empty(), Duration.ofSeconds(5), 2)) {
+            ConchDoc doc = conch(server.port());
+            ExecutionResult other = forwarder.execute(request("trace-other", "ping"), doc);
+            assertThat(other.success()).isFalse();
+            assertThat(other.error().code()).isEqualTo(ErrorCode.UPSTREAM_ERROR);
+            assertThat(other.error().message()).isEqualTo(McpForwarder.INCOMPLETE);
+            assertThat(String.valueOf(other.data())).doesNotContain("other-response");
+
+            mode.set(1);
+            ExecutionResult reverse = forwarder.execute(request("trace-reverse", "ping"), doc);
+            assertThat(reverse.success()).isFalse();
+            assertThat(reverse.error().code()).isEqualTo(ErrorCode.UPSTREAM_ERROR);
+            long wait = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+            while (replies.isEmpty() && System.nanoTime() < wait) {
+                Thread.sleep(10);
+            }
+            assertThat(replies).containsExactly("7:-32601");
+
+            mode.set(2);
+            ExecutionResult parseError = forwarder.execute(request("trace-parse", "ping"), doc);
+            assertThat(parseError.success()).isFalse();
+            assertThat(parseError.error().code()).isEqualTo(ErrorCode.UPSTREAM_ERROR);
+            assertThat(parseError.error().message()).isEqualTo("上游 JSON-RPC -32700：Parse error");
+
+            mode.set(4);
+            ExecutionResult otherError = forwarder.execute(request("trace-other-error", "ping"), doc);
+            assertThat(otherError.success()).isFalse();
+            assertThat(otherError.error().message()).isEqualTo(McpForwarder.INCOMPLETE);
+
+            mode.set(3);
+            ExecutionResult matched = forwarder.execute(request("trace-matched", "ping"), doc);
+            assertThat(matched.success()).as(String.valueOf(matched.error())).isTrue();
+            assertThat(((McpCallPayload) matched.data()).httpData().toString()).contains("matched-ok");
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
     void devTraceCapturesRedactedGbkHttp400BodyWhileExternalErrorHidesRawBody() throws Exception {
         Javalin server = Javalin.create();
         server.post("/mcp", ctx -> {

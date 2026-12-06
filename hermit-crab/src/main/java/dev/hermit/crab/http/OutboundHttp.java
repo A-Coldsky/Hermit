@@ -26,6 +26,12 @@ public final class OutboundHttp {
     /** 规则引擎连接上的读超时兜底。单次请求仍用 responseTimeout 覆盖。 */
     public static final Duration ENGINE_SOCKET = Duration.ofSeconds(15);
     public static final TimeValue VALIDATE_AFTER_INACTIVITY = TimeValue.ofSeconds(2);
+    /**
+     * 规则引擎每个账号（共享身份、授权器绑定）连接池的上限。auth.concurrent_reads 下同一账号的只读调用并行，
+     * 超出的请求排队等连接，等待算进能力 deadline。固定值，不进 config.yml。
+     */
+    public static final int ENGINE_MAX_PER_ROUTE = 16;
+    public static final int ENGINE_MAX_TOTAL = 32;
 
     /** 账号连接池里的连接闲置超过这个时长就关掉，每分钟检查一次。固定值，不进 config.yml。 */
     public static final Duration IDLE_CONNECTION_LIMIT = Duration.ofMinutes(1);

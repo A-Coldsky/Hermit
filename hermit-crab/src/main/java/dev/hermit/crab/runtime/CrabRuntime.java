@@ -32,6 +32,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.logging.Logger;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import dev.hermit.common.error.ErrorCode;
@@ -532,13 +533,14 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
 
     /**
      * {@code HERMIT_MASTER_KEY} wins. Otherwise an existing {@code data/master.key} is used.
-     * A missing file is generated only when no credential ciphertext is stored. Generating a new
-     * key over existing rows would make those credentials permanently undecryptable.
+     * A missing file is generated only when no credential or Reef profile token ciphertext is stored.
+     * Generating a new key over existing rows would make them permanently undecryptable.
      */
     private static byte[] loadMasterKey(CrabPaths paths, Function<String, String> environment, CrabDatabase database) {
         if (environment.apply(MasterKeyProvider.ENV) == null
                 && !Files.isRegularFile(paths.masterKeyFile())
-                && CredentialVault.hasCiphertext(database.dataSource())) {
+                && (CredentialVault.hasCiphertext(database.dataSource())
+                        || dev.hermit.crab.store.ReefProfileStore.hasCiphertext(database.dataSource()))) {
             throw new MasterKeyException(MasterKeyException.MISSING_WITH_CREDENTIALS);
         }
         return MasterKeyProvider.load(paths, Optional.empty(), environment);
@@ -2309,6 +2311,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
                     }
                 }
             }
+            List<Object> addressesBefore = ConchAdmin.addresses(target, conchConfig.all(origin, conch));
             // 账号、凭证和配置在一个事务里写：中途失败时目标包保持原样。
             String defaultAccount = fromDefault;
             copiedAccounts = dev.hermit.crab.store.ConchLocks.atomic(
@@ -2353,6 +2356,22 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
             for (Map.Entry<String, Map<String, String>> entry : secrets.entrySet()) {
                 if (!entry.getValue().isEmpty()) {
                     sessions.invalidate(new dev.hermit.crab.engine.SessionKey(origin, conch, entry.getKey()));
+                }
+            }
+            // 站点或认证地址变了：目标来源的每个账号都不能再带旧站点的会话和登录快照。
+            if (copiedConfig > 0
+                    && !addressesBefore.equals(ConchAdmin.addresses(target, conchConfig.all(origin, conch)))) {
+                for (Account account : accounts.list(origin, conch)) {
+                    sessions.clearAccountLogin(new dev.hermit.crab.engine.SessionKey(origin, conch, account.account()));
+                }
+            }
+            // 授权器的凭证换了：和控制台写凭证一样，解除绑到它的业务包账号的自动登录暂停。
+            if (AuthenticatorChecks.isAuthenticator(target)) {
+                for (Map.Entry<String, Map<String, String>> entry : secrets.entrySet()) {
+                    if (!entry.getValue().isEmpty()) {
+                        identities.resetConsumerLoginPauses(
+                                new dev.hermit.crab.engine.SessionKey(origin, conch, entry.getKey()));
+                    }
                 }
             }
         }
@@ -2526,6 +2545,9 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         return submitted;
     }
 
+    private static final Pattern ISSUE_PATH_SESSION_PARAM = Pattern.compile(
+            "(?i)(;(?:jsessionid|phpsessid|aspsessionid|sid|sessionid)=)([^;/?#]+)");
+
     private static String sanitizeIssueStepPath(String rawPath) {
         if (rawPath == null || rawPath.isBlank()) {
             return null;
@@ -2539,6 +2561,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         if (f >= 0) {
             value = value.substring(0, f);
         }
+        value = ISSUE_PATH_SESSION_PARAM.matcher(value).replaceAll("$1***");
         if (value.isBlank()) {
             return null;
         }

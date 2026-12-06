@@ -41,6 +41,8 @@ function defaultText(value: unknown): string {
 }
 
 async function save() {
+  // 只有一个单行输入框时回车会直接提交表单，绕过按钮的禁用状态。
+  if (saving.value || !Object.keys(changes.value).length) return
   saving.value = true
   try {
     const saved = await api.writeConfig(props.conch, changes.value)

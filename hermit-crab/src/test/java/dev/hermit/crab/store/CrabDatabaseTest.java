@@ -530,6 +530,39 @@ class CrabDatabaseTest {
         }
     }
 
+    @Test
+    void reopensAfterInterruptedV5V9V10V11MigrationsWhenColumnsAlreadyExist() throws Exception {
+        StoreFixture first = StoreFixture.open(temp);
+        List<Integer> fullVersions;
+        try {
+            fullVersions = versions(first);
+            try (Connection connection = first.dataSource.getConnection();
+                 Statement statement = connection.createStatement()) {
+                statement.execute("DELETE FROM schema_version WHERE version >= 5");
+            }
+        } finally {
+            first.close();
+        }
+
+        StoreFixture afterV5 = StoreFixture.open(temp);
+        try {
+            assertThat(versions(afterV5)).isEqualTo(fullVersions);
+            try (Connection connection = afterV5.dataSource.getConnection();
+                 Statement statement = connection.createStatement()) {
+                statement.execute("DELETE FROM schema_version WHERE version IN (9, 10, 11)");
+            }
+        } finally {
+            afterV5.close();
+        }
+
+        StoreFixture afterV9ToV11 = StoreFixture.open(temp);
+        try {
+            assertThat(versions(afterV9ToV11)).isEqualTo(fullVersions);
+        } finally {
+            afterV9ToV11.close();
+        }
+    }
+
     private static String columnType(StoreFixture fixture, String table, String column) throws Exception {
         try (Connection connection = fixture.dataSource.getConnection();
              Statement statement = connection.createStatement();

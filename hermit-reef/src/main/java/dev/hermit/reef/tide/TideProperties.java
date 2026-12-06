@@ -2,6 +2,7 @@ package dev.hermit.reef.tide;
 
 import jakarta.annotation.PostConstruct;
 import java.math.BigDecimal;
+import java.net.URI;
 import java.util.Locale;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
@@ -47,6 +48,15 @@ public class TideProperties {
         webhookUrl = webhookUrl.trim();
         String scheme = schemeBeforeSlashes(webhookUrl);
         if (!"http".equals(scheme) && !"https".equals(scheme)) {
+            throw invalidWebhookUrl();
+        }
+        URI uri;
+        try {
+            uri = URI.create(webhookUrl);
+        } catch (IllegalArgumentException ex) {
+            throw invalidWebhookUrl();
+        }
+        if (uri.getHost() == null || uri.getHost().isEmpty()) {
             throw invalidWebhookUrl();
         }
     }

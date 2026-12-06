@@ -373,6 +373,10 @@ public final class McpOAuth implements AutoCloseable {
                     exchange.detail() == null || exchange.detail().isBlank()
                             ? McpForwarder.CONNECT_FAILED
                             : maskTokens(exchange.detail(), loaded));
+            case UNAVAILABLE -> Attempt.fail(ErrorCode.UPSTREAM_ERROR,
+                    exchange.detail() == null || exchange.detail().isBlank()
+                            ? McpForwarder.CONNECT_FAILED
+                            : exchange.detail());
             case REJECTED, TOKEN -> {
                 clearLocked(origin, conch, account);
                 String message = exchange.detail() == null || exchange.detail().isBlank()
@@ -381,6 +385,11 @@ public final class McpOAuth implements AutoCloseable {
                 yield Attempt.fail(ErrorCode.AUTH_FAILED, maskTokens(message, loaded));
             }
         };
+    }
+
+    /** 令牌端点返回 5xx、429 或 408 时的句子。不清令牌，不附正文。 */
+    public static String tokenUnavailable(int status) {
+        return "令牌端点暂时不可用，HTTP " + status + "。请稍后重试。";
     }
 
     /**

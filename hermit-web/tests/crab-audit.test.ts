@@ -65,4 +65,27 @@ describe('Crab 配置审计', () => {
     await flushPromises()
     expect(crab.audit).toHaveBeenLastCalledWith({ conch: 'legacy_oa', account: 'zhangsan', page: 1, limit: 50 })
   })
+
+  it('F7: 较早发出的慢请求晚到时不覆盖新筛选的结果', async () => {
+    const first = deferred<unknown>()
+    const second = deferred<unknown>()
+    crab.audit.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const wrapper = await mountPage(AuditView)
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      query: { conch: string }
+      result: { total: number }
+      loading: boolean
+      search: () => void
+    }
+    vm.query.conch = 'oa'
+    vm.search()
+    second.resolve({ entries: [], page: 1, limit: 50, total: 1 })
+    await flushPromises()
+    expect(vm.result.total).toBe(1)
+    expect(vm.loading).toBe(false)
+    first.resolve({ entries: [], page: 1, limit: 50, total: 99 })
+    await flushPromises()
+    expect(vm.result.total).toBe(1)
+  })
 })

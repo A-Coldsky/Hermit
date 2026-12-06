@@ -1044,6 +1044,31 @@ class ReefUsersAndTokensTest {
                 result.getResponse().getContentAsString());
     }
 
+    @Test
+    void usernamesThatCannotBeAddressedInAdminPathsAreRejected() throws Exception {
+        String admin = login(TestSecrets.USERNAME, TestSecrets.PASSWORD);
+        for (String bad : List.of("team/alice", "a;b", "pct%41", " spaced ", "a b", "a\\b", ".hidden", "-dash",
+                "x".repeat(129))) {
+            mockMvc.perform(post("/api/admin/users")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(userBody(bad, USER_PASSWORD, "USER")))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error.code").value("INVALID_INPUT"));
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM hermit_admin_users", Integer.class)).isEqualTo(1);
+
+        for (String good : List.of("dot..dot", "alice.w@example.com", "ops_team-1", "张三", "x".repeat(128))) {
+            createUser(admin, good, USER_PASSWORD, "USER");
+            mockMvc.perform(patch("/api/admin/users/{username}", good)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"disabled\":true}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.disabled").value(true));
+        }
+    }
+
     private void createUser(String bearer, String username, String password, String role) throws Exception {
         mockMvc.perform(post("/api/admin/users")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + bearer)

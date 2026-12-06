@@ -12,21 +12,27 @@ const loaded = ref(false)
 const query = reactive({ conch: '', account: '', page: 1, limit: 50 })
 const result = ref<ConfigAuditPage>({ entries: [], page: 1, limit: 50, total: 0 })
 
+let loadSeq = 0
+
 async function load() {
+  const seq = ++loadSeq
   loading.value = true
   try {
-    result.value = await api.audit({
+    const page = await api.audit({
       conch: query.conch.trim() || undefined,
       account: query.account.trim() || undefined,
       page: query.page,
       limit: query.limit,
     })
+    if (seq !== loadSeq) return
+    result.value = page
     loaded.value = true
   } catch (error) {
+    if (seq !== loadSeq) return
     loaded.value = false
     notifyError(error)
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
 

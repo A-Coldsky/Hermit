@@ -48,6 +48,7 @@ import org.apache.hc.client5.http.protocol.HttpClientContext;
 import org.apache.hc.core5.concurrent.Cancellable;
 import org.apache.hc.core5.http.ClassicHttpRequest;
 import org.apache.hc.core5.http.ClassicHttpResponse;
+import org.apache.hc.core5.http.ConnectionRequestTimeoutException;
 import org.apache.hc.core5.http.ContentType;
 import org.apache.hc.core5.http.Header;
 import org.apache.hc.core5.http.HttpEntity;
@@ -340,7 +341,7 @@ final class HttpCalls {
             // 能力步骤和探活被送去登录页（命中 expect_not_redirect）：会话已经失效，不再跟随过去，
             // 避免把登录页写入临时 spool 或被登录页的 5xx 掩盖会话失效。
             if (expectPrefix != null && isRedirect(exchange.status)
-                    && pathHasPrefix(exchange.redirect, target, expectPrefix)) {
+                    && redirectsUnder(exchange.redirect, target, expectPrefix, reach)) {
                 return exchange.toResult(true, warnings);
             }
             // 能力步骤和探活被送去认证地址：会话已经失效。写没写 follow_redirects 都一样，
@@ -639,7 +640,8 @@ final class HttpCalls {
         HttpUriRequestBase request = new HttpUriRequestBase(method, target);
         request.setConfig(RequestConfig.custom()
                 .setResponseTimeout(Timeout.ofMilliseconds(timeoutMs))
-                .setConnectionRequestTimeout(Timeout.ofMilliseconds(Math.min(timeoutMs, 15_000)))
+                // 等账号连接池里的空闲连接也算进能力 deadline（写了 timeout_ms 时不超过它），不另设上限。
+                .setConnectionRequestTimeout(Timeout.ofMilliseconds(timeoutMs))
                 .build());
         HttpEntity requestEntity = entity != null
                 ? entity
@@ -802,13 +804,26 @@ final class HttpCalls {
                 throw new DeadlineExceeded(-1, "request", List.of())
                         .withRequest(method, path, null, wire);
             }
+            if (isPoolWaitTimeout(ex)) {
+                if (capabilityBound) {
+                    throw new DeadlineExceeded(-1, "request", List.of()).withRequest(method, path, null, wire);
+                }
+                throw new RuleProblem(ErrorCode.UPSTREAM_ERROR, POOL_WAIT_TIMEOUT, method, path, null, wire);
+            }
+            // 建连只受 engine.connect_timeout_ms 约束，与能力 deadline、timeout_ms 无关：连不上是上游问题，不是能力超时。
+            if (isConnectTimeout(ex)) {
+                TransportFailure.View view = TransportFailure.classify(ex, target.getHost(), port(target));
+                throw new RuleProblem(
+                        ErrorCode.UPSTREAM_ERROR, CONNECT_TIMEOUT, method, path, null, wire, view.fields())
+                        .withRetryReason("connect");
+            }
             if (isTimeout(ex) && capabilityBound) {
-                throw new DeadlineExceeded(-1, "request", List.of(), isConnectTimeout(ex) ? "connect" : "timeout")
+                throw new DeadlineExceeded(-1, "request", List.of(), "timeout")
                         .withRequest(method, path, null, wire);
             }
             if (isTimeout(ex)) {
                 throw new RuleProblem(ErrorCode.UPSTREAM_ERROR, STEP_TIMEOUT, method, path, null, wire)
-                        .withRetryReason(isConnectTimeout(ex) ? "connect" : "timeout");
+                        .withRetryReason("timeout");
             }
             TransportFailure.View view = TransportFailure.observe(ex, target.getHost(), port(target));
             throw new RuleProblem(
@@ -1010,6 +1025,8 @@ final class HttpCalls {
         String tooLarge = asFile ? dev.hermit.crab.files.FileStage.TOO_LARGE : "响应体超过 5MB";
         long declared = entity.getContentLength();
         if (declared > limit) {
+            // 不要剩下的正文：先中止连接，否则客户端清理响应时会把整份正文读完再丢掉。
+            request.cancel();
             throw new RuleProblem(ErrorCode.UPSTREAM_ERROR, tooLarge, method, path, status);
         }
         // Content-Length、分块编码，以及会由对端关闭来结束的正文，仍受步骤或能力超时约束。
@@ -1022,6 +1039,7 @@ final class HttpCalls {
             try {
                 spool = FileSteps.scope().stage().spool();
             } catch (dev.hermit.crab.files.FileStageException ex) {
+                request.cancel();
                 throw new RuleProblem(ErrorCode.UPSTREAM_ERROR, ex.getMessage(), method, path, status);
             }
             mode.spools.add(spool);
@@ -1080,6 +1098,10 @@ final class HttpCalls {
                     throw new RuleProblem(ErrorCode.UPSTREAM_ERROR, ex.getMessage(), method, path, status);
                 }
             }
+        } catch (RuleProblem ex) {
+            // 超限或暂存失败：先中止连接再关流，关流时不再把剩下的正文读完。
+            request.cancel();
+            throw ex;
         } finally {
             if (watch != null) {
                 watch.close();
@@ -1187,6 +1209,7 @@ final class HttpCalls {
         long wireLimit = jsonWireLimit(mode.bodyLimit);
         long declared = entity.getContentLength();
         if (declared > wireLimit) {
+            request.cancel();
             throw new RuleProblem(ErrorCode.UPSTREAM_ERROR, dev.hermit.crab.files.FileStage.TOO_LARGE, method, path, status);
         }
         boolean indefinite = persistent && declared < 0 && !entity.isChunked();
@@ -1246,6 +1269,9 @@ final class HttpCalls {
                     endedByIdle.get(),
                     parsed.spool(),
                     meta);
+        } catch (RuleProblem ex) {
+            request.cancel();
+            throw ex;
         } finally {
             if (watch != null) {
                 watch.close();
@@ -1820,6 +1846,8 @@ final class HttpCalls {
     }
 
     static final String STEP_TIMEOUT = "步骤超时";
+    static final String CONNECT_TIMEOUT = "连接上游超时：在 engine.connect_timeout_ms 内没有建立 TCP 连接";
+    static final String POOL_WAIT_TIMEOUT = "同一账号并行请求过多，等待连接超时";
     /** 能力 GET 停在无法解析的 Location 上时的调用错误。不带 Location。 */
     static final String UNRESOLVED_LOCATION = "重定向地址无法解析，未跟随";
     static final String LOCATION_WARNING = "Location 无法解析，未跟随";
@@ -1849,6 +1877,19 @@ final class HttpCalls {
         return TransportFailure.isTimeout(failure);
     }
 
+    /** 账号连接池里没有空闲连接，等到了借连接的上限。 */
+    private static boolean isPoolWaitTimeout(Throwable failure) {
+        Throwable current = failure;
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        while (current != null && seen.add(current)) {
+            if (current instanceof ConnectionRequestTimeoutException) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
     private static boolean isConnectTimeout(Throwable failure) {
         Throwable current = failure;
         Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -1871,15 +1912,20 @@ final class HttpCalls {
         return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
     }
 
-    private static boolean pathHasPrefix(String location, URI current, String prefix) {
+    /** {@code expect_not_redirect}、{@code assert.not_redirected_to} 是否命中：只看跳转目标的路径前缀，不看主机。 */
+    static boolean redirectsUnder(String location, URI current, String prefix, AuthReach reach) {
         if (location == null || prefix == null || prefix.isEmpty()) {
             return false;
         }
         try {
-            return pathStarts(current.resolve(location), prefix);
+            return pathUnder(current.resolve(location).getPath(), prefix);
         } catch (IllegalArgumentException ex) {
             return false;
         }
+    }
+
+    static boolean pathUnder(String path, String prefix) {
+        return (path == null ? "" : path).startsWith(prefix);
     }
 
     private static boolean leadsToAuth(String location, URI current, AuthReach reach) {
@@ -1892,11 +1938,6 @@ final class HttpCalls {
         } catch (IllegalArgumentException ex) {
             return false;
         }
-    }
-
-    private static boolean pathStarts(URI uri, String prefix) {
-        String path = uri.getPath() == null ? "" : uri.getPath();
-        return path.startsWith(prefix);
     }
 
     private static String pathOf(URI uri) {

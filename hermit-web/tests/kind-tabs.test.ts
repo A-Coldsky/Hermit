@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mountPage } from './helpers'
 
@@ -265,6 +265,30 @@ describe('Crab 可订阅规则包：规则包 / 授权器页签', () => {
     expect(message).toContain('corp_oa/default')
     expect(message).toContain('绑定都会保留')
     expect(crab.unsubscribe).toHaveBeenCalledWith('corp_sso')
+  })
+
+  it('F2: 授权器订阅了但没装上时提示里写出原因，不是 [object Object]', async () => {
+    crab.catalog.mockResolvedValue({
+      conches: [entry({ authUse: 'corp_sso' }), sso()],
+      syncedAt: '2026-11-01T00:00:00Z',
+      configured: true,
+    })
+    crab.subscribe.mockResolvedValue({
+      conch: 'corp_sso',
+      subscribed: true,
+      outcome: { conch: 'corp_sso', version: '1.0.0', kind: 'SKIPPED_MIN_VERSION', reason: 'MIN_CRAB_VERSION' },
+    })
+    vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
+    const warning = vi.spyOn(ElMessage, 'warning')
+    const wrapper = await mountPage(CatalogView)
+    await flushPromises()
+    await button(wrapper, '订阅')[0].trigger('click')
+    await flushPromises()
+    expect(crab.subscribe.mock.calls.map((c) => c[0])).toEqual(['corp_sso'])
+    const text = String(warning.mock.calls.at(-1)?.[0])
+    expect(text).not.toContain('[object Object]')
+    expect(text).toContain('（Crab 版本过低：需要更高版本的 Crab）')
+    warning.mockRestore()
   })
 })
 

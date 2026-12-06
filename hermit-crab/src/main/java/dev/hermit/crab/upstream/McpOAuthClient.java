@@ -323,6 +323,9 @@ final class McpOAuthClient implements AutoCloseable {
         if (response.kind != ExchangeKind.TOKEN) {
             return new Exchange(response.kind, null, response.detail());
         }
+        if (transientStatus(response.status)) {
+            return new Exchange(ExchangeKind.UNAVAILABLE, null, McpOAuth.tokenUnavailable(response.status));
+        }
         if (response.status != 200) {
             return new Exchange(
                     ExchangeKind.REJECTED,
@@ -335,6 +338,11 @@ final class McpOAuthClient implements AutoCloseable {
             return new Exchange(ExchangeKind.REJECTED, null, McpOAuth.TOKEN_UNREADABLE);
         }
         return new Exchange(ExchangeKind.TOKEN, token);
+    }
+
+    /** 令牌端点暂时不可用（5xx、429、408）不代表令牌失效，不清令牌。 */
+    private static boolean transientStatus(int status) {
+        return status >= 500 || status == 429 || status == 408;
     }
 
     /**
@@ -538,7 +546,7 @@ final class McpOAuthClient implements AutoCloseable {
 
     private static String origin(URI uri) {
         String host = uri.getHost();
-        if (host != null && host.indexOf(':') >= 0) {
+        if (host != null && host.indexOf(':') >= 0 && !host.startsWith("[")) {
             host = "[" + host + "]";
         }
         int port = uri.getPort();
@@ -636,7 +644,7 @@ final class McpOAuthClient implements AutoCloseable {
     private static ErrorCode code(ExchangeKind kind) {
         return switch (kind) {
             case HOST -> ErrorCode.NOT_CONFIGURED;
-            case ADDRESS, CONNECT, REJECTED -> ErrorCode.UPSTREAM_ERROR;
+            case ADDRESS, CONNECT, REJECTED, UNAVAILABLE -> ErrorCode.UPSTREAM_ERROR;
             case TIMEOUT -> ErrorCode.TIMEOUT;
             case TOKEN -> null;
         };
@@ -646,7 +654,7 @@ final class McpOAuthClient implements AutoCloseable {
         return switch (kind) {
             case HOST -> McpForwarder.HOST_DENIED;
             case ADDRESS -> McpForwarder.ADDRESS_DENIED;
-            case CONNECT, REJECTED -> McpForwarder.CONNECT_FAILED;
+            case CONNECT, REJECTED, UNAVAILABLE -> McpForwarder.CONNECT_FAILED;
             case TIMEOUT -> McpForwarder.DEADLINE;
             case TOKEN -> null;
         };
@@ -729,6 +737,7 @@ final class McpOAuthClient implements AutoCloseable {
         HOST,
         ADDRESS,
         REJECTED,
+        UNAVAILABLE,
         TIMEOUT,
         CONNECT
     }

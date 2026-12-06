@@ -1197,6 +1197,24 @@ class SessionManagerTest {
         }
     }
 
+    /** 测试登录持锁后从空白登录：独立账号的 Cookie 也要清掉，不沿用并发调用刚登录留下的会话。 */
+    @Test
+    void resetSharedClearsAStandaloneAccountsCookies() throws Exception {
+        try (SessionManager sessions = new SessionManager()) {
+            SessionKey key = new SessionKey(Origin.LOCAL, "standalone", "alice");
+            assertThat(sessions.tryLock(key, System.nanoTime() + TimeUnit.SECONDS.toNanos(5))).isTrue();
+            try {
+                putCookie(sessions, key, "concurrent-session");
+                sessions.markLoggedIn(key);
+                sessions.resetShared(key);
+                assertThat(sessions.cookies(key).getCookies()).isEmpty();
+                assertThat(sessions.loggedIn(key)).isFalse();
+            } finally {
+                sessions.unlock(key);
+            }
+        }
+    }
+
     /** 仅存登录前 ask Cookie 而未 markLoggedIn 时，sharesCookies 返回 false；登录后才返回 true。 */
     @Test
     void sharesCookiesIsFalseUntilLoggedInEvenWithPreLoginCookies() throws Exception {

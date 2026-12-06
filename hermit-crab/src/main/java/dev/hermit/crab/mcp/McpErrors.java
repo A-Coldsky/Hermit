@@ -321,6 +321,9 @@ final class McpErrors {
             case "CAPABILITY_DISABLED" -> "在 Crab 控制台重新启用该能力，或从 config.yml 的 capabilities.disabled 里去掉后再调用。";
             case "CONCH_DISABLED" -> message != null && message.startsWith("该规则包已在本机停用")
                     ? "在 Crab 控制台「规则包与账号」进入该规则包详情，点「启用规则包」重新启用后再调用。"
+                    : message != null && message.startsWith("本地规则包 ")
+                            && message.endsWith(AuthoringCalls.LOCAL_RULE_DISABLED_SUFFIX)
+                    ? "这份本地规则包没有通过当前校验。用 hermit_dev__read_yaml 读出原文，改好并经 hermit_dev__validate 校验后，用 hermit_dev__save_local 重新保存，再试。"
                     : "该规则包已在 Reef 停用，且本机没有可调用的已安装版本。管理员重新启用后同步即可装回；已安装的版本仍可调用。";
             case "ACCOUNT_NOT_FOUND" -> "在 Crab 控制台或 CLI 为该规则包创建账号，或改用已有账号名。";
             case "NOT_CONFIGURED" -> notConfiguredHint(message);

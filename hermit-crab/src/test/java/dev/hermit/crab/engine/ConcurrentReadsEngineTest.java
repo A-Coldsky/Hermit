@@ -46,6 +46,8 @@ class ConcurrentReadsEngineTest {
     private volatile String valid = "none";
     private volatile Runnable onRejected;
     private final Object gate = new Object();
+    private volatile int together = 2;
+    private volatile long holdMs = 800;
 
     @BeforeEach
     void start() throws IOException {
@@ -55,7 +57,7 @@ class ConcurrentReadsEngineTest {
         server.createContext("/", this::serve);
         server.start();
         base = "http://127.0.0.1:" + server.getAddress().getPort();
-        callers = Executors.newFixedThreadPool(4);
+        callers = Executors.newFixedThreadPool(8);
     }
 
     @AfterEach
@@ -89,8 +91,8 @@ class ConcurrentReadsEngineTest {
         // 等第二个请求进来，等不到就放行：串行时每个请求各等满这段时间。
         synchronized (gate) {
             gate.notifyAll();
-            long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(800);
-            while (inFlight.get() < 2 && peak.get() < 2 && System.nanoTime() < until) {
+            long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(holdMs);
+            while (inFlight.get() < together && peak.get() < together && System.nanoTime() < until) {
                 try {
                     gate.wait(50);
                 } catch (InterruptedException ex) {
@@ -121,6 +123,19 @@ class ConcurrentReadsEngineTest {
             assertThat(results).allMatch(ExecutionResult::success);
             assertThat(peak.get()).as("两个只读调用同时在上游").isEqualTo(2);
             assertThat(logins.get()).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void sevenReadOnlyCallsOfOneAccountAllReachTheUpstreamTogether() throws Exception {
+        try (Fixture fixture = new Fixture(conch(true, true, ""))) {
+            assertThat(fixture.call().success()).isTrue();
+            together = 7;
+            holdMs = 3000;
+            peak.set(0);
+            List<ExecutionResult> results = fixture.many(7);
+            assertThat(results).allMatch(ExecutionResult::success);
+            assertThat(peak.get()).as("七个只读调用都拿到连接，没有卡在连接池").isEqualTo(7);
         }
     }
 
@@ -435,9 +450,14 @@ class ConcurrentReadsEngineTest {
         }
 
         private List<ExecutionResult> both() throws Exception {
+            return many(2);
+        }
+
+        private List<ExecutionResult> many(int count) throws Exception {
             List<Future<ExecutionResult>> futures = new ArrayList<>();
-            futures.add(callers.submit(this::call));
-            futures.add(callers.submit(this::call));
+            for (int i = 0; i < count; i++) {
+                futures.add(callers.submit(this::call));
+            }
             List<ExecutionResult> results = new ArrayList<>();
             for (Future<ExecutionResult> future : futures) {
                 results.add(future.get(15, TimeUnit.SECONDS));

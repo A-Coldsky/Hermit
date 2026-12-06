@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
@@ -51,13 +52,23 @@ final class Extractors {
     /** {@code response} 信封上的字段。路径第一段是这些名字时，不提示作者去读 body。 */
     private static final Set<String> RESPONSE_FIELDS = Set.of("status", "body", "headers", "url", "redirect", "file");
     /**
-     * 一次 {@code Matcher.find} 不看能力 deadline，也不响应中断。可能回溯很久的匹配放到这组守护线程上，
-     * 调用方只等到 deadline：到点就按超时返回，账号锁由 {@code RuleEngine} 的 finally 放开。
-     * 卡住的那次 find 继续占着一个池槽，直到自己返回。池没有等待队列，满了立刻按超时失败，
+     * 可能回溯很久的正则匹配放到这组守护线程上，调用方只等到 deadline：到点就按超时返回，
+     * 账号锁由 {@code RuleEngine} 的 finally 放开。正文包成 {@link DeadlineChars}，find 读字符时
+     * 也看 deadline，到点自己抛出超时并放开池槽。池没有等待队列，满了立刻按超时失败，
      * 不为每次提取新建线程。只有不含任何量词且不含反向引用的简单正则仍在调用线程上匹配。
      */
     private static final int MATCH_THREADS = 32;
-    private static final ThreadPoolExecutor MATCHES = newMatchPool();
+    private static final ThreadPoolExecutor MATCHES = newPool(MATCH_THREADS, "hermit-regex-match");
+    /**
+     * CSS 的 {@code :matches*}、{@code [attr~=]} 和 JSONPath 的 {@code =~} 由 jsoup/Jayway 在内部对字符串跑正则，
+     * 既不看 deadline 也不响应中断。整次选择放到这组独立的守护线程上，调用方只等到 deadline。
+     * 卡住的那次选择继续占着这里的一个池槽直到自己返回，但不占 {@link #MATCHES}，
+     * 不影响 regex 选择器和会话失效判定里的正则；这里满了只让这类选择立刻按超时失败。
+     */
+    private static final int SELECT_THREADS = 16;
+    private static final ThreadPoolExecutor SELECTS = newPool(SELECT_THREADS, "hermit-regex-select");
+    /** 带 {@code each} 的 regex 提取最多收集的匹配条数。 */
+    static final int MAX_REGEX_MATCHES = 100_000;
     /** 工厂的查找比求值贵得多，而且不保证线程安全，所以每个线程留一个。 */
     private static final ThreadLocal<XPathFactory> XPATH_FACTORY = ThreadLocal.withInitial(XPathFactory::newInstance);
     private static final ThreadLocal<javax.xml.transform.TransformerFactory> TRANSFORMER_FACTORY =
@@ -221,10 +232,15 @@ final class Extractors {
         boolean xml = resolveXmlMode(spec, source);
         boolean forEach = spec.get("each") != null;
         return switch (kind) {
-            case "css" -> css(selector, source, xml);
+            case "css" -> cssRunsRegex(selector)
+                    ? boundedRegexSelect(() -> css(selector, source, xml), deadlineNanos, "extract")
+                    : css(selector, source, xml);
             case "xpath" -> xpath(selector, source, xml);
-            case "jsonpath" -> jsonpath(selector, source, forEach, legacyJsonPath);
-            case "regex" -> regex(selector, spec, source, deadlineNanos);
+            case "jsonpath" -> jsonPathRunsRegex(selector)
+                    ? boundedRegexSelect(
+                            () -> jsonpath(selector, source, forEach, legacyJsonPath), deadlineNanos, "extract")
+                    : jsonpath(selector, source, forEach, legacyJsonPath);
+            case "regex" -> regex(selector, spec, source, forEach, deadlineNanos);
             default -> throw problem("提取规格必须且只能有一种选择器");
         };
     }
@@ -270,6 +286,16 @@ final class Extractors {
         }
     }
 
+    /** jsoup 把 {@code :matches}、{@code :matchesOwn}、{@code :matchesWholeText}、{@code :matchesWholeOwnText} 和 {@code [attr~=]} 当正则执行。 */
+    private static boolean cssRunsRegex(String selector) {
+        return selector.toLowerCase(Locale.ROOT).contains(":matches") || selector.contains("~=");
+    }
+
+    /** Jayway 过滤器里的 {@code =~} 是正则匹配。 */
+    static boolean jsonPathRunsRegex(String selector) {
+        return selector != null && selector.contains("=~");
+    }
+
     private static boolean rewritesDocument(String selector) {
         return selector.toLowerCase(Locale.ROOT).contains(":matchtext");
     }
@@ -285,7 +311,19 @@ final class Extractors {
             }
             return matches;
         } catch (XPathExpressionException ex) {
-            throw problem("XPath 无法解析");
+            throw problem(xpathYieldsValue(selector, xml ? source.xmlDom() : source.dom())
+                    ? "XPath 结果必须是节点集"
+                    : "XPath 无法解析");
+        }
+    }
+
+    /** count()、string()、concat() 这类合法表达式按节点集求值会失败，按字符串能求值。 */
+    private static boolean xpathYieldsValue(String selector, Object dom) {
+        try {
+            XPATH_FACTORY.get().newXPath().evaluate(selector, dom, XPathConstants.STRING);
+            return true;
+        } catch (XPathExpressionException | RuntimeException ex) {
+            return false;
         }
     }
 
@@ -381,6 +419,7 @@ final class Extractors {
             String selector,
             Map<String, Object> spec,
             Source source,
+            boolean forEach,
             long deadlineNanos
     ) {
         Pattern pattern;
@@ -391,10 +430,17 @@ final class Extractors {
         }
         int group = spec.get("group") == null ? 1 : Values.integer(spec.get("group"), 1);
         String text = source.text();
+        // 不带 each 只用第一条，取到就停，不为整篇正文的匹配逐条建对象。
+        boolean firstOnly = !forEach;
         if (RegexShape.callerSafe(selector)) {
-            return scan(pattern, group, text, deadlineNanos);
+            return scan(pattern, group, text, deadlineNanos, firstOnly);
         }
-        return scanBounded(pattern, group, text, deadlineNanos);
+        ensureDeadline(deadlineNanos, "extract");
+        return bounded(
+                MATCHES,
+                () -> scan(pattern, group, new DeadlineChars(text, deadlineNanos, "extract"), deadlineNanos, firstOnly),
+                deadlineNanos,
+                "extract");
     }
 
     /** 供测试断言正则是否允许直接在调用线程执行。 */
@@ -418,74 +464,110 @@ final class Extractors {
             return matched;
         }
         ensureDeadline(deadlineNanos, "request");
-        Future<Boolean> pending;
-        try {
-            pending = MATCHES.submit(() -> {
-                ensureDeadline(deadlineNanos, "request");
-                boolean matched = pattern.matcher(input).find();
-                ensureDeadline(deadlineNanos, "request");
-                return matched;
-            });
-        } catch (RejectedExecutionException ex) {
-            throw new DeadlineExceeded(-1, "request", List.of());
-        }
-        long left = Math.max(0, deadlineNanos - System.nanoTime());
-        try {
-            return pending.get(left, TimeUnit.NANOSECONDS);
-        } catch (TimeoutException ex) {
-            pending.cancel(false);
-            throw new DeadlineExceeded(-1, "request", List.of());
-        } catch (InterruptedException ex) {
-            pending.cancel(false);
-            Thread.currentThread().interrupt();
-            throw new DeadlineExceeded(-1, "request", List.of());
-        } catch (ExecutionException ex) {
-            throw unwrap(ex);
-        }
+        return bounded(MATCHES, () -> {
+            ensureDeadline(deadlineNanos, "request");
+            boolean matched = pattern.matcher(new DeadlineChars(input, deadlineNanos, "request")).find();
+            ensureDeadline(deadlineNanos, "request");
+            return matched;
+        }, deadlineNanos, "request");
     }
 
-    private static List<Source> scan(Pattern pattern, int group, String text, long deadlineNanos) {
+    /** 在 {@link #SELECTS} 上执行会由 jsoup/Jayway 内部跑正则的选择，调用方最多等到 deadline。 */
+    static <T> T boundedRegexSelect(Callable<T> work, long deadlineNanos, String stepType) {
+        ensureDeadline(deadlineNanos, stepType);
+        return bounded(SELECTS, () -> {
+            ensureDeadline(deadlineNanos, stepType);
+            return work.call();
+        }, deadlineNanos, stepType);
+    }
+
+    private static List<Source> scan(Pattern pattern, int group, CharSequence text, long deadlineNanos, boolean firstOnly) {
         ensureDeadline(deadlineNanos, "extract");
         Matcher matcher = pattern.matcher(text);
         ArrayList<Source> matches = new ArrayList<>();
         while (matcher.find()) {
-            // 一次 find 返回之后再看时间。卡住的那一次 find 靠外层的等待上限结束。
+            // 一次 find 返回之后再看时间。池上的 find 读字符时也看 deadline。
             ensureDeadline(deadlineNanos, "extract");
             if (group < 0 || group > matcher.groupCount()) {
                 throw problem("这个正则没有第 " + group + " 组");
             }
+            if (matches.size() >= MAX_REGEX_MATCHES) {
+                throw problem("正则匹配超过 " + MAX_REGEX_MATCHES + " 条");
+            }
             String captured = matcher.group(group);
             matches.add(Source.text(captured == null ? "" : captured));
+            if (firstOnly) {
+                break;
+            }
         }
         ensureDeadline(deadlineNanos, "extract");
         return matches;
     }
 
-    private static List<Source> scanBounded(Pattern pattern, int group, String text, long deadlineNanos) {
-        ensureDeadline(deadlineNanos, "extract");
-        Future<List<Source>> pending;
+    private static <T> T bounded(ThreadPoolExecutor pool, Callable<T> work, long deadlineNanos, String stepType) {
+        Future<T> pending;
         try {
-            pending = MATCHES.submit(() -> scan(pattern, group, text, deadlineNanos));
+            pending = pool.submit(work);
         } catch (RejectedExecutionException ex) {
-            throw new DeadlineExceeded(-1, "extract", List.of());
+            throw new DeadlineExceeded(-1, stepType, List.of());
         }
-        long left = deadlineNanos - System.nanoTime();
-        if (left < 0) {
-            left = 0;
-        }
+        long left = Math.max(0, deadlineNanos - System.nanoTime());
         try {
             return pending.get(left, TimeUnit.NANOSECONDS);
         } catch (TimeoutException ex) {
-            // find 不会因为中断停下来，也不使用 Thread.stop。取消只是不再等。
-            // 这次匹配继续占着一个池槽，直到 find 自己返回。
-            pending.cancel(false);
-            throw new DeadlineExceeded(-1, "extract", List.of());
+            // 不使用 Thread.stop。正则 find 读 DeadlineChars 时会自己停下；jsoup/Jayway 内部的正则只能等它返回。
+            pending.cancel(true);
+            throw new DeadlineExceeded(-1, stepType, List.of());
         } catch (InterruptedException ex) {
-            pending.cancel(false);
+            pending.cancel(true);
             Thread.currentThread().interrupt();
-            throw new DeadlineExceeded(-1, "extract", List.of());
+            throw new DeadlineExceeded(-1, stepType, List.of());
         } catch (ExecutionException ex) {
             throw unwrap(ex);
+        }
+    }
+
+    /**
+     * 每读若干个字符看一次 deadline 和中断，回溯中的 {@code Matcher.find} 因此能在到点后自己抛出超时，
+     * 不再无限占着匹配线程和 CPU。
+     */
+    private static final class DeadlineChars implements CharSequence {
+
+        private static final int CHECK_EVERY = 1 << 10;
+
+        private final String text;
+        private final long deadlineNanos;
+        private final String stepType;
+        private int reads;
+
+        private DeadlineChars(String text, long deadlineNanos, String stepType) {
+            this.text = text;
+            this.deadlineNanos = deadlineNanos;
+            this.stepType = stepType;
+        }
+
+        @Override
+        public int length() {
+            return text.length();
+        }
+
+        @Override
+        public char charAt(int index) {
+            if ((++reads & (CHECK_EVERY - 1)) == 0
+                    && (System.nanoTime() >= deadlineNanos || Thread.currentThread().isInterrupted())) {
+                throw new DeadlineExceeded(-1, stepType, List.of());
+            }
+            return text.charAt(index);
+        }
+
+        @Override
+        public CharSequence subSequence(int start, int end) {
+            return text.substring(start, end);
+        }
+
+        @Override
+        public String toString() {
+            return text;
         }
     }
 
@@ -512,15 +594,15 @@ final class Extractors {
         return new IllegalStateException(cause);
     }
 
-    private static ThreadPoolExecutor newMatchPool() {
+    private static ThreadPoolExecutor newPool(int threads, String name) {
         return new ThreadPoolExecutor(
-                MATCH_THREADS,
-                MATCH_THREADS,
+                threads,
+                threads,
                 0L,
                 TimeUnit.MILLISECONDS,
                 new SynchronousQueue<>(),
                 runnable -> {
-                    Thread thread = new Thread(runnable, "hermit-regex-match");
+                    Thread thread = new Thread(runnable, name);
                     thread.setDaemon(true);
                     return thread;
                 },

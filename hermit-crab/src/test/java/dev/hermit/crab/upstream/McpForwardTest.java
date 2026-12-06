@@ -890,6 +890,118 @@ class McpForwardTest {
         }
     }
 
+    @Test
+    void toolErrorMessageIsMaskedBeforeItIsClipped() throws Exception {
+        try (Upstream upstream = new Upstream();
+                Lab lab = Lab.open(temp.resolve("tool-error-clip"), upstream, 4, 30)) {
+            upstream.toolError = "x".repeat(490) + TOKEN + " tail";
+            String confirm = Invoker.snapshotToken(lab.doc);
+            JsonNode failed = lab.call("create_ticket", Map.of(), "clip-key", "true", confirm);
+            assertThat(lab.lastStatus).isEqualTo(502);
+            assertThat(failed.path("error").path("code").asText()).isEqualTo("UPSTREAM_ERROR");
+            String message = failed.path("error").path("message").asText();
+            assertThat(message).isEqualTo("x".repeat(490) + "*** tail").doesNotContain("crm-");
+            assertThat(failed.path("data").get(0).path("text").asText()).endsWith("*** tail");
+            CallLogStore.CallDetail detail = lab.runtime.callLogs()
+                    .findByTraceId(failed.path("traceId").asText()).orElseThrow();
+            assertThat(detail.call().errorMessage()).doesNotContain("crm-");
+
+            JsonNode replay = lab.call("create_ticket", Map.of(), "clip-key", "true", confirm);
+            assertThat(replay.path("traceId").asText()).isEqualTo(failed.path("traceId").asText());
+            assertThat(replay.path("error").path("message").asText()).doesNotContain("crm-");
+
+            upstream.toolError = "Input validation error: " + "y".repeat(466) + TOKEN;
+            JsonNode input = lab.call("search_customer", Map.of("q", "ada"), null, null);
+            assertThat(input.path("error").path("code").asText()).isEqualTo("INVALID_INPUT");
+            assertThat(input.path("error").path("message").asText()).endsWith("y***").doesNotContain("crm-");
+
+            upstream.toolError = "z".repeat(495) + TOKEN;
+            JsonNode clipped = lab.call("search_customer", Map.of("q", "ada"), null, null);
+            assertThat(clipped.path("error").path("message").asText()).isEqualTo("z".repeat(495) + "***");
+
+            upstream.toolError = "x".repeat(490) + TOKEN + " tail";
+            JsonNode viaMcp = lab.mcp("tools/call", Map.of(
+                    "name", "vendor_crm__search_customer",
+                    "arguments", Map.of("q", "ada")));
+            assertThat(viaMcp.path("result").path("isError").asBoolean()).as(viaMcp.toString()).isTrue();
+            assertThat(viaMcp.path("result").path("structuredContent").path("error").path("message").asText())
+                    .isEqualTo("x".repeat(490) + "*** tail");
+            assertThat(viaMcp.toString()).doesNotContain("crm-");
+        }
+    }
+
+    @Test
+    void nullContentBlocksAreDroppedAndStillLogged() throws Exception {
+        try (Upstream upstream = new Upstream();
+                Lab lab = Lab.open(temp.resolve("null-content"), upstream, 4, 30)) {
+            upstream.rawResult = "{\"content\":[null,{\"type\":\"text\",\"text\":\"ok\"}]}";
+            int results = lab.results.size();
+            JsonNode ok = lab.call("search_customer", Map.of("q", "ada"), null, null);
+            assertThat(lab.lastStatus).as(ok.toString()).isEqualTo(200);
+            assertThat(ok.path("data").path("content")).hasSize(1);
+            assertThat(ok.path("data").path("content").get(0).path("text").asText()).isEqualTo("ok");
+            assertThat(lab.results).hasSize(results + 1);
+
+            upstream.rawResult = "{\"content\":[null],\"isError\":true}";
+            JsonNode failed = lab.call("search_customer", Map.of("q", "ada"), null, null);
+            assertThat(lab.lastStatus).as(failed.toString()).isEqualTo(502);
+            assertThat(failed.path("error").path("code").asText()).isEqualTo("UPSTREAM_ERROR");
+            assertThat(failed.path("error").path("message").asText()).isEqualTo(McpForwarder.TOOL_FAILED);
+            assertThat(lab.runtime.callLogs().findByTraceId(failed.path("traceId").asText())).isPresent();
+            assertThat(lab.results).hasSize(results + 2);
+
+            JsonNode viaMcp = lab.mcp("tools/call", Map.of(
+                    "name", "vendor_crm__search_customer",
+                    "arguments", Map.of("q", "ada")));
+            assertThat(viaMcp.path("result").path("structuredContent").path("error").path("code").asText())
+                    .as(viaMcp.toString())
+                    .isEqualTo("UPSTREAM_ERROR");
+        }
+    }
+
+    @Test
+    void nonStandardContentBlocksBecomeTextOnBothEntrances() throws Exception {
+        try (Upstream upstream = new Upstream();
+                Lab lab = Lab.open(temp.resolve("custom-content"), upstream, 4, 30)) {
+            upstream.rawResult = "{\"content\":[{\"type\":\"custom\",\"v\":1},\"ok\",{\"foo\":1},"
+                    + "{\"type\":\"text\",\"text\":\"plain\",\"_meta\":{\"k\":1}},{\"type\":\"image\"}]}";
+            JsonNode http = lab.call("search_customer", Map.of("q", "ada"), null, null);
+            assertThat(lab.lastStatus).as(http.toString()).isEqualTo(200);
+            JsonNode content = http.path("data").path("content");
+            assertThat(content).hasSize(5);
+            assertThat(content.get(0).path("type").asText()).isEqualTo("text");
+            assertThat(content.get(0).path("text").asText()).isEqualTo("{\"type\":\"custom\",\"v\":1}");
+            assertThat(content.get(1).path("text").asText()).isEqualTo("ok");
+            assertThat(content.get(2).path("text").asText()).isEqualTo("{\"foo\":1}");
+            assertThat(content.get(3).path("text").asText()).isEqualTo("plain");
+            assertThat(content.get(3).path("_meta").path("k").asInt()).isEqualTo(1);
+            assertThat(content.get(4).path("type").asText()).isEqualTo("image");
+
+            JsonNode viaMcp = lab.mcp("tools/call", Map.of(
+                    "name", "vendor_crm__search_customer",
+                    "arguments", Map.of("q", "ada")));
+            assertThat(viaMcp.path("result").path("isError").asBoolean(true)).as(viaMcp.toString()).isFalse();
+            assertThat(viaMcp.path("result").path("content").get(0).path("text").asText())
+                    .isEqualTo("{\"type\":\"custom\",\"v\":1}");
+        }
+    }
+
+    @Test
+    void nonStandardBlockMasksSecretsThatJsonEscapes() throws Exception {
+        try (Upstream upstream = new Upstream();
+                Lab lab = Lab.open(temp.resolve("custom-content-secret"), upstream, 4, 30)) {
+            // 块先序列化再打码：Redactor 也认秘密的 JSON 转义形式，带引号和反斜杠的秘密照样打码。
+            String secret = "crm\"tok\\en-bbbb";
+            lab.runtime.admin().writeCredentials(lab.doc, "alice", Map.of("token", secret), Actors.CLI);
+            upstream.rawResult = JSON.writeValueAsString(Map.of("content", List.of(Map.of("type", "custom", "echo", secret))));
+            JsonNode http = lab.call("search_customer", Map.of("q", "ada"), null, null);
+            assertThat(lab.lastStatus).as(http.toString()).isEqualTo(200);
+            String text = http.path("data").path("content").get(0).path("text").asText();
+            assertThat(JSON.readTree(text).path("echo").asText()).isEqualTo("***");
+            assertThat(text).doesNotContain("tok");
+        }
+    }
+
     private static JsonNode parameter(JsonNode operation, String name) {
         for (JsonNode parameter : operation.path("parameters")) {
             if (name.equals(parameter.path("name").asText())) {
@@ -1377,6 +1489,7 @@ class McpForwardTest {
         volatile String rpcMessage;
         volatile String rpcData;
         volatile String toolError;
+        volatile String rawResult;
         volatile boolean plainError;
         volatile boolean drop;
         volatile boolean hugeEvent;
@@ -1600,6 +1713,9 @@ class McpForwardTest {
                 } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
                     throw new IllegalStateException(ex);
                 }
+            }
+            if (rawResult != null) {
+                return "{\"result\":" + rawResult + ",\"jsonrpc\":\"2.0\",\"id\":" + idText + "}";
             }
             if (toolError != null) {
                 return """

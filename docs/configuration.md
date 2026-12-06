@@ -13,7 +13,7 @@
 | `reef.public_key` | 空 | PEM 文本或文件路径；相对路径基于 HERMIT_HOME；已安装正式规则也需要公钥验证 |
 | `server.host` | `127.0.0.1` | HTTP 监听地址，改为其他地址前确认访问边界 |
 | `server.port` | `7777` | 0–65535；0 分配随机端口，主要用于测试 |
-| `server.public_url` | 空 | 可选，文件暂存区下载链接与一次性免 Key 上传页的前缀（如 `https://crab.example.com`），只接受 `http` 或 `https` 地址，不能含用户信息、查询串或片段，末尾斜杠自动去掉；不写时使用请求里受信任的 `Host` |
+| `server.public_url` | 空 | 可选，文件暂存区下载链接、一次性免 Key 上传页与 `/openapi.json` `servers` 的前缀（如 `https://crab.example.com`），只接受 `http` 或 `https` 地址，不能含用户信息、查询串或片段，末尾斜杠自动去掉；不写时使用请求里受信任的 `Host`（监听 `0.0.0.0` 或 `::` 且未命中受信任 `Host` 时 `/openapi.json` 省略 `servers`） |
 | `sync.interval_seconds` | `300` | 正整数，周期同步；启动另有一次异步同步 |
 | `report.enabled` | `true` | 是否记录/发送运行上报；关闭不影响本地调用日志。控制台 `PUT /console/api/reports/settings` 写在 H2，覆盖这里的值 |
 | `report.interval_seconds` | `1800` | 整数，最小 60；小于 60 拒绝加载。发送失败还有退避。控制台设置同样至少 60 秒，并覆盖这里的值。已经写在 config.yml 或 schema 13 里的间隔保持原值 |
@@ -25,7 +25,7 @@
 | `engine.session_idle_minutes` | `10` | 空闲超过此阈值且配置 alive_check 时检测会话。最小 1，对本机所有规则包生效，规则包里不能改；站点会话更短时的行为见 [规则包参考](conch-reference.md) 的「探活的时机」 |
 | `engine.max_login_failures` | `3` | 连续登录失败后暂停该账号自动登录；只有测试登录成功才解除，失败不会清掉暂停 |
 | `engine.mcp_max_concurrency_per_account` | `4` | 整数 1–32。每个 `(origin, conch, account)` 同时进行的上游 `tools/call` 上限。启动时读取，不热更新。排队也算进能力 deadline |
-| `engine.connect_timeout_ms` | `15000` | 整数 1–600000。只作用于规则引擎建立 TCP 连接。MCP 转发、MCP OAuth、同步、上报和引导仍是 10 秒，不读这个键 |
+| `engine.connect_timeout_ms` | `15000` | 整数 1–600000。只作用于规则引擎建立 TCP 连接，步骤 `timeout_ms` 不缩短它。到点是 `UPSTREAM_ERROR`，message 为「连接上游超时：在 engine.connect_timeout_ms 内没有建立 TCP 连接」，不是 `TIMEOUT`。MCP 转发、MCP OAuth、同步、上报和引导仍是 10 秒，不读这个键 |
 | `engine.body_idle_timeout_ms` | `5000` | 整数 1–600000。只作用于规则引擎里看起来会保持连接的响应：HTTP/1.1 且没有 `Connection: close`，或 HTTP/1.0 且有 `Connection: keep-alive`，并且没有 Content-Length、也不是分块编码。相邻两次读取的空闲到点就把已经读到的内容当作正文，开发追踪记 `body_ended_by_idle`，并打一行警告日志（方法、scheme、主机和端口；能拿到时再加规则包和能力。不含路径、查询、正文和请求头）。`Connection: close` 和没有 keep-alive 的 HTTP/1.0 一直读到对端关闭，仍受步骤 `timeout_ms` 或能力 deadline 约束。比步骤 `timeout_ms` 更短时按这里截断；步骤超时更短时仍是「步骤超时」。有长度或分块的正文不走这个计时 |
 | `engine.max_header_line_bytes` | `65536` | 整数 256–1048576。响应头单行字节上限。规则 HTTP、MCP 转发和 MCP OAuth 共用 |
 | `engine.max_header_count` | `500` | 整数 1–10000。响应头个数上限。同样三个客户端共用 |
@@ -77,7 +77,7 @@ tls:
   ca_dir: trust/ca
 ```
 
-Crab 位于容器或反向代理后面、调用方看到的地址与监听地址不一致时，可取消注释并填写 `server.public_url`。`files` 段落为可选配置：当 H2 `file_stage_settings` 尚无记录时使用 `config.yml` 中的 `ttl_seconds` / `max_file_bytes` / `max_total_bytes`；在控制台「文件暂存区」页热修改并落库后，控制台设置优先于 `config.yml`（与 `report` 段落模型一致）。
+Crab 位于容器或反向代理后面、调用方看到的地址与监听地址不一致时，可取消注释并填写 `server.public_url`（同时作用于文件暂存区链接与 `/openapi.json` 的 `servers`）。`files` 段落为可选配置：当 H2 `file_stage_settings` 尚无记录时使用 `config.yml` 中的 `ttl_seconds` / `max_file_bytes` / `max_total_bytes`；在控制台「文件暂存区」页热修改并落库后，控制台设置优先于 `config.yml`（与 `report` 段落模型一致）。
 
 此例的 disabled 项是路径格式示意，示例 Conch 中不包含 submit_leave。别名仍使用相同的 API Key、账号和能力权限；重启后读取新别名。
 
@@ -103,7 +103,7 @@ Crab 位于容器或反向代理后面、调用方看到的地址与监听地址
 
 按主机信任记在 Crab schema 17 的 `tls_trusted_hosts`（`host` 与 `port` 主键，另有指纹、主题、颁发者、到期时间、登记时间和登记人）。升级不回填，最多 256 行，同一地址再次登记会替换。登记前必须先探测，或在最近一小时内的 TLS 失败里见过这张 leaf，指纹要一致。过期或尚未生效的证书不能登记。探测只允许已加载规则包（含 `driver: auth` 授权器）的 `base_url`、认证地址（`auth.origins`，含本机配置值）、MCP 上游地址、OAuth 端点与 `upstream.allowed_hosts`，以及 Reef 地址，避免拿控制台扫内网。`GET /console/api/tls/failures` 是内存里的最近失败，每个 `host:port` 一条，最多 32 条，重启即失。每次导入、删除、重新加载、登记和取消都写配置审计，并且这几项串行执行：`TLS_CA_ADDED`、`TLS_CA_REMOVED`、`TLS_RELOADED`、`TLS_HOST_TRUSTED`、`TLS_HOST_REMOVED`。导入和删除的 detail 除了文件名，还有文件里每张证书的主题和 SHA-256；删除前先读出证书。`crab trust` 命令不在这一轮。
 
-`HERMIT_MASTER_KEY` 优先于 `data/master.key`。值必须是 Base64，解码后恰好 32 字节。非法值在启动时报可读原因（不是合法 Base64，或长度不是 32 字节），不会改用文件里的密钥，也不会只打印异常类名。未设置环境变量、也没有 key-file 时：数据目录还没有凭证密文，才会创建 `data/master.key`（POSIX 0600）；已经有凭证但主密钥文件缺失，则拒绝启动并且不生成新密钥，避免旧密文变成无法打开的 500。恢复原来的 `data/master.key` 后重启即可。确认放弃旧凭证时，删除 `data` 目录中的数据库后再启动，这时才按全新安装生成主密钥，然后重新填写账号凭证。已有合法主密钥但解不开已存凭证时，进程仍会启动并在日志里提示；账号 `needsConfiguration` 为 true，`credentialsUnreadable` 为 true，调用返回 `NOT_CONFIGURED` 和「凭证无法解密，需重新配置」。把该账号的凭证字段重新写一遍后恢复。库内部支持 key-file 参数，但当前 CLI 没有暴露该选项；`HERMIT_MASTER_KEY_FILE` 是容器入口脚本的复制功能，不是 Java 配置项。不要更换密钥后期待旧凭证仍能解密。
+`HERMIT_MASTER_KEY` 优先于 `data/master.key`。值必须是 Base64，解码后恰好 32 字节。非法值在启动时报可读原因（不是合法 Base64，或长度不是 32 字节），不会改用文件里的密钥，也不会只打印异常类名。未设置环境变量、也没有 key-file 时：数据目录还没有凭证密文、也没有保存了令牌的 Reef 连接档案（`reef_profiles` 的令牌用同一主密钥加密），才会创建 `data/master.key`（POSIX 0600）；已经有凭证或 Reef 连接档案令牌但主密钥文件缺失，则拒绝启动并且不生成新密钥，避免旧密文变成无法打开的 500 或 Reef 档案变成不可读。恢复原来的 `data/master.key` 后重启即可。确认放弃旧凭证时，删除 `data` 目录中的数据库后再启动，这时才按全新安装生成主密钥，然后重新填写账号凭证。已有合法主密钥但解不开已存凭证时，进程仍会启动并在日志里提示；账号 `needsConfiguration` 为 true，`credentialsUnreadable` 为 true，调用返回 `NOT_CONFIGURED` 和「凭证无法解密，需重新配置」。把该账号的凭证字段重新写一遍后恢复。库内部支持 key-file 参数，但当前 CLI 没有暴露该选项；`HERMIT_MASTER_KEY_FILE` 是容器入口脚本的复制功能，不是 Java 配置项。不要更换密钥后期待旧凭证仍能解密。
 
 `HERMIT_CONSOLE_PASSWORD` 是可选的控制台口令。只在 Crab 库里还没有口令哈希时，于进程启动时写入一次；已经有哈希则忽略，避免每次重启都改口令。空字符串视为未设置。长度是 8 到 256 个字符。哈希是 PBKDF2-HMAC-SHA256（16 字节盐、210000 次、32 字节结果），比较用常量时间。明文和哈希都不写入 `config.yml`。容器入口同样不把这个变量抄进 `config.yml`，只把它留在进程环境里；空白值视为未设置。同一操作系统用户看得到这个环境变量，和 `HERMIT_MASTER_KEY` 一样。
 
@@ -126,7 +126,7 @@ Crab 位于容器或反向代理后面、调用方看到的地址与监听地址
 | `HERMIT_CRAB_PORT` | 默认 7777，容器入口要求 1–65535 |
 | `HERMIT_CRAB_INSTANCE_ID` | 可选 UUID；已有实例 ID 不同则拒绝覆盖 |
 | `HERMIT_MASTER_KEY` | 非空时优先使用环境主密钥，Java 不再读取或生成 `data/master.key`；容器入口将空白值视为未配置。非法值由 Java 拒绝并说明原因 |
-| `HERMIT_MASTER_KEY_FILE` | 未使用环境主密钥时，将挂载文件复制到 `data/master.key`；已有内容不同则拒绝覆盖。目标文件不存在且卷里已有凭证时，Java 不会另造一把新密钥 |
+| `HERMIT_MASTER_KEY_FILE` | 未使用环境主密钥时，将挂载文件复制到 `data/master.key`；已有内容不同则拒绝覆盖。目标文件不存在且卷里已有凭证或 Reef 连接档案令牌时，Java 不会另造一把新密钥 |
 | `HERMIT_CONSOLE_PASSWORD` | 可选（**默认 `docker-compose.yml` 与 `docker-compose.crab.yml` 未透传此变量**，使用 Compose 需通过 override 或自行在 `environment` 中补加）。仅当库中还没有口令哈希时，启动时哈希入库一次。不写入 config.yml。容器入口不把它抄进文件，空白视为未设置。过短或过长由 Java 拒绝启动，错误信息里没有口令 |
 | `HERMIT_CHROME_PATH` / `HERMIT_BROWSER_PATH` | 可选，**仅适用于原生本机运行**（容器镜像基于 `eclipse-temurin:17-jre`，不含浏览器）。覆盖开发者模式「浏览器录制」自动探测到的本机 Chrome / Edge / Chromium 可执行文件路径（也可在控制台页面临时手填） |
 | `HERMIT_FILES_TTL_SECONDS` / `HERMIT_FILES_MAX_FILE_BYTES` / `HERMIT_FILES_MAX_TOTAL_BYTES` / `HERMIT_FILES_UPLOAD_TICKET_TTL_SECONDS` | 可选（**默认 `docker-compose.yml` 与 `docker-compose.crab.yml` 未透传这四个变量**，使用 Compose 需通过 override 或自行在 `environment` 中补加）。首次生成 `config.yml` 时写入 `files` 段落（暂存文件初始有效期、单文件上限、总容量上限与一次性上传票据有效期）；控制台在 H2 `file_stage_settings` 写入后仍以控制台设置为准 |
@@ -180,16 +180,16 @@ Tide 配置位于 `hermit.reef.tide`：
 | `regression-delta` | 0.20 |
 | `no-baseline-failure-rate` | 0.50 |
 | `baseline-window-days` | 7 |
-| `surge-window-minutes` / `surge-min-count` | 15 / 10 |
+| `surge-window-minutes` / `surge-min-count` | 15 / 10。按 Reef 收到失败明细的时间（`received_at`）落在最近 `surge-window-minutes` 内计数，不看 Crab 端发生时间；Crab 默认每 `report.interval_seconds`（1800 秒）才批量上报一次，同一批里早发生的失败也会算进去。发生时间早于 2 小时（窗口比 2 小时长时取窗口长度）的补报不计入突增 |
 | `quiet-hours` / `dedup-hours` | 24 / 6 |
-| `webhook-url` | 空。空字符串不推送。非空时协议必须是 `http` 或 `https`；`ftp://` 或没有协议的值拒绝启动，异常信息点名 `hermit.reef.tide.webhook-url` |
+| `webhook-url` | 空。空字符串不推送。非空时协议必须是 `http` 或 `https`，并且必须是带主机名的合法 URI；`ftp://`、没有协议、`https://`、`https://bad host/hook`、`http://:80/x` 这类值拒绝启动，异常信息点名 `hermit.reef.tide.webhook-url` |
 | `evaluate-cron` | `0 */5 * * * *`，每 5 分钟评估 |
 
 启动时校验这些数。`new-version-min-calls`、`baseline-window-days`、`surge-window-minutes`、`surge-min-count`、`dedup-hours` 必须 ≥ 1，写成 0 或负数会拒绝启动，异常信息带对应配置键。`regression-delta`、`no-baseline-failure-rate`、`quiet-hours` 必须 ≥ 0；负数拒绝，0 合法。`quiet-hours=0` 表示没有发布静默。静默看最近的发布时间，也看历史审计里 `action='ROLLBACK'` 的旧行。新的管理操作不再写 `ROLLBACK`。
 
 具体阈值比较和发布静默以 `AlertService` 为准。去重按 `(kind, conch, conch_version)`，窗口从告警 `created_at` 起算 `dedup-hours`。窗口内已有告警（不论是否已确认）就不再新建，也不再发 webhook。确认不重新计时，也不把剩余时间清掉。失败次数在窗口内继续上涨不会提前再报。`created_at` 早于或等于 `now - dedup-hours` 之后，条件仍然成立才新建下一条并再次通知。未确认但已超出窗口的旧告警同样不再抑制。
 
-`webhook-url` 为空白时不发送。非空值的协议必须是 `http` 或 `https`（忽略大小写），例如 `https://hooks.example/tide`。`ftp://example` 和 `example.com` 会拒绝启动，异常信息包含 `hermit.reef.tide.webhook-url`。
+`webhook-url` 为空白时不发送。非空值的协议必须是 `http` 或 `https`（忽略大小写），例如 `https://hooks.example/tide`。还要能按 URI 解析并带主机名。`ftp://example`、`example.com`、`https://`、`https://bad host/hook` 和 `http://:80/x` 会拒绝启动，异常信息包含 `hermit.reef.tide.webhook-url`。
 
 Webhook 在新建告警并提交后 POST JSON，字段为 `id`、`kind`、`conch`、`version`、`detail`、`createdAt`、`adminUrl`。`id` 是 `hermit_alerts` 主键。`adminUrl` 是管理端告警页路径。Reef 自身没有对外源站配置：Crab 的 `reef.url` / `HERMIT_REEF_URL` 只存在于 Crab，不会传进 Reef，因此这里只写相对路径 `/alerts`。接收方按自己打开 Reef 的源站拼接，例如源站是 `https://reef.example` 时链接为 `https://reef.example/alerts`。超时 5 秒，失败只记日志，不重试，不影响告警落库。没有独立持久化重试队列。
 
@@ -248,7 +248,7 @@ Reef 业务表、索引、唯一约束和检查约束都以 `hermit_` 开头，F
 ## 部署边界
 
 - Compose 默认 Nginx 仅 HTTP，部署到不可信网络前配置 HTTPS 入口；管理员口令、JWT、Agent token 需要传输保护。
-- Crab 控制台按连接回环地址授权，并要求 `Host`（以及带了的 `Origin`）是 `localhost`、`127.0.0.1` 或 `[::1]`，挡住 DNS rebinding：恶意网页把自己的域名解析到 127.0.0.1 后，浏览器发来的 `Host` 仍是那个域名。端口不比较，`ssh -L 9000:127.0.0.1:7777` 后访问 `http://localhost:9000/console/` 仍可用；用自定义主机名访问控制台会是 403。不能将 `/console/**` 无保护转发到公网，回环反向代理会改变实际来源的信任含义。
+- Crab 控制台按连接回环地址授权，并要求 `Host`（以及带了的 `Origin`）是 `localhost`、`127.0.0.1` 或 `[::1]`，挡住 DNS rebinding：恶意网页把自己的域名解析到 127.0.0.1 后，浏览器发来的 `Host` 仍是那个域名。端口不比较，`ssh -L 9000:127.0.0.1:7777` 后访问 `http://localhost:9000/console/` 仍可用；用自定义主机名访问控制台会是 403。`/openapi.json` 的回环无 Key 兼容分支同样校验 `Host`/`Origin` 为回环名字，不满足时按远端处理返回 401（带有效 API Key 仍按 Key 范围返回）。不能将 `/console/**` 无保护转发到公网，回环反向代理会改变实际来源的信任含义。
 - 仓库 Crab 容器方案按 Linux host 网络使用；不应改成普通端口映射来绕过控制台的回环校验。macOS/Windows 可直接运行 Java，本次未验证 Docker Desktop 网络行为。
 - Reef 的配置令牌是可选的共享令牌，另外每个用户可以签发自己的 Agent 令牌。实例 UUID 是标识，不能替代鉴权；Crab 的身份是用户加上 `instanceId`。
 - 规则签名证明发布来源与完整性，不证明规则业务正确；上线新规则仍要针对老系统验收。

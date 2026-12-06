@@ -7,6 +7,7 @@ import dev.hermit.common.validate.ConchValidator;
 import dev.hermit.common.validate.DuplicateActions;
 import dev.hermit.common.validate.DuplicateExports;
 import dev.hermit.common.validate.DuplicateGroups;
+import dev.hermit.common.validate.DuplicateKeys;
 import dev.hermit.common.validate.DuplicateScripts;
 import dev.hermit.common.validate.IssueLines;
 import dev.hermit.common.validate.ValidationIssue;
@@ -75,12 +76,21 @@ public class ConchUploadService {
                     new ParseFailure(ex.path(), ex.getMessage()));
         }
         ValidationResult result = ConchValidator.validate(doc, ConchValidator.Context.of(null));
-        if (!result.errors().isEmpty() || !duplicates.isEmpty()) {
+        List<ValidationIssue> duplicateKeys = DuplicateKeys.find(yaml);
+        boolean strictDuplicateKeys = DuplicateKeys.strict(doc);
+        ArrayList<ValidationIssue> warnings = new ArrayList<>(result.warnings());
+        if (!strictDuplicateKeys) {
+            warnings.addAll(duplicateKeys);
+        }
+        if (!result.errors().isEmpty() || !duplicates.isEmpty() || (strictDuplicateKeys && !duplicateKeys.isEmpty())) {
             ArrayList<ValidationIssue> errors = new ArrayList<>(result.errors());
             errors.addAll(duplicates);
-            throw validationFailed(yaml, errors, result.warnings());
+            if (strictDuplicateKeys) {
+                errors.addAll(duplicateKeys);
+            }
+            throw validationFailed(yaml, errors, warnings);
         }
-        return new PreparedUpload(yamlBytes, doc, result.warnings());
+        return new PreparedUpload(yamlBytes, doc, List.copyOf(warnings));
     }
 
     /** 依赖检查没过：和规则校验失败是同一种 422，带上行号。 */

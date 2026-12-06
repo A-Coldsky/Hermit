@@ -192,7 +192,11 @@ public final class CrabDatabase implements AutoCloseable {
                 insertVersion(connection, 4);
             }
             if (current < 5) {
-                applyV5(connection);
+                if (!hasColumn(connection, "ROLLBACK_QUEUE", "EVENT_ID")) {
+                    applyV5(connection);
+                } else {
+                    completeV5EventIdBackfill(connection);
+                }
                 insertVersion(connection, 5);
             }
             if (current < 6) {
@@ -209,15 +213,21 @@ public final class CrabDatabase implements AutoCloseable {
                 insertVersion(connection, 8);
             }
             if (!applied(connection, 9)) {
-                applyV9(connection);
+                if (!hasColumn(connection, "CALL_LOGS", "SOURCE")) {
+                    applyV9(connection);
+                }
                 insertVersion(connection, 9);
             }
             if (!applied(connection, 10)) {
-                applyV10(connection);
+                if (!hasColumn(connection, "IDEMPOTENCY", "BODY_SHA256")) {
+                    applyV10(connection);
+                }
                 insertVersion(connection, 10);
             }
             if (!applied(connection, 11)) {
-                applyV11(connection);
+                if (!hasColumn(connection, "CALL_LOGS", "CHANNEL")) {
+                    applyV11(connection);
+                }
                 insertVersion(connection, 11);
             }
             // A database that already recorded version 11 still needs this drop. Do not gate it
@@ -929,6 +939,42 @@ public final class CrabDatabase implements AutoCloseable {
         execute(connection, """
                 ALTER TABLE idempotency ADD PRIMARY KEY (origin, conch, account, action, api_key_id, "key")
                 """);
+    }
+
+    private static boolean hasColumn(Connection connection, String tableName, String columnName) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("""
+                SELECT 1
+                FROM INFORMATION_SCHEMA.COLUMNS
+                WHERE TABLE_SCHEMA = 'PUBLIC'
+                  AND TABLE_NAME = ?
+                  AND COLUMN_NAME = ?
+                """)) {
+            statement.setString(1, tableName.toUpperCase(Locale.ROOT));
+            statement.setString(2, columnName.toUpperCase(Locale.ROOT));
+            try (ResultSet rows = statement.executeQuery()) {
+                return rows.next();
+            }
+        }
+    }
+
+    private static void completeV5EventIdBackfill(Connection connection) throws SQLException {
+        List<Long> missing = new ArrayList<>();
+        try (PreparedStatement select = connection.prepareStatement(
+                "SELECT id FROM rollback_queue WHERE event_id IS NULL");
+             ResultSet resultSet = select.executeQuery()) {
+            while (resultSet.next()) {
+                missing.add(resultSet.getLong(1));
+            }
+        }
+        try (PreparedStatement update = connection.prepareStatement(
+                "UPDATE rollback_queue SET event_id = ? WHERE id = ?")) {
+            for (Long id : missing) {
+                update.setString(1, UUID.randomUUID().toString());
+                update.setLong(2, id);
+                update.executeUpdate();
+            }
+        }
+        execute(connection, "ALTER TABLE rollback_queue ALTER COLUMN event_id SET NOT NULL");
     }
 
     private static List<String> primaryKeyColumns(Connection connection, String tableName) throws SQLException {

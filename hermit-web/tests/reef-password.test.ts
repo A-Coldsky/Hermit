@@ -77,4 +77,25 @@ describe('Reef 修改密码', () => {
     expect(session.token).toBe('old-jwt')
     expect(router.currentRoute.value.path).toBe('/')
   })
+
+  it('新密码超过 72 个 UTF-8 字节时前端拦下并提示，不发请求', async () => {
+    reef.changePassword.mockResolvedValue({ username: 'admin' })
+    const { router } = await mountDialog()
+
+    await fill('old-password', '汉'.repeat(25))
+
+    expect(reef.changePassword).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('密码不能超过 72 字节')
+    expect(session.token).toBe('old-jwt')
+    expect(router.currentRoute.value.path).toBe('/')
+  })
+
+  it('新密码正好 72 字节时照常提交', async () => {
+    reef.changePassword.mockResolvedValue({ username: 'admin' })
+    await mountDialog()
+
+    await fill('old-password', '汉'.repeat(24))
+
+    expect(reef.changePassword).toHaveBeenCalledWith('old-password', '汉'.repeat(24))
+  })
 })

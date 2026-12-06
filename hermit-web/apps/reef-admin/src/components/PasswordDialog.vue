@@ -7,6 +7,7 @@ import { notifyError } from '@shared/format'
 import { api } from '../api'
 import { signOut } from '../auth'
 import { userErrorText } from '../labels'
+import { PASSWORD_TOO_LONG, passwordMaxBytesRule, passwordTooLong } from '../password'
 
 const router = useRouter()
 
@@ -20,6 +21,7 @@ const rules: FormRules = {
   newPassword: [
     { required: true, message: '请输入新密码', trigger: 'blur' },
     { min: 8, message: '新密码至少 8 个字符', trigger: 'blur' },
+    passwordMaxBytesRule,
   ],
   confirm: [
     {
@@ -41,6 +43,10 @@ watch(open, (value) => {
 
 async function submit() {
   if (!(await formRef.value?.validate().catch(() => false))) return
+  if (passwordTooLong(form.newPassword)) {
+    ElMessage.error(PASSWORD_TOO_LONG)
+    return
+  }
   saving.value = true
   try {
     await api.changePassword(form.oldPassword, form.newPassword)

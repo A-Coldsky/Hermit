@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import dev.hermit.crab.config.CrabConfig;
+import dev.hermit.crab.runtime.ApiJson;
 import dev.hermit.crab.runtime.Invoker;
 import dev.hermit.crab.store.Actors;
 import dev.hermit.crab.store.ApiKeyScope;
@@ -752,6 +753,35 @@ class LocalConchConsoleTest {
         HttpResponse<String> response = server.http.send(
                 builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         return new TestServer.Reply(response.statusCode(), response.body(), response.headers().map());
+    }
+
+    @Test
+    void importLocalRejectsBodiesOverRequestBodyCap() throws Exception {
+        try (TestServer server = TestServer.open(temp.resolve("cap"), PASSWORD, CrabConfig.defaults().withListen("127.0.0.1", 0))) {
+            byte[] oversizedYaml = new byte[RequestBodies.MAX_BYTES + 1];
+            java.util.Arrays.fill(oversizedYaml, (byte) 'a');
+
+            HttpResponse<String> rawTooLarge = post(
+                    server, "/console/api/local-conches", "text/yaml; charset=utf-8", oversizedYaml);
+            assertThat(rawTooLarge.statusCode()).isEqualTo(400);
+            assertThat(ApiJson.tree(rawTooLarge.body()).path("error").path("code").asText()).isEqualTo("INVALID_INPUT");
+            assertThat(ApiJson.tree(rawTooLarge.body()).path("error").path("message").asText()).contains("请求体太大");
+
+            byte[] multipartTooLarge = multipart("CapBoundary123", "big.yaml", oversizedYaml);
+            HttpResponse<String> partTooLarge = post(
+                    server, "/console/api/local-conches", "multipart/form-data; boundary=CapBoundary123", multipartTooLarge);
+            assertThat(partTooLarge.statusCode()).isEqualTo(400);
+            assertThat(ApiJson.tree(partTooLarge.body()).path("error").path("code").asText()).isEqualTo("INVALID_INPUT");
+            assertThat(ApiJson.tree(partTooLarge.body()).path("error").path("message").asText()).contains("请求体太大");
+
+            // 恰好 1,000,000 字节仍允许进入解析/校验流程，不报请求体太大。
+            byte[] exactCap = new byte[RequestBodies.MAX_BYTES];
+            java.util.Arrays.fill(exactCap, (byte) ' ');
+            HttpResponse<String> atLimit = post(
+                    server, "/console/api/local-conches", "text/yaml; charset=utf-8", exactCap);
+            assertThat(atLimit.statusCode()).isEqualTo(400);
+            assertThat(ApiJson.tree(atLimit.body()).path("error").path("message").asText()).doesNotContain("请求体太大");
+        }
     }
 
     private static HttpResponse<String> post(TestServer server, String path, String type, byte[] body) throws Exception {

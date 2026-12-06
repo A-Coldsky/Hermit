@@ -49,12 +49,16 @@ class ConsoleUiTest {
                 assertThat(page.status()).isEqualTo(200);
                 assertThat(page.header("Content-Type")).isEqualTo("text/html;charset=UTF-8");
                 assertThat(page.header("Cache-Control")).isEqualTo("no-cache");
+                assertThat(page.header("X-Frame-Options")).isEqualTo("DENY");
+                assertThat(page.header("Content-Security-Policy")).isEqualTo("frame-ancestors 'none'");
                 assertThat(page.body()).contains("<div id=\"app\">");
             }
             TestServer.Reply asset = server.console("GET", "/console/assets/app.js", null, false);
             assertThat(asset.status()).isEqualTo(200);
             assertThat(asset.header("Content-Type")).isEqualTo("text/javascript");
             assertThat(asset.header("Cache-Control")).isEqualTo("public, max-age=31536000, immutable");
+            assertThat(asset.header("X-Frame-Options")).isEqualTo("DENY");
+            assertThat(asset.header("Content-Security-Policy")).isEqualTo("frame-ancestors 'none'");
             assertThat(asset.body()).contains("crab-ui-fixture");
 
             TestServer.Reply missing = server.console("GET", "/console/assets/missing.js", null, false);

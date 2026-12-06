@@ -1,6 +1,7 @@
 package dev.hermit.crab.gateway;
 
 import java.io.IOException;
+import java.io.InputStream;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -16,7 +17,11 @@ public final class RequestBodies {
         if (length > MAX_BYTES) {
             throw new BodyTooLargeException();
         }
-        byte[] bytes = request.getInputStream().readNBytes(MAX_BYTES + 1);
+        return read(request.getInputStream());
+    }
+
+    public static byte[] read(InputStream in) throws IOException {
+        byte[] bytes = in.readNBytes(MAX_BYTES + 1);
         if (bytes.length > MAX_BYTES) {
             throw new BodyTooLargeException();
         }

@@ -928,6 +928,60 @@ class GatewayHttpTest {
         }
     }
 
+    @Test
+    void openApiServersUsesPublicUrlAndAvoidsWildcardHosts() throws Exception {
+        java.nio.file.Path publicCfgFile = temp.resolve("public-url.yml");
+        java.nio.file.Files.writeString(publicCfgFile, """
+                server:
+                  host: 0.0.0.0
+                  port: 0
+                  public_url: https://crab.example.com/
+                """);
+        CrabConfig publicConfig = dev.hermit.crab.config.CrabConfigLoader.load(publicCfgFile);
+        try (TestServer server = TestServer.open(temp.resolve("openapi-public"), PASSWORD, publicConfig)) {
+            int port = server.server.port();
+            String rawWithHost = rawRequest(port, "GET /openapi.json HTTP/1.1\r\nHost: crab.example.com\r\n"
+                    + "Authorization: Bearer " + server.apiKey.plaintext() + "\r\nConnection: close\r\n\r\n");
+            assertThat(rawWithHost).startsWith("HTTP/1.1 200");
+            JsonNode doc = dev.hermit.crab.runtime.ApiJson.tree(rawWithHost.substring(rawWithHost.indexOf("\r\n\r\n") + 4));
+            assertThat(doc.path("servers")).hasSize(1);
+            assertThat(doc.path("servers").get(0).path("url").asText()).isEqualTo("https://crab.example.com");
+
+            TestServer.Reply loopback = server.call("GET", "/openapi.json", null, null, null, null);
+            assertThat(loopback.status()).isEqualTo(200);
+            assertThat(loopback.json().path("servers").get(0).path("url").asText()).isEqualTo("https://crab.example.com");
+        }
+
+        CrabConfig wildcardConfig = CrabConfig.defaults().withListen("0.0.0.0", 0);
+        try (TestServer server = TestServer.open(temp.resolve("openapi-wildcard"), PASSWORD, wildcardConfig)) {
+            int port = server.server.port();
+            String remoteHost = rawRequest(port, "GET /openapi.json HTTP/1.1\r\nHost: crab.internal:" + port + "\r\n"
+                    + "Authorization: Bearer " + server.apiKey.plaintext() + "\r\nConnection: close\r\n\r\n");
+            assertThat(remoteHost).startsWith("HTTP/1.1 200").doesNotContain("0.0.0.0");
+            JsonNode remoteDoc = dev.hermit.crab.runtime.ApiJson.tree(remoteHost.substring(remoteHost.indexOf("\r\n\r\n") + 4));
+            assertThat(remoteDoc.has("servers")).isFalse();
+
+            TestServer.Reply loopback = server.call("GET", "/openapi.json", null, null, null, null);
+            assertThat(loopback.status()).isEqualTo(200);
+            assertThat(loopback.json().path("servers")).hasSize(1);
+            assertThat(loopback.json().path("servers").get(0).path("url").asText()).isEqualTo("http://127.0.0.1:" + port);
+
+            assertThat(OpenApiDocument.document(server.runtime, port)).doesNotContainKey("servers");
+            assertThat(OpenApiDocument.serverUrl("0.0.0.0", 7777)).isNull();
+            assertThat(OpenApiDocument.serverUrl("::", 7777)).isNull();
+            assertThat(OpenApiDocument.serverUrl("[::]", 7777)).isNull();
+            assertThat(OpenApiDocument.serverUrl("::1", 7777)).isEqualTo("http://[::1]:7777");
+        }
+    }
+
+    private static String rawRequest(int port, String request) throws Exception {
+        try (java.net.Socket socket = new java.net.Socket("127.0.0.1", port)) {
+            socket.setSoTimeout(5000);
+            socket.getOutputStream().write(request.getBytes(StandardCharsets.UTF_8));
+            return new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
     private static String findNonLoopbackIpv4() throws Exception {
         java.util.Enumeration<java.net.NetworkInterface> nics = java.net.NetworkInterface.getNetworkInterfaces();
         while (nics != null && nics.hasMoreElements()) {

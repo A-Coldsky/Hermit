@@ -13,7 +13,7 @@
 | Crab `/api/**`、别名、`/mcp` | `Authorization: Bearer <API Key>` 或 `X-Hermit-Key` |
 | Crab `/console/api/**` | 实际连接来源必须回环地址，且 `X-Hermit-Console: 1`。`Host` 和带了的 `Origin` 只能是 `localhost`、`127.0.0.1` 或 `[::1]`（端口不限），否则 403 `FORBIDDEN`「控制台只接受 localhost、127.0.0.1 或 [::1] 作为访问地址。」，防 DNS rebinding。设置了控制台口令时，除 `GET/POST /console/api/session` 外还要带登录后发的 Cookie `hermit_console`，没带或已过期是 401 `AUTH_FAILED`「需要控制台登录。」 |
 | Crab `/console/` | 页面请求来源必须回环地址，`Host`/`Origin` 规则与 `/console/api/**` 相同；页面 JS 再加控制台头 |
-| Crab `/openapi.json` | 带 API Key 时按 Key 范围过滤输出（无效 Key 401）；回环地址无 Key 兼容返回全量目录，非回环远端请求无 Key 返回 401 |
+| Crab `/openapi.json` | 带 API Key 时按 Key 范围过滤输出（无效 Key 401）；回环地址且 `Host`/`Origin` 为 `localhost`、`127.0.0.1` 或 `[::1]`（防 DNS rebinding）时无 Key 兼容返回全量目录，其余无 Key 请求（含非回环远端请求与非回环 `Host`/`Origin`）一律返回 401 |
 
 常规 JSON envelope：
 

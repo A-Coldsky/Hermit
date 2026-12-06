@@ -71,6 +71,39 @@ class ConsoleHostTest {
         }
     }
 
+    @Test
+    void reboundNamesCannotReadUnauthenticatedOpenApi() throws Exception {
+        try (TestServer server = TestServer.open(temp.resolve("rebind-openapi"), PASSWORD, CrabConfig.defaults().withListen("127.0.0.1", 0))) {
+            int port = server.server.port();
+
+            String foreignHost = get(port, "/openapi.json", "attacker.example:" + port);
+            assertThat(foreignHost).startsWith("HTTP/1.1 401")
+                    .contains("AUTH_FAILED")
+                    .doesNotContain("/api/legacy_oa/list_todo");
+
+            String foreignHostAndOrigin = raw(port, "GET /openapi.json HTTP/1.1\r\nHost: attacker.example:" + port
+                    + "\r\nOrigin: http://attacker.example:" + port + "\r\nConnection: close\r\n\r\n");
+            assertThat(foreignHostAndOrigin).startsWith("HTTP/1.1 401")
+                    .contains("AUTH_FAILED")
+                    .doesNotContain("/api/legacy_oa/list_todo");
+
+            String foreignOrigin = raw(port, "GET /openapi.json HTTP/1.1\r\nHost: 127.0.0.1:" + port
+                    + "\r\nOrigin: http://attacker.example:" + port + "\r\nConnection: close\r\n\r\n");
+            assertThat(foreignOrigin).startsWith("HTTP/1.1 401")
+                    .contains("AUTH_FAILED")
+                    .doesNotContain("/api/legacy_oa/list_todo");
+
+            // 带有效 API Key 时，即使 Host 不是回环名字（如反代场景）仍正常返回。
+            String withKey = raw(port, "GET /openapi.json HTTP/1.1\r\nHost: attacker.example:" + port
+                    + "\r\nAuthorization: Bearer " + server.apiKey.plaintext() + "\r\nConnection: close\r\n\r\n");
+            assertThat(withKey).startsWith("HTTP/1.1 200").contains("/api/legacy_oa/list_todo");
+
+            // 同机回环名字（如 SSH 隧道）无 Key 仍保持兼容。
+            String tunnel = get(port, "/openapi.json", "localhost:9000");
+            assertThat(tunnel).startsWith("HTTP/1.1 200").contains("/api/legacy_oa/list_todo");
+        }
+    }
+
     private static String post(int port, String path, String host, String origin, String body) throws Exception {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         return raw(port, "POST " + path + " HTTP/1.1\r\nHost: " + host + "\r\nOrigin: " + origin

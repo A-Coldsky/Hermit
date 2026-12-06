@@ -13,7 +13,7 @@
 | `reef.public_key` | 空 | PEM 文本或文件路径；相对路径基于 HERMIT_HOME；已安装正式规则也需要公钥验证 |
 | `server.host` | `127.0.0.1` | HTTP 监听地址，改为其他地址前确认访问边界 |
 | `server.port` | `7777` | 0–65535；0 分配随机端口，主要用于测试 |
-| `server.public_url` | 空 | 可选，文件暂存区下载链接与一次性免 Key 上传页的前缀（如 `https://crab.example.com`），只接受 `http` 或 `https` 地址，不能含用户信息、查询串或片段，末尾斜杠自动去掉；不写时使用请求里受信任的 `Host` |
+| `server.public_url` | 空 | 可选，文件暂存区下载链接、一次性免 Key 上传页与 `/openapi.json` `servers` 的前缀（如 `https://crab.example.com`），只接受 `http` 或 `https` 地址，不能含用户信息、查询串或片段，末尾斜杠自动去掉；不写时使用请求里受信任的 `Host`（监听 `0.0.0.0` 或 `::` 且未命中受信任 `Host` 时 `/openapi.json` 省略 `servers`） |
 | `sync.interval_seconds` | `300` | 正整数，周期同步；启动另有一次异步同步 |
 | `report.enabled` | `true` | 是否记录/发送运行上报；关闭不影响本地调用日志。控制台 `PUT /console/api/reports/settings` 写在 H2，覆盖这里的值 |
 | `report.interval_seconds` | `1800` | 整数，最小 60；小于 60 拒绝加载。发送失败还有退避。控制台设置同样至少 60 秒，并覆盖这里的值。已经写在 config.yml 或 schema 13 里的间隔保持原值 |
@@ -77,7 +77,7 @@ tls:
   ca_dir: trust/ca
 ```
 
-Crab 位于容器或反向代理后面、调用方看到的地址与监听地址不一致时，可取消注释并填写 `server.public_url`。`files` 段落为可选配置：当 H2 `file_stage_settings` 尚无记录时使用 `config.yml` 中的 `ttl_seconds` / `max_file_bytes` / `max_total_bytes`；在控制台「文件暂存区」页热修改并落库后，控制台设置优先于 `config.yml`（与 `report` 段落模型一致）。
+Crab 位于容器或反向代理后面、调用方看到的地址与监听地址不一致时，可取消注释并填写 `server.public_url`（同时作用于文件暂存区链接与 `/openapi.json` 的 `servers`）。`files` 段落为可选配置：当 H2 `file_stage_settings` 尚无记录时使用 `config.yml` 中的 `ttl_seconds` / `max_file_bytes` / `max_total_bytes`；在控制台「文件暂存区」页热修改并落库后，控制台设置优先于 `config.yml`（与 `report` 段落模型一致）。
 
 此例的 disabled 项是路径格式示意，示例 Conch 中不包含 submit_leave。别名仍使用相同的 API Key、账号和能力权限；重启后读取新别名。
 
@@ -248,7 +248,7 @@ Reef 业务表、索引、唯一约束和检查约束都以 `hermit_` 开头，F
 ## 部署边界
 
 - Compose 默认 Nginx 仅 HTTP，部署到不可信网络前配置 HTTPS 入口；管理员口令、JWT、Agent token 需要传输保护。
-- Crab 控制台按连接回环地址授权，并要求 `Host`（以及带了的 `Origin`）是 `localhost`、`127.0.0.1` 或 `[::1]`，挡住 DNS rebinding：恶意网页把自己的域名解析到 127.0.0.1 后，浏览器发来的 `Host` 仍是那个域名。端口不比较，`ssh -L 9000:127.0.0.1:7777` 后访问 `http://localhost:9000/console/` 仍可用；用自定义主机名访问控制台会是 403。不能将 `/console/**` 无保护转发到公网，回环反向代理会改变实际来源的信任含义。
+- Crab 控制台按连接回环地址授权，并要求 `Host`（以及带了的 `Origin`）是 `localhost`、`127.0.0.1` 或 `[::1]`，挡住 DNS rebinding：恶意网页把自己的域名解析到 127.0.0.1 后，浏览器发来的 `Host` 仍是那个域名。端口不比较，`ssh -L 9000:127.0.0.1:7777` 后访问 `http://localhost:9000/console/` 仍可用；用自定义主机名访问控制台会是 403。`/openapi.json` 的回环无 Key 兼容分支同样校验 `Host`/`Origin` 为回环名字，不满足时按远端处理返回 401（带有效 API Key 仍按 Key 范围返回）。不能将 `/console/**` 无保护转发到公网，回环反向代理会改变实际来源的信任含义。
 - 仓库 Crab 容器方案按 Linux host 网络使用；不应改成普通端口映射来绕过控制台的回环校验。macOS/Windows 可直接运行 Java，本次未验证 Docker Desktop 网络行为。
 - Reef 的配置令牌是可选的共享令牌，另外每个用户可以签发自己的 Agent 令牌。实例 UUID 是标识，不能替代鉴权；Crab 的身份是用户加上 `instanceId`。
 - 规则签名证明发布来源与完整性，不证明规则业务正确；上线新规则仍要针对老系统验收。

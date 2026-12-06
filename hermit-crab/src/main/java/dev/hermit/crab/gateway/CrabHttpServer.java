@@ -111,6 +111,10 @@ public final class CrabHttpServer implements AutoCloseable {
             GatewayResponses.trace(ctx);
             FileScope.publicBase(publicBase(ctx));
             String path = ctx.path();
+            if (consolePage(path)) {
+                ctx.header("X-Frame-Options", "DENY");
+                ctx.header("Content-Security-Policy", "frame-ancestors 'none'");
+            }
             if (consolePage(path) && Loopback.address(ctx.req().getRemoteAddr()) && !ConsoleHosts.allowed(ctx.req())) {
                 // 回环连接但浏览器解析的是别的名字：DNS rebinding。页面和 API 都挡。
                 GatewayResponses.writeError(ctx, 403, ErrorCode.FORBIDDEN, ConsoleHosts.DENIED);
@@ -169,9 +173,10 @@ public final class CrabHttpServer implements AutoCloseable {
     /**
      * OpenAPI 分级保护：
      * 带了 API Key 时必须有效且只返回该 Key 权限范围内的能力与标签；
-     * 未带 Key 时仅回环连接兼容返回全量目录，非回环远端请求一律 401。
+     * 未带 Key 时仅回环连接且 Host/Origin 为回环名字（防 DNS rebinding）兼容返回全量目录，其余一律 401。
      */
     private void openApi(Context ctx, int listenPort) {
+        String serverUrl = openApiServerUrl(ctx, listenPort);
         String token = token(ctx);
         if (token != null) {
             Optional<ApiKeyPrincipal> principal = runtime.apiKeys().authenticate(token);
@@ -179,16 +184,27 @@ public final class CrabHttpServer implements AutoCloseable {
                 GatewayResponses.writeError(ctx, 401, ErrorCode.AUTH_FAILED, UserMessages.INVALID_KEY);
                 return;
             }
-            byte[] body = OpenApiDocument.bytes(runtime, listenPort, principal.get());
+            byte[] body = OpenApiDocument.bytes(runtime, listenPort, principal.get(), serverUrl);
             GatewayResponses.write(ctx, 200, body, GatewayResponses.trace(ctx), false);
             return;
         }
-        if (!Loopback.address(ctx.req().getRemoteAddr())) {
+        if (!Loopback.address(ctx.req().getRemoteAddr()) || !ConsoleHosts.allowed(ctx.req())) {
             GatewayResponses.writeError(ctx, 401, ErrorCode.AUTH_FAILED, UserMessages.MISSING_KEY);
             return;
         }
-        byte[] body = OpenApiDocument.bytes(runtime, listenPort);
+        byte[] body = OpenApiDocument.bytes(runtime, listenPort, null, serverUrl);
         GatewayResponses.write(ctx, 200, body, GatewayResponses.trace(ctx), false);
+    }
+
+    private String openApiServerUrl(Context ctx, int listenPort) {
+        String configured = runtime.config().publicUrl();
+        if (configured != null) {
+            return configured;
+        }
+        String fallback = OpenApiDocument.serverUrl(runtime.config().serverHost(), listenPort);
+        Enumeration<String> headers = ctx.req().getHeaders("Host");
+        List<String> hosts = headers == null ? List.of() : Collections.list(headers);
+        return resolvePublicBase(runtime.config(), fallback, ctx.scheme(), hosts);
     }
 
     /**

@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -34,7 +35,11 @@ public final class OpenApiDocument {
     }
 
     public static byte[] bytes(CrabRuntime runtime, int port, ApiKeyPrincipal principal) {
-        return ApiJson.bytes(ApiJson.write(document(runtime, port, principal)));
+        return bytes(runtime, port, principal, defaultServerUrl(runtime, port));
+    }
+
+    public static byte[] bytes(CrabRuntime runtime, int port, ApiKeyPrincipal principal, String serverUrl) {
+        return ApiJson.bytes(ApiJson.write(document(runtime, port, principal, serverUrl)));
     }
 
     public static Map<String, Object> document(CrabRuntime runtime, int port) {
@@ -42,6 +47,15 @@ public final class OpenApiDocument {
     }
 
     public static Map<String, Object> document(CrabRuntime runtime, int port, ApiKeyPrincipal principal) {
+        return document(runtime, port, principal, defaultServerUrl(runtime, port));
+    }
+
+    public static Map<String, Object> document(
+            CrabRuntime runtime,
+            int port,
+            ApiKeyPrincipal principal,
+            String serverUrl
+    ) {
         LinkedHashMap<String, Object> paths = new LinkedHashMap<>();
         LinkedHashSet<String> operationIds = new LinkedHashSet<>();
         LinkedHashMap<String, String> listedAliases = new LinkedHashMap<>();
@@ -87,7 +101,9 @@ public final class OpenApiDocument {
         LinkedHashMap<String, Object> root = new LinkedHashMap<>();
         root.put("openapi", "3.1.0");
         root.put("info", Map.of("title", "Hermit Crab", "version", "0.1.0"));
-        root.put("servers", List.of(Map.of("url", serverUrl(runtime.config().serverHost(), port))));
+        if (serverUrl != null && !serverUrl.isBlank()) {
+            root.put("servers", List.of(Map.of("url", serverUrl)));
+        }
         if (!declaredTags.isEmpty()) {
             ArrayList<Map<String, Object>> tags = new ArrayList<>(declaredTags.size());
             for (Map.Entry<String, String> entry : declaredTags.entrySet()) {
@@ -263,9 +279,35 @@ public final class OpenApiDocument {
         return candidate;
     }
 
-    private static String serverUrl(String host, int port) {
-        String shown = host != null && host.indexOf(':') >= 0 ? "[" + host + "]" : host;
+    private static String defaultServerUrl(CrabRuntime runtime, int port) {
+        String configured = runtime.config().publicUrl();
+        if (configured != null) {
+            return configured;
+        }
+        return serverUrl(runtime.config().serverHost(), port);
+    }
+
+    static String serverUrl(String host, int port) {
+        if (isWildcardHost(host)) {
+            return null;
+        }
+        String trimmed = host.trim();
+        String shown = trimmed.indexOf(':') >= 0 && !trimmed.startsWith("[") ? "[" + trimmed + "]" : trimmed;
         return "http://" + shown + ":" + port;
+    }
+
+    private static boolean isWildcardHost(String host) {
+        if (host == null) {
+            return true;
+        }
+        String normalized = host.trim().toLowerCase(Locale.ROOT);
+        if (normalized.startsWith("[") && normalized.endsWith("]") && normalized.length() > 2) {
+            normalized = normalized.substring(1, normalized.length() - 1);
+        }
+        return normalized.isEmpty()
+                || "0.0.0.0".equals(normalized)
+                || "::".equals(normalized)
+                || "0:0:0:0:0:0:0:0".equals(normalized);
     }
 
     @SuppressWarnings("unchecked")

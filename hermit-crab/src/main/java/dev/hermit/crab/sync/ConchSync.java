@@ -495,6 +495,17 @@ public final class ConchSync {
             }
             ConchDoc previous = previousDoc(conch);
             Origin previousOrigin = registry.origin(conch);
+            List<String> newly = previous == null
+                    ? requiredNames(verified.conchDoc())
+                    : sorted(ConchDiff.between(previous, verified.conchDoc()).newRequiredCredentials());
+            List<String> missing = missingOnDefaultAccount(conch, newly);
+            if (!missing.isEmpty()) {
+                throw new UpdateException(
+                        409,
+                        ErrorCode.NOT_CONFIGURED,
+                        UpdateException.ROLLBACK_MISSING_PREFIX + String.join(", ", missing),
+                        missing);
+            }
             Optional<CredentialDeclarationChange> change = CredentialChanges.between(previous, verified.conchDoc());
             try {
                 registry.put(verified.conchDoc(), Origin.OFFICIAL);
@@ -524,6 +535,8 @@ public final class ConchSync {
             } catch (RuntimeException ex) {
                 LOG.log(Level.WARNING, "rollback prune failed conch={0}", conch);
             }
+            Set<String> removed = change.map(CredentialDeclarationChange::removed).orElseGet(Set::of);
+            deleteRemovedFields(conch, verified.conchDoc(), removed);
             LinkedHashMap<String, Object> auditDetail = new LinkedHashMap<>();
             auditDetail.put("from", current == null ? "" : current);
             auditDetail.put("to", target);
@@ -1951,24 +1964,55 @@ public final class ConchSync {
     }
 
     private void deleteRemovedFields(String conch, ConchDoc installed, Set<String> extra) {
-        Set<String> fields = new TreeSet<>(store.pendingCredentialFields(conch));
+        Set<String> pending = new TreeSet<>(store.pendingCredentialFields(conch));
         if (extra != null) {
-            fields.addAll(extra);
+            pending.addAll(extra);
         }
         if (installed != null && installed.credentials() != null) {
-            fields.removeAll(installed.credentials().keySet());
+            pending.removeAll(installed.credentials().keySet());
         }
-        fields.remove(McpOAuthToken.FIELD);
-        if (fields.isEmpty()) {
+        pending.remove(McpOAuthToken.FIELD);
+        if (pending.isEmpty()) {
             store.replacePendingCredentialFields(conch, Set.of());
             return;
         }
+        Set<String> keepForRollback = rollbackCredentialFields(conch, installed);
+        Set<String> deferred = new TreeSet<>(pending);
+        deferred.retainAll(keepForRollback);
+        Set<String> toDelete = new TreeSet<>(pending);
+        toDelete.removeAll(keepForRollback);
+        if (toDelete.isEmpty()) {
+            store.replacePendingCredentialFields(conch, deferred);
+            return;
+        }
         try {
-            deleteOfficialFields(conch, fields);
-            store.replacePendingCredentialFields(conch, Set.of());
+            deleteOfficialFields(conch, toDelete);
+            store.replacePendingCredentialFields(conch, deferred);
         } catch (RuntimeException ex) {
-            LOG.log(Level.WARNING, "credential delete failed conch={0} count={1}", new Object[] {conch, fields.size()});
-            store.replacePendingCredentialFields(conch, fields);
+            LOG.log(Level.WARNING, "credential delete failed conch={0} count={1}", new Object[] {conch, toDelete.size()});
+            store.replacePendingCredentialFields(conch, pending);
+        }
+    }
+
+    private Set<String> rollbackCredentialFields(String conch, ConchDoc installed) {
+        String previous = store.previous(conch).orElse(null);
+        if (previous == null || previous.isBlank() || !ConchFiles.safeSegment(conch) || !ConchFiles.safeSegment(previous)) {
+            return Set.of();
+        }
+        if (installed != null && previous.equals(installed.version().toString())) {
+            return Set.of();
+        }
+        try {
+            Path zip = ConchFiles.versionDir(paths, conch, previous).resolve("package.zip");
+            VerifiedConch verified = ConchPackage.readVerified(ConchFiles.readZip(paths, zip), verifyKeyFor(conch));
+            if (!conch.equals(verified.manifest().conch()) || !previous.equals(verified.manifest().version())) {
+                return Set.of();
+            }
+            return verified.conchDoc().credentials() == null
+                    ? Set.of()
+                    : verified.conchDoc().credentials().keySet();
+        } catch (RuntimeException | IOException ex) {
+            return Set.of();
         }
     }
 

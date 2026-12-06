@@ -72,6 +72,9 @@ public final class McpUpstreamClient implements AutoCloseable {
     private static final int CANCEL_QUEUE = 128;
 
     private static final ObjectMapper JSON = new ObjectMapper();
+    /** SSE 里的方括号哨兵文本，例如 [DONE]；不是 JSON-RPC 消息。 */
+    private static final java.util.regex.Pattern BRACKET_SENTINEL =
+            java.util.regex.Pattern.compile("\\[\\s*[A-Za-z_][A-Za-z0-9_ .-]*\\s*]");
     private static final ThreadLocal<Boolean> ALLOW_LOOPBACK = new ThreadLocal<>();
 
     private final CloseableHttpClient http;
@@ -392,7 +395,16 @@ public final class McpUpstreamClient implements AutoCloseable {
         if (first != '{' && first != '[') {
             return null;
         }
-        JsonNode node = JSON.readTree(text);
+        JsonNode node;
+        try {
+            node = JSON.readTree(text);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            if (BRACKET_SENTINEL.matcher(text).matches()) {
+                // [DONE] 这类方括号哨兵不是 JSON，跳过；其它读不出的仍算坏响应。
+                return null;
+            }
+            throw ex;
+        }
         if (node.isArray()) {
             for (JsonNode item : node) {
                 if (serverRequest(item)) {
@@ -411,8 +423,18 @@ public final class McpUpstreamClient implements AutoCloseable {
     }
 
     private JsonNode unwrapResponse(JsonNode parsed, Post post) {
-        if (parsed == null || !parsed.isArray()) {
-            return parsed;
+        if (parsed == null) {
+            return null;
+        }
+        if (!parsed.isArray()) {
+            // 单个对象也要对上本次请求的 id；id 为 null 的错误（如解析错误）照常交回。
+            if (serverRequest(parsed)) {
+                replyMethodNotFound(post, parsed.get("id"));
+                return null;
+            }
+            boolean nullIdError = parsed.isObject() && parsed.has("error")
+                    && (!parsed.has("id") || parsed.get("id").isNull());
+            return matches(parsed, post.awaitId()) || nullIdError ? parsed : null;
         }
         JsonNode fallbackError = null;
         for (JsonNode item : parsed) {

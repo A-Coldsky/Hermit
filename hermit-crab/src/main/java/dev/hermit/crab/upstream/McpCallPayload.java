@@ -3,6 +3,7 @@ package dev.hermit.crab.upstream;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 一次上游 {@code tools/call} 的结果。HTTP 入口用 {@link #httpData()}；
@@ -14,7 +15,7 @@ public final class McpCallPayload {
     private final boolean upstreamToolError;
 
     public McpCallPayload(List<Object> content, Object structuredContent, boolean upstreamToolError) {
-        this.content = content == null ? List.of() : List.copyOf(content);
+        this.content = content == null ? List.of() : content.stream().filter(Objects::nonNull).toList();
         this.structuredContent = structuredContent;
         this.upstreamToolError = upstreamToolError;
     }

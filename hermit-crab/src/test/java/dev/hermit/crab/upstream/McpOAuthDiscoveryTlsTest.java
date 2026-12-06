@@ -34,4 +34,17 @@ class McpOAuthDiscoveryTlsTest {
             assertThat(resolved.message()).isNotEqualTo(McpOAuth.DISCOVERY_FAILED);
         }
     }
+
+    @Test
+    void ipv6LiteralKeepsOnePairOfBrackets() {
+        assertThat(McpOAuthClient.protectedResourceUrls("http://[::1]:8080/mcp")).containsExactly(
+                "http://[::1]:8080/.well-known/oauth-protected-resource/mcp",
+                "http://[::1]:8080/.well-known/oauth-protected-resource");
+        assertThat(McpOAuthClient.protectedResourceUrls("https://[2001:db8::1]/mcp")).containsExactly(
+                "https://[2001:db8::1]/.well-known/oauth-protected-resource/mcp",
+                "https://[2001:db8::1]/.well-known/oauth-protected-resource");
+        assertThat(McpOAuthClient.protectedResourceUrls("https://mcp.example.test:8443/v1/mcp")).containsExactly(
+                "https://mcp.example.test:8443/.well-known/oauth-protected-resource/v1/mcp",
+                "https://mcp.example.test:8443/.well-known/oauth-protected-resource");
+    }
 }

@@ -31,6 +31,10 @@ public final class ValidationCodes {
     public static final String UNDECLARED_VARIABLE = "UNDECLARED_VARIABLE";
     public static final String UNDECLARED_INPUT = "UNDECLARED_INPUT";
     public static final String DUPLICATE_ACTION = "DUPLICATE_ACTION";
+    /** YAML 映射中出现重复的键。1.18.0 及以上为错误，更低版本为警告。 */
+    public static final String DUPLICATE_KEY = "DUPLICATE_KEY";
+    /** input 参数的 default 或 enum 与参数 type、范围或枚举约束不一致。1.18.0 及以上为错误，更低版本为警告。 */
+    public static final String INPUT_SCHEMA = "INPUT_SCHEMA";
     public static final String LOGIN_VARIABLE_EMPTY = "LOGIN_VARIABLE_EMPTY";
     public static final String CONFIG_SECRET = "CONFIG_SECRET";
     public static final String PLAINTEXT_CREDENTIAL = "PLAINTEXT_CREDENTIAL";

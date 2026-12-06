@@ -465,6 +465,7 @@ public final class ConchValidator {
                         "input." + param.getKey() + ".default 不会渲染模板，运行时会按字面值传入；"
                                 + "动态默认值请改在步骤中写 {{ input." + param.getKey() + " | default(...) }}"));
             }
+            InputParamChecks.check(paramPath, param.getValue(), doc, errors, warnings);
             checkRefs(
                     paramPath + ".default",
                     defaultVal,

@@ -50,6 +50,7 @@ import dev.hermit.common.validate.ConchValidator;
 import dev.hermit.common.validate.DuplicateActions;
 import dev.hermit.common.validate.DuplicateExports;
 import dev.hermit.common.validate.DuplicateGroups;
+import dev.hermit.common.validate.DuplicateKeys;
 import dev.hermit.common.validate.DuplicateScripts;
 import dev.hermit.common.validate.ValidationIssue;
 import dev.hermit.common.validate.ValidationResult;
@@ -1322,6 +1323,11 @@ public final class LocalConches {
         warnings.removeIf(issue -> LiteralCredentialWarnings.CODE.equals(issue.code())
                 && issue.path() != null
                 && errorPaths.contains(issue.path()));
+        List<ValidationIssue> duplicateKeys = DuplicateKeys.find(yaml);
+        boolean strictDuplicateKeys = DuplicateKeys.strict(doc);
+        if (!strictDuplicateKeys) {
+            warnings.addAll(duplicateKeys);
+        }
         List<ValidationIssue> locatedWarnings = ImportIssueLines.locate(yaml, warnings);
         List<ValidationIssue> structural = registry.inspect(doc, allowEmpty);
         // 解析时同名能力、脚本库或分组只留下一个，要回到 YAML 节点上找。Reef 上传用同一条规则，本地不能先放过。
@@ -1330,6 +1336,9 @@ public final class LocalConches {
         duplicates.addAll(DuplicateScripts.find(yaml));
         duplicates.addAll(DuplicateGroups.find(yaml));
         duplicates.addAll(DuplicateExports.find(yaml));
+        if (strictDuplicateKeys) {
+            duplicates.addAll(duplicateKeys);
+        }
         if (!structural.isEmpty() || !duplicates.isEmpty()) {
             ArrayList<ValidationIssue> errors = new ArrayList<>(duplicates);
             errors.addAll(ImportIssueLines.locate(yaml, structural));

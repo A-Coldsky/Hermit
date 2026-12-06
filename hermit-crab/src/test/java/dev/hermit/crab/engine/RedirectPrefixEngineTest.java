@@ -127,6 +127,33 @@ class RedirectPrefixEngineTest {
                 .isFalse();
         assertThat(HttpCalls.redirectsUnder("https://oa.example/login", placeholder, "/login", AuthReach.NONE))
                 .isFalse();
+
+        // 1. 从 auth.origins 跳回包自己的 base_url/login 必须命中（即使 base_url 不在 auth.origins 集合里）。
+        URI baseUri = URI.create("https://oa.example");
+        URI ssoCurrent = URI.create("https://sso.example/do-login");
+        AuthReach ssoOnly = AuthReach.of(java.util.Set.of("https://sso.example:443"), true);
+        assertThat(HttpCalls.redirectsUnder("https://oa.example/login?err=1", ssoCurrent, baseUri, "/login", ssoOnly))
+                .isTrue();
+        assertThat(HttpCalls.redirectsUnder("https://evil.example/login", ssoCurrent, baseUri, "/login", ssoOnly))
+                .isFalse();
+
+        // 2. 路径段里的 . 与 .. 折叠：/./login、/app/../login、/../login 命中；/login/../home 不误命中。
+        assertThat(HttpCalls.redirectsUnder("/./login", baseUri, baseUri, "/login", AuthReach.NONE)).isTrue();
+        assertThat(HttpCalls.redirectsUnder("/app/../login", baseUri, baseUri, "/login", AuthReach.NONE)).isTrue();
+        assertThat(HttpCalls.redirectsUnder("/../login", baseUri, baseUri, "/login", AuthReach.NONE)).isTrue();
+        assertThat(HttpCalls.redirectsUnder("/login/../home", baseUri, baseUri, "/login", AuthReach.NONE)).isFalse();
+
+        // 3. 回退路径（含非法字符无法 URI.resolve）也要去掉 # 片段再匹配路径段。
+        dev.hermit.common.template.FilterRegistry filters = dev.hermit.common.template.FilterRegistry.defaults();
+        StepRunner runner = new StepRunner(new dev.hermit.common.template.TemplateEngine(filters), filters);
+        java.util.Map<String, Object> vars = new java.util.HashMap<>();
+        vars.put("response", java.util.Map.of("status", 302, "redirect", "/login#tab with space", "url", "https://oa.example/a"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> runner.dryCheck(
+                java.util.Map.of("not_redirected_to", "/login"),
+                vars,
+                new org.apache.hc.client5.http.cookie.BasicCookieStore(),
+                baseUri))
+                .hasMessageContaining(StepRunner.REDIRECT_FORBIDDEN);
     }
 
     private ExecutionResult alive(String path) {

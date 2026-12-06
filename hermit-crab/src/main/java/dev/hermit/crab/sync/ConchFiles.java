@@ -58,7 +58,12 @@ final class ConchFiles {
             return Optional.empty();
         }
         Path current = conchDir(paths, conch).resolve("current");
-        if (!Files.isRegularFile(current) || Files.isSymbolicLink(current)) {
+        try {
+            requireNoSymlink(paths, current);
+        } catch (IllegalStateException ex) {
+            return Optional.empty();
+        }
+        if (Files.isSymbolicLink(current) || !Files.isRegularFile(current, LinkOption.NOFOLLOW_LINKS)) {
             return Optional.empty();
         }
         try {

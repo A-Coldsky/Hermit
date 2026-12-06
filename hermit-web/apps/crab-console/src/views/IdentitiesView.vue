@@ -89,8 +89,8 @@ const checkWarnings = computed(() => {
   if (!check?.allowed) return []
   const list = [...check.warnings]
   const selected = conches.value.find((c) => c.conch === adding.conch)
-  if (selected && check.peers.length) {
-    const selectedOrigin = selected.source === 'LOCAL' ? 'LOCAL' : 'OFFICIAL'
+  const selectedOrigin = adding.checkedOrigin ?? (selected ? (selected.source === 'LOCAL' ? 'LOCAL' : 'OFFICIAL') : null)
+  if (selectedOrigin && check.peers.length) {
     const mixed = check.peers.some((peer) => peer.origin !== selectedOrigin)
     const alreadyWarned = list.some(
       (warning) => warning.includes('本地') && (warning.includes('正式') || warning.includes('官方') || warning.includes('未签名')),
@@ -244,6 +244,7 @@ function openAdd(identity: Identity) {
   adding.account = ''
   adding.accounts = []
   adding.check = null
+  adding.checkedOrigin = null
   adding.checking = false
   adding.confirmedDifferent = false
   adding.open = true
@@ -255,6 +256,7 @@ async function pickConch() {
   adding.account = ''
   adding.accounts = []
   adding.check = null
+  adding.checkedOrigin = null
   adding.checking = false
   adding.confirmedDifferent = false
   const conch = adding.conch
@@ -287,12 +289,12 @@ async function runCheck() {
   }
   adding.checking = true
   const selected = conches.value.find((c) => c.conch === conch)
-  const origin = selected ? (selected.source === 'LOCAL' ? 'LOCAL' : 'OFFICIAL') : null
+  const fallbackOrigin = selected ? (selected.source === 'LOCAL' ? 'LOCAL' : 'OFFICIAL') : null
   try {
     const result = await api.checkIdentityMember(identityId, conch, account)
     if (unmounted || seq !== checkSeq || !adding.open) return
     adding.check = result
-    adding.checkedOrigin = origin
+    adding.checkedOrigin = result.origin ?? fallbackOrigin
   } catch (error) {
     if (unmounted || seq !== checkSeq || !adding.open) return
     notifyError(error)
@@ -308,10 +310,12 @@ async function confirmAdd() {
   adding.saving = true
   try {
     await api.bindIdentityMember(adding.identity.id, adding.conch, adding.account, adding.checkedOrigin ?? undefined)
+    if (unmounted) return
     ElMessage.success('已绑定，下一次调用开始共用这个身份的 Cookie')
     adding.open = false
     await load()
   } catch (error) {
+    if (unmounted || !adding.open) return
     if (error instanceof ApiError && error.status === 409 && error.code === 'CONFLICT') {
       ElMessage.warning('这个规则包的生效来源刚刚变了，已重新检查，请看过新的检查结果再绑定')
       adding.saving = false
@@ -324,16 +328,40 @@ async function confirmAdd() {
   }
 }
 
-/** 来源变了：先重新读规则包列表拿到新的来源，再按它重新检查。 */
+/** 来源变了：先重新读规则包列表和该包的账号列表，再按新来源重新检查。 */
 async function recheckAfterOriginChange() {
   const seq = ++checkSeq
+  const pSeq = ++pickSeq
+  const conch = adding.conch
+  const prevAccount = adding.account
   adding.check = null
   adding.checkedOrigin = null
+  adding.confirmedDifferent = false
   adding.checking = true
   try {
     const listed = await api.conches()
     if (unmounted || seq !== checkSeq || !adding.open) return
     conches.value = listed.conches ?? []
+    if (!conch || !candidates.value.some((item) => item.conch === conch)) {
+      adding.conch = ''
+      adding.account = ''
+      adding.accounts = []
+      adding.checking = false
+      return
+    }
+    const accountsRes = await api.accounts(conch)
+    if (unmounted || seq !== checkSeq || pSeq !== pickSeq || !adding.open || adding.conch !== conch) return
+    const nextAccounts = accountsRes.accounts ?? []
+    adding.accounts = nextAccounts
+    if (prevAccount && nextAccounts.some((a) => a.name === prevAccount)) {
+      adding.account = prevAccount
+    } else if (nextAccounts.length === 1) {
+      adding.account = nextAccounts[0].name
+    } else {
+      adding.account = ''
+      adding.checking = false
+      return
+    }
   } catch (error) {
     if (unmounted || seq !== checkSeq || !adding.open) return
     notifyError(error)

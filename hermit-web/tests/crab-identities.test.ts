@@ -421,6 +421,58 @@ describe('身份页面', () => {
     expect(vm.adding.open).toBe(false)
     wrapper.unmount()
   })
+
+  it('TOCTOU 防护：expectedOrigin 以 /check 返回的 origin 为准而非页面缓存，409 换源后重载新来源账号列表', async () => {
+    // 页面挂载时缓存 oa_expense 为 LOCAL，但实际 /check 时服务端已切回 OFFICIAL：
+    crab.conches.mockResolvedValueOnce({
+      conches: [
+        { conch: 'oa_leave', title: '请假', driver: 'http', source: 'REEF' },
+        { conch: 'oa_expense', title: '报销', driver: 'http', source: 'LOCAL' },
+      ],
+    })
+    crab.conches.mockResolvedValue({
+      conches: [
+        { conch: 'oa_leave', title: '请假', driver: 'http', source: 'REEF' },
+        { conch: 'oa_expense', title: '报销', driver: 'http', source: 'LOCAL' },
+      ],
+    })
+    crab.accounts
+      .mockResolvedValueOnce({ accounts: [{ name: 'work', default: true }] })
+      .mockResolvedValueOnce({ accounts: [{ name: 'dev', default: true }] })
+    crab.checkIdentityMember
+      .mockResolvedValueOnce({ origin: 'OFFICIAL', allowed: true, problem: null, peers: [], warnings: [] })
+      .mockResolvedValueOnce({ origin: 'LOCAL', allowed: true, problem: null, peers: [], warnings: [] })
+    crab.bindIdentityMember.mockRejectedValueOnce(new ApiError(409, 'CONFLICT', '规则包当前生效来源已变化，请重新检查后再绑定。'))
+
+    const wrapper = await mountPage(IdentitiesView, { attach: true })
+    await flushPromises()
+    await wrapper.find('[data-test="identity-add"]').trigger('click')
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      adding: { open: boolean; conch: string; account: string; accounts: { name: string }[] }
+      pickConch: () => Promise<void>
+      confirmAdd: () => Promise<void>
+    }
+    vm.adding.conch = 'oa_expense'
+    await vm.pickConch()
+    await flushPromises()
+
+    // 即使页面缓存曾是 LOCAL，绑定请求必须发送 /check 实际返回的 OFFICIAL，避免 TOCTOU 绕过。
+    await vm.confirmAdd()
+    await flushPromises()
+    expect(crab.bindIdentityMember).toHaveBeenNthCalledWith(1, 'abc123', 'oa_expense', 'work', 'OFFICIAL')
+
+    // 409 换源后必须重新加载新来源的账号列表（从 work 切到新来源唯一的 dev）并按 dev + LOCAL 重新检查。
+    expect(crab.accounts).toHaveBeenCalledTimes(2)
+    expect(vm.adding.accounts.map((a) => a.name)).toEqual(['dev'])
+    expect(vm.adding.account).toBe('dev')
+    expect(crab.checkIdentityMember).toHaveBeenLastCalledWith('abc123', 'oa_expense', 'dev')
+
+    await vm.confirmAdd()
+    await flushPromises()
+    expect(crab.bindIdentityMember).toHaveBeenNthCalledWith(2, 'abc123', 'oa_expense', 'dev', 'LOCAL')
+    wrapper.unmount()
+  })
 })
 
 describe('身份的审计文字', () => {

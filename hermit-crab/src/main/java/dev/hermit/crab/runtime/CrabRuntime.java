@@ -2358,11 +2358,18 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
                     sessions.invalidate(new dev.hermit.crab.engine.SessionKey(origin, conch, entry.getKey()));
                 }
             }
-            // 站点或认证地址变了：目标来源的每个账号都不能再带旧站点的会话和登录快照。
+            // 站点或认证地址变了：目标来源的每个账号都不能再带旧站点的会话和登录快照；授权器同时清掉 Cookie 罐与下游换票状态。
             if (copiedConfig > 0
                     && !addressesBefore.equals(ConchAdmin.addresses(target, conchConfig.all(origin, conch)))) {
+                boolean authenticator = AuthenticatorChecks.isAuthenticator(target);
                 for (Account account : accounts.list(origin, conch)) {
-                    sessions.clearAccountLogin(new dev.hermit.crab.engine.SessionKey(origin, conch, account.account()));
+                    dev.hermit.crab.engine.SessionKey key =
+                            new dev.hermit.crab.engine.SessionKey(origin, conch, account.account());
+                    if (authenticator) {
+                        sessions.invalidate(key);
+                    } else {
+                        sessions.clearAccountLogin(key);
+                    }
                 }
             }
             // 授权器的凭证换了：和控制台写凭证一样，解除绑到它的业务包账号的自动登录暂停。

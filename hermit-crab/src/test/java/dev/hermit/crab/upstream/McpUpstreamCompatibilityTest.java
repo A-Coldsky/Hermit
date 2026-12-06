@@ -465,6 +465,46 @@ class McpUpstreamCompatibilityTest {
     }
 
     @Test
+    void bracketSentinelIsLinearAndBatchMismatchedErrorIdIsIgnored() throws Exception {
+        assertThat(McpUpstreamClient.isBracketSentinel("[DONE]")).isTrue();
+        assertThat(McpUpstreamClient.isBracketSentinel("[ keep alive ]")).isTrue();
+        assertThat(McpUpstreamClient.isBracketSentinel("[{\"bad\":1}]")).isFalse();
+
+        String hostile = "[a" + " ".repeat(40_000) + "!";
+        long startNanos = System.nanoTime();
+        assertThat(McpUpstreamClient.isBracketSentinel(hostile)).isFalse();
+        long elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+        assertThat(elapsedMs).as("ReDoS guard should return in milliseconds").isLessThan(200L);
+
+        Javalin server = Javalin.create();
+        server.post("/mcp", ctx -> {
+            JsonNode req = JSON.readTree(ctx.body());
+            String method = req.path("method").asText("");
+            if ("initialize".equals(method)) {
+                ctx.status(200).contentType("application/json").result("""
+                        {"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"batch-err","version":"1"}}}
+                        """.formatted(req.path("id").asText("1")));
+                return;
+            }
+            if ("notifications/initialized".equals(method)) {
+                ctx.status(202).result("");
+                return;
+            }
+            ctx.status(200).contentType("application/json").result(
+                    "[{\"jsonrpc\":\"2.0\",\"id\":99999,\"error\":{\"code\":-32000,\"message\":\"other-call\"}}]");
+        });
+        server.start("127.0.0.1", 0);
+        try (SessionManager sessions = new SessionManager();
+                McpForwarder forwarder = new McpForwarder(sessions, KnownSecrets.empty(), Duration.ofSeconds(5), 2)) {
+            ExecutionResult res = forwarder.execute(request("trace-batch-mismatch", "ping"), conch(server.port()));
+            assertThat(res.success()).isFalse();
+            assertThat(res.error().message()).isEqualTo(McpForwarder.INCOMPLETE);
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
     void devTraceCapturesRedactedGbkHttp400BodyWhileExternalErrorHidesRawBody() throws Exception {
         Javalin server = Javalin.create();
         server.post("/mcp", ctx -> {

@@ -57,18 +57,7 @@ public final class IssueLines {
     }
 
     private static Node compose(String yaml) {
-        if (yaml == null || yaml.isEmpty()) {
-            return null;
-        }
-        try {
-            LoaderOptions options = new LoaderOptions();
-            options.setCodePointLimit(2 * 1024 * 1024);
-            options.setMaxAliasesForCollections(50);
-            options.setNestingDepthLimit(64);
-            return new Yaml(options).compose(new StringReader(yaml));
-        } catch (RuntimeException ex) {
-            return null;
-        }
+        return DuplicateKeys.composeFirst(yaml);
     }
 
     private static Integer lineOf(Node root, String path) {

@@ -247,7 +247,7 @@ public final class ConchAdmin {
         } else {
             config.put(source, doc.conch(), key, value, actor);
         }
-        addressesMayHaveChanged(source, doc.conch(), !before.equals(addresses(source, doc)), actor);
+        addressesMayHaveChanged(source, doc, !before.equals(addresses(source, doc)), actor);
     }
 
     /** 先校验每一项，全部合法才在一个事务里写入。空串表示删除该项。 */
@@ -261,7 +261,7 @@ public final class ConchAdmin {
         }
         List<Object> before = addresses(source, doc);
         config.putAll(source, doc.conch(), values, actor);
-        addressesMayHaveChanged(source, doc.conch(), !before.equals(addresses(source, doc)), actor);
+        addressesMayHaveChanged(source, doc, !before.equals(addresses(source, doc)), actor);
     }
 
     /** 生效的 base_url 和认证地址（auth.origins）。 */
@@ -277,16 +277,23 @@ public final class ConchAdmin {
 
     /**
      * 改了配置，包的站点或认证地址可能变了：先让不再有相同地址的账号离开身份，
-     * 若 base_url 或认证地址变化，再清理该包账号自己的登录状态和登录快照，不误清同一身份里未变地址的其它成员。
+     * 若 base_url 或认证地址变化，再清理该包账号的登录状态；授权器独享自己的 Cookie 罐（不能加入共享身份），
+     * 认证地址变化后直接作废会话、Cookie 与下游换票状态；普通包不误清同一身份里未变地址的其它成员。
      */
-    private void addressesMayHaveChanged(Origin source, String conch, boolean addressChanged, String actor) {
+    private void addressesMayHaveChanged(Origin source, ConchDoc doc, boolean addressChanged, String actor) {
         Identities bound = identities;
         if (bound != null) {
             bound.revalidate(actor);
         }
         if (addressChanged) {
-            for (Account account : accounts.list(source, conch)) {
-                sessions.clearAccountLogin(new SessionKey(source, conch, account.account()));
+            boolean authenticator = dev.hermit.common.validate.AuthenticatorChecks.isAuthenticator(doc);
+            for (Account account : accounts.list(source, doc.conch())) {
+                SessionKey key = new SessionKey(source, doc.conch(), account.account());
+                if (authenticator) {
+                    sessions.invalidate(key);
+                } else {
+                    sessions.clearAccountLogin(key);
+                }
             }
         }
     }
@@ -301,7 +308,7 @@ public final class ConchAdmin {
         }
         List<Object> before = addresses(source, doc);
         config.delete(source, doc.conch(), key, actor);
-        addressesMayHaveChanged(source, doc.conch(), !before.equals(addresses(source, doc)), actor);
+        addressesMayHaveChanged(source, doc, !before.equals(addresses(source, doc)), actor);
     }
 
     public ExecutionResult testLogin(ConchDoc doc, String account, String traceId, String actor) {

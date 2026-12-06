@@ -640,6 +640,82 @@ class IdentityHttpTest {
         assertThat(logins.get()).as("站点变了要重新登录").isEqualTo(2);
     }
 
+    /** 改了授权器配置使 auth.origins 变化：必须作废授权器自己的 Cookie 罐、持久化会话和下游换票状态。 */
+    @Test
+    void changingAuthenticatorAuthOriginsConfigClearsJarAndConsumerSessions() throws Exception {
+        String authYaml = """
+                conch: sso_cfg_auth
+                version: 1.0.0
+                driver: auth
+                min_crab_version: 1.13.0
+                title: 可配授权器
+                description: 认证地址可配置的授权器。
+                credentials:
+                  username: { type: text, label: 登录名, required: true }
+                  password: { type: secret, label: 密码, required: true }
+                config:
+                  sso_url: { type: url, label: 认证地址, required: true }
+                auth:
+                  origins: ["{{config.sso_url}}"]
+                  allow_hosts: ["%s", "%s"]
+                  steps:
+                    - request:
+                        method: POST
+                        url: "{{config.sso_url}}/login"
+                        form: { username: "{{credential.username}}", password: "{{credential.password}}" }
+                    - assert: { cookie_exists: sid }
+                  alive_check:
+                    request: { method: GET, url: "{{config.sso_url}}/data" }
+                """.formatted(siteUrl, elsewhereUrl);
+        String consumerYaml = """
+                conch: sso_cfg_oa
+                version: 1.0.0
+                driver: http
+                min_crab_version: 1.13.0
+                base_url: %s
+                title: 绑定业务包
+                description: 借用授权器登录。
+                credentials: {}
+                auth:
+                  use: sso_cfg_auth
+                actions:
+                  read:
+                    title: 读
+                    description: 读一条数据。
+                    idempotent: true
+                    mcp: { expose: true, read_only: true }
+                    steps:
+                      - request: { method: GET, path: /data }
+                      - set: { message: seen }
+                    output:
+                      message: { type: string, description: 文本, value: seen }
+                    examples:
+                      - input: {}
+                        output: { message: seen }
+                    notes: 无
+                    related: []
+                """.formatted(siteUrl);
+        ConchDoc authDoc = ConchParser.parse(authYaml);
+        ConchDoc consumerDoc = ConchParser.parse(consumerYaml);
+        runtime.registry().put(authDoc, Origin.OFFICIAL);
+        runtime.registry().put(consumerDoc, Origin.OFFICIAL);
+        runtime.admin().putConfig(Origin.OFFICIAL, authDoc, "sso_url", siteUrl, Actors.CONSOLE);
+        runtime.admin().createAccount(Origin.OFFICIAL, "sso_cfg_auth", "alice", Actors.CONSOLE);
+        runtime.admin().writeCredentials(
+                Origin.OFFICIAL, authDoc, "alice", Map.of("username", "zhangsan", "password", PASSWORD), Actors.CONSOLE);
+        runtime.admin().createAccount(Origin.OFFICIAL, "sso_cfg_oa", "default", Actors.CONSOLE);
+        runtime.authenticators().bind(
+                Origin.OFFICIAL, "sso_cfg_oa", "default", "alice", siteUrl, Actors.CONSOLE);
+
+        read("sso_cfg_oa");
+        assertThat(logins.get()).isEqualTo(1);
+
+        // 修改授权器的 auth.origins 配置到另一个端口（Cookie 忽略端口，若不清罐探活会带着旧 Cookie 直接复用而不重登）：
+        runtime.admin().putConfig(Origin.OFFICIAL, authDoc, "sso_url", elsewhereUrl, Actors.CONSOLE);
+        read("sso_cfg_oa");
+        assertThat(logins.get()).as("授权器 auth.origins 变化后必须清空 Cookie 罐并重新登录").isEqualTo(2);
+    }
+
     /** M5：reload 检测到本地文件被删除或扩大地址边界时，触发解绑与清会话；语法损坏的文件保持绑定。 */
     @Test
     void reloadLocalConchesUnbindsDeletedOrWidenedFilesWhileBrokenFileKeepsBinding() throws Exception {

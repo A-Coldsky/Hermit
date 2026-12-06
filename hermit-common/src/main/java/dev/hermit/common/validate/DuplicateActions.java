@@ -63,17 +63,7 @@ public final class DuplicateActions {
     }
 
     private static Node compose(String yaml) {
-        if (yaml == null || yaml.isEmpty()) {
-            return null;
-        }
-        try {
-            LoaderOptions options = new LoaderOptions();
-            options.setCodePointLimit(4 * 1024 * 1024);
-            options.setAllowDuplicateKeys(true);
-            return new Yaml(options).compose(new StringReader(yaml));
-        } catch (RuntimeException ex) {
-            return null;
-        }
+        return DuplicateKeys.composeFirst(yaml);
     }
 
     private static int lineOf(ScalarNode key) {

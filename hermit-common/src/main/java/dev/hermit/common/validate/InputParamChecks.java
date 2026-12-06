@@ -33,6 +33,9 @@ final class InputParamChecks {
         if (target == null) {
             return;
         }
+        checkBoundSpec(paramPath + ".minimum", "minimum", spec.minimum(), target);
+        checkBoundSpec(paramPath + ".maximum", "maximum", spec.maximum(), target);
+        checkItemBounds(paramPath + ".items", spec.items(), target);
         checkEnum(paramPath, spec, target);
         if (spec.defaultValue() != null) {
             checkValue(
@@ -45,6 +48,25 @@ final class InputParamChecks {
                     spec.enumValues(),
                     spec.items(),
                     target);
+        }
+    }
+
+    private static void checkItemBounds(String path, Object itemsSchema, List<ValidationIssue> target) {
+        if (!(itemsSchema instanceof Map<?, ?> itemMap)) {
+            return;
+        }
+        if (itemMap.get("minimum") instanceof Number n) {
+            checkBoundSpec(path + ".minimum", "minimum", n, target);
+        }
+        if (itemMap.get("maximum") instanceof Number n) {
+            checkBoundSpec(path + ".maximum", "maximum", n, target);
+        }
+        checkItemBounds(path + ".items", itemMap.get("items"), target);
+    }
+
+    private static void checkBoundSpec(String path, String label, Number bound, List<ValidationIssue> target) {
+        if (bound != null && !isFinite(bound)) {
+            target.add(issue(path, label + " 必须是有限数字"));
         }
     }
 
@@ -62,6 +84,10 @@ final class InputParamChecks {
                 continue;
             }
             if (item instanceof Number num) {
+                if (!isFinite(num)) {
+                    target.add(issue(itemPath, label + " 必须是有限数字"));
+                    continue;
+                }
                 checkBounds(itemPath, label, num, spec.minimum(), spec.maximum(), target);
             }
         }
@@ -83,6 +109,10 @@ final class InputParamChecks {
             return;
         }
         if (value instanceof Number num) {
+            if (!isFinite(num)) {
+                target.add(issue(path, label + " 必须是有限数字"));
+                return;
+            }
             checkBounds(path, label, num, minimum, maximum, target);
         }
         if (enumValues != null && !enumValues.isEmpty() && !containsJsonValue(enumValues, value)) {
@@ -117,10 +147,13 @@ final class InputParamChecks {
             Number maximum,
             List<ValidationIssue> target
     ) {
-        if (minimum != null && compareNumber(value, minimum) < 0) {
+        if (!isFinite(value)) {
+            return;
+        }
+        if (minimum != null && isFinite(minimum) && compareNumber(value, minimum) < 0) {
             target.add(issue(path, label + " 值 " + value + " 小于 minimum " + minimum));
         }
-        if (maximum != null && compareNumber(value, maximum) > 0) {
+        if (maximum != null && isFinite(maximum) && compareNumber(value, maximum) > 0) {
             target.add(issue(path, label + " 值 " + value + " 大于 maximum " + maximum));
         }
     }
@@ -133,11 +166,21 @@ final class InputParamChecks {
             case "string", "file" -> value instanceof String;
             case "boolean" -> value instanceof Boolean;
             case "integer" -> value instanceof Integer || value instanceof Long;
-            case "number" -> value instanceof Number n && !(n instanceof Double d && (d.isNaN() || d.isInfinite()));
+            case "number" -> value instanceof Number n && isFinite(n);
             case "array" -> value instanceof List<?>;
             case "object" -> value instanceof Map<?, ?>;
             default -> true;
         };
+    }
+
+    private static boolean isFinite(Number n) {
+        if (n instanceof Double d) {
+            return Double.isFinite(d);
+        }
+        if (n instanceof Float f) {
+            return Float.isFinite(f);
+        }
+        return n != null;
     }
 
     private static String typeMismatchMessage(String label, String type, Object value) {
@@ -154,7 +197,7 @@ final class InputParamChecks {
     private static boolean containsJsonValue(List<?> values, Object candidate) {
         for (Object item : values) {
             if (item instanceof Number a && candidate instanceof Number b) {
-                if (compareNumber(a, b) == 0) {
+                if (isFinite(a) && isFinite(b) && compareNumber(a, b) == 0) {
                     return true;
                 }
             } else if (Objects.equals(item, candidate)) {

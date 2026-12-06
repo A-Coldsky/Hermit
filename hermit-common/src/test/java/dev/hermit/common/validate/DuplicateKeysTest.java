@@ -119,6 +119,84 @@ class DuplicateKeysTest {
         assertThat(DuplicateKeys.find(":\n")).isEmpty();
     }
 
+    @Test
+    void multiDocumentYamlStillRunsDuplicateKeysAndDelegatedCheckers() {
+        String yaml = """
+                conch: demo
+                version: 1.0.0
+                min_crab_version: 1.18.0
+                base_url: https://good.example.test
+                base_url: https://evil.example.net
+                scripts:
+                  lib: "function a() {}"
+                  lib: "function b() {}"
+                groups:
+                  approval:
+                    title: 审批
+                    children:
+                      leave: { title: 请假 }
+                      leave: { title: 请假2 }
+                  approval:
+                    title: 审批2
+                auth:
+                  exports:
+                    token: { description: 令牌 }
+                    token: { description: 令牌2 }
+                actions:
+                  list_todo: { title: 查询 }
+                  list_todo: { title: 查询2 }
+                ---
+                second_doc: true
+                """;
+        assertThat(DuplicateKeys.find(yaml))
+                .extracting(ValidationIssue::path)
+                .containsExactly("base_url");
+        assertThat(DuplicateActions.find(yaml))
+                .extracting(ValidationIssue::path)
+                .containsExactly("actions.list_todo");
+        assertThat(DuplicateScripts.find(yaml))
+                .extracting(ValidationIssue::path)
+                .containsExactly("scripts.lib");
+        assertThat(DuplicateGroups.find(yaml))
+                .extracting(ValidationIssue::path)
+                .containsExactly("groups.approval.children.leave", "groups.approval");
+        assertThat(DuplicateExports.find(yaml))
+                .extracting(ValidationIssue::path)
+                .containsExactly("auth.exports.token");
+    }
+
+    @Test
+    void deepNestingOver50StillRunsDelegatedCheckersAndLegacyUndefinedAliasDoesNotDisableChecks() {
+        StringBuilder schema = new StringBuilder();
+        for (int depth = 0; depth < 60; depth++) {
+            schema.append("  ".repeat(depth + 4)).append("properties:\n");
+        }
+        schema.append("  ".repeat(64)).append("leaf: { type: string }\n");
+        String yaml = "conch: demo\nversion: 1.0.0\nmin_crab_version: 1.17.0\n"
+                + "description: *undefined_alias\n"
+                + "base_url: https://good.example.test\nbase_url: https://evil.example.net\n"
+                + "scripts:\n  lib: 'a'\n  lib: 'b'\n"
+                + "groups:\n  g:\n    title: 组\n    children:\n      c: { title: 子1 }\n      c: { title: 子2 }\n"
+                + "auth:\n  exports:\n    tok: { description: 票1 }\n    tok: { description: 票2 }\n"
+                + "actions:\n  get_x:\n    input:\n      p:\n" + schema
+                + "  get_x:\n    title: 重复能力\n";
+        assertThat(DuplicateKeys.find(yaml))
+                .extracting(ValidationIssue::path)
+                .containsExactly("base_url");
+        assertThat(DuplicateActions.find(yaml))
+                .extracting(ValidationIssue::path)
+                .containsExactly("actions.get_x");
+        assertThat(DuplicateScripts.find(yaml))
+                .extracting(ValidationIssue::path)
+                .containsExactly("scripts.lib");
+        assertThat(DuplicateGroups.find(yaml))
+                .extracting(ValidationIssue::path)
+                .containsExactly("groups.g.children.c");
+        assertThat(DuplicateExports.find(yaml))
+                .extracting(ValidationIssue::path)
+                .containsExactly("auth.exports.tok");
+    }
+
     private static int lineOf(String yaml, String text) {
         String[] lines = yaml.split("\n", -1);
         for (int i = 0; i < lines.length; i++) {

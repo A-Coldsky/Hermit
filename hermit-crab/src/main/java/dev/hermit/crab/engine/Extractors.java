@@ -287,8 +287,9 @@ final class Extractors {
     }
 
     /** jsoup 把 {@code :matches}、{@code :matchesOwn}、{@code :matchesWholeText}、{@code :matchesWholeOwnText} 和 {@code [attr~=]} 当正则执行。 */
-    private static boolean cssRunsRegex(String selector) {
-        return selector.toLowerCase(Locale.ROOT).contains(":matches") || selector.contains("~=");
+    static boolean cssRunsRegex(String selector) {
+        String normalized = unescapeCss(selector).toLowerCase(Locale.ROOT);
+        return normalized.contains(":matches") || normalized.contains("~=");
     }
 
     /** Jayway 过滤器里的 {@code =~} 是正则匹配。 */
@@ -296,8 +297,58 @@ final class Extractors {
         return selector != null && selector.contains("=~");
     }
 
-    private static boolean rewritesDocument(String selector) {
-        return selector.toLowerCase(Locale.ROOT).contains(":matchtext");
+    static boolean rewritesDocument(String selector) {
+        return unescapeCss(selector).toLowerCase(Locale.ROOT).contains(":matchtext");
+    }
+
+    /** 解码 CSS 反斜杠转义（如 {@code \m}、{@code \6d }），防止绕过正则池和文档克隆守卫。 */
+    private static String unescapeCss(String selector) {
+        if (selector == null || selector.indexOf('\\') < 0) {
+            return selector == null ? "" : selector;
+        }
+        StringBuilder out = new StringBuilder(selector.length());
+        int n = selector.length();
+        for (int i = 0; i < n; ) {
+            char c = selector.charAt(i);
+            if (c != '\\' || i + 1 >= n) {
+                out.append(c);
+                i++;
+                continue;
+            }
+            int j = i + 1;
+            int codePoint = 0;
+            int hexDigits = 0;
+            while (j < n && hexDigits < 6) {
+                int digit = Character.digit(selector.charAt(j), 16);
+                if (digit < 0) {
+                    break;
+                }
+                codePoint = (codePoint << 4) | digit;
+                j++;
+                hexDigits++;
+            }
+            if (hexDigits > 0) {
+                if (j < n) {
+                    char ws = selector.charAt(j);
+                    if (ws == '\r' && j + 1 < n && selector.charAt(j + 1) == '\n') {
+                        j += 2;
+                    } else if (ws == ' ' || ws == '\t' || ws == '\n' || ws == '\r' || ws == '\f') {
+                        j++;
+                    }
+                }
+                if (codePoint == 0 || codePoint > Character.MAX_CODE_POINT
+                        || (codePoint >= Character.MIN_SURROGATE && codePoint <= Character.MAX_SURROGATE)) {
+                    out.append('\uFFFD');
+                } else {
+                    out.appendCodePoint(codePoint);
+                }
+                i = j;
+            } else {
+                out.append(selector.charAt(i + 1));
+                i += 2;
+            }
+        }
+        return out.toString();
     }
 
     private static List<Source> xpath(String selector, Source source, boolean xml) {

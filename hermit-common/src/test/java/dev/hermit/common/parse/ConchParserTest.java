@@ -339,6 +339,16 @@ class ConchParserTest {
                 description: "含 &anchor 和 *alias 的普通字符串"
                 """);
         assertThat(quoted.description()).isEqualTo("含 &anchor 和 *alias 的普通字符串");
+
+        ConchDoc nullMinFallback = ConchParser.parse("""
+                conch: demo
+                version: 1.0.0
+                min_crab_version: null
+                min_agent_version: 1.17.0
+                owner: &a team
+                description: *a
+                """);
+        assertThat(nullMinFallback.minCrabVersion().toString()).isEqualTo("1.17.0");
     }
 
     private static void assertReportedLine(String yaml, int snakeLine, boolean jacksonIsEarlier) {

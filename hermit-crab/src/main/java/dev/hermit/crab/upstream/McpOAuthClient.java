@@ -419,13 +419,21 @@ final class McpOAuthClient implements AutoCloseable {
         ALLOW_LOOPBACK.set(target.allowLoopback());
         try {
             return http.execute(request, response -> {
+                int status = response.getCode();
+                String wwwAuth = header(response, "WWW-Authenticate");
+                if (transientStatus(status)) {
+                    // 临时故障响应不解析正文；直接中止读取，避免超过 64 KiB 的网关错误页被当成 REJECTED 清掉有效令牌。
+                    request.cancel();
+                    return HttpResult.done(status, new byte[0], wwwAuth);
+                }
                 byte[] bytes;
                 try {
                     bytes = readLimited(response.getEntity() == null ? null : response.getEntity().getContent());
                 } catch (TooLarge ex) {
+                    request.cancel();
                     return HttpResult.stop(ExchangeKind.REJECTED);
                 }
-                return HttpResult.done(response.getCode(), bytes, header(response, "WWW-Authenticate"));
+                return HttpResult.done(status, bytes, wwwAuth);
             });
         } catch (IOException ex) {
             if (rejected(ex)) {

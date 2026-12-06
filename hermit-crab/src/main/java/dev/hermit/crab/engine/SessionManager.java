@@ -734,6 +734,7 @@ public final class SessionManager implements AutoCloseable {
             clearJar(state.jar);
         } else {
             markLoggedOut(key);
+            pending.discard(key);
         }
     }
 

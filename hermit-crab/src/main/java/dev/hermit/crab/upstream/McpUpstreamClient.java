@@ -73,8 +73,9 @@ public final class McpUpstreamClient implements AutoCloseable {
 
     private static final ObjectMapper JSON = new ObjectMapper();
     /** SSE 里的方括号哨兵文本，例如 [DONE]；不是 JSON-RPC 消息。 */
-    private static final java.util.regex.Pattern BRACKET_SENTINEL =
-            java.util.regex.Pattern.compile("\\[\\s*[A-Za-z_][A-Za-z0-9_ .-]*\\s*]");
+    private static final int MAX_SENTINEL_CHARS = 64;
+    private static final java.util.regex.Pattern SENTINEL_LABEL =
+            java.util.regex.Pattern.compile("[A-Za-z_][A-Za-z0-9_ .-]*");
     private static final ThreadLocal<Boolean> ALLOW_LOOPBACK = new ThreadLocal<>();
 
     private final CloseableHttpClient http;
@@ -399,7 +400,7 @@ public final class McpUpstreamClient implements AutoCloseable {
         try {
             node = JSON.readTree(text);
         } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
-            if (BRACKET_SENTINEL.matcher(text).matches()) {
+            if (isBracketSentinel(text)) {
                 // [DONE] 这类方括号哨兵不是 JSON，跳过；其它读不出的仍算坏响应。
                 return null;
             }
@@ -422,6 +423,22 @@ public final class McpUpstreamClient implements AutoCloseable {
         return matches(node, post.awaitId()) ? node : null;
     }
 
+    static boolean isBracketSentinel(String text) {
+        if (text == null || text.length() < 3 || text.length() > MAX_SENTINEL_CHARS) {
+            return false;
+        }
+        if (text.charAt(0) != '[' || text.charAt(text.length() - 1) != ']') {
+            return false;
+        }
+        String inner = text.substring(1, text.length() - 1).strip();
+        return !inner.isEmpty() && SENTINEL_LABEL.matcher(inner).matches();
+    }
+
+    private static boolean isNullIdError(JsonNode node) {
+        return node != null && node.isObject() && node.has("error")
+                && (!node.has("id") || node.get("id").isNull());
+    }
+
     private JsonNode unwrapResponse(JsonNode parsed, Post post) {
         if (parsed == null) {
             return null;
@@ -432,9 +449,7 @@ public final class McpUpstreamClient implements AutoCloseable {
                 replyMethodNotFound(post, parsed.get("id"));
                 return null;
             }
-            boolean nullIdError = parsed.isObject() && parsed.has("error")
-                    && (!parsed.has("id") || parsed.get("id").isNull());
-            return matches(parsed, post.awaitId()) || nullIdError ? parsed : null;
+            return matches(parsed, post.awaitId()) || isNullIdError(parsed) ? parsed : null;
         }
         JsonNode fallbackError = null;
         for (JsonNode item : parsed) {
@@ -442,7 +457,7 @@ public final class McpUpstreamClient implements AutoCloseable {
                 replyMethodNotFound(post, item.get("id"));
             } else if (matches(item, post.awaitId())) {
                 return item;
-            } else if (fallbackError == null && item != null && item.isObject() && item.has("error")) {
+            } else if (fallbackError == null && isNullIdError(item)) {
                 fallbackError = item;
             }
         }

@@ -90,6 +90,16 @@ class InputParamChecksTest {
         }
     }
 
+    @Test
+    void nonFiniteYamlFloatsReportInputSchemaIssuesInsteadOfCrashing() {
+        assertDefaultError("type: number, maximum: 1e500, default: 1", "actions.ping.input.p.maximum", "有限数字");
+        assertDefaultError("type: number, minimum: -1e500, default: 1", "actions.ping.input.p.minimum", "有限数字");
+        assertDefaultError("type: number, enum: [1e500, 1], default: 1", "actions.ping.input.p.enum[0]", "不一致");
+        assertDefaultError("default: 1e500, minimum: 0", "actions.ping.input.p.default", "有限数字");
+        assertDefaultError("type: array, items: { type: number, maximum: 1e500 }, default: [1]",
+                "actions.ping.input.p.items.maximum", "有限数字");
+    }
+
     private static void assertDefaultError(String paramInline, String expectedPath, String messageFragment) {
         String yaml = actionYaml("1.18.0", paramInline);
         ValidationResult result = ConchValidator.validate(ConchParser.parse(yaml), CTX_118);

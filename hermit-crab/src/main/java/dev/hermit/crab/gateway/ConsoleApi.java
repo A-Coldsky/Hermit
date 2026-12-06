@@ -869,9 +869,10 @@ final class ConsoleApi {
     private static void checkIdentityMember(CrabRuntime runtime, Context ctx) throws Exception {
         JsonNode body = object(ctx);
         String conch = requiredText(body, "conch");
+        Origin active = memberOrigin(runtime, conch);
         Identities.Check check = runtime.identities().check(
-                ctx.pathParam("id"), memberOrigin(runtime, conch), conch, requiredText(body, "account"));
-        GatewayResponses.writeData(ctx, checkBody(check));
+                ctx.pathParam("id"), active, conch, requiredText(body, "account"));
+        GatewayResponses.writeData(ctx, checkBody(active, check));
     }
 
     /** 绑定要使用者点名确认：没带 {@code confirm: true} 的请求不执行。可选 {@code expectedOrigin} 防来源切换竞态。 */
@@ -889,7 +890,7 @@ final class ConsoleApi {
         }
         Identities.Check check = runtime.identities().bind(
                 ctx.pathParam("id"), active, conch, account, Actors.CONSOLE);
-        GatewayResponses.writeData(ctx, checkBody(check));
+        GatewayResponses.writeData(ctx, checkBody(active, check));
     }
 
     private static Map<String, Object> memberKey(SessionKey key) {
@@ -1129,8 +1130,9 @@ final class ConsoleApi {
         return origin;
     }
 
-    private static Map<String, Object> checkBody(Identities.Check check) {
+    private static Map<String, Object> checkBody(Origin origin, Identities.Check check) {
         LinkedHashMap<String, Object> body = new LinkedHashMap<>();
+        body.put("origin", origin.name());
         body.put("allowed", check.allowed());
         body.put("problem", check.problem());
         ArrayList<Map<String, Object>> peers = new ArrayList<>();

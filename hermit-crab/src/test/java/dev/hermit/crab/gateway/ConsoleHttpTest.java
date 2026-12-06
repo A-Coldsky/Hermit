@@ -248,6 +248,12 @@ class ConsoleHttpTest {
             assertThat(created.status()).isEqualTo(200);
             String id = created.json().path("data").path("id").asText();
 
+            // /check 应返回服务端本次实际检查的生效来源，供前端作为 expectedOrigin 回传防 TOCTOU。
+            TestServer.Reply checked = server.console("POST", "/console/api/identities/" + id + "/check",
+                    "{\"conch\":\"legacy_oa\",\"account\":\"alice\"}", true);
+            assertThat(checked.status()).as(checked.body()).isEqualTo(200);
+            assertThat(checked.json().path("data").path("origin").asText()).isEqualTo("OFFICIAL");
+
             // expectedOrigin 与当前生效来源不一致返回 409 CONFLICT。
             TestServer.Reply mismatch = server.console("POST", "/console/api/identities/" + id + "/members",
                     "{\"conch\":\"legacy_oa\",\"account\":\"alice\",\"confirm\":true,\"expectedOrigin\":\"LOCAL\"}", true);
@@ -263,6 +269,7 @@ class ConsoleHttpTest {
             TestServer.Reply matched = server.console("POST", "/console/api/identities/" + id + "/members",
                     "{\"conch\":\"legacy_oa\",\"account\":\"alice\",\"confirm\":true,\"expectedOrigin\":\"OFFICIAL\"}", true);
             assertThat(matched.status()).as(matched.body()).isEqualTo(200);
+            assertThat(matched.json().path("data").path("origin").asText()).isEqualTo("OFFICIAL");
 
             TestServer.Reply compat = server.console("POST", "/console/api/identities/" + id + "/members",
                     "{\"conch\":\"legacy_oa\",\"account\":\"alice\",\"confirm\":true}", true);

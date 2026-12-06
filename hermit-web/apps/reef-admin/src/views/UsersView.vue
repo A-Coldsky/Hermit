@@ -10,6 +10,7 @@ import { useNarrow } from '@shared/narrow'
 import { api, type AdminRole, type AdminUser } from '../api'
 import { session } from '../auth'
 import { roleLabels, userErrorText } from '../labels'
+import { PASSWORD_TOO_LONG, passwordMaxBytesRule, passwordTooLong } from '../password'
 
 /** 手机上不固定操作列：固定列会盖住大半张表，前面几列读不到。 */
 const narrow = useNarrow()
@@ -32,15 +33,10 @@ const reset = reactive({
   error: '',
 })
 
-const encoder = new TextEncoder()
 const passwordRule = [
   { required: true, message: '请输入密码', trigger: 'blur' },
   { min: 8, message: '密码至少 8 个字符', trigger: 'blur' },
-  {
-    validator: (_rule: unknown, value: string, callback: (err?: Error) => void) =>
-      !value || encoder.encode(value).length <= 72 ? callback() : callback(new Error('密码不能超过 72 字节')),
-    trigger: 'blur',
-  },
+  passwordMaxBytesRule,
 ]
 const createRules: FormRules = {
   username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
@@ -177,8 +173,8 @@ async function submitReset() {
     reset.error = '密码至少 8 个字符'
     return
   }
-  if (encoder.encode(reset.password).length > 72) {
-    reset.error = '密码不能超过 72 字节'
+  if (passwordTooLong(reset.password)) {
+    reset.error = PASSWORD_TOO_LONG
     return
   }
   if (reset.confirm !== reset.password) {

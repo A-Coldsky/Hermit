@@ -10,12 +10,13 @@ import {
   Tickets,
   ZoomIn,
 } from '@element-plus/icons-vue'
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import MascotCrab from '@shared/components/MascotCrab.vue'
 import MascotReef from '@shared/components/MascotReef.vue'
 import MascotShell from '@shared/components/MascotShell.vue'
 import PageHeader from '@shared/components/PageHeader.vue'
 import { copyText } from '@shared/format'
+import { api } from '../api'
 import { isAdmin } from '../auth'
 
 import shotDashboard from '../assets/guide/reef_dashboard_notice.webp'
@@ -67,8 +68,19 @@ const tabs: { key: TabKey; badge: string; title: string; subtitle: string }[] = 
   },
 ]
 
-const startCmdUnix = 'java -jar hermit-crab-0.1.0-SNAPSHOT-all.jar serve'
-const startCmdWin = 'java -jar .\\hermit-crab-0.1.0-SNAPSHOT-all.jar serve'
+/** 和「下载 Crab」页给出的文件名保持一致；取不到时用通配写法，并提示换成实际文件名。 */
+const jarFileName = ref<string | null>(null)
+const jarName = computed(() => jarFileName.value || 'hermit-crab-*-all.jar')
+const startCmdUnix = computed(() => `java -jar ${jarName.value} serve`)
+const startCmdWin = computed(() => `java -jar .\\${jarName.value} serve`)
+
+onMounted(async () => {
+  try {
+    jarFileName.value = (await api.crabDownloadInfo())?.fileName || null
+  } catch {
+    jarFileName.value = null
+  }
+})
 
 const mcpConfigSnippet = `{
   "mcpServers": {
@@ -301,6 +313,9 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
               </div>
             </div>
           </div>
+          <p v-if="!jarFileName" class="step-tip" data-test="guide-jar-placeholder">
+            请把命令里的 <code class="mono">hermit-crab-*-all.jar</code> 换成实际下载到的文件名。
+          </p>
           <p class="step-tip">
             启动成功后会输出 <code class="mono">listening on 127.0.0.1:7777</code>，默认数据保存在
             <code class="mono">~/.hermit</code>（可用 <code class="mono">HERMIT_HOME</code> 指定其他目录，或在

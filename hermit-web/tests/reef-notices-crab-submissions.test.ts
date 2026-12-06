@@ -445,6 +445,11 @@ describe('SubmissionsView 规则提交与审批', () => {
 
 describe('GuideView 图文使用教程', () => {
   it('展示 4 个场景切换、内联 SVG 架构图、脱敏截图与 JDK 17 启动命令', async () => {
+    reef.crabDownloadInfo.mockResolvedValue({
+      available: true,
+      source: 'BUNDLED',
+      fileName: 'hermit-crab-0.1.0-SNAPSHOT-all.jar',
+    })
     const wrap = await mountPage(GuideView)
     await flushPromises()
 
@@ -461,6 +466,33 @@ describe('GuideView 图文使用教程', () => {
     expect(wrap.get('[data-test="guide-panel-intranet"]').isVisible()).toBe(true)
     expect(wrap.text()).toContain('auth.origins')
     expect(wrap.text()).toContain('auth.expired_when')
+    wrap.unmount()
+  })
+
+  it('启动命令用「下载 Crab」实际给出的文件名，和下载页一致', async () => {
+    reef.crabDownloadInfo.mockResolvedValue({
+      available: true,
+      source: 'UPLOADED',
+      fileName: 'crab-custom-2.jar',
+    })
+    const wrap = await mountPage(GuideView)
+    await flushPromises()
+
+    expect(wrap.text()).toContain('java -jar crab-custom-2.jar serve')
+    expect(wrap.text()).toContain('java -jar .\\crab-custom-2.jar serve')
+    expect(wrap.text()).not.toContain('hermit-crab-0.1.0-SNAPSHOT-all.jar serve')
+    expect(wrap.find('[data-test="guide-jar-placeholder"]').exists()).toBe(false)
+    wrap.unmount()
+  })
+
+  it('取不到下载信息时回退到通配文件名，并提示换成实际文件名', async () => {
+    reef.crabDownloadInfo.mockRejectedValue(new ApiError(503, 'UNAVAILABLE', 'Crab 下载暂不可用'))
+    const wrap = await mountPage(GuideView)
+    await flushPromises()
+
+    expect(wrap.text()).toContain('java -jar hermit-crab-*-all.jar serve')
+    expect(wrap.text()).not.toContain('hermit-crab-0.1.0-SNAPSHOT-all.jar serve')
+    expect(wrap.get('[data-test="guide-jar-placeholder"]').text()).toContain('换成实际下载到的文件名')
     wrap.unmount()
   })
 })

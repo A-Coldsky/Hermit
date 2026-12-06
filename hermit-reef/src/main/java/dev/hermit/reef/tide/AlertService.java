@@ -29,6 +29,12 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class AlertService {
 
+    /**
+     * 突增按 Reef 收到的时间（received_at）落在窗口内统计，Crab 默认每 30 分钟才批量上报一次。
+     * 发生时间早于这个时长（或窗口更长时早于窗口）的补报不计，避免离线后补报的旧失败触发告警。
+     */
+    static final Duration SURGE_MAX_REPORT_DELAY = Duration.ofHours(2);
+
     private final JdbcTemplate jdbc;
     private final TideProperties properties;
     private final Clock clock;
@@ -129,15 +135,18 @@ public class AlertService {
 
     private void considerSurge(ErrorCode errorCode, AlertKind kind, boolean requireQuiet, Instant now,
             List<WebhookNotice> created) {
-        Instant from = now.minus(Duration.ofMinutes(properties.getSurgeWindowMinutes()));
+        Duration window = Duration.ofMinutes(properties.getSurgeWindowMinutes());
+        Instant from = now.minus(window);
+        Instant oldest = now.minus(window.compareTo(SURGE_MAX_REPORT_DELAY) > 0 ? window : SURGE_MAX_REPORT_DELAY);
         List<Surge> surges = jdbc.query(
                 "SELECT conch, COUNT(*) AS cnt FROM hermit_failure_reports "
-                        + "WHERE error_code = ? AND occurred_at >= ? AND occurred_at <= ? "
+                        + "WHERE error_code = ? AND received_at >= ? AND received_at <= ? AND occurred_at >= ? "
                         + "GROUP BY conch HAVING COUNT(*) >= ? ORDER BY conch",
                 (rs, rowNum) -> new Surge(rs.getString("conch"), rs.getLong("cnt")),
                 errorCode.name(),
                 Timestamp.from(from),
                 Timestamp.from(now),
+                Timestamp.from(oldest),
                 properties.getSurgeMinCount());
         for (Surge surge : surges) {
             if (requireQuiet && recentlyChanged(surge.conch(), now)) {

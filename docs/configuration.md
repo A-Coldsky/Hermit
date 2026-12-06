@@ -180,7 +180,7 @@ Tide 配置位于 `hermit.reef.tide`：
 | `regression-delta` | 0.20 |
 | `no-baseline-failure-rate` | 0.50 |
 | `baseline-window-days` | 7 |
-| `surge-window-minutes` / `surge-min-count` | 15 / 10 |
+| `surge-window-minutes` / `surge-min-count` | 15 / 10。按 Reef 收到失败明细的时间（`received_at`）落在最近 `surge-window-minutes` 内计数，不看 Crab 端发生时间；Crab 默认每 `report.interval_seconds`（1800 秒）才批量上报一次，同一批里早发生的失败也会算进去。发生时间早于 2 小时（窗口比 2 小时长时取窗口长度）的补报不计入突增 |
 | `quiet-hours` / `dedup-hours` | 24 / 6 |
 | `webhook-url` | 空。空字符串不推送。非空时协议必须是 `http` 或 `https`；`ftp://` 或没有协议的值拒绝启动，异常信息点名 `hermit.reef.tide.webhook-url` |
 | `evaluate-cron` | `0 */5 * * * *`，每 5 分钟评估 |

@@ -31,6 +31,32 @@ class JwtSecretStoreTest {
     }
 
     @Test
+    void publishDoesNotOverwriteASecretWrittenByAnotherProcess() throws Exception {
+        Path file = directory.resolve("jwt.secret");
+        byte[] winner = new byte[JwtSecretStore.SECRET_LENGTH];
+        winner[0] = 7;
+        Files.write(file, winner);
+        Path temporary = directory.resolve("jwt-late.tmp");
+        Files.write(temporary, new byte[JwtSecretStore.SECRET_LENGTH]);
+
+        assertThat(JwtSecretStore.publish(temporary, file)).isFalse();
+        assertThat(Files.readAllBytes(file)).containsExactly(winner);
+        assertThat(JwtSecretStore.loadOrCreate(file)).containsExactly(winner);
+    }
+
+    @Test
+    void rejectsSymbolicLinkSecret() throws Exception {
+        Path target = directory.resolve("elsewhere");
+        Files.write(target, new byte[JwtSecretStore.SECRET_LENGTH]);
+        Path file = directory.resolve("jwt.secret");
+        Files.createSymbolicLink(file, target);
+
+        assertThatThrownBy(() -> JwtSecretStore.loadOrCreate(file))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("jwt.secret must not be a symbolic link");
+    }
+
+    @Test
     void rejectsSecretWithWrongLengthWithoutEchoingContents() throws Exception {
         Path file = directory.resolve("jwt.secret");
         Files.writeString(file, "short-secret");

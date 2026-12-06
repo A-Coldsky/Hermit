@@ -215,7 +215,8 @@ class RecorderConsoleAndMcpTest {
                     .doesNotContain("LIVE_BODY_TOK")
                     .contains("OA_SESSION=***")
                     .contains("请假审批");
-            JsonNode getStruct = getResult.path("result").path("structuredContent");
+            assertThat(getResult.path("result").has("structuredContent")).isFalse();
+            JsonNode getStruct = ApiJson.tree(getResult.path("result").path("content").get(0).path("text").asText());
             assertThat(getStruct.path("untrusted").asBoolean()).isTrue();
             assertThat(getStruct.path("next").asText()).contains("hermit_dev__guide").contains("hermit_dev__validate");
 
@@ -371,7 +372,8 @@ class RecorderConsoleAndMcpTest {
             String session = mcpInit(base, fullKey.plaintext());
             JsonNode detail = mcpCall(base, fullKey.plaintext(), session, "tools/call",
                     Map.of("name", "hermit_dev__capture_get", "arguments", Map.of("captureId", captureId)));
-            JsonNode detailEntries = detail.path("result").path("structuredContent").path("entries");
+            JsonNode detailEntries = ApiJson.tree(detail.path("result").path("content").get(0).path("text").asText())
+                    .path("entries");
             assertThat(detailEntries).hasSize(3);
             // Hop 2 (/do-login 302) owns Set-Cookie, hop 3 (/api/me 200) sends Cookie and gets boolean cookieSeen=true.
             JsonNode meEntry = detailEntries.get(2);

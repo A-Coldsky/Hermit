@@ -435,6 +435,29 @@ class ReportIngestTest {
                 .andReturn();
     }
 
+    @Test
+    void countValuesAndHourStartHaveUpperBounds() throws Exception {
+        long calls = ReportRules.MAX_HOURLY_CALLS;
+        long millis = ReportRules.MAX_MILLIS;
+        Instant now = clock.instant();
+        Instant latestHour = now.plus(ReportRules.MAX_HOUR_AHEAD);
+        expectStatus(batch(List.of(), List.of(count(4_000_000_000_000_000_000L, 0, 10, 20)), List.of()), 422);
+        expectStatus(batch(List.of(), List.of(count(calls + 1, 0, 10, 20)), List.of()), 422);
+        expectStatus(batch(List.of(), List.of(count(0, calls + 1, 10, 20)), List.of()), 422);
+        expectStatus(batch(List.of(), List.of(count(1, 0, millis + 1, 20)), List.of()), 422);
+        expectStatus(batch(List.of(), List.of(count(1, 0, 10, Long.MAX_VALUE)), List.of()), 422);
+        expectStatus(batch(List.of(), List.of(new CountReport("legacy_oa", "1.0.0", "list_todo",
+                latestHour.plusSeconds(3600), 1, 0, 1, 1)), List.of()), 422);
+        expectStatus(batch(List.of(), List.of(new CountReport("legacy_oa", "1.0.0", "list_todo",
+                now.plus(java.time.Duration.ofDays(3650)), 1, 0, 1, 1)), List.of()), 422);
+        assertThat(count("hermit_hourly_counts")).isZero();
+
+        expectStatus(batch(List.of(), List.of(count(calls, calls, millis, millis)), List.of()), 200);
+        expectStatus(batch(List.of(), List.of(new CountReport("legacy_oa", "1.0.0", "list_todo",
+                latestHour, 1, 0, 1, 1)), List.of()), 200);
+        assertThat(count("hermit_hourly_counts")).isEqualTo(2);
+    }
+
     private void postBytes(byte[] body, int status) throws Exception {
         mockMvc.perform(agent(post("/agent/reports"))
                         .contentType(MediaType.APPLICATION_JSON)

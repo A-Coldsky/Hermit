@@ -161,6 +161,43 @@ class IssueReportAndStoreMetricsTest {
     }
 
     @Test
+    void oversizedHourlyCountsDoNotBreakTheCatalog() throws Exception {
+        uploadAndPublish("oa", "1.0.0", adminJwt);
+        Instant hour = clock.instant().truncatedTo(ChronoUnit.HOURS);
+        jdbc.update(
+                "INSERT INTO hermit_hourly_counts "
+                        + "(conch, conch_version, action, hour_start, instance_id, success, failure, avg_millis, p95_millis) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "oa", "1.0.0", "list_tasks", Timestamp.from(hour), INSTANCE_A,
+                4_000_000_000_000_000_000L, 6_000_000_000_000_000_000L, 10, 20);
+
+        mockMvc.perform(get("/api/admin/conches")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + bystanderJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].calls7d").value(Long.MAX_VALUE))
+                .andExpect(jsonPath("$.data[0].failures7d").value(6_000_000_000_000_000_000L));
+        mockMvc.perform(get("/api/admin/conches/oa")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + bystanderJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.calls7d").value(Long.MAX_VALUE))
+                .andExpect(jsonPath("$.data.failures7d").value(6_000_000_000_000_000_000L));
+    }
+
+    @Test
+    void issueReportPageThatOverflowsTheOffsetIsInvalidInput() throws Exception {
+        mockMvc.perform(get("/api/admin/issue-reports?page=21474838&limit=100")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + bystanderJwt))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_INPUT"));
+        mockMvc.perform(get("/api/admin/issue-reports?page=2147483647&limit=1")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + bystanderJwt))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/admin/issue-reports?page=0&limit=20")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + bystanderJwt))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     void issueReportLifecycleSanitizationDeduplicationAndPermissions() throws Exception {
         // Maintainer submits oa 1.0.0 and admin approves & publishes it -> maintainer becomes conch maintainer.
         MockMultipartFile file = new MockMultipartFile(

@@ -5,7 +5,6 @@ import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.SecureRandom;
@@ -33,6 +32,9 @@ public class JwtSecretStore {
     static byte[] loadOrCreate(Path file) {
         try {
             Files.createDirectories(file.getParent());
+            if (Files.isSymbolicLink(file)) {
+                throw new IllegalStateException("jwt.secret must not be a symbolic link");
+            }
             if (Files.exists(file)) {
                 restrict(file);
                 return readRequired(file);
@@ -47,9 +49,7 @@ public class JwtSecretStore {
             try {
                 Files.write(temporary, generated);
                 restrict(temporary);
-                try {
-                    Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE);
-                } catch (FileAlreadyExistsException ex) {
+                if (!publish(temporary, file)) {
                     return readRequired(file);
                 }
                 restrict(file);
@@ -59,6 +59,16 @@ public class JwtSecretStore {
             }
         } catch (IOException ex) {
             throw new IllegalStateException("Could not initialize jwt.secret", ex);
+        }
+    }
+
+    /** 硬链接发布不覆盖已有文件；另一进程抢先写好时返回 false，由调用方读回它的密钥。 */
+    static boolean publish(Path temporary, Path file) throws IOException {
+        try {
+            Files.createLink(file, temporary);
+            return true;
+        } catch (FileAlreadyExistsException ex) {
+            return false;
         }
     }
 

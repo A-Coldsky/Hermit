@@ -5,6 +5,8 @@ import dev.hermit.common.report.FailureReport;
 import dev.hermit.common.report.ReportBatch;
 import dev.hermit.common.report.RollbackEvent;
 import dev.hermit.common.version.SemVer;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.regex.Pattern;
 
 /**
@@ -24,11 +26,17 @@ final class ReportRules {
     private static final int MAX_VERSION = 64;
     private static final int MAX_STEP_TYPE = 64;
     private static final int MAX_REASON = 1024;
+    /** 单个实例、单个能力一小时内的成功或失败次数上限，远高于真实流量，防止汇总时 BIGINT 溢出。 */
+    static final long MAX_HOURLY_CALLS = 1_000_000_000L;
+    /** 平均与 P95 耗时上限（毫秒），一天。 */
+    static final long MAX_MILLIS = 86_400_000L;
+    /** 允许 Crab 时钟比 Reef 快的幅度；hourStart 晚于 Reef 当前时间加这个值时拒绝。 */
+    static final Duration MAX_HOUR_AHEAD = Duration.ofDays(1);
 
     private ReportRules() {
     }
 
-    static void check(ReportBatch batch, String instanceHeader) {
+    static void check(ReportBatch batch, String instanceHeader, Instant now) {
         if (batch.failures().size() > MAX_FAILURES
                 || batch.counts().size() > MAX_COUNTS
                 || batch.events().size() > MAX_EVENTS) {
@@ -52,7 +60,11 @@ final class ReportRules {
             requireName(count.conch());
             requireName(count.action());
             requireVersion(count.conchVersion());
-            if (count.success() < 0 || count.failure() < 0 || count.avgMillis() < 0 || count.p95Millis() < 0) {
+            if (!within(count.success(), MAX_HOURLY_CALLS) || !within(count.failure(), MAX_HOURLY_CALLS)
+                    || !within(count.avgMillis(), MAX_MILLIS) || !within(count.p95Millis(), MAX_MILLIS)) {
+                throw TideErrors.unprocessable();
+            }
+            if (count.hourStart().isAfter(now.plus(MAX_HOUR_AHEAD))) {
                 throw TideErrors.unprocessable();
             }
         }
@@ -85,6 +97,10 @@ final class ReportRules {
         if (!parsed.toString().equals(version)) {
             throw TideErrors.unprocessable();
         }
+    }
+
+    private static boolean within(long value, long max) {
+        return value >= 0 && value <= max;
     }
 
     private static int length(String value) {

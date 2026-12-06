@@ -282,13 +282,42 @@ class AlertEvaluationTest {
 
         jdbc.update("DELETE FROM hermit_alerts");
         jdbc.update("DELETE FROM hermit_failure_reports");
-        failures(CONCH, "RULE_MISMATCH", 10, clock.instant().minus(Duration.ofMinutes(15)).minusSeconds(1));
+        Instant justOutside = clock.instant().minus(Duration.ofMinutes(15)).minusSeconds(1);
+        failures(CONCH, "RULE_MISMATCH", 10, justOutside, justOutside);
         alertService.evaluate();
         assertThat(alertCount(AlertKind.RULE_MISMATCH_SURGE)).isZero();
 
-        failures(CONCH, "UPSTREAM_ERROR", 10, clock.instant().minus(Duration.ofHours(1)));
+        failures(CONCH, "UPSTREAM_ERROR", 10, clock.instant().minus(Duration.ofHours(1)),
+                clock.instant().minus(Duration.ofHours(1)));
         alertService.evaluate();
         assertThat(alertCount(AlertKind.UPSTREAM_ERROR_SURGE)).isZero();
+
+        Instant boundary = clock.instant().minus(Duration.ofMinutes(15));
+        failures("edge_app", "UPSTREAM_ERROR", 10, boundary, boundary);
+        alertService.evaluate();
+        assertThat(alertCount(AlertKind.UPSTREAM_ERROR_SURGE)).isEqualTo(1);
+    }
+
+    @Test
+    void surgeCountsABatchByArrivalSoFailuresFromEarlyInTheCrabReportCycleAreNotLost() {
+        // Crab 默认每 30 分钟批量上报一次：这批 20 分钟前发生的失败刚刚到达 Reef。
+        failures(CONCH, "RULE_MISMATCH", 10, clock.instant().minus(Duration.ofMinutes(20)));
+        failures("other_app", "UPSTREAM_ERROR", 10, clock.instant().minus(Duration.ofMinutes(29)));
+        alertService.evaluate();
+        assertThat(alertCount(AlertKind.RULE_MISMATCH_SURGE)).isEqualTo(1);
+        assertThat(alertCount(AlertKind.UPSTREAM_ERROR_SURGE)).isEqualTo(1);
+    }
+
+    @Test
+    void lateBackfillOlderThanTheMaximumReportDelayDoesNotOpenASurge() {
+        Instant old = clock.instant().minus(AlertService.SURGE_MAX_REPORT_DELAY).minusSeconds(1);
+        failures(CONCH, "UPSTREAM_ERROR", 10, old);
+        alertService.evaluate();
+        assertThat(alertCount(AlertKind.UPSTREAM_ERROR_SURGE)).isZero();
+
+        failures(CONCH, "UPSTREAM_ERROR", 10, clock.instant().minus(AlertService.SURGE_MAX_REPORT_DELAY));
+        alertService.evaluate();
+        assertThat(alertCount(AlertKind.UPSTREAM_ERROR_SURGE)).isEqualTo(1);
     }
 
     @Test
@@ -534,13 +563,17 @@ class AlertEvaluationTest {
     }
 
     private void failures(String conch, String errorCode, int count, Instant occurredAt) {
+        failures(conch, errorCode, count, occurredAt, clock.instant());
+    }
+
+    private void failures(String conch, String errorCode, int count, Instant occurredAt, Instant receivedAt) {
         for (int i = 0; i < count; i++) {
             traceSeq++;
             jdbc.update(
                     "INSERT INTO hermit_failure_reports (received_at, instance_id, crab_version, trace_id, conch, "
                             + "conch_version, action, step_index, step_type, error_code, summary, occurred_at) "
                             + "VALUES (?, ?, '1.2.3', ?, ?, '1.0.0', 'list_todo', 1, 'extract', ?, 's', ?)",
-                    Timestamp.from(clock.instant()),
+                    Timestamp.from(receivedAt),
                     INSTANCE,
                     errorCode + "-" + traceSeq,
                     conch,

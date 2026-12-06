@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -25,9 +26,13 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AdminUsers {
 
+    /** 用户名出现在管理接口路径里；排除 / ; % 空白等会被路径解析或防火墙拒绝的字符。 */
+    static final Pattern USERNAME = Pattern.compile("^[\\p{L}\\p{N}_][\\p{L}\\p{N}._@-]{0,127}$");
+
     public static final String LAST_ENABLED_ADMIN = "至少要保留一个启用中的管理员";
     public static final String CANNOT_CHANGE_SELF = "不能修改自己的角色或禁用自己";
     public static final String USERNAME_EXISTS = "用户名已存在";
+    public static final String USERNAME_INVALID = "用户名只能包含字母、数字和 . _ @ -，以字母、数字或下划线开头，最长 128 个字符";
     public static final String CANNOT_RESET_OWN_PASSWORD = "不能重置自己的密码，请用右上角「修改密码」";
     public static final String OLD_PASSWORD_MISMATCH = "当前密码不正确";
 
@@ -82,6 +87,9 @@ public class AdminUsers {
     public UserSummary create(String actor, String username, String password, AdminRole role) {
         if (role == null) {
             throw ApiException.invalidInput();
+        }
+        if (username == null || !USERNAME.matcher(username).matches()) {
+            throw new ApiException(400, ReefErrorCode.INVALID_INPUT, USERNAME_INVALID);
         }
         if (find(username) != null) {
             throw conflict(USERNAME_EXISTS);

@@ -154,8 +154,11 @@ public class IssueReportService {
         String statusFilter = normalizeStatusFilter(status);
         int safePage = Math.max(1, page);
         int safeLimit = limit <= 0 ? DEFAULT_LIMIT : Math.min(limit, MAX_LIMIT);
-        int offset = (safePage - 1) * safeLimit;
-        List<IssueReportRow> rows = repository.list(conchFilter, statusFilter, safeLimit, offset);
+        long offset = (long) (safePage - 1) * safeLimit;
+        if (offset > Integer.MAX_VALUE) {
+            throw ApiException.invalidInput();
+        }
+        List<IssueReportRow> rows = repository.list(conchFilter, statusFilter, safeLimit, (int) offset);
         long total = repository.count(conchFilter, statusFilter);
         long openCount = conchFilter == null ? repository.countOpen() : repository.countOpen(conchFilter);
         Map<String, Boolean> maintainerCache = new HashMap<>();

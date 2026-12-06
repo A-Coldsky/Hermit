@@ -1,5 +1,8 @@
 package dev.hermit.reef.conch;
 
+import java.math.BigDecimal;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.HashMap;
@@ -226,10 +229,10 @@ class ConchRepository {
     Map<String, CallStats7d> callStatsSince(Instant since) {
         Map<String, CallStats7d> stats = new HashMap<>();
         jdbc.query(
-                "SELECT conch, COALESCE(SUM(success + failure), 0) AS calls, COALESCE(SUM(failure), 0) AS failures "
-                        + "FROM hermit_hourly_counts WHERE hour_start >= ? GROUP BY conch",
+                "SELECT conch, " + CALL_STATS_COLUMNS
+                        + " FROM hermit_hourly_counts WHERE hour_start >= ? GROUP BY conch",
                 rs -> {
-                    stats.put(rs.getString("conch"), new CallStats7d(rs.getLong("calls"), rs.getLong("failures")));
+                    stats.put(rs.getString("conch"), callStats(rs));
                 },
                 Timestamp.from(since));
         return stats;
@@ -237,12 +240,25 @@ class ConchRepository {
 
     CallStats7d callStatsSince(String conch, Instant since) {
         List<CallStats7d> rows = jdbc.query(
-                "SELECT COALESCE(SUM(success + failure), 0) AS calls, COALESCE(SUM(failure), 0) AS failures "
-                        + "FROM hermit_hourly_counts WHERE conch = ? AND hour_start >= ?",
-                (rs, rowNum) -> new CallStats7d(rs.getLong("calls"), rs.getLong("failures")),
+                "SELECT " + CALL_STATS_COLUMNS + " FROM hermit_hourly_counts WHERE conch = ? AND hour_start >= ?",
+                (rs, rowNum) -> callStats(rs),
                 conch,
                 Timestamp.from(since));
         return rows.isEmpty() ? CallStats7d.ZERO : rows.get(0);
+    }
+
+    /** 分别求和再在 Java 侧相加，并按 long 上限截断，避免单行 success + failure 在 SQL 里溢出 BIGINT。 */
+    private static final String CALL_STATS_COLUMNS =
+            "COALESCE(SUM(success), 0) AS successes, COALESCE(SUM(failure), 0) AS failures";
+
+    private static CallStats7d callStats(ResultSet rs) throws SQLException {
+        BigDecimal successes = rs.getBigDecimal("successes");
+        BigDecimal failures = rs.getBigDecimal("failures");
+        return new CallStats7d(saturated(successes.add(failures)), saturated(failures));
+    }
+
+    private static long saturated(BigDecimal value) {
+        return value.min(BigDecimal.valueOf(Long.MAX_VALUE)).longValue();
     }
 
     /**

@@ -94,7 +94,11 @@ class TidePropertiesTest {
             "example.com/hook",
             "//hooks.example/hook",
             "file:///tmp/hook",
-            "/alerts"
+            "/alerts",
+            "https://",
+            "https://bad host/hook",
+            "http://:80/x",
+            "https:///hook"
     })
     void webhookWithoutHttpOrHttpsFailsStartup(String url) {
         runner.withPropertyValues("hermit.reef.tide.webhook-url=" + url).run(context -> {
@@ -108,7 +112,6 @@ class TidePropertiesTest {
 
     @ParameterizedTest
     @ValueSource(strings = {
-            "https://",
             "https://hooks.example/tide",
             "http://hooks.example/tide",
             "HTTPS://hooks.example/tide",

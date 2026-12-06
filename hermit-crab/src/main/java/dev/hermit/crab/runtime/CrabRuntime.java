@@ -32,6 +32,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.logging.Logger;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import dev.hermit.common.error.ErrorCode;
@@ -2526,6 +2527,9 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         return submitted;
     }
 
+    private static final Pattern ISSUE_PATH_SESSION_PARAM = Pattern.compile(
+            "(?i)(;(?:jsessionid|phpsessid|aspsessionid|sid|sessionid)=)([^;/?#]+)");
+
     private static String sanitizeIssueStepPath(String rawPath) {
         if (rawPath == null || rawPath.isBlank()) {
             return null;
@@ -2539,6 +2543,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         if (f >= 0) {
             value = value.substring(0, f);
         }
+        value = ISSUE_PATH_SESSION_PARAM.matcher(value).replaceAll("$1***");
         if (value.isBlank()) {
             return null;
         }

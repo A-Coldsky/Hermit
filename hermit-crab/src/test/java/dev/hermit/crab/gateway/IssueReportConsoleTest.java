@@ -102,7 +102,10 @@ class IssueReportConsoleTest {
                                 312L,
                                 "secret_api_key_id",
                                 CallChannel.MCP),
-                        List.of(new StepLog(0, "request", 180L, "GET", "/api/todo?token=supersecret#top", 200, 0)));
+                        List.of(
+                                new StepLog(0, "request", 180L, "GET", "/api/todo?token=supersecret#top", 200, 0),
+                                new StepLog(1, "request", 90L, "GET",
+                                        "/oa/list.do;jsessionid=Free-QQQQ-7777;foo=bar?x=1#frag", 500, 0)));
 
                 // Seed a successful OFFICIAL call and a failed LOCAL call.
                 server.runtime.callLogs().append(
@@ -155,10 +158,13 @@ class IssueReportConsoleTest {
                 assertThat(pData.path("payload").path("conch").asText()).isEqualTo("legacy_oa");
                 assertThat(pData.path("payload").path("errorCode").asText()).isEqualTo("RULE_MISMATCH");
                 assertThat(pData.path("payload").path("steps").get(0).path("path").asText()).isEqualTo("/api/todo");
+                assertThat(pData.path("payload").path("steps").get(1).path("path").asText())
+                        .isEqualTo("/oa/list.do;jsessionid=***;foo=bar");
                 assertThat(preview.body())
                         .doesNotContain("secret_account_alice")
                         .doesNotContain("secret_api_key_id")
-                        .doesNotContain("supersecret");
+                        .doesNotContain("supersecret")
+                        .doesNotContain("Free-QQQQ-7777");
 
                 // 3. Successful call & local call are marked ineligible.
                 TestServer.Reply okPreview = server.console("GET", "/console/api/calls/trace-ok-001/issue-preview", null, true);
@@ -188,7 +194,9 @@ class IssueReportConsoleTest {
                         .contains("trace-fail-001")
                         .contains("今天 OA 改版了")
                         .contains("/api/todo")
+                        .contains("/oa/list.do;jsessionid=***;foo=bar")
                         .doesNotContain("supersecret")
+                        .doesNotContain("Free-QQQQ-7777")
                         .doesNotContain("secret_account_alice")
                         .doesNotContain("secret_api_key_id");
 

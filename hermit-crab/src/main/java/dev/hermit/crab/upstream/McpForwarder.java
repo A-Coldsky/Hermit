@@ -12,8 +12,10 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import dev.hermit.common.error.ErrorCode;
 import dev.hermit.crab.http.HttpMessageLimits;
@@ -39,6 +41,7 @@ import dev.hermit.crab.secure.Redactor;
 import dev.hermit.crab.store.CredentialVault;
 import dev.hermit.crab.store.DevTraceStore;
 import dev.hermit.crab.store.Origin;
+import io.modelcontextprotocol.spec.McpSchema;
 
 /**
  * {@code driver: mcp} 的执行器。权限、停用、审计和幂等仍在 {@code Invoker}。
@@ -65,6 +68,8 @@ public final class McpForwarder implements ConchExecutor, AutoCloseable {
     private static final String INPUT_VALIDATION = "Input validation error:";
     private static final int MESSAGE_LIMIT = 500;
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper MCP_CONTENT = new ObjectMapper()
+            .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 
     private final McpUpstreamSessions sessions;
     private final McpOAuth oauth;
@@ -508,10 +513,10 @@ public final class McpForwarder implements ConchExecutor, AutoCloseable {
         }
         String text = firstText(content);
         if (text.startsWith(INPUT_VALIDATION)) {
-            return logged(request, doc, tool, started, 200, false, null, ErrorCode.INVALID_INPUT, clip(text), null);
+            return logged(request, doc, tool, started, 200, false, null, ErrorCode.INVALID_INPUT, text, null);
         }
         McpCallPayload payload = new McpCallPayload(content, structured, true);
-        String messageText = text.isBlank() ? TOOL_FAILED : clip(text);
+        String messageText = text.isBlank() ? TOOL_FAILED : text;
         return logged(request, doc, tool, started, 200, false, payload, ErrorCode.UPSTREAM_ERROR, messageText, "mcp_tool_error");
     }
 
@@ -653,12 +658,14 @@ public final class McpForwarder implements ConchExecutor, AutoCloseable {
                     payload.structuredContent() == null ? null : OutputMask.apply(payload.structuredContent(), redactor),
                     payload.upstreamToolError());
         }
+        // 先打码再截断，避免秘密正好压在 500 字上留下前半段。
+        String visible = clip(redactor.redact(message));
         ExecutionError error = success ? null : new ExecutionError(
                 code,
-                redactor.redact(clip(message)),
+                visible,
                 failedType == null ? null : 0,
                 failedType == null ? null : redactor.redact(failedType),
-                redactor.redact(clip(message)));
+                visible);
         String version = doc == null ? null : doc.version().toString();
         return new ExecutionResult(
                 success,
@@ -781,9 +788,31 @@ public final class McpForwarder implements ConchExecutor, AutoCloseable {
             return items;
         }
         for (JsonNode item : node) {
-            items.add(JSON.convertValue(item, Object.class));
+            if (item == null || item.isNull()) {
+                continue;
+            }
+            items.add(JSON.convertValue(standardBlock(item), Object.class));
         }
         return items;
+    }
+
+    /**
+     * MCP 入口要把 content 转成 SDK 的 {@code Content}。转不了的块（未知 type、缺 type、不是对象）改成一段
+     * text，内容是原块的 JSON（字符串块直接用原文），HTTP 和 MCP 两个入口拿到同一份结果。
+     */
+    private static JsonNode standardBlock(JsonNode item) {
+        if (item.isObject()) {
+            try {
+                MCP_CONTENT.convertValue(item, McpSchema.Content.class);
+                return item;
+            } catch (IllegalArgumentException ex) {
+                // 落到下面转成文本。
+            }
+        }
+        ObjectNode text = JSON.createObjectNode();
+        text.put("type", "text");
+        text.put("text", item.isTextual() ? item.asText() : item.toString());
+        return text;
     }
 
     private static String firstText(List<Object> content) {

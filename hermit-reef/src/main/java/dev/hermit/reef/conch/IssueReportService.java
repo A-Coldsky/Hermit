@@ -288,7 +288,10 @@ public class IssueReportService {
         return List.copyOf(sanitized);
     }
 
-    /** 兜底剥离 query 和 fragment，即使客户端发来带参数的路径也绝不入库。 */
+    private static final Pattern PATH_SESSION_PARAM = Pattern.compile(
+            "(?i)(;(?:jsessionid|phpsessid|aspsessionid|sid|sessionid)=)([^;/?#]+)");
+
+    /** 兜底剥离 query 和 fragment，并对 ;jsessionid 等路径会话参数打码，即使客户端发来带参数的路径也绝不原样入库。 */
     private static String sanitizePath(String rawPath) {
         if (rawPath == null || rawPath.isBlank()) {
             return null;
@@ -308,6 +311,7 @@ public class IssueReportService {
         if (hasForbiddenControl(value, false)) {
             throw invalid("步骤路径包含非法字符");
         }
+        value = PATH_SESSION_PARAM.matcher(value).replaceAll("$1***");
         if (value.length() > MAX_STEP_PATH_LENGTH) {
             value = value.substring(0, MAX_STEP_PATH_LENGTH);
         }

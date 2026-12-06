@@ -202,6 +202,14 @@ class IssueReportAndStoreMetricsTest {
                                 "method", "get",
                                 "path", "/api/tasks?secret=leak123#frag",
                                 "status", 200,
+                                "extractCount", 0),
+                        Map.of(
+                                "index", 1,
+                                "type", "request",
+                                "durationMillis", 80,
+                                "method", "get",
+                                "path", "/oa/list.do;JSESSIONID=RawSess-9999;sid=S-8888?k=v#h",
+                                "status", 500,
                                 "extractCount", 0))),
                 Map.entry("userNote", "今天 OA 更新了前端，接口结构好像变了"),
                 Map.entry("occurredAt", clock.instant().minus(5, ChronoUnit.MINUTES).toString()));
@@ -257,6 +265,8 @@ class IssueReportAndStoreMetricsTest {
                 .andExpect(jsonPath("$.data.total").value(2))
                 .andExpect(jsonPath("$.data.openCount").value(2))
                 .andExpect(jsonPath("$.data.items[?(@.id == " + reportId + ")].steps[0].path").value("/api/tasks"))
+                .andExpect(jsonPath("$.data.items[?(@.id == " + reportId + ")].steps[1].path")
+                        .value("/oa/list.do;JSESSIONID=***;sid=***"))
                 .andExpect(jsonPath("$.data.items[?(@.id == " + reportId + ")].steps[0].method").value("GET"))
                 .andExpect(jsonPath("$.data.items[?(@.id == " + reportId + ")].reporterUsername").value("reporter"))
                 .andExpect(jsonPath("$.data.items[?(@.id == " + reportId + ")].canManage").value(false));

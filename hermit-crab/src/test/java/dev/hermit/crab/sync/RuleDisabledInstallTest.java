@@ -493,6 +493,10 @@ class RuleDisabledInstallTest {
                 HttpResponse<String> created = send(
                         http, server.port(), "POST", "/console/api/conches/legacy_oa/accounts", "{\"name\":\"ada\"}");
                 assertThat(created.statusCode()).as(created.body()).isEqualTo(200);
+                HttpResponse<String> creds = send(
+                        http, server.port(), "PUT", "/console/api/conches/legacy_oa/accounts/ada/credentials",
+                        "{\"username\":\"ada\",\"password\":\"secret\"}");
+                assertThat(creds.statusCode()).as(creds.body()).isEqualTo(200);
             }
             Files.write(new CrabPaths(home).conches().resolve("legacy_oa/1.0.1/package.zip"),
                     ConchPackage.write(blocked("1.0.1").getBytes(StandardCharsets.UTF_8), reef.keys().getPrivate()));

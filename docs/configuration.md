@@ -13,7 +13,7 @@
 | `reef.public_key` | 空 | PEM 文本或文件路径；相对路径基于 HERMIT_HOME；已安装正式规则也需要公钥验证 |
 | `server.host` | `127.0.0.1` | HTTP 监听地址，改为其他地址前确认访问边界 |
 | `server.port` | `7777` | 0–65535；0 分配随机端口，主要用于测试 |
-| `server.public_url` | 空 | 可选，文件暂存区下载链接与一次性免 Key 上传页的前缀（如 `https://crab.example.com`），只接受 `http` 或 `https` 地址，不能含用户信息、查询串或片段，末尾斜杠自动去掉；不写时使用请求里受信任的 `Host` |
+| `server.public_url` | 空 | 可选，文件暂存区下载链接、一次性免 Key 上传页与 `/openapi.json` `servers` 的前缀（如 `https://crab.example.com`），只接受 `http` 或 `https` 地址，不能含用户信息、查询串或片段，末尾斜杠自动去掉；不写时使用请求里受信任的 `Host`（监听 `0.0.0.0` 或 `::` 且未命中受信任 `Host` 时 `/openapi.json` 省略 `servers`） |
 | `sync.interval_seconds` | `300` | 正整数，周期同步；启动另有一次异步同步 |
 | `report.enabled` | `true` | 是否记录/发送运行上报；关闭不影响本地调用日志。控制台 `PUT /console/api/reports/settings` 写在 H2，覆盖这里的值 |
 | `report.interval_seconds` | `1800` | 整数，最小 60；小于 60 拒绝加载。发送失败还有退避。控制台设置同样至少 60 秒，并覆盖这里的值。已经写在 config.yml 或 schema 13 里的间隔保持原值 |
@@ -77,7 +77,7 @@ tls:
   ca_dir: trust/ca
 ```
 
-Crab 位于容器或反向代理后面、调用方看到的地址与监听地址不一致时，可取消注释并填写 `server.public_url`。`files` 段落为可选配置：当 H2 `file_stage_settings` 尚无记录时使用 `config.yml` 中的 `ttl_seconds` / `max_file_bytes` / `max_total_bytes`；在控制台「文件暂存区」页热修改并落库后，控制台设置优先于 `config.yml`（与 `report` 段落模型一致）。
+Crab 位于容器或反向代理后面、调用方看到的地址与监听地址不一致时，可取消注释并填写 `server.public_url`（同时作用于文件暂存区链接与 `/openapi.json` 的 `servers`）。`files` 段落为可选配置：当 H2 `file_stage_settings` 尚无记录时使用 `config.yml` 中的 `ttl_seconds` / `max_file_bytes` / `max_total_bytes`；在控制台「文件暂存区」页热修改并落库后，控制台设置优先于 `config.yml`（与 `report` 段落模型一致）。
 
 此例的 disabled 项是路径格式示意，示例 Conch 中不包含 submit_leave。别名仍使用相同的 API Key、账号和能力权限；重启后读取新别名。
 

@@ -1,7 +1,7 @@
 import { flushPromises } from '@vue/test-utils'
 import { ElMessageBox } from 'element-plus'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mountPage } from './helpers'
+import { deferred, mountPage } from './helpers'
 
 const crab = vi.hoisted(() => ({
   recorderStatus: vi.fn(),
@@ -42,6 +42,16 @@ function statusBase(over: Record<string, unknown> = {}) {
     ],
     snapshots: [],
     ...over,
+  }
+}
+
+function detailOf(id: string) {
+  return {
+    id, index: 1, startedAt: '2026-11-24T12:00:00Z', durationMs: 1, method: 'GET', url: `https://oa.corp.local/${id}`,
+    origin: 'https://oa.corp.local', path: `/${id}`, resourceType: 'XHR', staticAsset: false, status: 200, statusText: 'OK',
+    mimeType: 'application/json', redirectTo: null, binary: false, contentDisposition: null, responseBytes: 0, errorText: null,
+    hasRequestBody: false, hasResponseBody: false, requestHeaders: [], requestBody: null, requestBodyTruncated: false,
+    responseHeaders: [], responseBody: null, responseBodyTruncated: false,
   }
 }
 
@@ -263,6 +273,101 @@ describe('Crab 浏览器录制页面', () => {
       ignoreCertErrors: true,
     })
 
+    wrapper.unmount()
+  })
+
+  it('F4: 卸载后才返回 RECORDING 的读取不再起轮询', async () => {
+    const pending = deferred<ReturnType<typeof statusBase>>()
+    crab.recorderStatus.mockReturnValueOnce(pending.promise)
+    const wrapper = await mountPage(RecorderView)
+    wrapper.unmount()
+    vi.useFakeTimers()
+    try {
+      crab.recorderStatus.mockResolvedValue(statusBase({ state: 'RECORDING', sessionId: 'rec_1' }))
+      pending.resolve(statusBase({ state: 'RECORDING', sessionId: 'rec_1' }))
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(crab.recorderStatus).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('F4: 停止、清空之前发出的轮询晚到时不覆盖新的状态和列表', async () => {
+    const recording = statusBase({ state: 'RECORDING', sessionId: 'rec_1', browserConnected: true })
+    crab.recorderStatus.mockResolvedValue(recording)
+    const wrapper = await mountPage(RecorderView)
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      status: { state: string } | null
+      entries: { id: string }[]
+      refreshQuietly: () => Promise<void>
+      stopRecording: () => Promise<void>
+      clearSession: () => Promise<void>
+    }
+
+    // 停止前的轮询晚于停止返回 RECORDING：界面不能退回「录制中」。
+    const slowStatus = deferred<typeof recording>()
+    crab.recorderStatus.mockReturnValueOnce(slowStatus.promise)
+    const poll = vm.refreshQuietly()
+    crab.recorderStop.mockResolvedValue(statusBase({ state: 'STOPPED', sessionId: 'rec_1', totalEntries: 1, businessEntries: 1 }))
+    crab.recorderEntries.mockResolvedValue({ entries: [detailOf('e1')] })
+    await vm.stopRecording()
+    await flushPromises()
+    expect(vm.status?.state).toBe('STOPPED')
+    slowStatus.resolve(recording)
+    await poll
+    await flushPromises()
+    expect(vm.status?.state).toBe('STOPPED')
+
+    // 清空前的轮询的列表晚到：清空后不能写回旧列表。
+    crab.recorderStatus.mockResolvedValueOnce(statusBase({ state: 'STOPPED', sessionId: 'rec_1' }))
+    const slowEntries = deferred<{ entries: ReturnType<typeof detailOf>[] }>()
+    crab.recorderEntries.mockReturnValueOnce(slowEntries.promise)
+    const poll2 = vm.refreshQuietly()
+    await flushPromises()
+    crab.recorderClearSession.mockResolvedValue(statusBase())
+    await vm.clearSession()
+    await flushPromises()
+    slowEntries.resolve({ entries: [detailOf('old')] })
+    await poll2
+    await flushPromises()
+    expect(vm.status?.state).toBe('IDLE')
+    expect(vm.entries).toEqual([])
+    wrapper.unmount()
+  })
+
+  it('F4: 先点 A 再点 B 的详情，A 晚到不覆盖 B，A 失败也不关掉抽屉', async () => {
+    const wrapper = await mountPage(RecorderView)
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      detail: { id: string } | null
+      detailOpen: boolean
+      detailLoading: boolean
+      openDetail: (row: { id: string }) => Promise<void>
+    }
+    const a = deferred<ReturnType<typeof detailOf>>()
+    const b = deferred<ReturnType<typeof detailOf>>()
+    crab.recorderEntry.mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise)
+    const first = vm.openDetail({ id: 'e1' })
+    const second = vm.openDetail({ id: 'e2' })
+    b.resolve(detailOf('e2'))
+    await second
+    expect(vm.detailLoading).toBe(false)
+    a.resolve(detailOf('e1'))
+    await first
+    expect(vm.detail?.id).toBe('e2')
+
+    let failA!: (reason: unknown) => void
+    crab.recorderEntry
+      .mockReturnValueOnce(new Promise((_, reject) => { failA = reject }))
+      .mockResolvedValueOnce(detailOf('e4'))
+    const third = vm.openDetail({ id: 'e3' })
+    await vm.openDetail({ id: 'e4' })
+    failA(new Error('boom'))
+    await third.catch(() => undefined)
+    await flushPromises()
+    expect(vm.detailOpen).toBe(true)
+    expect(vm.detail?.id).toBe('e4')
     wrapper.unmount()
   })
 })

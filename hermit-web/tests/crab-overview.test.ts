@@ -1,5 +1,7 @@
 import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../shared/http'
+import { notifyReefChanged } from '../apps/crab-console/src/reef-guide'
 import { deferred, mountPage } from './helpers'
 
 const crab = vi.hoisted(() => ({
@@ -276,5 +278,28 @@ describe('Crab 概览', () => {
     expect(wrapper.find('[data-test="updatable"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('corp_sso v1.2.0')
     expect(wrapper.text()).not.toContain('去更新')
+  })
+
+  it('F3: 断开 Reef 后清掉旧连接的同步结果、同步周期和 Crab 升级提示', async () => {
+    crab.syncStatus.mockResolvedValue({
+      report: report({}),
+      latestCrab: { latestVersion: '9.9.9', downloadUrl: null },
+      intervalSeconds: 300,
+    })
+    const wrapper = await mountPage(OverviewView)
+    await flushPromises()
+    expect(wrapper.text()).toContain('已是最新')
+    expect(wrapper.text()).toContain('每 5 分钟自动同步一次')
+    expect(wrapper.text()).toContain('9.9.9')
+
+    crab.syncStatus.mockRejectedValue(new ApiError(409, 'NOT_CONFIGURED', 'Reef 未配置'))
+    notifyReefChanged()
+    await flushPromises()
+    const text = wrapper.text()
+    expect(text).not.toContain('已是最新')
+    expect(text).not.toContain('自动同步一次')
+    expect(text).not.toContain('9.9.9')
+    expect(text).toContain('没有配置 Reef')
+    wrapper.unmount()
   })
 })

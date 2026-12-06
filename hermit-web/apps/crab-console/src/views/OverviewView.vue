@@ -124,7 +124,12 @@ async function loadSync() {
     syncInterval.value = status.intervalSeconds ?? null
   } catch (error) {
     if (error instanceof ApiError && error.code === 'NOT_CONFIGURED') {
+      // 刚断开 Reef 时旧连接的同步结果和升级提示不能留着。
       syncConfigured.value = false
+      report.value = null
+      latestCrab.value = null
+      syncInterval.value = null
+      syncedAt.value = null
     } else {
       throw error
     }

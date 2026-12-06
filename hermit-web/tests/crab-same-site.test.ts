@@ -314,4 +314,28 @@ describe('同网站的规则包', () => {
     expect(notice).toContain('可以在「授权与身份」里绑到一起共用 Cookie')
     expect(notice).toContain('使用不同的网站账号')
   })
+
+  it('F6: 只有一个输入框时回车提交，没改值或正在保存时不发写请求', async () => {
+    const success = vi.spyOn(ElMessage, 'success')
+    const field = { type: 'url', label: '地址', required: true, description: null, options: null, value: 'https://oa.corp.com', defaultValue: null, missing: false }
+    let finish!: (value: unknown) => void
+    crab.writeConfig.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+    const wrapper = await mountPage(ConfigPanel, { props: { conch: 'oa_leave', fields: { base_url: field } } })
+    await flushPromises()
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(crab.writeConfig).not.toHaveBeenCalled()
+    expect(success).not.toHaveBeenCalled()
+
+    await wrapper.find('input').setValue('https://oa2.corp.com')
+    await wrapper.find('form').trigger('submit')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(crab.writeConfig).toHaveBeenCalledTimes(1)
+    expect(crab.writeConfig).toHaveBeenCalledWith('oa_leave', { base_url: 'https://oa2.corp.com' })
+    finish({ updated: true, sameSite: [] })
+    await flushPromises()
+    expect(success).toHaveBeenCalledTimes(1)
+    success.mockRestore()
+  })
 })

@@ -5,6 +5,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import PageHeader from '@shared/components/PageHeader.vue'
 import TimeText from '@shared/components/TimeText.vue'
 import { notifyError } from '@shared/format'
+import { ApiError } from '@shared/http'
 import { api, type Account, type AuthenticatorView, type ConchSummary, type Identity, type IdentityCheck, type IdentityMember } from '../api'
 import { originLabels } from '../labels'
 
@@ -36,6 +37,8 @@ const adding = reactive({
   account: '',
   accounts: [] as Account[],
   check: null as IdentityCheck | null,
+  /** 检查时这个包的生效来源；绑定时带上，期间换了来源 Crab 会拒绝。 */
+  checkedOrigin: null as 'LOCAL' | 'OFFICIAL' | null,
   checking: false,
   saving: false,
   confirmedDifferent: false,
@@ -273,6 +276,7 @@ async function pickConch() {
 async function runCheck() {
   const seq = ++checkSeq
   adding.check = null
+  adding.checkedOrigin = null
   adding.confirmedDifferent = false
   const identityId = adding.identity?.id
   const conch = adding.conch
@@ -282,10 +286,13 @@ async function runCheck() {
     return
   }
   adding.checking = true
+  const selected = conches.value.find((c) => c.conch === conch)
+  const origin = selected ? (selected.source === 'LOCAL' ? 'LOCAL' : 'OFFICIAL') : null
   try {
     const result = await api.checkIdentityMember(identityId, conch, account)
     if (unmounted || seq !== checkSeq || !adding.open) return
     adding.check = result
+    adding.checkedOrigin = origin
   } catch (error) {
     if (unmounted || seq !== checkSeq || !adding.open) return
     notifyError(error)
@@ -300,15 +307,40 @@ async function confirmAdd() {
   if (!canConfirmAdd.value || !adding.identity) return
   adding.saving = true
   try {
-    await api.bindIdentityMember(adding.identity.id, adding.conch, adding.account)
+    await api.bindIdentityMember(adding.identity.id, adding.conch, adding.account, adding.checkedOrigin ?? undefined)
     ElMessage.success('已绑定，下一次调用开始共用这个身份的 Cookie')
     adding.open = false
     await load()
   } catch (error) {
+    if (error instanceof ApiError && error.status === 409 && error.code === 'CONFLICT') {
+      ElMessage.warning('这个规则包的生效来源刚刚变了，已重新检查，请看过新的检查结果再绑定')
+      adding.saving = false
+      await recheckAfterOriginChange()
+      return
+    }
     notifyError(error)
   } finally {
     adding.saving = false
   }
+}
+
+/** 来源变了：先重新读规则包列表拿到新的来源，再按它重新检查。 */
+async function recheckAfterOriginChange() {
+  const seq = ++checkSeq
+  adding.check = null
+  adding.checkedOrigin = null
+  adding.checking = true
+  try {
+    const listed = await api.conches()
+    if (unmounted || seq !== checkSeq || !adding.open) return
+    conches.value = listed.conches ?? []
+  } catch (error) {
+    if (unmounted || seq !== checkSeq || !adding.open) return
+    notifyError(error)
+    adding.checking = false
+    return
+  }
+  await runCheck()
 }
 
 onMounted(load)

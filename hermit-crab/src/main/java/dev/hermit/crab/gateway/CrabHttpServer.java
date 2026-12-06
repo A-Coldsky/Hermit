@@ -169,7 +169,7 @@ public final class CrabHttpServer implements AutoCloseable {
     /**
      * OpenAPI 分级保护：
      * 带了 API Key 时必须有效且只返回该 Key 权限范围内的能力与标签；
-     * 未带 Key 时仅回环连接兼容返回全量目录，非回环远端请求一律 401。
+     * 未带 Key 时仅回环连接且 Host/Origin 为回环名字（防 DNS rebinding）兼容返回全量目录，其余一律 401。
      */
     private void openApi(Context ctx, int listenPort) {
         String token = token(ctx);
@@ -183,7 +183,7 @@ public final class CrabHttpServer implements AutoCloseable {
             GatewayResponses.write(ctx, 200, body, GatewayResponses.trace(ctx), false);
             return;
         }
-        if (!Loopback.address(ctx.req().getRemoteAddr())) {
+        if (!Loopback.address(ctx.req().getRemoteAddr()) || !ConsoleHosts.allowed(ctx.req())) {
             GatewayResponses.writeError(ctx, 401, ErrorCode.AUTH_FAILED, UserMessages.MISSING_KEY);
             return;
         }

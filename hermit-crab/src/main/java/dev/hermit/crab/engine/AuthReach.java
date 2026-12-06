@@ -22,6 +22,9 @@ record AuthReach(Set<String> origins, boolean login, boolean authenticator) {
 
     static final AuthReach NONE = new AuthReach(Set.of(), false, false);
 
+    /** 离线试算：不知道包的 {@code auth.origins}，跳转只比路径（按身份比较，不用 equals）。 */
+    static final AuthReach OFFLINE = new AuthReach(Set.of(), false, false);
+
     AuthReach {
         origins = origins == null ? Set.of() : Set.copyOf(origins);
     }

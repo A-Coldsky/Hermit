@@ -118,6 +118,15 @@ class RedirectPrefixEngineTest {
         URI current = URI.create("http://oa.example/report");
         assertThat(HttpCalls.redirectsUnder("https://oa.example/login", current, "/login", null)).isTrue();
         assertThat(HttpCalls.redirectsUnder("http://evil.example/login", current, "/login", null)).isFalse();
+        assertThat(HttpCalls.redirectsUnder("https://oa.example./login", current, "/login", null)).isTrue();
+        // 离线试算不知道真实主机和 auth.origins，只比路径
+        URI placeholder = URI.create("https://dry-run.local/");
+        assertThat(HttpCalls.redirectsUnder("https://oa.example/login", placeholder, "/login", AuthReach.OFFLINE))
+                .isTrue();
+        assertThat(HttpCalls.redirectsUnder("https://oa.example/loginfo", placeholder, "/login", AuthReach.OFFLINE))
+                .isFalse();
+        assertThat(HttpCalls.redirectsUnder("https://oa.example/login", placeholder, "/login", AuthReach.NONE))
+                .isFalse();
     }
 
     private ExecutionResult alive(String path) {

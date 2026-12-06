@@ -695,7 +695,7 @@ final class StepRunner {
         if (spec == null) {
             throw new RuleProblem(ErrorCode.RULE_MISMATCH, "步骤定义无效", null, null, null);
         }
-        return check(spec, vars, cookies, base, AuthReach.NONE, false, true, Set.of());
+        return check(spec, vars, cookies, base, AuthReach.OFFLINE, false, true, Set.of());
     }
 
     private Outcome check(

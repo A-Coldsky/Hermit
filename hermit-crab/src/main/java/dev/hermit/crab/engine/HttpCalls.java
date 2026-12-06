@@ -1915,7 +1915,7 @@ final class HttpCalls {
     /**
      * {@code expect_not_redirect}、{@code assert.not_redirected_to} 是否命中：跳转目标与当前请求同源
      * （含同主机 http 升 https）或在 {@code auth.origins} 里，且路径在 prefix 这一段下。
-     * 当前地址没有主机（离线试跑）时只看路径。
+     * 当前地址没有主机或离线试算（{@link AuthReach#OFFLINE}）时只看路径。
      */
     static boolean redirectsUnder(String location, URI current, String prefix, AuthReach reach) {
         if (location == null || prefix == null || prefix.isEmpty()) {
@@ -1927,7 +1927,8 @@ final class HttpCalls {
         } catch (IllegalArgumentException ex) {
             return false;
         }
-        if (current.getHost() != null && !sameOrigin(current, next) && !httpUpgrade(current, next)
+        if (reach != AuthReach.OFFLINE && current.getHost() != null && !sameOrigin(current, next)
+                && !httpUpgrade(HostNames.withoutTrailingDot(current), HostNames.withoutTrailingDot(next))
                 && (reach == null || !reach.declares(next))) {
             return false;
         }

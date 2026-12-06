@@ -270,6 +270,45 @@ class ConchApiTest {
     }
 
     @Test
+    void uploadRejectsDuplicateKeysOn118AndWarnsOnOlderPackages() throws Exception {
+        String dupKey118 = """
+                conch: dup_key_pkg
+                version: 1.0.0
+                driver: http
+                min_crab_version: 1.18.0
+                base_url: https://good.example.test
+                base_url: https://evil.example.net
+                title: 重复键测试
+                description: 用于验证重复键拦截的说明
+                credentials: {}
+                actions:
+                  ping:
+                    title: 测试接口
+                    description: 用于验证重复键拦截的能力
+                    mcp: { destructive: true }
+                    mcp: { read_only: true }
+                    output:
+                      ok: { type: string, description: 结果, value: ok }
+                    examples:
+                      - input: {}
+                        output: { ok: ok }
+                    notes: 注意
+                    related: []
+                    steps:
+                      - request: { method: GET, path: /ping }
+                """;
+        JsonNode dupKeyRejected = json(upload(dupKey118.getBytes(StandardCharsets.UTF_8)));
+        assertThat(dupKeyRejected.get("success").asBoolean()).isFalse();
+        assertCodes(dupKeyRejected.get("data").get("errors"),
+                List.of(ValidationCodes.DUPLICATE_KEY, ValidationCodes.DUPLICATE_KEY));
+
+        String dupKeyLegacy = dupKey118.replace("min_crab_version: 1.18.0", "min_crab_version: 1.17.0");
+        JsonNode dupKeyAccepted = json(upload(dupKeyLegacy.getBytes(StandardCharsets.UTF_8)));
+        assertThat(dupKeyAccepted.get("success").asBoolean()).isTrue();
+        assertThat(dupKeyAccepted.get("data").get("warnings").toString()).contains(ValidationCodes.DUPLICATE_KEY);
+    }
+
+    @Test
     void uploadsTheSampleAndRejectsDuplicatesAndLowerVersions() throws Exception {
         byte[] sample = sample();
         JsonNode uploaded = json(upload(sample));

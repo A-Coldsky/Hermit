@@ -13,7 +13,6 @@ public final class UpdateException extends RuntimeException {
     public static final String NOT_HIGHER = "manifest version is not higher than the installed version";
     public static final String LOCAL_CONFLICT = "local conch cannot be updated from Reef";
     public static final String MISSING_PREFIX = "missing credentials for update: ";
-    public static final String ROLLBACK_MISSING_PREFIX = "missing credentials for rollback: ";
 
     private final int status;
     private final ErrorCode code;

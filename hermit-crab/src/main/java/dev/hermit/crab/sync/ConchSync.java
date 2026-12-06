@@ -495,17 +495,6 @@ public final class ConchSync {
             }
             ConchDoc previous = previousDoc(conch);
             Origin previousOrigin = registry.origin(conch);
-            List<String> newly = previous == null
-                    ? requiredNames(verified.conchDoc())
-                    : sorted(ConchDiff.between(previous, verified.conchDoc()).newRequiredCredentials());
-            List<String> missing = missingOnDefaultAccount(conch, newly);
-            if (!missing.isEmpty()) {
-                throw new UpdateException(
-                        409,
-                        ErrorCode.NOT_CONFIGURED,
-                        UpdateException.ROLLBACK_MISSING_PREFIX + String.join(", ", missing),
-                        missing);
-            }
             Optional<CredentialDeclarationChange> change = CredentialChanges.between(previous, verified.conchDoc());
             try {
                 registry.put(verified.conchDoc(), Origin.OFFICIAL);

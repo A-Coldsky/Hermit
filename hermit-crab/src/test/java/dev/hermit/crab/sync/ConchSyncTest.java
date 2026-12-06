@@ -1056,7 +1056,7 @@ class ConchSyncTest {
     }
 
     @Test
-    void rollbackRefusesWhenDefaultAccountLacksPreviousRequiredCredentials() throws Exception {
+    void rollbackProceedsWhenDefaultAccountLacksPreviousRequiredCredentials() throws Exception {
         try (FakeReef reef = new FakeReef(); OpenCrab crab = OpenCrab.open(temp.resolve("rollback-missing-cred"))) {
             crab.accounts.create(Origin.OFFICIAL, "legacy_oa", "alice", "cli");
             crab.vault.write(Origin.OFFICIAL, "legacy_oa", "alice", Map.of("username", "alice", "password", SECRET), "cli");
@@ -1071,15 +1071,10 @@ class ConchSyncTest {
             assertThat(sync.update("legacy_oa", Actors.CONSOLE).outcome().version()).isEqualTo("1.0.1");
 
             crab.vault.deleteFields(Origin.OFFICIAL, "legacy_oa", Set.of("password"));
-            assertThatThrownBy(() -> sync.rollback("legacy_oa", Actors.CONSOLE))
-                    .isInstanceOfSatisfying(UpdateException.class, ex -> {
-                        assertThat(ex.status()).isEqualTo(409);
-                        assertThat(ex.code()).isEqualTo(ErrorCode.NOT_CONFIGURED);
-                        assertThat(ex.getMessage()).isEqualTo("missing credentials for rollback: password");
-                        assertThat(ex.missingCredentials()).containsExactly("password");
-                    });
-            assertThat(registry.find("legacy_oa").orElseThrow().version().toString()).isEqualTo("1.0.1");
-            assertThat(Files.readString(crab.paths.conches().resolve("legacy_oa/current")).trim()).isEqualTo("1.0.1");
+            // 上一版才声明的凭证只有装回上一版之后才能在控制台填，回退不能因为缺它被拒。
+            assertThat(sync.rollback("legacy_oa", Actors.CONSOLE).outcome().version()).isEqualTo("1.0.0");
+            assertThat(registry.find("legacy_oa").orElseThrow().version().toString()).isEqualTo("1.0.0");
+            assertThat(registry.find("legacy_oa").orElseThrow().credentials()).containsKey("password");
         }
     }
 

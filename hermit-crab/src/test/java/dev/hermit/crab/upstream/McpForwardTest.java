@@ -986,6 +986,22 @@ class McpForwardTest {
         }
     }
 
+    @Test
+    void nonStandardBlockMasksSecretsThatJsonEscapes() throws Exception {
+        try (Upstream upstream = new Upstream();
+                Lab lab = Lab.open(temp.resolve("custom-content-secret"), upstream, 4, 30)) {
+            // 块先序列化再打码：Redactor 也认秘密的 JSON 转义形式，带引号和反斜杠的秘密照样打码。
+            String secret = "crm\"tok\\en-bbbb";
+            lab.runtime.admin().writeCredentials(lab.doc, "alice", Map.of("token", secret), Actors.CLI);
+            upstream.rawResult = JSON.writeValueAsString(Map.of("content", List.of(Map.of("type", "custom", "echo", secret))));
+            JsonNode http = lab.call("search_customer", Map.of("q", "ada"), null, null);
+            assertThat(lab.lastStatus).as(http.toString()).isEqualTo(200);
+            String text = http.path("data").path("content").get(0).path("text").asText();
+            assertThat(JSON.readTree(text).path("echo").asText()).isEqualTo("***");
+            assertThat(text).doesNotContain("tok");
+        }
+    }
+
     private static JsonNode parameter(JsonNode operation, String name) {
         for (JsonNode parameter : operation.path("parameters")) {
             if (name.equals(parameter.path("name").asText())) {

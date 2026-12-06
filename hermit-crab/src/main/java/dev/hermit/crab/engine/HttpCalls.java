@@ -1912,43 +1912,20 @@ final class HttpCalls {
         return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
     }
 
-    /**
-     * {@code expect_not_redirect}、{@code assert.not_redirected_to} 是否命中：跳转目标与当前请求同源
-     * （含同主机 http 升 https）或在 {@code auth.origins} 里，且路径在 prefix 这一段下。
-     * 当前地址没有主机（离线试跑）时只看路径。
-     */
+    /** {@code expect_not_redirect}、{@code assert.not_redirected_to} 是否命中：只看跳转目标的路径前缀，不看主机。 */
     static boolean redirectsUnder(String location, URI current, String prefix, AuthReach reach) {
         if (location == null || prefix == null || prefix.isEmpty()) {
             return false;
         }
-        URI next;
         try {
-            next = current.resolve(location);
+            return pathUnder(current.resolve(location).getPath(), prefix);
         } catch (IllegalArgumentException ex) {
             return false;
         }
-        if (current.getHost() != null && !sameOrigin(current, next) && !httpUpgrade(current, next)
-                && (reach == null || !reach.declares(next))) {
-            return false;
-        }
-        return pathUnder(next.getPath(), prefix);
     }
 
-    /**
-     * 按路径段匹配前缀：{@code /login} 命中 {@code /login}、{@code /login/x}、{@code /login.jsp}、
-     * {@code /login;jsessionid=…}，不命中 {@code /login_history.do}、{@code /loginfo}。
-     * prefix 以 {@code /} 或 {@code .} 结尾时按原样前缀匹配。
-     */
     static boolean pathUnder(String path, String prefix) {
-        String value = path == null ? "" : path;
-        if (!value.startsWith(prefix)) {
-            return false;
-        }
-        if (value.length() == prefix.length() || prefix.endsWith("/") || prefix.endsWith(".")) {
-            return true;
-        }
-        char next = value.charAt(prefix.length());
-        return next == '/' || next == '.' || next == ';';
+        return (path == null ? "" : path).startsWith(prefix);
     }
 
     private static boolean leadsToAuth(String location, URI current, AuthReach reach) {

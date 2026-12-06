@@ -283,7 +283,7 @@ class ConchParserTest {
         String scalarAlias = """
                 conch: demo
                 version: 1.0.0
-                min_crab_version: 1.0.0
+                min_crab_version: 1.18.0
                 owner: &t 演示所有者
                 changelog: *t
                 """;
@@ -295,7 +295,7 @@ class ConchParserTest {
         String mappingAlias = """
                 conch: demo
                 version: 1.0.0
-                min_crab_version: 1.0.0
+                min_crab_version: 1.18.0
                 actions:
                   get_x:
                     steps:
@@ -310,7 +310,7 @@ class ConchParserTest {
         String mergeKey = """
                 conch: demo
                 version: 1.0.0
-                min_crab_version: 1.0.0
+                min_crab_version: 1.18.0
                 actions:
                   get_x:
                     input:
@@ -322,6 +322,15 @@ class ConchParserTest {
                 .isInstanceOf(ConchParseException.class)
                 .hasMessageContaining("不支持 YAML 锚点和别名")
                 .hasMessageContaining("第 8 行");
+
+        // 低于 1.18.0 的存量包照旧载入，别名不展开。
+        ConchDoc legacy = ConchParser.parse("""
+                conch: demo
+                version: 1.0.0
+                min_crab_version: 1.17.0
+                owner: &t 演示所有者
+                """);
+        assertThat(legacy.owner()).isEqualTo("演示所有者");
 
         ConchDoc quoted = ConchParser.parse("""
                 conch: demo

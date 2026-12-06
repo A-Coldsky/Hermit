@@ -104,7 +104,9 @@ public final class ConchParser {
         if (!root.isObject()) {
             throw new ConchParseException("", "规则包文档必须是映射");
         }
-        rejectAnchorsAndAliases(yaml);
+        if (!legacyAnchors(root)) {
+            rejectAnchorsAndAliases(yaml);
+        }
         return parseDoc((ObjectNode) root);
     }
 
@@ -888,6 +890,22 @@ public final class ConchParser {
             return key;
         }
         return path + "." + key;
+    }
+
+    /** 低于 1.18.0 的存量包照旧载入（别名不展开），不因新增的拒绝规则被拒载。 */
+    private static boolean legacyAnchors(JsonNode root) {
+        JsonNode min = root.get("min_crab_version");
+        if (min == null) {
+            min = root.get("min_agent_version");
+        }
+        if (min == null || !min.isTextual()) {
+            return false;
+        }
+        try {
+            return SemVer.parse(min.asText().trim()).compareTo(SemVer.parse("1.18.0")) < 0;
+        } catch (RuntimeException ex) {
+            return false;
+        }
     }
 
     private static void rejectAnchorsAndAliases(String yaml) {

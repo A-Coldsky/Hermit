@@ -1,6 +1,7 @@
 import { flushPromises } from '@vue/test-utils'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../shared/http'
 import { deferred, mountPage } from './helpers'
 
 const crab = vi.hoisted(() => ({
@@ -184,7 +185,7 @@ describe('身份页面', () => {
 
     await vm.confirmAdd()
     await flushPromises()
-    expect(crab.bindIdentityMember).toHaveBeenCalledWith('abc123', 'oa_expense', 'zhangsan')
+    expect(crab.bindIdentityMember).toHaveBeenCalledWith('abc123', 'oa_expense', 'zhangsan', 'OFFICIAL')
     wrapper.unmount()
   })
 
@@ -373,6 +374,51 @@ describe('身份页面', () => {
     expect(document.body.textContent).toContain('没有相同的站点或认证地址')
     await vm.confirmAdd()
     expect(crab.bindIdentityMember).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('F1: 绑定带上检查时的生效来源；期间来源变了（409）重新读列表并重新检查', async () => {
+    crab.conches.mockResolvedValueOnce({
+      conches: [
+        { conch: 'oa_leave', title: '请假', driver: 'http', source: 'REEF' },
+        { conch: 'oa_expense', title: '报销', driver: 'http', source: 'REEF' },
+      ],
+    })
+    crab.conches.mockResolvedValue({
+      conches: [
+        { conch: 'oa_leave', title: '请假', driver: 'http', source: 'REEF' },
+        { conch: 'oa_expense', title: '报销', driver: 'http', source: 'LOCAL' },
+      ],
+    })
+    crab.checkIdentityMember.mockResolvedValue({ allowed: true, problem: null, peers: [], warnings: [] })
+    crab.bindIdentityMember.mockRejectedValueOnce(new ApiError(409, 'CONFLICT', '规则包当前生效来源已变化，请重新检查后再绑定。'))
+    const warning = vi.spyOn(ElMessage, 'warning')
+    const wrapper = await mountPage(IdentitiesView, { attach: true })
+    await flushPromises()
+    await wrapper.find('[data-test="identity-add"]').trigger('click')
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      adding: { open: boolean; conch: string; check: unknown }
+      pickConch: () => Promise<void>
+      confirmAdd: () => Promise<void>
+    }
+    vm.adding.conch = 'oa_expense'
+    await vm.pickConch()
+    await flushPromises()
+    await vm.confirmAdd()
+    await flushPromises()
+    expect(crab.bindIdentityMember).toHaveBeenNthCalledWith(1, 'abc123', 'oa_expense', 'zhangsan', 'OFFICIAL')
+    expect(warning).toHaveBeenCalledTimes(1)
+    expect(String(warning.mock.calls[0][0])).toContain('重新检查')
+    // 弹窗留着，按新来源重新检查过才能再确认。
+    expect(vm.adding.open).toBe(true)
+    expect(crab.checkIdentityMember).toHaveBeenCalledTimes(2)
+    expect(vm.adding.check).not.toBeNull()
+
+    await vm.confirmAdd()
+    await flushPromises()
+    expect(crab.bindIdentityMember).toHaveBeenNthCalledWith(2, 'abc123', 'oa_expense', 'zhangsan', 'LOCAL')
+    expect(vm.adding.open).toBe(false)
     wrapper.unmount()
   })
 })

@@ -8,7 +8,7 @@
 | --- | --- |
 | Reef `/api/admin/meta` | 公开只读（`GET`，无需认证）。返回 `{author}`（配置的作者署名；未配置或空白时为 `null`），不含密钥或运行状态 |
 | Reef `/api/admin/login` | username/password；成功返回 data.token、data.expiresAt。JWT 带 `role`（`ADMIN` 或 `USER`）和 `tv`（签发时该用户的 `token_version`）。每次请求按数据库里的当前角色授权，不看 JWT 里的 `role`；`tv` 和库里的版本号对不上是 401，没有 `tv` 的旧令牌按 0 处理 |
-| Reef 其他 `/api/admin/**` | `Authorization: Bearer <JWT>`。`USER` 可以读规则包、公告、Crab 下载、Tide、告警，提交/查看/撤回自己的规则审批单，并管理自己的口令和 Agent 令牌；其余管理写操作、规则审批批准/驳回、公告管理、审计、清理和用户管理是 403 `FORBIDDEN`。账号已禁用时已发出的 JWT 也是 401 |
+| Reef 其他 `/api/admin/**` | `Authorization: Bearer <JWT>`。`USER` 可以读规则包、公告、Crab 下载、Tide、告警，查看自己的 Crab 实例，读故障反馈并在自己是提交人或该规则包维护者时更新故障反馈状态，提交/查看/撤回自己的规则审批单，并管理自己的口令和 Agent 令牌；其余管理写操作、规则审批批准/驳回、公告管理、审计、清理和用户管理是 403 `FORBIDDEN`。账号已禁用时已发出的 JWT 也是 401 |
 | Reef `/agent/**` | `X-Hermit-Instance: <UUID>` 和 `X-Hermit-Token`。令牌可以是配置里的 `HERMIT_REEF_AGENT_TOKEN`，或某个用户签发且未吊销、用户也未禁用的 Agent 令牌。禁用用户会把他名下未吊销的库内令牌写上 `revoked_at`，重新启用不清除，这些令牌与错误令牌一样 401。配置令牌归 id 最小的 `ADMIN`。这个管理员已禁用，或当前配置值的 SHA-256 在作废表里，配置令牌也 401；重新启用且配置值没改仍然 401。把配置改成另一个非空字符串后，新值可用（归属管理员须为启用），旧值仍 401。库里还没有任何 `ADMIN`、且当前值未作废时，配置令牌仍可通过，上报的 owner 为空，也不记 Crab 实例 |
 | Crab `/api/**`、别名、`/mcp` | `Authorization: Bearer <API Key>` 或 `X-Hermit-Key` |
 | Crab `/console/api/**` | 实际连接来源必须回环地址，且 `X-Hermit-Console: 1`。`Host` 和带了的 `Origin` 只能是 `localhost`、`127.0.0.1` 或 `[::1]`（端口不限），否则 403 `FORBIDDEN`「控制台只接受 localhost、127.0.0.1 或 [::1] 作为访问地址。」，防 DNS rebinding。设置了控制台口令时，除 `GET/POST /console/api/session` 外还要带登录后发的 Cookie `hermit_console`，没带或已过期是 401 `AUTH_FAILED`「需要控制台登录。」 |
@@ -68,7 +68,7 @@ Reef 的 4xx 与 5xx 会在服务端日志写一条含同一 `traceId` 的 `requ
 | GET | `/tide/compare` | conch/versions（逗号分隔版本，最多 50 个） |
 | GET | `/tide/rollbacks` | conch/from/to |
 | GET | `/alerts` | status |
-| POST | `/alerts/{id}/ack` | 确认告警 |
+| POST | `/alerts/{id}/ack` | 仅 `ADMIN`。确认告警 |
 | GET | `/audit` | 管理操作审计。`conch` 可选；`page` 默认 1；`size` 默认 20，最大 200。小于 1 或 `size` 大于 200 为 400。非数字见上面的参数类型错误 |
 | POST | `/retention/purge` | 立即清理过期失败报告、回滚事件和锁定窗口外的登录失败。`data` 为 `{failureReports, rollbackEvents, loginFailures}`。写入审计 `RETENTION_PURGE`，detail 为同样的三个计数。需要 `ADMIN` JWT。`USER` 为 403 |
 | GET | `/announcements` | `ADMIN` 与 `USER` 可读。公共公告列表，按置顶优先、更新时间倒序返回 `[{id, title, body, level, pinned, createdBy, createdAt, updatedBy, updatedAt}]` |

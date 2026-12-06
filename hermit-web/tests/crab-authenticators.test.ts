@@ -296,4 +296,38 @@ describe('授权器', () => {
     expect(mcpWrapper.find('[data-test="mcp-account-hint"]').exists()).toBe(true)
     mcpWrapper.unmount()
   })
+
+  it('F5: 关掉 A 的绑定弹窗改开 B，A 晚到的检查结果不写进 B', async () => {
+    crab.authenticators.mockResolvedValue({ authenticators: [{ ...sso, accounts: [{ name: 'zhangsan', consumers: [] }] }] })
+    const checks: Record<string, (value: unknown) => void> = {}
+    crab.checkAuthBinding.mockImplementation(
+      (_conch: string, accountName: string) => new Promise((resolve) => { checks[accountName] = resolve }),
+    )
+    const accA = account({ name: 'acc_a' })
+    const accB = account({ name: 'acc_b', default: false })
+    const wrapper = await mountPage(AccountsPanel, {
+      props: { conch: 'corp_oa', accounts: [accA, accB], credentials: [], authUse },
+      attach: true,
+    })
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      binding: { open: boolean; account: string; check: { allowed: boolean; problem: string | null } | null; loading: boolean }
+      openBinding: (account: unknown) => Promise<void>
+    }
+    const openA = vm.openBinding(accA)
+    await flushPromises()
+    expect(checks.acc_a).toBeTruthy()
+    vm.binding.open = false
+    const openB = vm.openBinding(accB)
+    await flushPromises()
+    checks.acc_b({ allowed: false, problem: 'B blocked', authAccount: null, baseUrl: null, warnings: [] })
+    await openB
+    checks.acc_a({ allowed: true, problem: null, authAccount: null, baseUrl: 'https://oa.corp.com', warnings: [] })
+    await openA
+    await flushPromises()
+    expect(vm.binding.account).toBe('acc_b')
+    expect(vm.binding.check).toMatchObject({ allowed: false, problem: 'B blocked' })
+    expect(vm.binding.loading).toBe(false)
+    wrapper.unmount()
+  })
 })

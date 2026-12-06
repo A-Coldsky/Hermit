@@ -38,10 +38,21 @@ const binding = reactive({
   saving: false,
 })
 
+/** 每次打开、关闭绑定弹窗都换一个序号，晚到的授权器列表和检查结果不写进别的账号的弹窗。 */
+let bindingSeq = 0
+
+watch(
+  () => binding.open,
+  (open) => {
+    if (!open) bindingSeq += 1
+  },
+)
+
 async function openBinding(account: Account) {
   if (!props.authUse) {
     return
   }
+  const seq = ++bindingSeq
   binding.account = account.name
   binding.authAccount = account.authBinding?.account ?? ''
   binding.check = null
@@ -50,6 +61,7 @@ async function openBinding(account: Account) {
   binding.loading = true
   try {
     const { authenticators } = await api.authenticators()
+    if (seq !== bindingSeq || !binding.open || binding.account !== account.name) return
     const target = authenticators.find((a) => a.conch === props.authUse?.conch)
     binding.options = target ? target.accounts.map((a) => a.name) : []
     if (!binding.authAccount && binding.options.length === 1) {
@@ -59,9 +71,10 @@ async function openBinding(account: Account) {
       await checkBinding()
     }
   } catch (error) {
+    if (seq !== bindingSeq) return
     notifyError(error)
   } finally {
-    binding.loading = false
+    if (seq === bindingSeq) binding.loading = false
   }
 }
 
@@ -70,14 +83,17 @@ async function checkBinding() {
   if (!binding.authAccount) {
     return
   }
+  const seq = bindingSeq
+  const account = binding.account
   const asked = binding.authAccount
+  const current = () => seq === bindingSeq && binding.open && binding.account === account && binding.authAccount === asked
   try {
-    const check = await api.checkAuthBinding(props.conch, binding.account, asked)
-    if (asked === binding.authAccount) {
+    const check = await api.checkAuthBinding(props.conch, account, asked)
+    if (current()) {
       binding.check = check
     }
   } catch (error) {
-    notifyError(error)
+    if (current()) notifyError(error)
   }
 }
 

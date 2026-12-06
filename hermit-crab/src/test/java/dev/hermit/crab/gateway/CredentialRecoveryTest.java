@@ -8,11 +8,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.logging.Handler;
 import java.util.logging.Level;
@@ -26,13 +28,17 @@ import dev.hermit.common.parse.ConchParser;
 import dev.hermit.crab.config.CrabConfig;
 import dev.hermit.crab.runtime.ApiJson;
 import dev.hermit.crab.runtime.CrabRuntime;
+import dev.hermit.crab.secure.CredentialCipher;
 import dev.hermit.crab.secure.CredentialDecryptException;
 import dev.hermit.crab.secure.MasterKeyException;
 import dev.hermit.crab.secure.MasterKeyProvider;
 import dev.hermit.crab.store.Actors;
 import dev.hermit.crab.store.ApiKeyScope;
+import dev.hermit.crab.store.CrabDatabase;
 import dev.hermit.crab.store.CrabPaths;
 import dev.hermit.crab.store.CreatedApiKey;
+import dev.hermit.crab.store.CredentialVault;
+import dev.hermit.crab.store.ReefProfileStore;
 import dev.hermit.crab.testing.SecretChecks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -66,6 +72,41 @@ class CredentialRecoveryTest {
         assertThat(thrown.getMessage()).doesNotContain("MasterKeyException");
         SecretChecks.absent(thrown.getMessage(), PASSWORD);
         assertThat(paths.masterKeyFile()).doesNotExist();
+    }
+
+    @Test
+    void missingMasterKeyDoesNotReplaceSavedReefProfileTokens() throws Exception {
+        CrabPaths paths = new CrabPaths(temp.resolve("reef-only"));
+        CrabConfig config = CrabConfig.defaults();
+        try (CrabRuntime ignored = CrabRuntime.open(paths, config, name -> null)) {
+            assertThat(Files.isRegularFile(paths.masterKeyFile())).isTrue();
+        }
+        byte[] originalKey = Files.readAllBytes(paths.masterKeyFile());
+        try (CrabDatabase database = new CrabDatabase(paths)) {
+            ReefProfileStore profiles = new ReefProfileStore(
+                    database.dataSource(),
+                    new CredentialCipher(MasterKeyProvider.load(paths, Optional.empty(), name -> null)));
+            profiles.createProfile(
+                    "reef", "http://127.0.0.1:1", PASSWORD, "Herm", "alice", "token", "fp",
+                    Instant.EPOCH, null);
+            assertThat(CredentialVault.hasCiphertext(database.dataSource())).isFalse();
+        }
+        Files.delete(paths.masterKeyFile());
+
+        Throwable thrown = catchThrowable(() -> CrabRuntime.open(paths, config, name -> null));
+
+        assertThat(thrown).isInstanceOf(MasterKeyException.class);
+        SecretChecks.absent(thrown.getMessage(), PASSWORD);
+        assertThat(paths.masterKeyFile()).doesNotExist();
+
+        Files.write(paths.masterKeyFile(), originalKey);
+        try (CrabDatabase database = new CrabDatabase(paths)) {
+            ReefProfileStore profiles = new ReefProfileStore(
+                    database.dataSource(),
+                    new CredentialCipher(MasterKeyProvider.load(paths, Optional.empty(), name -> null)));
+            assertThat(profiles.listProfiles()).singleElement()
+                    .satisfies(profile -> assertThat(profile.unreadable()).isFalse());
+        }
     }
 
     @Test

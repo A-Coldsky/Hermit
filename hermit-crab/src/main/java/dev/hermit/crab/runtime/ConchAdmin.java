@@ -3,7 +3,6 @@ package dev.hermit.crab.runtime;
 import java.time.Clock;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -242,15 +241,13 @@ public final class ConchAdmin {
     public void putConfig(Origin source, ConchDoc doc, String key, String value, String actor) {
         ConfigField field = doc.config().get(key);
         DeclaredSettings.checkConfigValue(field, value);
-        String beforeBase = "base_url".equals(key) ? effectiveBaseUrl(source, doc) : null;
+        List<Object> before = addresses(source, doc);
         if (value.isEmpty()) {
             config.delete(source, doc.conch(), key, actor);
         } else {
             config.put(source, doc.conch(), key, value, actor);
         }
-        boolean baseUrlChanged = "base_url".equals(key)
-                && !Objects.equals(beforeBase, effectiveBaseUrl(source, doc));
-        addressesMayHaveChanged(source, doc.conch(), baseUrlChanged, actor);
+        addressesMayHaveChanged(source, doc.conch(), !before.equals(addresses(source, doc)), actor);
     }
 
     /** 先校验每一项，全部合法才在一个事务里写入。空串表示删除该项。 */
@@ -262,28 +259,32 @@ public final class ConchAdmin {
         for (Map.Entry<String, String> entry : values.entrySet()) {
             DeclaredSettings.checkConfigValue(doc.config().get(entry.getKey()), entry.getValue());
         }
-        boolean touchesBase = values.containsKey("base_url");
-        String beforeBase = touchesBase ? effectiveBaseUrl(source, doc) : null;
+        List<Object> before = addresses(source, doc);
         config.putAll(source, doc.conch(), values, actor);
-        boolean baseUrlChanged = touchesBase
-                && !Objects.equals(beforeBase, effectiveBaseUrl(source, doc));
-        addressesMayHaveChanged(source, doc.conch(), baseUrlChanged, actor);
+        addressesMayHaveChanged(source, doc.conch(), !before.equals(addresses(source, doc)), actor);
     }
 
-    private String effectiveBaseUrl(Origin source, ConchDoc doc) {
-        return DeclaredSettings.mergedConfig(doc, config.all(source, doc.conch())).get("base_url");
+    /** 生效的 base_url 和认证地址（auth.origins）。 */
+    private List<Object> addresses(Origin source, ConchDoc doc) {
+        return addresses(doc, config.all(source, doc.conch()));
+    }
+
+    static List<Object> addresses(ConchDoc doc, Map<String, String> stored) {
+        Map<String, String> merged = DeclaredSettings.mergedConfig(doc, stored);
+        return java.util.Arrays.asList(
+                merged.get("base_url"), dev.hermit.common.http.AuthOrigins.effective(doc, merged));
     }
 
     /**
      * 改了配置，包的站点或认证地址可能变了：先让不再有相同地址的账号离开身份，
-     * 若 base_url 变化，再清理该包账号自己的登录状态和登录快照，不误清同一身份里未变地址的其它成员。
+     * 若 base_url 或认证地址变化，再清理该包账号自己的登录状态和登录快照，不误清同一身份里未变地址的其它成员。
      */
-    private void addressesMayHaveChanged(Origin source, String conch, boolean baseUrlChanged, String actor) {
+    private void addressesMayHaveChanged(Origin source, String conch, boolean addressChanged, String actor) {
         Identities bound = identities;
         if (bound != null) {
             bound.revalidate(actor);
         }
-        if (baseUrlChanged) {
+        if (addressChanged) {
             for (Account account : accounts.list(source, conch)) {
                 sessions.clearAccountLogin(new SessionKey(source, conch, account.account()));
             }
@@ -298,11 +299,9 @@ public final class ConchAdmin {
         if (!doc.config().containsKey(key)) {
             throw new IllegalArgumentException("unknown config field");
         }
-        String beforeBase = "base_url".equals(key) ? effectiveBaseUrl(source, doc) : null;
+        List<Object> before = addresses(source, doc);
         config.delete(source, doc.conch(), key, actor);
-        boolean baseUrlChanged = "base_url".equals(key)
-                && !Objects.equals(beforeBase, effectiveBaseUrl(source, doc));
-        addressesMayHaveChanged(source, doc.conch(), baseUrlChanged, actor);
+        addressesMayHaveChanged(source, doc.conch(), !before.equals(addresses(source, doc)), actor);
     }
 
     public ExecutionResult testLogin(ConchDoc doc, String account, String traceId, String actor) {

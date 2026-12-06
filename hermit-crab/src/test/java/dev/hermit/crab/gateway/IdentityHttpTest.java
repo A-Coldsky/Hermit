@@ -589,6 +589,57 @@ class IdentityHttpTest {
         assertThat(runtime.identities().identityOf(new SessionKey(Origin.OFFICIAL, "pkg_a", "default"))).isEqualTo(id);
     }
 
+    /** 改了 auth.origins 引用的配置项：认证地址变了，旧会话和登录快照不能沿用。 */
+    @Test
+    void changingAConfigReferencedByAuthOriginsClearsTheLogin() throws Exception {
+        ConchDoc doc = dev.hermit.common.parse.ConchParser.parse(yaml("pkg_sso", siteUrl, false)
+                .replace("min_crab_version: 1.0.0", "min_crab_version: 1.11.0")
+                .replace("  base_url: { type: url, label: 地址, required: false }\n",
+                        "  base_url: { type: url, label: 地址, required: false }\n"
+                                + "  sso_url: { type: url, label: 认证地址, required: false }\n")
+                .replace("auth:\n  steps:", "auth:\n  origins: [\"{{config.sso_url}}\"]\n  steps:"));
+        runtime.registry().put(doc);
+        runtime.admin().createAccount("pkg_sso", "default", Actors.CLI);
+        runtime.admin().writeCredentials(doc, "default", Map.of("username", "zhangsan", "password", PASSWORD), Actors.CLI);
+        runtime.admin().putConfig(doc, "sso_url", "http://127.0.0.1:1", Actors.CLI);
+        read("pkg_sso");
+        read("pkg_sso");
+        assertThat(logins.get()).isEqualTo(1);
+
+        runtime.admin().putConfig(doc, "sso_url", "http://127.0.0.1:2", Actors.CLI);
+        read("pkg_sso");
+        assertThat(logins.get()).as("认证地址变了要重新登录").isEqualTo(2);
+
+        runtime.admin().putConfigs(doc, Map.of("sso_url", "http://127.0.0.1:3"), Actors.CLI);
+        read("pkg_sso");
+        assertThat(logins.get()).isEqualTo(3);
+
+        runtime.admin().deleteConfig(doc, "sso_url", Actors.CLI);
+        read("pkg_sso");
+        assertThat(logins.get()).isEqualTo(4);
+
+        runtime.admin().putConfig(doc, "base_url", siteUrl, Actors.CLI);
+        read("pkg_sso");
+        assertThat(logins.get()).as("地址没变不清会话").isEqualTo(4);
+    }
+
+    /** switchSource(copy=true) 复制的配置改了目标来源的站点：没被复制凭证的账号也不能带旧站点的会话。 */
+    @Test
+    void switchSourceCopyThatMovesTheSiteClearsAccountsWithoutCopiedCredentials() throws Exception {
+        install("pkg_c", siteUrl, "zhangsan");
+        read("pkg_c");
+        assertThat(logins.get()).isEqualTo(1);
+
+        runtime.localConches().importBytes(yaml("pkg_c", siteUrl, true).getBytes(StandardCharsets.UTF_8), Actors.CLI);
+        ConchDoc localC = runtime.registry().find("pkg_c", Origin.LOCAL).orElseThrow();
+        runtime.admin().putConfig(Origin.LOCAL, localC, "base_url", elsewhereUrl, Actors.CLI);
+
+        CrabRuntime.SourceSwitch switched = runtime.switchSource("pkg_c", Origin.OFFICIAL, true, Actors.CONSOLE);
+        assertThat(switched.configKeys()).isEqualTo(1);
+        read("pkg_c");
+        assertThat(logins.get()).as("站点变了要重新登录").isEqualTo(2);
+    }
+
     /** M5：reload 检测到本地文件被删除或扩大地址边界时，触发解绑与清会话；语法损坏的文件保持绑定。 */
     @Test
     void reloadLocalConchesUnbindsDeletedOrWidenedFilesWhileBrokenFileKeepsBinding() throws Exception {

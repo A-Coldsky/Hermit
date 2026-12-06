@@ -348,7 +348,8 @@ public final class RuleEngine implements ConchExecutor {
 
     /**
      * Runs auth steps only. The caller invalidates the session first and does not clear a login
-     * pause. Success records an auth success, which clears the pause. Failure leaves it.
+     * pause. Success records an auth success, which clears the pause. Failure leaves it. For an
+     * authenticator, success also requires its alive_check and exports to pass.
      * Success does not include auth step logs; {@code login} keeps those logs on the failure path.
      * Local HTTP conches record a redacted developer trace while developer mode is enabled.
      */
@@ -414,6 +415,7 @@ public final class RuleEngine implements ConchExecutor {
                 if (scope.bound == null) {
                     sessions.resetShared(key);
                 }
+                scope.deferAuthSuccess = scope.authenticator;
                 login(scope);
                 return finish(true, verifyAfterLogin(scope), null, null, null, null, null, List.of(), version, request,
                         credentials, scope.redactionValues(), start, traceBase);
@@ -1118,6 +1120,7 @@ public final class RuleEngine implements ConchExecutor {
                 traceBase = base;
                 scope = open(conch, request.rawInput(), credentials, config, key, base, deadline);
                 scope.remember(value);
+                scope.deferAuthSuccess = scope.authenticator;
                 login(scope, pending, value, false);
                 return finish(true, verifyAfterLogin(scope), null, null, null, null, null, List.of(), version, request,
                         credentials, scope.redactionValues(), start, traceBase);
@@ -1187,6 +1190,9 @@ public final class RuleEngine implements ConchExecutor {
                         "request",
                         List.of());
             }
+        }
+        if (scope.deferAuthSuccess) {
+            sessions.recordAuthSuccess(scope.key);
         }
         LinkedHashMap<String, Object> data = new LinkedHashMap<>();
         data.put("ok", true);
@@ -1631,7 +1637,9 @@ public final class RuleEngine implements ConchExecutor {
             if (auth == null || auth.steps().isEmpty()) {
                 scope.replaceSnapshot(Map.of());
                 sessions.markLoggedIn(scope.key);
-                sessions.recordAuthSuccess(scope.key);
+                if (!scope.deferAuthSuccess) {
+                    sessions.recordAuthSuccess(scope.key);
+                }
                 return;
             }
             DevTraceDraft draft = DevTraceScope.current();
@@ -1673,7 +1681,9 @@ public final class RuleEngine implements ConchExecutor {
                 scope.replaceSnapshot(snapshot);
                 sessions.markLoggedIn(scope.key);
                 noteLogin(scope);
-                sessions.recordAuthSuccess(scope.key);
+                if (!scope.deferAuthSuccess) {
+                    sessions.recordAuthSuccess(scope.key);
+                }
                 if (draft != null) {
                     draft.login(true, true);
                 }
@@ -3277,6 +3287,8 @@ public final class RuleEngine implements ConchExecutor {
         private final boolean authenticator;
         /** 这次调用里探活通过过。 */
         private boolean probed;
+        /** 授权器测试登录、验证码续登：探活和导出变量都通过后才记登录成功、解除暂停。 */
+        private boolean deferAuthSuccess;
         /** 这次调用读到的登录值，以及每次替换快照前后的值。清掉快照之后仍打码。 */
         private final LinkedHashSet<String> seenLogin = new LinkedHashSet<>();
         private boolean loggingIn;

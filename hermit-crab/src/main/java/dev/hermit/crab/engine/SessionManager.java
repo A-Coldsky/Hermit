@@ -726,12 +726,14 @@ public final class SessionManager implements AutoCloseable {
         return cookiePath.equals(base) || cookiePath.startsWith(base + "/");
     }
 
-    /** 测试登录用：绑了身份的账号清空身份的 Cookie，不记「清空重来」。调用方持有账号锁。 */
+    /** 测试登录用：绑了身份的账号清空身份的 Cookie，不记「清空重来」；独立账号清空自己的 Cookie。调用方持有账号锁。 */
     void resetShared(SessionKey key) {
         AccountState state = state(key);
         state.relapseClearedAt = null;
         if (state.jar.identity != null) {
             clearJar(state.jar);
+        } else {
+            markLoggedOut(key);
         }
     }
 

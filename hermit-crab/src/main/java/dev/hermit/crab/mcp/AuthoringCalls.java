@@ -1070,6 +1070,9 @@ final class AuthoringCalls {
         }
         String code = result.error() == null ? "INTERNAL" : result.error().code().name();
         String message = result.error() == null || result.error().message() == null ? "" : result.error().message();
+        if ("NOT_CONFIGURED".equals(code)) {
+            message = dev.hermit.crab.runtime.Authenticators.publicBindingProblem(message);
+        }
         if ("LOGIN_INPUT_REQUIRED".equals(code)) {
             message = message + "（请让用户在 Crab 控制台对应账号旁点「输入验证码」完成提交，不要向用户索要验证码发给 AI）";
         }
@@ -1578,6 +1581,9 @@ final class AuthoringCalls {
                     local, principal, confirmed);
         } catch (TrialRejected ex) {
             String message = ex.getMessage();
+            if ("NOT_CONFIGURED".equals(ex.code().name())) {
+                message = dev.hermit.crab.runtime.Authenticators.publicBindingProblem(message);
+            }
             if (CredentialMessages.NO_ACCOUNT.equals(message) || "no account configured".equals(message)) {
                 if (local != null && AuthenticatorChecks.uses(local)) {
                     message = "还没有账号。请到控制台为本地规则包 " + conch + NO_ACCOUNT_BIND_SUFFIX;

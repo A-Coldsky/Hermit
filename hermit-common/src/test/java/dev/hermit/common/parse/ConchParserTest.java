@@ -278,6 +278,60 @@ class ConchParserTest {
                 .hasMessageNotContaining("第 0 行");
     }
 
+    @Test
+    void rejectsYamlAnchorsAndAliasesWithLineNumber() {
+        String scalarAlias = """
+                conch: demo
+                version: 1.0.0
+                min_crab_version: 1.0.0
+                owner: &t 演示所有者
+                changelog: *t
+                """;
+        assertThatThrownBy(() -> ConchParser.parse(scalarAlias))
+                .isInstanceOf(ConchParseException.class)
+                .hasMessageContaining("不支持 YAML 锚点和别名")
+                .hasMessageContaining("第 4 行");
+
+        String mappingAlias = """
+                conch: demo
+                version: 1.0.0
+                min_crab_version: 1.0.0
+                actions:
+                  get_x:
+                    steps:
+                      - request: &r { method: GET, path: /x }
+                      - request: *r
+                """;
+        assertThatThrownBy(() -> ConchParser.parse(mappingAlias))
+                .isInstanceOf(ConchParseException.class)
+                .hasMessageContaining("不支持 YAML 锚点和别名")
+                .hasMessageContaining("第 7 行");
+
+        String mergeKey = """
+                conch: demo
+                version: 1.0.0
+                min_crab_version: 1.0.0
+                actions:
+                  get_x:
+                    input:
+                      q:
+                        <<: *base
+                        type: string
+                """;
+        assertThatThrownBy(() -> ConchParser.parse(mergeKey))
+                .isInstanceOf(ConchParseException.class)
+                .hasMessageContaining("不支持 YAML 锚点和别名")
+                .hasMessageContaining("第 8 行");
+
+        ConchDoc quoted = ConchParser.parse("""
+                conch: demo
+                version: 1.0.0
+                min_crab_version: 1.0.0
+                description: "含 &anchor 和 *alias 的普通字符串"
+                """);
+        assertThat(quoted.description()).isEqualTo("含 &anchor 和 *alias 的普通字符串");
+    }
+
     private static void assertReportedLine(String yaml, int snakeLine, boolean jacksonIsEarlier) {
         JsonProcessingException failure = yamlFailure(yaml);
         int jackson = failure.getLocation().getLineNr();

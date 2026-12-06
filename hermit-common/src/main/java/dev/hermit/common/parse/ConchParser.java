@@ -1,5 +1,6 @@
 package dev.hermit.common.parse;
 
+import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -15,9 +16,13 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 
 import org.yaml.snakeyaml.LoaderOptions;
+import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.error.Mark;
 import org.yaml.snakeyaml.error.MarkedYAMLException;
 import org.yaml.snakeyaml.error.YAMLException;
+import org.yaml.snakeyaml.events.AliasEvent;
+import org.yaml.snakeyaml.events.Event;
+import org.yaml.snakeyaml.events.NodeEvent;
 
 import dev.hermit.common.mcp.McpAddresses;
 import dev.hermit.common.model.Action;
@@ -99,6 +104,7 @@ public final class ConchParser {
         if (!root.isObject()) {
             throw new ConchParseException("", "规则包文档必须是映射");
         }
+        rejectAnchorsAndAliases(yaml);
         return parseDoc((ObjectNode) root);
     }
 
@@ -882,6 +888,29 @@ public final class ConchParser {
             return key;
         }
         return path + "." + key;
+    }
+
+    private static void rejectAnchorsAndAliases(String yaml) {
+        if (yaml.indexOf('&') < 0 && yaml.indexOf('*') < 0) {
+            return;
+        }
+        LoaderOptions options = new LoaderOptions();
+        options.setCodePointLimit(4 * 1024 * 1024);
+        try {
+            for (Event event : new Yaml(options).parse(new StringReader(yaml))) {
+                if (event instanceof AliasEvent
+                        || (event instanceof NodeEvent nodeEvent && nodeEvent.getAnchor() != null)) {
+                    Mark mark = event.getStartMark();
+                    int line = mark != null && mark.getLine() >= 0 ? mark.getLine() + 1 : 0;
+                    String message = line > 0
+                            ? "不支持 YAML 锚点和别名（第 " + line + " 行）"
+                            : "不支持 YAML 锚点和别名";
+                    throw new ConchParseException("", message);
+                }
+            }
+        } catch (YAMLException ignored) {
+            // YAML.readTree 已完成语法校验，这里仅补充检测锚点与别名。
+        }
     }
 
     private static ConchParseException parseFailure(JsonProcessingException ex) {

@@ -525,7 +525,7 @@ watch(reefConnectedSeq, () => {
       </div>
       <div class="debug">
         <p class="hm-muted">
-          普通日常使用者无需开启（不影响已订阅正式规则包的正常使用）。打开后，只对本机本地规则包记录脱敏后的请求与响应，并允许试跑、刷新工具列表，以及用 MCP 写本地规则包。正式包不受影响，调用记录照常。
+          普通日常使用者无需开启（不影响已订阅正式规则包的正常使用）。打开后，只对本机本地规则包记录脱敏后的请求与响应，并允许试跑、刷新工具列表，以及用 MCP 写本地规则包。正式包不受影响，调用记录照常。开关开发者模式不改动 MCP 工具列表、不影响提示词缓存，需要写规则时直接在此启停即可，无需更换 Key。
         </p>
         <p v-if="!debug.enabled" class="hm-muted small-hint" data-test="authoring-hint">打开开发者模式后，这里会出现可以发给 AI 的写规则包说明。</p>
         <div v-else class="authoring" data-test="authoring-prompt">

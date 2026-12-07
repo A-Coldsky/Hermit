@@ -419,7 +419,7 @@ onMounted(load)
           <el-checkbox v-model="form.devTools" data-test="scope-dev-tools">开发者工具（写规则包用）</el-checkbox>
           <div class="hm-muted dev-hint">
             勾选后，这把 Key 在工具目录里固定可见内置的 <span class="mono">hermit_dev</span> 工具包，在本机开启开发者模式后即可调用（校验、保存本地规则包、试跑、读开发追踪）。
-            「全部权限」不包含它；只用来调用能力的 Key 不要勾选。
+            需要写规则时只需在客户端配好这一把 Key，日常直接在概览开关开发者模式即可，无需来回换 Key 或重连（不影响提示词缓存）。「全部权限」不包含它；只用来调用能力的 Key 不要勾选。
           </div>
           <div v-if="form.devTools && form.readOnly" class="hm-muted dev-hint" data-test="scope-dev-readonly-hint">
             同时勾选只读时，只能使用只读开发工具（编写指南、读 YAML、授权器清单、离线试炼、校验语法、开发追踪列表/详情及只读能力试跑；全部权限时还可读抓包快照；点名本地包时可看对应只读能力的控制台试跑追踪），<strong>不能保存本地规则包、测试登录、刷新/配置 MCP 或生成测试文件，也不能读取本机全部权限控制台调试追踪</strong>。

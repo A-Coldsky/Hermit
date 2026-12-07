@@ -468,6 +468,9 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
           <p class="step-tip">
             主流客户端写法提示：<strong>Claude Code</strong> 请在 JSON 中保留 <code class="mono">"type": "http"</code>（或执行 <code class="mono">claude mcp add --transport http hermit http://127.0.0.1:7777/mcp --header "Authorization: Bearer &lt;API Key&gt;"</code>）；<strong>OpenCode</strong>（<code class="mono">opencode.json</code> / <code class="mono">opencode.jsonc</code>）外层不是 <code class="mono">mcpServers</code>，请写在 <code class="mono">mcp.servers.hermit</code>（v1 为 <code class="mono">mcp.hermit</code>）、写 <code class="mono">"type": "remote"</code> 并务必加上 <code class="mono">"oauth": false</code>；<strong>Codex CLI</strong> 在 <code class="mono">~/.codex/config.toml</code> 配 <code class="mono">[mcp_servers.hermit]</code>；<strong>Cursor</strong> 在 <code class="mono">mcp.json</code> 保留 <code class="mono">url</code> 与 <code class="mono">headers</code>。
           </p>
+          <p class="step-tip">
+            缓存友好最佳实践：Crab 默认采用<strong>恒定目录模式</strong>（<code class="mono">mcp.direct_limit: 0</code>，仅暴露 4–6 个固定工具），之后在控制台随时订阅、更新或停用规则包都不必重启 AI 客户端，也不会刷新工具列表导致大模型 Prompt Cache 失效（不建议调大 <code class="mono">direct_limit</code>）。如需编写规则，只需配好一把勾选「开发者工具」的 Key，日常直接在 Crab 概览开关「开发者模式」即可，无需来回换 Key。
+          </p>
         </article>
       </div>
     </section>

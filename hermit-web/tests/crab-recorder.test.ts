@@ -370,4 +370,53 @@ describe('Crab 浏览器录制页面', () => {
     expect(vm.detail?.id).toBe('e4')
     wrapper.unmount()
   })
+
+  it('导入 HAR 与切换静态过滤期间，更早发出的轮询晚到时不覆盖新列表', async () => {
+    const idle = statusBase({ state: 'IDLE' })
+    crab.recorderStatus.mockResolvedValue(idle)
+    const wrapper = await mountPage(RecorderView)
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      status: { state: string } | null
+      entries: { id: string }[]
+      hideStatic: boolean
+      refreshQuietly: () => Promise<void>
+      pickedHar: (event: Event) => Promise<void>
+      loadEntries: () => Promise<void>
+    }
+
+    const slowPoll = deferred<ReturnType<typeof statusBase>>()
+    crab.recorderStatus.mockReturnValueOnce(slowPoll.promise)
+    const poll = vm.refreshQuietly()
+
+    const harStatus = statusBase({ state: 'STOPPED', sessionId: 'har_1', source: 'har', totalEntries: 1, businessEntries: 1 })
+    crab.recorderImportHar.mockResolvedValueOnce(harStatus)
+    crab.recorderEntries.mockResolvedValueOnce({ entries: [detailOf('har-e1')] })
+    const file = new File(['{}'], 'sample.har', { type: 'application/json' })
+    await vm.pickedHar({ target: { files: [file], value: 'sample.har' } } as unknown as Event)
+    await flushPromises()
+    expect(vm.status?.state).toBe('STOPPED')
+    expect(vm.entries.map((e) => e.id)).toEqual(['har-e1'])
+
+    // 之前在途的 IDLE 轮询晚到：不得把 HAR 导入结果冲回 IDLE / 空列表。
+    slowPoll.resolve(idle)
+    await poll
+    await flushPromises()
+    expect(vm.status?.state).toBe('STOPPED')
+    expect(vm.entries.map((e) => e.id)).toEqual(['har-e1'])
+
+    // 快速连续切换 hideStatic 时，晚到的旧请求不覆盖新结果。
+    const slowEntries = deferred<{ entries: ReturnType<typeof detailOf>[] }>()
+    crab.recorderEntries
+      .mockReturnValueOnce(slowEntries.promise)
+      .mockResolvedValueOnce({ entries: [detailOf('fresh-e2')] })
+    const firstLoad = vm.loadEntries()
+    const secondLoad = vm.loadEntries()
+    await secondLoad
+    slowEntries.resolve({ entries: [detailOf('stale-e1')] })
+    await firstLoad
+    await flushPromises()
+    expect(vm.entries.map((e) => e.id)).toEqual(['fresh-e2'])
+    wrapper.unmount()
+  })
 })

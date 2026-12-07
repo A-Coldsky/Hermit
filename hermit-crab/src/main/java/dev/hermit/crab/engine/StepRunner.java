@@ -760,7 +760,7 @@ final class StepRunner {
                     case "cookie_exists" -> checkCookie(Values.text(entry.getValue()), cookies, base, reach);
                     case "header_exists" -> checkHeader(Values.text(entry.getValue()), headers);
                     case "not_redirected_to" -> {
-                        if (redirectedTo(redirect, url, Values.text(entry.getValue()), reach)) {
+                        if (redirectedTo(redirect, url, base, Values.text(entry.getValue()), reach)) {
                             assertFail(REDIRECT_FORBIDDEN);
                         }
                     }
@@ -1196,7 +1196,7 @@ final class StepRunner {
         }
     }
 
-    private static boolean redirectedTo(String redirect, String currentUrl, String prefix, AuthReach reach) {
+    private static boolean redirectedTo(String redirect, String currentUrl, URI base, String prefix, AuthReach reach) {
         if (redirect == null || prefix == null || prefix.isEmpty()) {
             return false;
         }
@@ -1207,12 +1207,14 @@ final class StepRunner {
         } catch (IllegalArgumentException ex) {
             String path = redirect;
             int query = path.indexOf('?');
-            if (query >= 0) {
-                path = path.substring(0, query);
+            int hash = path.indexOf('#');
+            int cut = query < 0 ? hash : (hash < 0 ? query : Math.min(query, hash));
+            if (cut >= 0) {
+                path = path.substring(0, cut);
             }
-            return HttpCalls.pathUnder(path, prefix);
+            return HttpCalls.pathUnder(HttpCalls.normalizePath(path), prefix);
         }
-        return HttpCalls.redirectsUnder(redirect, current, prefix, reach);
+        return HttpCalls.redirectsUnder(redirect, current, base, prefix, reach);
     }
 
     private static void fail(String summary) {

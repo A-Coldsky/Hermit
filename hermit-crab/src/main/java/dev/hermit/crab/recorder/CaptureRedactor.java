@@ -63,7 +63,7 @@ public final class CaptureRedactor {
             "(?i)(;(?:jsessionid|phpsessid|aspsessionid|sid|sessionid)=)([^;/?#]+)");
 
     private static final Pattern XML_SENSITIVE_TAG = Pattern.compile(
-            "(?is)<([a-zA-Z0-9_:-]*(?:password|passwd|pwd|secret|token|ticket|session|cookie|credential|otp)[a-zA-Z0-9_:-]*)([^>]*)>(\\s*<!\\[CDATA\\[.*?\\]\\]>\\s*|[^<]+)</\\1>");
+            "(?is)<([a-zA-Z0-9_:-]*(?:password|passwd|pwd|secret|token|ticket|session|cookie|credential|otp)[a-zA-Z0-9_:-]*)([^>]*)>((?:[^<]|<!\\[CDATA\\[(?:(?!\\]\\]>).)*\\]\\]>)++)</\\1>");
 
     private static final Pattern HTML_SENSITIVE_INPUT = Pattern.compile(
             "(?is)<input\\b([^>]*?)>");
@@ -74,8 +74,14 @@ public final class CaptureRedactor {
     private static final Pattern HTML_ATTR_PROPERTY = Pattern.compile(
             "(?i)\\bproperty\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
 
+    private static final Pattern HTML_ATTR_HTTP_EQUIV = Pattern.compile(
+            "(?i)\\bhttp-equiv\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
+
     private static final Pattern HTML_ATTR_CONTENT = Pattern.compile(
             "(?i)(\\bcontent\\s*=\\s*)(?:\"[^\"]*\"|'[^']*'|[^\\s\"'=<>`]+)");
+
+    private static final Pattern HTML_ATTR_CONTENT_VALUE = Pattern.compile(
+            "(?i)(\\bcontent\\s*=\\s*)(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
 
     private static final Pattern XSSI_PREFIX = Pattern.compile(
             "^\\s*(?:\\)\\]\\}'\\s*,?|while\\s*\\(\\s*1\\s*\\)\\s*;|for\\s*\\(\\s*;\\s*;\\s*\\)\\s*;)\\s*");
@@ -83,8 +89,6 @@ public final class CaptureRedactor {
     private static final Set<String> URL_HEADERS = Set.of("location", "referer", "content-location");
 
     private static final Pattern LINK_TARGET = Pattern.compile("<([^>]*)>");
-
-    private static final Pattern REFRESH_URL = Pattern.compile("(?i)(\\burl\\s*=\\s*['\"]?)([^'\"]*)");
 
     private static final Pattern HTML_ATTR_NAME = Pattern.compile(
             "(?i)\\bname\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
@@ -417,12 +421,66 @@ public final class CaptureRedactor {
             return new RecordedEntry.HeaderPair(name, redactEmbeddedUrls(LINK_TARGET, value, secretRedactor));
         }
         if ("refresh".equals(lower)) {
-            return new RecordedEntry.HeaderPair(name, redactEmbeddedUrls(REFRESH_URL, value, secretRedactor));
+            return new RecordedEntry.HeaderPair(name, redactRefreshValue(value, secretRedactor));
         }
         if (isSensitiveHeader(lower)) {
             return new RecordedEntry.HeaderPair(name, value.isEmpty() ? "" : MASK);
         }
         return new RecordedEntry.HeaderPair(name, secretRedactor.redact(value));
+    }
+
+    /**
+     * 脱敏 {@code Refresh} 头与 {@code <meta http-equiv="refresh">} 的目标 URL：
+     * 兼容 {@code 0;url=...}、{@code 0; https://...}（无 {@code url=}）以及带单双引号且 URL 内含另一类引号的写法。
+     */
+    private static String redactRefreshValue(String value, Redactor secretRedactor) {
+        if (value == null || value.isEmpty()) {
+            return value;
+        }
+        int sep = -1;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == ';' || c == ',') {
+                sep = i;
+                break;
+            }
+        }
+        if (sep < 0) {
+            return secretRedactor.redact(value);
+        }
+        int n = value.length();
+        int pos = sep + 1;
+        while (pos < n && Character.isWhitespace(value.charAt(pos))) {
+            pos++;
+        }
+        // 可选的 url= 前缀（不区分大小写）
+        if (pos + 3 <= n && value.regionMatches(true, pos, "url", 0, 3)) {
+            int afterUrl = pos + 3;
+            while (afterUrl < n && Character.isWhitespace(value.charAt(afterUrl))) {
+                afterUrl++;
+            }
+            if (afterUrl < n && value.charAt(afterUrl) == '=') {
+                pos = afterUrl + 1;
+                while (pos < n && Character.isWhitespace(value.charAt(pos))) {
+                    pos++;
+                }
+            }
+        }
+        if (pos >= n) {
+            return secretRedactor.redact(value);
+        }
+        int urlStart = pos;
+        int urlEnd = n;
+        char first = value.charAt(pos);
+        if (first == '"' || first == '\'') {
+            urlStart = pos + 1;
+            int close = value.indexOf(first, urlStart);
+            urlEnd = close >= 0 ? close : n;
+        }
+        String prefix = secretRedactor.redact(value.substring(0, urlStart));
+        String url = redactUrl(value.substring(urlStart, urlEnd), secretRedactor);
+        String suffix = urlEnd < n ? secretRedactor.redact(value.substring(urlEnd)) : "";
+        return prefix + url + suffix;
     }
 
     private static String redactEmbeddedUrls(Pattern pattern, String value, Redactor secretRedactor) {
@@ -583,21 +641,38 @@ public final class CaptureRedactor {
     }
 
     /**
-     * Masks values of sensitive keys in text that is not parseable JSON (truncated JSON, JSONP, unknown prefixes)
-     * with a linear scan over double-quoted strings, numbers and brackets; everything else is copied as-is.
+     * Masks values of sensitive keys in text that is not parseable JSON (truncated JSON, JSONP, JS literals,
+     * unknown prefixes) with a linear scan over comments, single/double-quoted strings, unquoted JS keys,
+     * numbers and brackets; everything else is copied as-is.
      */
     static String redactJsonLikeText(String text, boolean isResponse) {
         StringBuilder out = new StringBuilder(text.length());
         ArrayList<Boolean> sensitiveScopes = new ArrayList<>();
         boolean pendingSensitive = false;
+        char prevNonSpace = '{';
         int n = text.length();
         int i = 0;
         while (i < n) {
             char c = text.charAt(i);
             boolean inSensitive = !sensitiveScopes.isEmpty() && sensitiveScopes.get(sensitiveScopes.size() - 1);
-            if (c == '"') {
+            if (c == '/' && i + 1 < n && text.charAt(i + 1) == '/') {
+                int end = text.indexOf('\n', i + 2);
+                int after = end < 0 ? n : end + 1;
+                out.append(text, i, after);
+                i = after;
+                continue;
+            }
+            if (c == '/' && i + 1 < n && text.charAt(i + 1) == '*') {
+                int end = text.indexOf("*/", i + 2);
+                int after = end < 0 ? n : end + 2;
+                out.append(text, i, after);
+                i = after;
+                continue;
+            }
+            if (c == '"' || c == '\'') {
+                char quote = c;
                 int end = i + 1;
-                while (end < n && text.charAt(end) != '"') {
+                while (end < n && text.charAt(end) != quote) {
                     end += text.charAt(end) == '\\' ? 2 : 1;
                 }
                 boolean closed = end < n;
@@ -606,27 +681,54 @@ public final class CaptureRedactor {
                 while (look < n && Character.isWhitespace(text.charAt(look))) {
                     look++;
                 }
-                if (look < n && text.charAt(look) == ':') {
+                boolean isKey = look < n && text.charAt(look) == ':'
+                        && !(look + 1 < n && text.charAt(look + 1) == ':')
+                        && (prevNonSpace == '{' || prevNonSpace == ',');
+                if (isKey) {
                     String key = text.substring(i + 1, Math.min(end, n));
                     boolean responseStatusCode = isResponse && "code".equalsIgnoreCase(key);
                     pendingSensitive = !responseStatusCode && isSensitiveKey(key);
                     out.append(text, i, after);
                 } else {
                     if (pendingSensitive || inSensitive) {
-                        out.append('"').append(MASK);
+                        out.append(quote).append(MASK);
                         if (closed) {
-                            out.append('"');
+                            out.append(quote);
                         }
                     } else {
                         out.append(text, i, after);
                     }
                     pendingSensitive = false;
                 }
+                prevNonSpace = quote;
                 i = after;
+            } else if ((Character.isLetter(c) || c == '_' || c == '$')
+                    && (prevNonSpace == '{' || prevNonSpace == ',')) {
+                int end = i + 1;
+                while (end < n && (Character.isLetterOrDigit(text.charAt(end))
+                        || text.charAt(end) == '_' || text.charAt(end) == '$')) {
+                    end++;
+                }
+                int look = end;
+                while (look < n && Character.isWhitespace(text.charAt(look))) {
+                    look++;
+                }
+                if (look < n && text.charAt(look) == ':'
+                        && !(look + 1 < n && text.charAt(look + 1) == ':')) {
+                    String key = text.substring(i, end);
+                    boolean responseStatusCode = isResponse && "code".equalsIgnoreCase(key);
+                    pendingSensitive = !responseStatusCode && isSensitiveKey(key);
+                } else {
+                    pendingSensitive = false;
+                }
+                out.append(text, i, end);
+                prevNonSpace = text.charAt(end - 1);
+                i = end;
             } else if (c == '{' || c == '[') {
                 sensitiveScopes.add(inSensitive || pendingSensitive);
                 pendingSensitive = false;
                 out.append(c);
+                prevNonSpace = c;
                 i++;
             } else if (c == '}' || c == ']') {
                 if (!sensitiveScopes.isEmpty()) {
@@ -634,6 +736,7 @@ public final class CaptureRedactor {
                 }
                 pendingSensitive = false;
                 out.append(c);
+                prevNonSpace = c;
                 i++;
             } else if ((c == '-' || (c >= '0' && c <= '9')) && (pendingSensitive || inSensitive)) {
                 int end = i + 1;
@@ -642,10 +745,14 @@ public final class CaptureRedactor {
                 }
                 out.append('"').append(MASK).append('"');
                 pendingSensitive = false;
+                prevNonSpace = '"';
                 i = end;
             } else {
                 if (c != ':' && !Character.isWhitespace(c)) {
                     pendingSensitive = false;
+                }
+                if (!Character.isWhitespace(c)) {
+                    prevNonSpace = c;
                 }
                 out.append(c);
                 i++;
@@ -803,8 +910,12 @@ public final class CaptureRedactor {
             String attrs = meta.group(1);
             String name = firstGroup(HTML_ATTR_NAME, attrs);
             String property = firstGroup(HTML_ATTR_PROPERTY, attrs);
+            String httpEquiv = firstGroup(HTML_ATTR_HTTP_EQUIV, attrs);
             if ((name != null && isSensitiveKey(name)) || (property != null && isSensitiveKey(property))) {
                 String maskedAttrs = HTML_ATTR_CONTENT.matcher(attrs).replaceAll("$1\"" + MASK + "\"");
+                meta.appendReplacement(metaOut, Matcher.quoteReplacement("<meta" + maskedAttrs + ">"));
+            } else if ("refresh".equalsIgnoreCase(httpEquiv)) {
+                String maskedAttrs = redactMetaRefreshContent(attrs, secretRedactor);
                 meta.appendReplacement(metaOut, Matcher.quoteReplacement("<meta" + maskedAttrs + ">"));
             } else {
                 meta.appendReplacement(metaOut, Matcher.quoteReplacement(meta.group(0)));
@@ -812,6 +923,28 @@ public final class CaptureRedactor {
         }
         meta.appendTail(metaOut);
         return secretRedactor.redact(metaOut.toString());
+    }
+
+    private static String redactMetaRefreshContent(String attrs, Redactor secretRedactor) {
+        Matcher content = HTML_ATTR_CONTENT_VALUE.matcher(attrs);
+        StringBuilder out = new StringBuilder(attrs.length());
+        while (content.find()) {
+            String prefix = content.group(1);
+            String doubleQuoted = content.group(2);
+            String singleQuoted = content.group(3);
+            String unquoted = content.group(4);
+            String replacement;
+            if (doubleQuoted != null) {
+                replacement = prefix + "\"" + redactRefreshValue(doubleQuoted, secretRedactor) + "\"";
+            } else if (singleQuoted != null) {
+                replacement = prefix + "'" + redactRefreshValue(singleQuoted, secretRedactor) + "'";
+            } else {
+                replacement = prefix + redactRefreshValue(unquoted, secretRedactor);
+            }
+            content.appendReplacement(out, Matcher.quoteReplacement(replacement));
+        }
+        content.appendTail(out);
+        return out.toString();
     }
 
     private static String redactXml(String body, Redactor secretRedactor) {
@@ -854,14 +987,19 @@ public final class CaptureRedactor {
         return null;
     }
 
+    private static String stripXssi(String body) {
+        Matcher xssi = XSSI_PREFIX.matcher(body);
+        return xssi.find() ? body.substring(xssi.end()) : body;
+    }
+
     private static boolean looksLikeJson(String body) {
-        String trimmed = body.trim();
+        String trimmed = stripXssi(body).trim();
         return (trimmed.startsWith("{") && trimmed.endsWith("}"))
                 || (trimmed.startsWith("[") && trimmed.endsWith("]"));
     }
 
     private static boolean looksLikeJsonStart(String body) {
-        String trimmed = body.trim();
+        String trimmed = stripXssi(body).trim();
         return trimmed.startsWith("{") || trimmed.startsWith("[");
     }
 

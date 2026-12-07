@@ -294,6 +294,17 @@ class IssueReportAndStoreMetricsTest {
                         .content(objectMapper.writeValueAsString(unknownConchBody)))
                 .andExpect(status().isNotFound());
 
+        // Timestamp outside MySQL 8.4 TIMESTAMP range (1970-01-01T00:00:00Z) is rejected with 400.
+        Map<String, Object> epochBody = new java.util.LinkedHashMap<>(reportBody);
+        epochBody.put("traceId", "trace-epoch-001");
+        epochBody.put("occurredAt", Instant.EPOCH.toString());
+        mockMvc.perform(post("/agent/issue-reports")
+                        .header(AgentAccessFilter.INSTANCE_HEADER, INSTANCE_A)
+                        .header(AgentAccessFilter.TOKEN_HEADER, reporterAgentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(epochBody)))
+                .andExpect(status().isBadRequest());
+
         // Open count reflects both reports and path query string was stripped.
         mockMvc.perform(get("/api/admin/issue-reports")
                         .param("conch", "oa")

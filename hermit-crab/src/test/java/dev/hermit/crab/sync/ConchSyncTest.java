@@ -1257,6 +1257,42 @@ class ConchSyncTest {
         }
     }
 
+    @Test
+    void symlinkedVersionAndConchDirectoriesCannotBypassReadCurrentOrUpdate() throws Exception {
+        try (FakeReef reef = new FakeReef(); OpenCrab crab = OpenCrab.open(temp.resolve("symlink-sync"))) {
+            reef.publish(ConchTexts.standard("legacy_oa", "1.0.0"));
+            ConchRegistry initial = new ConchRegistry();
+            ConchSync initialSync = sync(reef, crab, initial, Optional.of("token-1"), Clock.systemUTC());
+            initialSync.syncOnce();
+            assertThat(initial.find("legacy_oa")).isPresent();
+
+            // 把已安装的版本目录 1.0.0 移出 conches/ 再以符号链接挂回。
+            Path conchDir = crab.paths.conches().resolve("legacy_oa");
+            Path versionDir = conchDir.resolve("1.0.0");
+            Path externalVersion = temp.resolve("external-ver");
+            Files.move(versionDir, externalVersion);
+            Files.createSymbolicLink(versionDir, externalVersion);
+
+            // 新启动的 registry 不会载入；手动 update 也不得借 reloadVerifiedHeld 绕过符号链接检查，
+            // 并且 syncOnce 应报出 PATH_UNSAFE（而不是 NOT_LOADED）。
+            ConchRegistry fresh = new ConchRegistry();
+            ConchSync freshSync = sync(reef, crab, fresh, Optional.of("token-1"), Clock.systemUTC());
+            SyncReport report = freshSync.syncOnce();
+            assertThat(fresh.find("legacy_oa")).isEmpty();
+            assertThat(report.conches()).anySatisfy(outcome -> {
+                assertThat(outcome.conch()).isEqualTo("legacy_oa");
+                assertThat(outcome.reason()).isEqualTo(SyncReasons.PATH_UNSAFE);
+            });
+
+            // 若整个 conch 目录本身是符号链接，ConchFiles.readCurrent 也必须拒绝读取。
+            Path externalConch = temp.resolve("external-conch");
+            Files.createDirectories(externalConch);
+            Files.writeString(externalConch.resolve("current"), "1.0.0\n");
+            Files.createSymbolicLink(crab.paths.conches().resolve("linked_oa"), externalConch);
+            assertThat(ConchFiles.readCurrent(crab.paths, "linked_oa")).isEmpty();
+        }
+    }
+
     private static void deleteTree(Path root) throws Exception {
         if (!Files.exists(root)) {
             return;

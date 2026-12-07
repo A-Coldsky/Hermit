@@ -417,8 +417,8 @@ Reef 上传时的 `SAME_AUTH` 和 `AUTH_ORIGIN_ADDED` 警告见规则包参考�
 | POST | `/console/api/identities` | 正文 `{name}`，返回新建的身份 |
 | PUT | `/console/api/identities/{id}` | 正文 `{name}`，改名 |
 | DELETE | `/console/api/identities/{id}` | 删除身份，成员回到独立会话 |
-| POST | `/console/api/identities/{id}/check` | 正文 `{conch, account}`，只检查不绑定。返回 `{allowed, problem, peers, warnings}`；`peers[]`：`origin`、`conch`、`account`、`addresses`（和它相同的地址）、`credentials`（`SAME` / `DIFFERENT` / `UNKNOWN`）。包按当前生效的来源算；混合未签名的 `LOCAL` 包与 `OFFICIAL` 包时会在 `warnings` 中提示 |
-| POST | `/console/api/identities/{id}/members` | 正文 `{conch, account, confirm: true}`，可选 `expectedOrigin`（`OFFICIAL` 或 `LOCAL`，检查时看到的生效来源；控制台总是带上）。没有 `confirm: true` 返回 400；检查不通过返回 400，`message` 是原因；带了 `expectedOrigin` 而同名包的生效来源已变化时返回 409 `CONFLICT`，控制台会重新读取规则包列表并重新检查 |
+| POST | `/console/api/identities/{id}/check` | 正文 `{conch, account}`，只检查不绑定。返回 `{origin, allowed, problem, peers, warnings}`；`origin` 是本次检查实际对应的规则包生效来源（`OFFICIAL` 或 `LOCAL`）；`peers[]`：`origin`、`conch`、`account`、`addresses`（和它相同的地址）、`credentials`（`SAME` / `DIFFERENT` / `UNKNOWN`）。包按当前生效的来源算；混合未签名的 `LOCAL` 包与 `OFFICIAL` 包时会在 `warnings` 中提示 |
+| POST | `/console/api/identities/{id}/members` | 正文 `{conch, account, confirm: true}`，可选 `expectedOrigin`（`OFFICIAL` 或 `LOCAL`，检查时由 `/check` 返回的生效来源；控制台总是带上）。没有 `confirm: true` 返回 400；检查不通过返回 400，`message` 是原因；带了 `expectedOrigin` 而同名包的生效来源已变化时返回 409 `CONFLICT`，控制台会重新读取规则包列表与当前包的账号列表并重新检查 |
 | DELETE | `/console/api/identities/{id}/members/{origin}/{conch}/{account}` | 解除绑定。`origin` 是 `OFFICIAL` 或 `LOCAL` |
 | GET | `/console/api/authenticators` | 本机生效的授权器（只在控制台，规则包列表、OpenAPI、MCP 里没有）。`{authenticators: [{conch, version, title, description, source, origins, allowHosts, exports, accounts}]}`；`accounts[]`：`name`、`consumers`（绑到它的业务包账号 `{origin, conch, account}`）。每个授权器另带 `subscribed`、`updateAvailable`、`latestVersion`、`newRequiredCredentials`（含义同规则包列表） |
 | POST | `/console/api/conches/{conch}/accounts/{account}/authenticator/check` | 正文 `{authAccount}`，只检查不绑定。返回 `{allowed, problem, authAccount, baseUrl, warnings}`；`baseUrl` 是要使用者确认的站点地址 |

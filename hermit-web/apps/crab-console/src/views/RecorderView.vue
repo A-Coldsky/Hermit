@@ -161,9 +161,11 @@ function syncBrowserDefault(next: RecorderStatus) {
   }
 }
 
-/** 卸载后不再起轮询；pollSeq 在开始、停止、清空、重新读取时递增，晚到的轮询结果不再写回。 */
+/** 卸载后不再起轮询；pollSeq 在开始、停止、清空、导入、切换过滤、重新读取时递增，晚到的结果不再写回。 */
 let unmounted = false
 let pollSeq = 0
+let loadSeq = 0
+let entriesSeq = 0
 let detailSeq = 0
 
 function startPolling() {
@@ -206,6 +208,7 @@ async function refreshQuietly() {
 
 async function load() {
   const seq = ++pollSeq
+  const lSeq = ++loadSeq
   const stale = () => unmounted || seq !== pollSeq
   loading.value = true
   try {
@@ -227,21 +230,29 @@ async function load() {
       stopPolling()
     }
   } catch (error) {
+    if (stale()) return
     notifyError(error)
   } finally {
-    loading.value = false
+    if (lSeq === loadSeq) {
+      loading.value = false
+    }
   }
 }
 
 async function loadEntries() {
+  const seq = ++pollSeq
+  const eSeq = ++entriesSeq
+  const stale = () => unmounted || seq !== pollSeq || eSeq !== entriesSeq
   if (!status.value?.devMode || status.value.state === 'IDLE') {
     entries.value = []
     return
   }
   try {
     const loaded = await api.recorderEntries(!hideStatic.value)
+    if (stale()) return
     entries.value = loaded.entries
   } catch (error) {
+    if (stale()) return
     notifyError(error)
   }
 }
@@ -320,16 +331,21 @@ async function pickedHar(event: Event) {
   const file = input.files?.[0]
   input.value = ''
   if (!file) return
+  stopPolling()
+  const seq = ++pollSeq
   importing.value = true
   try {
     const next = await api.recorderImportHar(file)
+    if (unmounted || seq !== pollSeq) return
     status.value = next
     activeOrigin.value = ''
     const loaded = await api.recorderEntries(!hideStatic.value)
+    if (unmounted || seq !== pollSeq) return
     entries.value = loaded.entries
     selectedIds.value = loaded.entries.filter((item) => !item.staticAsset).map((item) => item.id)
     ElMessage.success(`已导入 HAR，识别出 ${next.businessEntries} 条业务请求（共 ${next.totalEntries} 条）`)
   } catch (error) {
+    if (unmounted || seq !== pollSeq) return
     notifyError(error)
   } finally {
     importing.value = false
@@ -365,10 +381,10 @@ async function openDetail(row: RecorderEntrySummary) {
   detail.value = null
   try {
     const loaded = await api.recorderEntry(row.id)
-    if (seq !== detailSeq) return
+    if (unmounted || seq !== detailSeq || !detailOpen.value) return
     detail.value = loaded
   } catch (error) {
-    if (seq !== detailSeq) return
+    if (unmounted || seq !== detailSeq || !detailOpen.value) return
     notifyError(error)
     detailOpen.value = false
   } finally {

@@ -526,11 +526,30 @@ class ReportIngestTest {
         return reports;
     }
 
+    @Test
+    void rejectsTimestampsOutsideMysqlRangeOrTooFarInFuture() throws Exception {
+        Instant epochZero = Instant.EPOCH; // MySQL 8.4 TIMESTAMP 下界为 1970-01-01T00:00:01Z
+        Instant year2099 = Instant.parse("2099-01-01T00:00:00Z");
+
+        expectStatus(batch(List.of(new FailureReport(
+                "t-old", "legacy_oa", "1.0.0", "list_todo", null, null, ErrorCode.TIMEOUT, "s", epochZero)),
+                List.of(), List.of()), 422);
+        expectStatus(batch(List.of(new FailureReport(
+                "t-future", "legacy_oa", "1.0.0", "list_todo", null, null, ErrorCode.TIMEOUT, "s", year2099)),
+                List.of(), List.of()), 422);
+        expectStatus(batch(List.of(), List.of(new CountReport(
+                "legacy_oa", "1.0.0", "list_todo", epochZero, 1, 0, 1, 1)), List.of()), 422);
+        expectStatus(batch(List.of(), List.of(), List.of(new RollbackEvent(
+                "legacy_oa", "1.0.1", "1.0.0", "r", epochZero, "evt-old"))), 422);
+        expectStatus(batch(List.of(), List.of(), List.of(new RollbackEvent(
+                "legacy_oa", "1.0.1", "1.0.0", "r", year2099, "evt-future"))), 422);
+    }
+
     private static List<CountReport> counts(int n) {
         List<CountReport> reports = new ArrayList<>();
         for (int i = 0; i < n; i++) {
             reports.add(new CountReport("legacy_oa", "1.0.0", "list_todo",
-                    Instant.EPOCH.plusSeconds(i * 3600L), 1, 0, 1, 1));
+                    SENT.minusSeconds((long) i * 3600L), 1, 0, 1, 1));
         }
         return reports;
     }

@@ -304,6 +304,8 @@ export interface Identity {
 
 /** 绑定前的检查结果。凭证只比较文本类型的字段，不返回值。 */
 export interface IdentityCheck {
+  /** 本次检查实际对应的规则包生效来源（OFFICIAL 或 LOCAL）。 */
+  origin?: 'LOCAL' | 'OFFICIAL'
   allowed: boolean
   /** 不能绑定的原因；能绑定时为 null。 */
   problem: string | null

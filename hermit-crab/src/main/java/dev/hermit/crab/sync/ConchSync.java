@@ -1182,7 +1182,12 @@ public final class ConchSync {
             return false;
         }
         Path zip = ConchFiles.versionDir(paths, conch, version).resolve("package.zip");
-        return Files.isRegularFile(zip) && !Files.isSymbolicLink(zip);
+        try {
+            ConchFiles.requireNoSymlink(paths, zip);
+        } catch (RuntimeException ex) {
+            return false;
+        }
+        return !Files.isSymbolicLink(zip) && Files.isRegularFile(zip, java.nio.file.LinkOption.NOFOLLOW_LINKS);
     }
 
     private boolean recommendUpdate(ReefClient.CatalogEntry entry, String installedVersion) {
@@ -1612,10 +1617,7 @@ public final class ConchSync {
         }
         try {
             java.nio.file.Path zip = ConchFiles.versionDir(paths, conch, latest).resolve("package.zip");
-            if (!Files.isRegularFile(zip) || Files.isSymbolicLink(zip) || Files.size(zip) > ConchFiles.MAX_ZIP_BYTES) {
-                return Optional.empty();
-            }
-            VerifiedConch verified = ConchPackage.readVerified(Files.readAllBytes(zip), verifyKeyFor(conch));
+            VerifiedConch verified = ConchPackage.readVerified(ConchFiles.readZip(paths, zip), verifyKeyFor(conch));
             ConchManifest manifest = verified.manifest();
             if (!conch.equals(manifest.conch())
                     || !latest.equals(manifest.version())
@@ -1652,6 +1654,11 @@ public final class ConchSync {
 
     private String unloadedReason(String conch) {
         if (!ConchFiles.safeSegment(conch)) {
+            return SyncReasons.PATH_UNSAFE;
+        }
+        try {
+            ConchFiles.requireNoSymlink(paths, ConchFiles.conchDir(paths, conch).resolve("current"));
+        } catch (RuntimeException ex) {
             return SyncReasons.PATH_UNSAFE;
         }
         Optional<String> pointer = ConchFiles.readCurrent(paths, conch);
@@ -1691,13 +1698,18 @@ public final class ConchSync {
         }
         try {
             java.nio.file.Path zip = ConchFiles.versionDir(paths, conch, versionText).resolve("package.zip");
-            if (Files.isSymbolicLink(zip) || !Files.isRegularFile(zip)) {
+            try {
+                ConchFiles.requireNoSymlink(paths, zip);
+            } catch (IllegalStateException | IllegalArgumentException ex) {
+                return Optional.of(SyncReasons.PATH_UNSAFE);
+            }
+            if (Files.isSymbolicLink(zip) || !Files.isRegularFile(zip, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                 return Optional.of(SyncReasons.PACKAGE_MISSING);
             }
             if (Files.size(zip) > ConchFiles.MAX_ZIP_BYTES) {
                 return Optional.of(SyncReasons.ZIP_TOO_LARGE);
             }
-            VerifiedConch verified = ConchPackage.readVerified(Files.readAllBytes(zip), verifyKeyFor(conch));
+            VerifiedConch verified = ConchPackage.readVerified(ConchFiles.readZip(paths, zip), verifyKeyFor(conch));
             if (!conch.equals(verified.manifest().conch()) || !versionText.equals(verified.manifest().version())) {
                 return Optional.of(SyncReasons.MANIFEST_ENTRY_MISMATCH);
             }
@@ -1724,7 +1736,7 @@ public final class ConchSync {
             VerifiedConch verified;
             try {
                 java.nio.file.Path zip = ConchFiles.versionDir(paths, conch, versionText).resolve("package.zip");
-                verified = ConchPackage.readVerified(Files.readAllBytes(zip), verifyKeyFor(conch));
+                verified = ConchPackage.readVerified(ConchFiles.readZip(paths, zip), verifyKeyFor(conch));
             } catch (RuntimeException | IOException ex) {
                 if (!isLocal(conch)) {
                     registry.remove(conch);
@@ -1775,10 +1787,7 @@ public final class ConchSync {
         }
         try {
             java.nio.file.Path zip = ConchFiles.versionDir(paths, conch, version).resolve("package.zip");
-            if (Files.isSymbolicLink(zip) || !Files.isRegularFile(zip) || Files.size(zip) > ConchFiles.MAX_ZIP_BYTES) {
-                return null;
-            }
-            VerifiedConch verified = ConchPackage.readVerified(Files.readAllBytes(zip), verifyKeyFor(conch));
+            VerifiedConch verified = ConchPackage.readVerified(ConchFiles.readZip(paths, zip), verifyKeyFor(conch));
             if (!conch.equals(verified.manifest().conch()) || !version.equals(verified.manifest().version())) {
                 return null;
             }
@@ -1926,10 +1935,7 @@ public final class ConchSync {
     private boolean loadInstalled(String conch, String version) {
         try {
             java.nio.file.Path zip = ConchFiles.versionDir(paths, conch, version).resolve("package.zip");
-            if (!Files.isRegularFile(zip) || Files.isSymbolicLink(zip) || Files.size(zip) > ConchFiles.MAX_ZIP_BYTES) {
-                return false;
-            }
-            VerifiedConch verified = ConchPackage.readVerified(Files.readAllBytes(zip), verifyKeyFor(conch));
+            VerifiedConch verified = ConchPackage.readVerified(ConchFiles.readZip(paths, zip), verifyKeyFor(conch));
             if (!conch.equals(verified.manifest().conch()) || !version.equals(verified.manifest().version())) {
                 return false;
             }

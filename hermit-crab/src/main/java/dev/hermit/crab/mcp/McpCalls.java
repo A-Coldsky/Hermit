@@ -246,8 +246,12 @@ final class McpCalls {
         if (accountFailure != null) {
             return accountFailure;
         }
-        // 入口工具自己标成有破坏性，客户端按最严的一类审批。
-        return devCall(principal, session, text, devInput, localCaller, attempt, CapabilityKind.SENSITIVE);
+        // 直接模式下入口工具标成有破坏性；目录模式不列出 hermit_dev，客户端拿不到 destructiveHint，
+        // 试跑敏感能力必须改走 call_sensitive_capability（与按名字直接调 hermit_dev__trial_run 一致）。
+        CapabilityKind entry = attempt.directory() && McpCatalog.TRIAL_RUN.equals(text)
+                ? CapabilityKind.WRITE
+                : CapabilityKind.SENSITIVE;
+        return devCall(principal, session, text, devInput, localCaller, attempt, entry);
     }
 
     /**

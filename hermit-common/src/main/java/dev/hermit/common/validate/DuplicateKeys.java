@@ -3,17 +3,29 @@ package dev.hermit.common.validate;
 import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 
+import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.error.Mark;
+import org.yaml.snakeyaml.events.AliasEvent;
+import org.yaml.snakeyaml.events.DocumentEndEvent;
+import org.yaml.snakeyaml.events.DocumentStartEvent;
+import org.yaml.snakeyaml.events.Event;
+import org.yaml.snakeyaml.events.MappingEndEvent;
+import org.yaml.snakeyaml.events.MappingStartEvent;
+import org.yaml.snakeyaml.events.ScalarEvent;
+import org.yaml.snakeyaml.events.SequenceEndEvent;
+import org.yaml.snakeyaml.events.SequenceStartEvent;
 import org.yaml.snakeyaml.nodes.MappingNode;
 import org.yaml.snakeyaml.nodes.Node;
 import org.yaml.snakeyaml.nodes.NodeTuple;
 import org.yaml.snakeyaml.nodes.ScalarNode;
 import org.yaml.snakeyaml.nodes.SequenceNode;
+import org.yaml.snakeyaml.nodes.Tag;
 
 import dev.hermit.common.model.ConchDoc;
 
@@ -25,6 +37,8 @@ import dev.hermit.common.model.ConchDoc;
  */
 public final class DuplicateKeys {
 
+    private static final int MAX_DEPTH = 1000;
+
     private DuplicateKeys() {
     }
 
@@ -34,7 +48,7 @@ public final class DuplicateKeys {
     }
 
     public static List<ValidationIssue> find(String yaml) {
-        Node root = compose(yaml);
+        Node root = composeFirst(yaml);
         if (root == null) {
             return List.of();
         }
@@ -96,20 +110,92 @@ public final class DuplicateKeys {
         return false;
     }
 
-    private static Node compose(String yaml) {
+    /**
+     * 直接从 SnakeYAML 事件流组装第一篇文档（保留行号），到首个 {@link DocumentEndEvent} 即停：
+     * 避免多文档（{@code ---}）、旧包未定义别名或 50 层以上嵌套让重复键检查和行号定位静默失效。
+     */
+    static Node composeFirst(String yaml) {
         if (yaml == null || yaml.isEmpty()) {
             return null;
         }
         try {
             LoaderOptions options = new LoaderOptions();
             options.setCodePointLimit(4 * 1024 * 1024);
-            options.setAllowDuplicateKeys(true);
-            // Jackson 解析不受 SnakeYAML 默认 50 层的限制；这里放宽，免得深层入参 schema 让重复键检查整体失效。
-            options.setNestingDepthLimit(1000);
-            return new Yaml(options).compose(new StringReader(yaml));
+            Iterator<Event> events = new Yaml(options).parse(new StringReader(yaml)).iterator();
+            while (events.hasNext()) {
+                Event event = events.next();
+                if (event instanceof DocumentStartEvent) {
+                    if (!events.hasNext()) {
+                        return null;
+                    }
+                    Event first = events.next();
+                    if (first instanceof DocumentEndEvent) {
+                        return null;
+                    }
+                    return readNode(first, events, 0);
+                }
+            }
+            return null;
         } catch (RuntimeException ex) {
             return null;
         }
+    }
+
+    private static Node readNode(Event current, Iterator<Event> events, int depth) {
+        if (depth > MAX_DEPTH) {
+            throw new IllegalStateException("yaml nesting depth exceeded");
+        }
+        if (current instanceof ScalarEvent scalar) {
+            String value = scalar.getValue() == null ? "" : scalar.getValue();
+            return new ScalarNode(
+                    Tag.STR,
+                    value,
+                    scalar.getStartMark(),
+                    scalar.getEndMark(),
+                    scalar.getScalarStyle());
+        }
+        if (current instanceof AliasEvent alias) {
+            // Jackson YAMLParser 把未展开的别名当普通字符串；这里按叶子标量保留，不因未定义别名中断扫描。
+            String value = alias.getAnchor() == null ? "" : alias.getAnchor();
+            return new ScalarNode(
+                    Tag.STR,
+                    value,
+                    alias.getStartMark(),
+                    alias.getEndMark(),
+                    DumperOptions.ScalarStyle.PLAIN);
+        }
+        if (current instanceof SequenceStartEvent seq) {
+            ArrayList<Node> items = new ArrayList<>();
+            Mark endMark = seq.getEndMark();
+            while (events.hasNext()) {
+                Event next = events.next();
+                if (next instanceof SequenceEndEvent) {
+                    endMark = next.getEndMark();
+                    break;
+                }
+                items.add(readNode(next, events, depth + 1));
+            }
+            return new SequenceNode(Tag.SEQ, true, items, seq.getStartMark(), endMark, seq.getFlowStyle());
+        }
+        if (current instanceof MappingStartEvent map) {
+            ArrayList<NodeTuple> tuples = new ArrayList<>();
+            Mark endMark = map.getEndMark();
+            while (events.hasNext()) {
+                Event keyEvent = events.next();
+                if (keyEvent instanceof MappingEndEvent) {
+                    endMark = keyEvent.getEndMark();
+                    break;
+                }
+                Node key = readNode(keyEvent, events, depth + 1);
+                if (!events.hasNext()) {
+                    break;
+                }
+                Node value = readNode(events.next(), events, depth + 1);
+                tuples.add(new NodeTuple(key, value));
+            }
+            return new MappingNode(Tag.MAP, true, tuples, map.getStartMark(), endMark, map.getFlowStyle());
+        }
+        return new ScalarNode(Tag.STR, "", current.getStartMark(), current.getEndMark(), DumperOptions.ScalarStyle.PLAIN);
     }
 
     private static int lineOf(Node key) {

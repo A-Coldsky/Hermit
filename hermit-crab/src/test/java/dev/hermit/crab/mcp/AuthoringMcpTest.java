@@ -1644,6 +1644,15 @@ class AuthoringMcpTest {
                         .contains("取得同意")
                         .doesNotContain("wrote-write_pkg");
             }
+            // 目录模式下通过未列出的 hermit_dev 入口调用试跑同样不得绕过 call_sensitive_capability。
+            JsonNode devEntryRefused = server.call(session, "hermit_dev", Map.of(
+                    "tool", "hermit_dev__trial_run",
+                    "arguments", Map.of("conch", "write_pkg", "action", "write_note")));
+            assertThat(devEntryRefused.path("result").path("isError").asBoolean()).as("hermit_dev").isTrue();
+            assertThat(devEntryRefused.toString())
+                    .contains("call_sensitive_capability(name=\\\"hermit_dev__trial_run\\\"")
+                    .contains("取得同意")
+                    .doesNotContain("wrote-write_pkg");
             assertThat(server.runtime.callLogs().list("write_pkg", "write_note", 5)).isEmpty();
 
             JsonNode tried = server.call(session, "call_sensitive_capability", trial);

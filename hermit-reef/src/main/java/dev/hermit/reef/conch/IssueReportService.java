@@ -346,11 +346,16 @@ public class IssueReportService {
         }
     }
 
+    private static final Instant MIN_TIMESTAMP = Instant.parse("1970-01-01T00:00:01Z");
+    private static final Instant MAX_TIMESTAMP = Instant.parse("2038-01-19T03:14:07Z");
+
     private Instant validateOccurredAt(Instant occurredAt) {
         if (occurredAt == null) {
             throw invalid("缺少故障发生时间");
         }
-        if (occurredAt.isAfter(clock.instant().plus(MAX_FUTURE_SKEW))) {
+        if (occurredAt.isBefore(MIN_TIMESTAMP)
+                || occurredAt.isAfter(MAX_TIMESTAMP)
+                || occurredAt.isAfter(clock.instant().plus(MAX_FUTURE_SKEW))) {
             throw invalid("故障发生时间无效");
         }
         return occurredAt;

@@ -254,6 +254,29 @@ class ExtractorGuardsTest {
         }
     }
 
+    @Test
+    void cssBackslashEscapesStillTriggerRegexPoolAndDomClone() {
+        assertThat(Extractors.cssRunsRegex("p:\\matches(a+)")).isTrue();
+        assertThat(Extractors.cssRunsRegex("p:\\6d atches(a+)")).isTrue();
+        assertThat(Extractors.cssRunsRegex("p:\\00006datches(a+)")).isTrue();
+        assertThat(Extractors.cssRunsRegex("p:\\4d atchesOwn(a+)")).isTrue();
+        assertThat(Extractors.cssRunsRegex("::text:\\matches(a+)")).isTrue();
+        assertThat(Extractors.cssRunsRegex("p.plain")).isFalse();
+
+        assertThat(Extractors.rewritesDocument("p:\\matchText")).isTrue();
+        assertThat(Extractors.rewritesDocument("p:\\6d atchText")).isTrue();
+        assertThat(Extractors.rewritesDocument("p.plain")).isFalse();
+
+        long deadline = System.nanoTime() + Duration.ofMillis(200).toNanos();
+        assertThatThrownBy(() -> Extractors.apply(
+                Map.of("hit", Map.of("from", "raw", "css", "p:\\6d atches(" + BACKTRACK + ")")),
+                raw("<p>" + SLOW + "</p>"),
+                filters,
+                templates,
+                deadline))
+                .isInstanceOf(DeadlineExceeded.class);
+    }
+
     private static Map<String, Object> response(String body) {
         Map<String, Object> vars = new LinkedHashMap<>();
         vars.put("response", Map.of("body", body));

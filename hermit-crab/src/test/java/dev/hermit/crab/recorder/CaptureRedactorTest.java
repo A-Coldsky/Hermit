@@ -363,6 +363,53 @@ class CaptureRedactorTest {
                         + "</head><input type=\"hidden\" name=\"lt\" value=\"***\">");
     }
 
+    @Test
+    void masksXssiPlainTextJsonJsSyntaxMixedXmlCdataAndRefreshMeta() {
+        // 1. XSSI 前缀的 JSON 配合 text/plain 或空 Content-Type
+        RecordedEntry xssiPlain = entry(List.of(), null, false, "text/plain; charset=utf-8", List.of(),
+                ")]}',\n{\"access_token\":\"REAL_JWT_SECRET\",\"user\":\"alice\"}", false);
+        assertThat(CaptureRedactor.redactEntry(xssiPlain, 1, Set.of(), 4096).responseBody())
+                .contains("\"access_token\":\"***\"")
+                .contains("\"user\":\"alice\"")
+                .doesNotContain("REAL_JWT_SECRET");
+
+        // 2. JS/JSONP 含无引号键、单引号值、单引号内的双引号及注释中的双引号
+        RecordedEntry js = entry(List.of(), null, false, "application/javascript", List.of(),
+                "// comment with \"\nvar q = '\"'; cb({token: \"REAL_TOKEN_ABC\", \"password\": 'REAL_PASS_XYZ', user: 'alice'});",
+                false);
+        String cleanJs = CaptureRedactor.redactEntry(js, 1, Set.of(), 4096).responseBody();
+        assertThat(cleanJs)
+                .contains("token: \"***\"")
+                .contains("\"password\": '***'")
+                .contains("user: 'alice'")
+                .doesNotContain("REAL_TOKEN_ABC")
+                .doesNotContain("REAL_PASS_XYZ");
+
+        // 3. XML 混合文本+CDATA 以及不跨同级敏感标签吞噬中间节点
+        RecordedEntry xml = entry(List.of(), null, false, "application/xml", List.of(),
+                "<r><token>Bearer <![CDATA[REAL_XML_MIXED]]></token>"
+                        + "<token><![CDATA[S1]]>x</token><user>alice</user><token><![CDATA[S2]]></token></r>",
+                false);
+        assertThat(CaptureRedactor.redactEntry(xml, 1, Set.of(), 4096).responseBody())
+                .isEqualTo("<r><token>***</token><token>***</token><user>alice</user><token>***</token></r>");
+
+        // 4. Refresh 头（无 url= 与双引号 URL 内含单引号）及 HTML <meta http-equiv="refresh">
+        RecordedEntry refresh = entry(List.of(), null, false, "text/html",
+                List.of(
+                        new RecordedEntry.HeaderPair("Refresh", "0; https://oa.example/cb?ticket=ST-NOURL"),
+                        new RecordedEntry.HeaderPair("Refresh", "0; url=\"https://oa.example/cb?note=o'clock&ticket=ST-QUOTED\"")),
+                "<head><meta http-equiv=\"refresh\" content=\"0;url=https://oa.example/cb?ticket=ST-META&token=JWT-META\"></head>",
+                false);
+        RecordedEntry cleanRefresh = CaptureRedactor.redactEntry(refresh, 1, Set.of(), 4096);
+        assertThat(cleanRefresh.responseHeaders().get(0).value())
+                .contains("ticket=***").doesNotContain("ST-NOURL");
+        assertThat(cleanRefresh.responseHeaders().get(1).value())
+                .contains("ticket=***").doesNotContain("ST-QUOTED");
+        assertThat(cleanRefresh.responseBody())
+                .contains("ticket=***").contains("token=***")
+                .doesNotContain("ST-META").doesNotContain("JWT-META");
+    }
+
     private static RecordedEntry entry(
             List<RecordedEntry.HeaderPair> requestHeaders,
             String requestBody,

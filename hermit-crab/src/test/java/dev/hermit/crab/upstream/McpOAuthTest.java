@@ -365,6 +365,14 @@ class McpOAuthTest {
                 assertThat(upstream.tokenPosts.get()).isEqualTo(tokens + 1);
                 assertThat(upstream.tools.get()).isZero();
             }
+            // 超过 64 KiB 的网关 503 错误页也必须按临时故障保留令牌，不能触发 TooLarge -> REJECTED 清空令牌。
+            upstream.tokenStatus = 503;
+            upstream.tokenBody = "<html>" + "X".repeat(70 * 1024) + "</html>";
+            Reply hugeTransient = harness.call("alice", "ada");
+            assertThat(hugeTransient.status).as(hugeTransient.body).isEqualTo(502);
+            assertThat(hugeTransient.json.path("error").path("code").asText()).isEqualTo("UPSTREAM_ERROR");
+            assertThat(hugeTransient.json.path("error").path("message").asText()).isEqualTo("令牌端点暂时不可用，HTTP 503。请稍后重试。");
+
             upstream.tokenStatus = null;
             upstream.tokenBody = null;
             Reply recovered = harness.call("alice", "ada");

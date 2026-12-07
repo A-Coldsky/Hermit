@@ -30,8 +30,11 @@ final class ReportRules {
     static final long MAX_HOURLY_CALLS = 1_000_000_000L;
     /** 平均与 P95 耗时上限（毫秒），一天。 */
     static final long MAX_MILLIS = 86_400_000L;
-    /** 允许 Crab 时钟比 Reef 快的幅度；hourStart 晚于 Reef 当前时间加这个值时拒绝。 */
+    /** 允许 Crab 时钟比 Reef 快的幅度；上报时间戳晚于 Reef 当前时间加这个值时拒绝。 */
     static final Duration MAX_HOUR_AHEAD = Duration.ofDays(1);
+    /** MySQL 8.4 TIMESTAMP 支持的 UTC 下界与上界，防止在 H2 通过但在 MySQL 入库 500。 */
+    static final Instant MIN_TIMESTAMP = Instant.parse("1970-01-01T00:00:01Z");
+    static final Instant MAX_TIMESTAMP = Instant.parse("2038-01-19T03:14:07Z");
 
     private ReportRules() {
     }
@@ -48,10 +51,12 @@ final class ReportRules {
         if (batch.crabVersion().length() > MAX_CRAB_VERSION) {
             throw TideErrors.unprocessable();
         }
+        Instant maxAllowed = now.plus(MAX_HOUR_AHEAD);
         for (FailureReport failure : batch.failures()) {
             requireName(failure.conch());
             requireName(failure.action());
             requireVersion(failure.conchVersion());
+            requireTimestamp(failure.occurredAt(), maxAllowed);
             if (failure.traceId().length() > MAX_TRACE_ID || length(failure.stepType()) > MAX_STEP_TYPE) {
                 throw TideErrors.unprocessable();
             }
@@ -64,17 +69,25 @@ final class ReportRules {
                     || !within(count.avgMillis(), MAX_MILLIS) || !within(count.p95Millis(), MAX_MILLIS)) {
                 throw TideErrors.unprocessable();
             }
-            if (count.hourStart().isAfter(now.plus(MAX_HOUR_AHEAD))) {
-                throw TideErrors.unprocessable();
-            }
+            requireTimestamp(count.hourStart(), maxAllowed);
         }
         for (RollbackEvent event : batch.events()) {
             requireName(event.conch());
             requireVersion(event.fromVersion());
             requireVersion(event.toVersion());
+            requireTimestamp(event.occurredAt(), maxAllowed);
             if (event.reason().length() > MAX_REASON) {
                 throw TideErrors.unprocessable();
             }
+        }
+    }
+
+    private static void requireTimestamp(Instant value, Instant maxAllowed) {
+        if (value == null
+                || value.isBefore(MIN_TIMESTAMP)
+                || value.isAfter(MAX_TIMESTAMP)
+                || value.isAfter(maxAllowed)) {
+            throw TideErrors.unprocessable();
         }
     }
 

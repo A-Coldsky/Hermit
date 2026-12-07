@@ -895,7 +895,7 @@ public final class ConchParser {
     /** 低于 1.18.0 的存量包照旧载入（别名不展开），不因新增的拒绝规则被拒载。 */
     private static boolean legacyAnchors(JsonNode root) {
         JsonNode min = root.get("min_crab_version");
-        if (min == null) {
+        if (min == null || min.isNull()) {
             min = root.get("min_agent_version");
         }
         if (min == null || !min.isTextual()) {

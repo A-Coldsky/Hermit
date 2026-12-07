@@ -4,6 +4,7 @@ import dev.hermit.reef.config.ReefProperties;
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -35,7 +36,8 @@ public class JwtSecretStore {
             if (Files.isSymbolicLink(file)) {
                 throw new IllegalStateException("jwt.secret must not be a symbolic link");
             }
-            if (Files.exists(file)) {
+            if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+                requireRegularFile(file);
                 restrict(file);
                 return readRequired(file);
             }
@@ -50,6 +52,8 @@ public class JwtSecretStore {
                 Files.write(temporary, generated);
                 restrict(temporary);
                 if (!publish(temporary, file)) {
+                    requireRegularFile(file);
+                    restrict(file);
                     return readRequired(file);
                 }
                 restrict(file);
@@ -72,7 +76,17 @@ public class JwtSecretStore {
         }
     }
 
+    private static void requireRegularFile(Path file) {
+        if (Files.isSymbolicLink(file)) {
+            throw new IllegalStateException("jwt.secret must not be a symbolic link");
+        }
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalStateException("jwt.secret must be a regular file");
+        }
+    }
+
     private static byte[] readRequired(Path file) throws IOException {
+        requireRegularFile(file);
         byte[] bytes = Files.readAllBytes(file);
         if (bytes.length != SECRET_LENGTH) {
             throw new IllegalStateException("jwt.secret must contain exactly 32 bytes");

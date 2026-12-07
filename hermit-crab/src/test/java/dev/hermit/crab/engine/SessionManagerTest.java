@@ -1206,9 +1206,23 @@ class SessionManagerTest {
             try {
                 putCookie(sessions, key, "concurrent-session");
                 sessions.markLoggedIn(key);
+                sessions.pending().store(key, new PendingLogins.Draft(
+                        "1.0.0",
+                        "hash-1",
+                        0,
+                        "otp",
+                        "text",
+                        "请输入验证码",
+                        null,
+                        60,
+                        false,
+                        Map.of(),
+                        null,
+                        null));
                 sessions.resetShared(key);
                 assertThat(sessions.cookies(key).getCookies()).isEmpty();
                 assertThat(sessions.loggedIn(key)).isFalse();
+                assertThat(sessions.pending().current(key)).isNull();
             } finally {
                 sessions.unlock(key);
             }

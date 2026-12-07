@@ -341,7 +341,7 @@ final class HttpCalls {
             // 能力步骤和探活被送去登录页（命中 expect_not_redirect）：会话已经失效，不再跟随过去，
             // 避免把登录页写入临时 spool 或被登录页的 5xx 掩盖会话失效。
             if (expectPrefix != null && isRedirect(exchange.status)
-                    && redirectsUnder(exchange.redirect, target, expectPrefix, reach)) {
+                    && redirectsUnder(exchange.redirect, target, base, expectPrefix, reach)) {
                 return exchange.toResult(true, warnings);
             }
             // 能力步骤和探活被送去认证地址：会话已经失效。写没写 follow_redirects 都一样，
@@ -1914,10 +1914,14 @@ final class HttpCalls {
 
     /**
      * {@code expect_not_redirect}、{@code assert.not_redirected_to} 是否命中：跳转目标与当前请求同源
-     * （含同主机 http 升 https）或在 {@code auth.origins} 里，且路径在 prefix 这一段下。
-     * 当前地址没有主机或离线试算（{@link AuthReach#OFFLINE}）时只看路径。
+     * （含同主机 http 升 https）、回到包自己的 {@code base_url} 或在 {@code auth.origins} 里，
+     * 且规范化后的路径在 prefix 这一段下。当前地址没有主机或离线试算（{@link AuthReach#OFFLINE}）时只看路径。
      */
     static boolean redirectsUnder(String location, URI current, String prefix, AuthReach reach) {
+        return redirectsUnder(location, current, null, prefix, reach);
+    }
+
+    static boolean redirectsUnder(String location, URI current, URI base, String prefix, AuthReach reach) {
         if (location == null || prefix == null || prefix.isEmpty()) {
             return false;
         }
@@ -1927,12 +1931,68 @@ final class HttpCalls {
         } catch (IllegalArgumentException ex) {
             return false;
         }
-        if (reach != AuthReach.OFFLINE && current.getHost() != null && !sameOrigin(current, next)
-                && !httpUpgrade(HostNames.withoutTrailingDot(current), HostNames.withoutTrailingDot(next))
+        if (reach != AuthReach.OFFLINE && current.getHost() != null
+                && !sameOriginOrUpgrade(current, next)
+                && !(base != null && base.getHost() != null && sameOriginOrUpgrade(base, next))
                 && (reach == null || !reach.declares(next))) {
             return false;
         }
-        return pathUnder(next.getPath(), prefix);
+        return pathUnder(normalizePath(next.getPath()), prefix);
+    }
+
+    private static boolean sameOriginOrUpgrade(URI origin, URI next) {
+        return sameOrigin(origin, next)
+                || httpUpgrade(HostNames.withoutTrailingDot(origin), HostNames.withoutTrailingDot(next));
+    }
+
+    /** 按 RFC 3986 折叠 {@code .} 与 {@code ..} 路径段，避免 {@code /./login}、{@code /app/../login} 绕过或 {@code /login/../home} 误判。 */
+    static String normalizePath(String path) {
+        if (path == null || path.isEmpty()) {
+            return "";
+        }
+        if (!path.contains("/.") && !".".equals(path) && !"..".equals(path)) {
+            return path;
+        }
+        boolean leadingSlash = path.startsWith("/");
+        boolean trailingSlash = path.endsWith("/") || path.endsWith("/.") || path.endsWith("/..");
+        java.util.ArrayDeque<String> segments = new java.util.ArrayDeque<>();
+        int start = 0;
+        int n = path.length();
+        while (start <= n) {
+            int slash = path.indexOf('/', start);
+            int end = slash < 0 ? n : slash;
+            String seg = path.substring(start, end);
+            if ("..".equals(seg)) {
+                if (!segments.isEmpty()) {
+                    segments.removeLast();
+                }
+            } else if (!seg.isEmpty() && !".".equals(seg)) {
+                segments.addLast(seg);
+            }
+            if (slash < 0) {
+                break;
+            }
+            start = slash + 1;
+        }
+        if (segments.isEmpty()) {
+            return leadingSlash ? "/" : "";
+        }
+        StringBuilder out = new StringBuilder(path.length());
+        if (leadingSlash) {
+            out.append('/');
+        }
+        boolean first = true;
+        for (String seg : segments) {
+            if (!first) {
+                out.append('/');
+            }
+            out.append(seg);
+            first = false;
+        }
+        if (trailingSlash) {
+            out.append('/');
+        }
+        return out.toString();
     }
 
     /**

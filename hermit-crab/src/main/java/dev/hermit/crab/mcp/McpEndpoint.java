@@ -56,7 +56,12 @@ public final class McpEndpoint {
             "error", "unsupported_grant_type",
             "error_description",
             "Token issuance is not supported. Configure a static Hermit API Key in Authorization: Bearer <API Key> and disable oauth in your MCP client."));
-    private static final McpSchema.ServerCapabilities CAPABILITIES = McpSchema.ServerCapabilities.builder()
+    /** 恒定目录模式（mcp.direct_limit == 0）下 tools/list 永不变动，声明 listChanged=false 避免扰动客户端缓存。 */
+    private static final McpSchema.ServerCapabilities CAPABILITIES_DIRECTORY = McpSchema.ServerCapabilities.builder()
+            .tools(false)
+            .resources(false, true)
+            .build();
+    private static final McpSchema.ServerCapabilities CAPABILITIES_DIRECT = McpSchema.ServerCapabilities.builder()
             .tools(true)
             .resources(false, true)
             .build();
@@ -164,11 +169,14 @@ public final class McpEndpoint {
         if (closed.get() || sessions.isEmpty()) {
             return;
         }
-        String tools = notification(McpSchema.METHOD_NOTIFICATION_TOOLS_LIST_CHANGED);
+        boolean notifyTools = runtime.config().mcpDirectLimit() > 0;
+        String tools = notifyTools ? notification(McpSchema.METHOD_NOTIFICATION_TOOLS_LIST_CHANGED) : null;
         String resources = notification(McpSchema.METHOD_NOTIFICATION_RESOURCES_LIST_CHANGED);
         for (McpSession session : sessions.values()) {
             for (McpSession.Sink sink : snapshotSinks(session)) {
-                sink.queue.offer(tools);
+                if (tools != null) {
+                    sink.queue.offer(tools);
+                }
                 sink.queue.offer(resources);
             }
         }
@@ -287,14 +295,11 @@ public final class McpEndpoint {
             sessions.put(session.id, session);
             trim();
         }
-        McpSchema.InitializeResult.Builder resultBuilder = McpSchema.InitializeResult.builder(
-                protocol, CAPABILITIES, SERVER_INFO);
-        if (catalog.devVisible(principal) && Loopback.address(ctx.req().getRemoteAddr())) {
-            resultBuilder.instructions(McpCatalog.INSTRUCTIONS + "\n" + McpCatalog.DEV_INSTRUCTIONS);
-        } else {
-            resultBuilder.instructions(McpCatalog.INSTRUCTIONS);
-        }
-        McpSchema.InitializeResult result = resultBuilder.build();
+        McpSchema.ServerCapabilities capabilities =
+                runtime.config().mcpDirectLimit() == 0 ? CAPABILITIES_DIRECTORY : CAPABILITIES_DIRECT;
+        McpSchema.InitializeResult result = McpSchema.InitializeResult.builder(protocol, capabilities, SERVER_INFO)
+                .instructions(McpCatalog.INSTRUCTIONS)
+                .build();
         writeResult(ctx, id, result, session);
     }
 

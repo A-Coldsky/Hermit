@@ -218,7 +218,7 @@ final class McpCalls {
         }
         Object tool = arguments.get("tool");
         if (tool == null) {
-            if (!catalog.devVisible(principal)) {
+            if (!catalog.devModeEnabled()) {
                 return fail(attempt, "NOT_CONFIGURED", AuthoringCalls.DEV_MODE_CLOSED);
             }
             return ok(catalog.devOverview(principal, localCaller));
@@ -240,11 +240,13 @@ final class McpCalls {
     }
 
     private McpSchema.CallToolResult directDevNotDirect(ApiKeyPrincipal principal, String name, Attempt attempt) {
-        String hint = "开发者工具不平铺在工具列表里，不能直接以工具名调用。请通过入口工具 hermit_dev(tool=\""
-                + name + "\", arguments={…}) 调用"
-                + (catalog.devVisible(principal)
+        String tail = !catalog.devVisible(principal)
+                ? "（需使用勾选了开发者工具的 API Key 并在 Crab 控制台打开开发者模式）。"
+                : catalog.devModeEnabled()
                         ? "（不带参数调用 hermit_dev 可查看可用工具）。"
-                        : "（需先在 Crab 控制台打开开发者模式并使用勾选了开发者工具的 API Key）。");
+                        : "（请先在 Crab 控制台概览打开开发者模式后再调用）。";
+        String hint = "开发者工具不平铺在工具列表里，不能直接以工具名调用。请通过入口工具 hermit_dev(tool=\""
+                + name + "\", arguments={…}) 调用" + tail;
         return failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null, hint);
     }
 
@@ -257,14 +259,16 @@ final class McpCalls {
                     "开发者工具不直接出现在工具列表里，且当前只读 API Key 只能调用只读能力"
                             + (catalog.devVisible(principal)
                                     ? "（可用 list_systems 或 search_capabilities(conch=\"hermit_dev\") 查看当前 Key 可用的开发者工具）。"
-                                    : "（需先在 Crab 控制台打开开发者模式并使用具备写权限且勾选开发者工具的 API Key）。"));
+                                    : "（需先使用具备写权限且勾选开发者工具的 API Key 并在 Crab 控制台打开开发者模式）。"));
         }
         String callTool = McpCatalog.callWith(kind);
-        String hint = "开发者工具不直接出现在工具列表里，不能直接以工具名调用。请用 "
-                + callTool + "(name=\"" + name + "\", arguments={…}) 调用"
-                + (catalog.devVisible(principal)
+        String tail = !catalog.devVisible(principal)
+                ? "（需使用勾选了开发者工具的 API Key 并在 Crab 控制台打开开发者模式）。"
+                : catalog.devModeEnabled()
                         ? "（可用 list_systems 或 search_capabilities(conch=\"hermit_dev\") 查看全部开发者工具）。"
-                        : "（需先在 Crab 控制台打开开发者模式并使用勾选了开发者工具的 API Key）。");
+                        : "（可用 list_systems 或 search_capabilities(conch=\"hermit_dev\") 查看工具，调用前需在 Crab 控制台打开开发者模式）。";
+        String hint = "开发者工具不直接出现在工具列表里，不能直接以工具名调用。请用 "
+                + callTool + "(name=\"" + name + "\", arguments={…}) 调用" + tail;
         return failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null, hint);
     }
 
@@ -366,11 +370,14 @@ final class McpCalls {
                     principal, session, headerAccount, arguments, localCaller, attempt, CapabilityKind.SENSITIVE);
             case McpCatalog.DEV_CONCH -> failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null,
                     "目录模式下没有 hermit_dev 入口工具，内置开发者工具已收进工具目录。"
-                            + (catalog.devVisible(principal)
-                                    ? "请用 list_systems、search_capabilities(conch=\"hermit_dev\") 查看，"
-                                            + "再按 callWith 用 call_capability / call_write_capability / call_sensitive_capability 调用。"
-                                    : "需先在 Crab 控制台打开开发者模式并使用勾选了开发者工具的 API Key，"
-                                            + "再通过 list_systems 或 search_capabilities(conch=\"hermit_dev\") 查看并按 callWith 调用。"));
+                            + (!catalog.devVisible(principal)
+                                    ? "需使用勾选了开发者工具的 API Key 并在 Crab 控制台打开开发者模式，"
+                                            + "再通过 list_systems 或 search_capabilities(conch=\"hermit_dev\") 查看并按 callWith 调用。"
+                                    : catalog.devModeEnabled()
+                                            ? "请用 list_systems、search_capabilities(conch=\"hermit_dev\") 查看，"
+                                                    + "再按 callWith 用 call_capability / call_write_capability / call_sensitive_capability 调用。"
+                                            : "请用 list_systems 或 search_capabilities(conch=\"hermit_dev\") 查看，"
+                                                    + "并在 Crab 控制台打开开发者模式后按 callWith 用 call_capability / call_write_capability / call_sensitive_capability 调用。"));
             case McpCatalog.CREATE_UPLOAD -> {
                 String denied = runtime.fileUploadDeniedReason(principal);
                 yield denied != null

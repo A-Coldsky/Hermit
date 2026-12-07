@@ -418,7 +418,7 @@ onMounted(load)
         <el-form-item>
           <el-checkbox v-model="form.devTools" data-test="scope-dev-tools">开发者工具（写规则包用）</el-checkbox>
           <div class="hm-muted dev-hint">
-            勾选后，这把 Key 在本机开发者模式打开时能看到内置的 <span class="mono">hermit_dev</span> 工具包（校验、保存本地规则包、试跑、读开发追踪）。
+            勾选后，这把 Key 在工具目录里固定可见内置的 <span class="mono">hermit_dev</span> 工具包，在本机开启开发者模式后即可调用（校验、保存本地规则包、试跑、读开发追踪）。
             「全部权限」不包含它；只用来调用能力的 Key 不要勾选。
           </div>
           <div v-if="form.devTools && form.readOnly" class="hm-muted dev-hint" data-test="scope-dev-readonly-hint">

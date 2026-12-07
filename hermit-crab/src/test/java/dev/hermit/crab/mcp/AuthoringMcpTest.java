@@ -62,12 +62,11 @@ class AuthoringMcpTest {
             assertThat(openedResponse.statusCode()).isEqualTo(200);
             JsonNode openedInit = ApiJson.tree(openedResponse.body()).path("result");
             assertThat(openedInit.path("instructions").asText())
-                    .isEqualTo(McpCatalog.INSTRUCTIONS + "\n" + McpCatalog.DEV_INSTRUCTIONS)
-                    .contains("hermit_dev__guide")
+                    .isEqualTo(McpCatalog.INSTRUCTIONS)
+                    .contains("hermit_dev")
                     // 完整流程不再拼进 initialize，只在 hermit_dev__guide 的 workflow 里
                     .doesNotContain("hermit_dev__read_yaml")
                     .doesNotContain("hermit_dev__save_local");
-            assertThat(McpCatalog.DEV_INSTRUCTIONS.length()).isLessThanOrEqualTo(100);
             String session = openedResponse.headers().firstValue("Mcp-Session-Id").orElseThrow();
             JsonNode flat = server.rpc(session, 2, "tools/list", null);
             // 开发者工具不平铺：tools/list 里只有一个入口 hermit_dev，清单由它返回。
@@ -116,11 +115,15 @@ class AuthoringMcpTest {
             assertThat(ApiJson.tree(closedResponse.body()).path("result").path("instructions").asText())
                     .isEqualTo(McpCatalog.INSTRUCTIONS);
             String closed = closedResponse.headers().firstValue("Mcp-Session-Id").orElseThrow();
-            JsonNode hiddenTools = server.rpc(closed, 2, "tools/list", null);
-            assertThat(toolNames(hiddenTools)).doesNotContain(
-                    "hermit_dev__guide", "hermit_dev__read_yaml", "hermit_dev__validate", "hermit_dev__save_local", "hermit_dev__trial_run", "hermit_dev__debug_trace");
-            JsonNode hiddenResources = server.rpc(closed, 3, "resources/list", null);
-            assertThat(resourceUris(hiddenResources)).doesNotContain(AuthoringGuide.URI);
+            // 开发者模式关闭不影响有 devTools 权限的 Key 的 tools/list 与 resources/list（保缓存稳定），仅拦截执行与读取。
+            JsonNode closedTools = server.rpc(closed, 2, "tools/list", null);
+            assertThat(toolNames(closedTools)).contains("hermit_dev").noneMatch(name -> name.startsWith("hermit_dev__"));
+            JsonNode closedResources = server.rpc(closed, 3, "resources/list", null);
+            assertThat(resourceUris(closedResources)).contains(AuthoringGuide.URI);
+            assertThat(toolError(server.devOverview(server.key.plaintext(), closed)).path("code").asText())
+                    .isEqualTo("NOT_CONFIGURED");
+            assertThat(toolMessage(server.devOverview(server.key.plaintext(), closed)))
+                    .isEqualTo(AuthoringCalls.DEV_MODE_CLOSED);
 
             JsonNode directRefused = server.rpc(closed, 40, "tools/call",
                     Map.of("name", "hermit_dev__guide", "arguments", Map.of()));
@@ -1108,15 +1111,59 @@ class AuthoringMcpTest {
     }
 
     @org.junit.jupiter.api.Test
-    void developerModeNotifiesToolAndResourceListsWhenOpenedAndClosed() throws Exception {
-        try (Harness server = Harness.open(temp.resolve("notify-debug"))) {
-            String session = server.initialize(false);
+    void developerModeToggleEmitsNoNotificationsAndDirectoryModeSuppressesToolsListChanged() throws Exception {
+        // 1. 恒定目录模式（mcp.direct_limit == 0）：
+        //    - capabilities.tools.listChanged == false，切换开发者模式不推送任何通知；
+        //    - 实时安装/订阅新业务包只推 notifications/resources/list_changed、不推 notifications/tools/list_changed，
+        //      且 tools/list 字节级完全不变、list_systems 立即出现新包与 hermit_dev。
+        CrabConfig directoryConfig = CrabConfig.defaults().withListen("127.0.0.1", 0).withMcpDirectLimit(0);
+        try (Harness server = Harness.open(temp.resolve("notify-dir"), directoryConfig)) {
+            HttpResponse<String> init = server.postRaw(server.key.plaintext(), null, """
+                    {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}
+                    """, Map.of());
+            JsonNode initResult = ApiJson.tree(init.body()).path("result");
+            assertThat(initResult.path("capabilities").path("tools").path("listChanged").asBoolean()).isFalse();
+            assertThat(initResult.path("capabilities").path("resources").path("listChanged").asBoolean()).isTrue();
+            assertThat(initResult.path("instructions").asText()).isEqualTo(McpCatalog.INSTRUCTIONS);
+            String session = init.headers().firstValue("Mcp-Session-Id").orElseThrow();
+            String toolsBefore = server.postRaw(server.key.plaintext(), session,
+                    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", Map.of()).body();
             try (Sse sse = Sse.open(server, session)) {
                 sse.awaitPrefix(": open");
                 server.runtime.debug().setEnabled(true, Actors.CONSOLE);
-                sse.awaitMethod("notifications/tools/list_changed");
-                sse.awaitMethod("notifications/resources/list_changed");
                 server.runtime.debug().setEnabled(false, Actors.CONSOLE);
+                // 注册新包触发 broadcastChanges：紧接着到达的第一条且唯一一条通知应是 resources/list_changed，证明前面开关和本次装包均未发 tools/list_changed。
+                server.runtime.registry().put(dev.hermit.common.parse.ConchParser.parse(
+                        LocalConchBehaviorTest.ping("live_pkg", "1.0.0")));
+                JsonNode first = sse.awaitNextData();
+                assertThat(first.path("method").asText()).isEqualTo("notifications/resources/list_changed");
+                assertThat(sse.pollData(150)).isNull();
+            }
+            String toolsAfter = server.postRaw(server.key.plaintext(), session,
+                    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", Map.of()).body();
+            assertThat(toolsAfter).isEqualTo(toolsBefore);
+            assertThat(structured(server.callRaw(session, "list_systems", Map.of())).path("systems")
+                    .findValuesAsText("conch")).contains("live_pkg", "hermit_dev");
+        }
+
+        // 2. 直接模式（mcp.direct_limit > 0）：
+        //    - capabilities.tools.listChanged == true；
+        //    - 切换开发者模式同样不推送任何通知；实时装包则照常推送 tools/list_changed 与 resources/list_changed。
+        try (Harness server = Harness.open(temp.resolve("notify-direct"))) {
+            HttpResponse<String> init = server.postRaw(server.key.plaintext(), null, """
+                    {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}
+                    """, Map.of());
+            JsonNode initResult = ApiJson.tree(init.body()).path("result");
+            assertThat(initResult.path("capabilities").path("tools").path("listChanged").asBoolean()).isTrue();
+            assertThat(initResult.path("instructions").asText()).isEqualTo(McpCatalog.INSTRUCTIONS);
+            String session = init.headers().firstValue("Mcp-Session-Id").orElseThrow();
+            try (Sse sse = Sse.open(server, session)) {
+                sse.awaitPrefix(": open");
+                server.runtime.debug().setEnabled(true, Actors.CONSOLE);
+                server.runtime.debug().setEnabled(false, Actors.CONSOLE);
+                assertThat(sse.pollData(150)).isNull();
+                server.runtime.registry().put(dev.hermit.common.parse.ConchParser.parse(
+                        LocalConchBehaviorTest.ping("live_direct", "1.0.0")));
                 sse.awaitMethod("notifications/tools/list_changed");
                 sse.awaitMethod("notifications/resources/list_changed");
             }
@@ -2187,8 +2234,9 @@ class AuthoringMcpTest {
             server.runtime.admin().createAccount("corp_sso", "zhangsan_secret_name", Actors.CONSOLE);
             String session = server.initialize(false);
 
-            // 开发者模式关着时不可用。
-            assertThat(toolNames(server.rpc(session, 2, "tools/list", null))).doesNotContain("hermit_dev");
+            // 开发者模式关着时入口工具仍静态保留以稳定缓存，但调用概览和工具均被拦截。
+            assertThat(toolNames(server.rpc(session, 2, "tools/list", null)))
+                    .contains("hermit_dev").doesNotContain("hermit_dev__auth_list");
             assertThat(toolError(server.devOverview(server.key.plaintext(), session)).path("code").asText())
                     .isEqualTo("NOT_CONFIGURED");
             server.runtime.debug().setEnabled(true, Actors.CONSOLE);
@@ -3891,7 +3939,8 @@ class AuthoringMcpTest {
 
     /**
      * 严格入口契约与 Prompt Cache 稳定性回归：
-     * 1. 目录模式下 tools/list 不因开发者模式开关变动 1 字节；hermit_dev 随开关进出 list_systems / search / describe 与调用校验；
+     * 1. 目录模式下 initialize.instructions 恒定不变、capabilities.tools.listChanged=false、tools/list 不因开发者模式开关变动 1 字节；
+     *    有 devTools 权限的 Key 静态可见 hermit_dev（list_systems / search / describe / resources/list），开发者模式仅控制执行与指南读取门禁；
      * 2. 目录模式拒绝直接 tools/call("hermit_dev") 与 tools/call("hermit_dev__*")，直接模式拒绝直接 tools/call("hermit_dev__*")；
      * 3. 误加客户端服务名前缀（如 hermit_list_systems、hermit__list_systems、mcp__hermit__call_capability、hermit__foo）返回明确去前缀提示，
      *    同时不误伤隐藏业务包名。
@@ -3902,41 +3951,74 @@ class AuthoringMcpTest {
         try (Harness server = Harness.open(temp.resolve("strict-dir"), directoryConfig)) {
             CreatedApiKey readOnlyDev = server.runtime.apiKeys().create(
                     "ro-dev", new ApiKeyScope(Set.of(), Set.of(), true, true, Set.of(), true), Actors.CONSOLE);
-            String session = server.initialize(false);
+            CreatedApiKey plainKey = server.runtime.apiKeys().create(
+                    "plain-dir", new ApiKeyScope(Set.of(), Set.of(), false, true), Actors.CONSOLE);
+            HttpResponse<String> devInitOff = server.postRaw(server.key.plaintext(), null, """
+                    {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}
+                    """, Map.of());
+            JsonNode devInitOffResult = ApiJson.tree(devInitOff.body()).path("result");
+            assertThat(devInitOffResult.path("instructions").asText()).isEqualTo(McpCatalog.INSTRUCTIONS);
+            assertThat(devInitOffResult.path("capabilities").path("tools").path("listChanged").asBoolean()).isFalse();
+            assertThat(devInitOffResult.path("capabilities").path("resources").path("listChanged").asBoolean()).isTrue();
+            String session = devInitOff.headers().firstValue("Mcp-Session-Id").orElseThrow();
             String roSession = server.initialize(readOnlyDev.plaintext(), false);
+            HttpResponse<String> plainInit = server.postRaw(plainKey.plaintext(), null, """
+                    {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}
+                    """, Map.of());
+            assertThat(ApiJson.tree(plainInit.body()).path("result").path("instructions").asText())
+                    .isEqualTo(McpCatalog.INSTRUCTIONS);
+            String plainSession = plainInit.headers().firstValue("Mcp-Session-Id").orElseThrow();
 
-            // 1. 开发者模式关闭：tools/list 固定 6/4 个，目录里不显示 hermit_dev，经入口调用返回 DEV_MODE_CLOSED。
+            // 1. 开发者模式关闭：tools/list 固定 6/4 个；有 devTools 权限的 Key 静态可见 hermit_dev，但调用与读取指南均报 DEV_MODE_CLOSED；无 devTools 权限的 Key 完全看不到。
             String writableToolsOff = server.postRaw(server.key.plaintext(), session,
                     "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", Map.of()).body();
             String readOnlyToolsOff = server.postRaw(readOnlyDev.plaintext(), roSession,
                     "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", Map.of()).body();
+            String resourcesOff = server.postRaw(server.key.plaintext(), session,
+                    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"resources/list\"}", Map.of()).body();
             assertThat(toolNames(ApiJson.tree(writableToolsOff))).containsExactly(
                     "list_systems", "search_capabilities", "describe_capability",
                     "call_capability", "call_write_capability", "call_sensitive_capability");
             assertThat(toolNames(ApiJson.tree(readOnlyToolsOff))).containsExactly(
                     "list_systems", "search_capabilities", "describe_capability", "call_capability");
-            assertThat(structured(server.callRaw(session, "list_systems", Map.of())).path("systems")).isEmpty();
-            assertThat(toolError(server.callRaw(session, "describe_capability",
-                    Map.of("name", "hermit_dev__guide"))).path("code").asText()).isEqualTo("NOT_FOUND");
-            JsonNode closedGuide = server.callRaw(session, "call_capability",
-                    Map.of("name", "hermit_dev__guide", "arguments", Map.of()));
-            assertThat(toolError(closedGuide).path("code").asText()).isEqualTo("NOT_CONFIGURED");
-            assertThat(toolMessage(closedGuide)).isEqualTo(AuthoringCalls.DEV_MODE_CLOSED);
-
-            // 2. 开启开发者模式：tools/list 必须字节级完全不变，目录内出现 hermit_dev 且可经目录调用。
-            server.runtime.debug().setEnabled(true, Actors.CONSOLE);
-            String writableToolsOn = server.postRaw(server.key.plaintext(), session,
-                    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", Map.of()).body();
-            String readOnlyToolsOn = server.postRaw(readOnlyDev.plaintext(), roSession,
-                    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", Map.of()).body();
-            assertThat(writableToolsOn).isEqualTo(writableToolsOff);
-            assertThat(readOnlyToolsOn).isEqualTo(readOnlyToolsOff);
-
+            assertThat(resourceUris(ApiJson.tree(resourcesOff))).contains(AuthoringGuide.URI);
             assertThat(structured(server.callRaw(session, "list_systems", Map.of())).path("systems")
                     .findValuesAsText("conch")).contains("hermit_dev");
             assertThat(structured(server.callRaw(session, "search_capabilities",
                     Map.of("conch", "hermit_dev"))).path("matches").findValuesAsText("name"))
                     .contains("hermit_dev__guide", "hermit_dev__save_local", "hermit_dev__trial_run");
+            assertThat(structured(server.callRaw(session, "describe_capability",
+                    Map.of("name", "hermit_dev__guide"))).path("name").asText()).isEqualTo("hermit_dev__guide");
+            assertThat(structured(server.callRaw(plainKey.plaintext(), plainSession, "list_systems", Map.of()))
+                    .path("systems")).isEmpty();
+            assertThat(resourceUris(server.rpc(plainKey.plaintext(), plainSession, 3, "resources/list", null)))
+                    .doesNotContain(AuthoringGuide.URI);
+
+            JsonNode closedGuide = server.callRaw(session, "call_capability",
+                    Map.of("name", "hermit_dev__guide", "arguments", Map.of()));
+            assertThat(toolError(closedGuide).path("code").asText()).isEqualTo("NOT_CONFIGURED");
+            assertThat(toolMessage(closedGuide)).isEqualTo(AuthoringCalls.DEV_MODE_CLOSED);
+            JsonNode closedGuideRead = server.rpc(session, 4, "resources/read", Map.of("uri", AuthoringGuide.URI));
+            assertThat(closedGuideRead.path("error").path("data").path("code").asText()).isEqualTo("NOT_CONFIGURED");
+            assertThat(closedGuideRead.path("error").path("message").asText()).isEqualTo(AuthoringCalls.DEV_MODE_CLOSED);
+
+            // 2. 开启开发者模式：initialize.instructions、tools/list 与 resources/list 必须字节级完全不变，且现可经目录调用。
+            server.runtime.debug().setEnabled(true, Actors.CONSOLE);
+            HttpResponse<String> devInitOn = server.postRaw(server.key.plaintext(), null, """
+                    {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}
+                    """, Map.of());
+            assertThat(ApiJson.tree(devInitOn.body()).path("result").path("instructions").asText())
+                    .isEqualTo(McpCatalog.INSTRUCTIONS);
+            String writableToolsOn = server.postRaw(server.key.plaintext(), session,
+                    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", Map.of()).body();
+            String readOnlyToolsOn = server.postRaw(readOnlyDev.plaintext(), roSession,
+                    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", Map.of()).body();
+            String resourcesOn = server.postRaw(server.key.plaintext(), session,
+                    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"resources/list\"}", Map.of()).body();
+            assertThat(writableToolsOn).isEqualTo(writableToolsOff);
+            assertThat(readOnlyToolsOn).isEqualTo(readOnlyToolsOff);
+            assertThat(resourcesOn).isEqualTo(resourcesOff);
+
             JsonNode openedGuide = server.callRaw(session, "call_capability",
                     Map.of("name", "hermit_dev__guide", "arguments", Map.of()));
             assertThat(openedGuide.path("result").path("isError").asBoolean(true)).isFalse();
@@ -4267,6 +4349,26 @@ class AuthoringMcpTest {
                 }
             }
             throw new AssertionError("missing " + method);
+        }
+
+        JsonNode pollData(long timeoutMillis) throws InterruptedException {
+            long deadline = System.nanoTime() + Duration.ofMillis(timeoutMillis).toNanos();
+            while (System.nanoTime() < deadline) {
+                long remainMs = Math.max(1L, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()));
+                String line = lines.poll(Math.min(remainMs, 50L), TimeUnit.MILLISECONDS);
+                if (line != null && line.startsWith("data:")) {
+                    return ApiJson.tree(line.substring(5).trim());
+                }
+            }
+            return null;
+        }
+
+        JsonNode awaitNextData() throws InterruptedException {
+            JsonNode node = pollData(10_000);
+            if (node == null) {
+                throw new AssertionError("missing sse data event");
+            }
+            return node;
         }
 
         @Override

@@ -248,7 +248,8 @@ class DevTraceFlowTest {
             assertThat(after.json.path("data").path("devTrace").isNull()).isTrue();
             String offSession = initialize(http, crab, localKey.plaintext());
             JsonNode offTools = mcp(http, crab, localKey.plaintext(), offSession, 7, "tools/list", null);
-            assertThat(toolNames(offTools)).doesNotContain("hermit_dev", "hermit_dev__debug_trace", "hermit_dev__debug_trace_list");
+            assertThat(toolNames(offTools)).contains("hermit_dev")
+                    .doesNotContain("hermit_dev__debug_trace", "hermit_dev__debug_trace_list");
             JsonNode offCall = mcp(http, crab, localKey.plaintext(), offSession, 8, "tools/call",
                     devToolCall("hermit_dev__debug_trace", Map.of("traceId", traceId)));
             assertThat(toolMessage(offCall)).contains("追踪已删").doesNotContain("没有这个工具");

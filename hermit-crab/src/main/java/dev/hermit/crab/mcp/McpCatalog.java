@@ -67,17 +67,13 @@ final class McpCatalog {
      * 这里和 initialize 都不重复，免得只来调用能力的 Key 也读一遍。
      */
     static final String DEV_DESCRIPTION =
-            "Hermit Crab 内置的开发者工具包，用于写规则：编写、修改或调试规则包（Conch）。"
+            "Hermit Crab 内置的开发者工具包，用于写规则：编写、修改或调试规则包（Conch，调用前需在控制台开启开发者模式）。"
                     + "先经 call_capability(name=\"hermit_dev__guide\", arguments={})（直接模式经 hermit_dev 入口）按 workflow 做，"
-                    + "或 search_capabilities(conch=\"hermit_dev\") 查工具及 callWith，勿直调 hermit_dev__*。"
-                    + "不要索要口令、Cookie 或令牌。";
+                    + "或 search_capabilities(conch=\"hermit_dev\") 查工具及 callWith，勿直调。不要索要口令、Cookie 或令牌。";
     /** 外部地址连接时仅开放 hermit_dev__debug_trace，避免把远端调用方引导到会被拒绝的 hermit_dev__guide。 */
     static final String DEV_DESCRIPTION_REMOTE =
-            "Hermit Crab 内置的开发者调试工具包（当前为非本机连接，仅可经 call_capability 或直接模式的 hermit_dev 入口调用 hermit_dev__debug_trace 查看已授权的本地开发追踪）。"
+            "Hermit Crab 内置的开发者调试工具包（当前为非本机连接，仅可经 call_capability 或直接模式的 hermit_dev 入口调用 hermit_dev__debug_trace 查看已授权的本地开发追踪，调用前需在控制台开启开发者模式）。"
                     + "写规则包与查阅写规则指南请从本机回环地址连接 Crab。";
-    /** initialize 里对看得到开发者工具的 Key 多说的一句。 */
-    static final String DEV_INSTRUCTIONS =
-            "有 hermit_dev 时可写规则：经 call_capability(name=\"hermit_dev__guide\") 拿流程（直接模式经 hermit_dev 入口），勿直调。";
     /** 开发者工具在清单和搜索结果里的标题，每个不超过 20 个字。新增工具要在这里补一条。 */
     static final Map<String, String> DEV_TITLES = Map.ofEntries(
             Map.entry(DEBUG_TRACE, "查看一条开发追踪"),
@@ -96,19 +92,19 @@ final class McpCatalog {
             Map.entry(STAGE_TEXT_FILE, "生成测试用文件"),
             Map.entry(TRIAL_RUN, "试跑本地规则包的能力"));
     /**
-     * initialize 里给 AI 的使用说明。固定文字：不点名任何规则包、能力，提到工具时用条件句，
-     * 这样规则包增减、能力停用或 Key 范围变化后仍然成立。
+     * initialize 里给 AI 的使用说明。全连接完全一致的固定文字：不点名任何业务规则包、不随开发者模式开关或 Key 变化，
+     * 保证跨会话和重连时大模型 System Prompt Cache 前缀稳定。
      */
     static final String INSTRUCTIONS =
             "Hermit Crab 把用户的内部系统（如 OA、报销、工单）的操作包装成可以调用的能力。"
                     + "用户要查询或操作内部系统时，先在这里确认有没有对应的能力，不要猜网址，也不要直接让用户手动操作。\n"
-                    + "确认方法：工具列表里有 list_systems 时，先用它看有哪些系统（打开开发者模式且 Key 勾选开发者工具时，内置写规则工具包 hermit_dev 也会出现在这里），再用 search_capabilities 找能力、"
+                    + "确认方法：工具列表里有 list_systems 时，先用它看有哪些系统（Key 勾选开发者工具时，内置写规则工具包 hermit_dev 也会出现在这里；调用其工具前需在控制台打开开发者模式），再用 search_capabilities 找能力、"
                     + "describe_capability 看参数和类别，最后用它返回的 callWith 指明的工具调用："
                     + "只读用 call_capability，会修改数据用 call_write_capability，敏感操作用 call_sensitive_capability。"
                     + "调用敏感操作前，先向用户说明要做什么和参数，得到明确同意。"
                     + "注意：客户端可能会在会话工具名前自动加上服务前缀（如 hermit_list_systems 或 mcp__hermit__call_capability），但协议原始工具名与传给 name 参数的能力名（形如「系统__能力」）都不带服务前缀；所有业务能力和内置开发者工具都必须按当前模式的入口调用，不要绕过目录工具直调能力名，也无需另写脚本直连 /mcp。"
                     + "describe_capability 返回 supportsIdempotencyKey 为 true 的写操作或敏感操作可传可选 idempotencyKey（没收到结果就超时或断连时，用同一个随机键重试以防重复提交；已经收到失败结果后要重新执行就换新键；新操作换新键或省略）；为 false 的不要传。"
-                    + "没有 list_systems 时，工具列表里的每个工具就是一个能力，名字是「系统__能力」，直接调用（内置开发者工具通过入口工具 hermit_dev 调用）。\n"
+                    + "没有 list_systems 时，工具列表里的每个工具就是一个能力，名字是「系统__能力」，直接调用（内置开发者工具通过入口工具 hermit_dev 调用，调用前需在控制台打开开发者模式）。\n"
                     + "文件收发约定：能力返回带 url 和 fileId 的暂存文件时，"
                     + "交给用户查看或保存请直接把 url 发给用户点击下载（有效期内免 API Key），"
                     + "转给另一个上传能力请直接传 fileId（不要传 url，也不必先下载再上传）；"
@@ -242,9 +238,14 @@ final class McpCatalog {
         return objectSchema(properties);
     }
 
-    /** 这把 Key 现在看不看得到内置开发者工具包：开发者模式打开，并且 Key 勾选了开发者工具。 */
+    /** 这把 Key 的权限是否包含内置开发者工具包（静态权限，不随开发者模式开关变动，保证 Prompt Cache 稳定）。 */
     boolean devVisible(ApiKeyPrincipal principal) {
-        return devMode.getAsBoolean() && (principal == null || principal.scope().devTools());
+        return principal == null || principal.scope().devTools();
+    }
+
+    /** 开发者模式当前是否打开（仅控制执行门禁，不影响工具、目录或资源列表）。 */
+    boolean devModeEnabled() {
+        return devMode.getAsBoolean();
     }
 
     private static final Set<String> DEV_TOOL_NAMES = Set.of(
@@ -468,7 +469,7 @@ final class McpCatalog {
 
     Optional<String> guide(ApiKeyPrincipal principal, String uri) {
         if (AuthoringGuide.URI.equals(uri)) {
-            return devVisible(principal) ? Optional.of(AuthoringGuide.text()) : Optional.empty();
+            return devVisible(principal) && devModeEnabled() ? Optional.of(AuthoringGuide.text()) : Optional.empty();
         }
         GuideTarget target = parseGuideUri(uri);
         if (target == null) {
@@ -876,7 +877,7 @@ final class McpCatalog {
         ArrayList<McpSchema.Tool> tools = new ArrayList<>(List.of(
                 tool(LIST_SYSTEMS, "列出当前可以调用的系统（规则包 Conch）、能力数量，以及已声明的一/二级分组目录。"
                         + "用户要查询或操作某个内部系统时，先调用它确认有没有对应的系统，再用 search_capabilities 找能力。"
-                        + "在控制台开启开发者模式且当前 Key 勾选开发者工具时，内置写规则工具包 hermit_dev 也会出现在这里。", objectSchema(Map.of()),
+                        + "当前 Key 勾选了开发者工具时，内置写规则工具包 hermit_dev 也会出现在这里（调用前需在控制台开启开发者模式）。", objectSchema(Map.of()),
                         outputSchema ? systemsOutputSchema() : null, true, true),
                 tool(SEARCH, "按关键词、分组或类别查找/浏览能力，最多返回 20 条（命中超过 20 条时附带 truncated、narrowBy 分布和收窄提示）。"
                         + "query 支持中英文短词、驼峰/下划线标识和中文短语（多个关键词用空格分开更精准）；"

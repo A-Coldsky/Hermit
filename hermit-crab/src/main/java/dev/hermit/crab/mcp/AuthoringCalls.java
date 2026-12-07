@@ -23,6 +23,7 @@ import dev.hermit.common.model.ConchDoc;
 import dev.hermit.common.parse.ConchParser;
 import dev.hermit.common.validate.AuthenticatorChecks;
 import dev.hermit.common.validate.ConchDestinations;
+import dev.hermit.common.validate.V118Checks;
 import dev.hermit.common.validate.ValidationCodes;
 import dev.hermit.common.validate.ValidationIssue;
 import dev.hermit.crab.engine.ConchRegistry;
@@ -1968,9 +1969,24 @@ final class AuthoringCalls {
                         hints.add("actions.<name>.mcp 只支持 expose、read_only、destructive 三个键，键名是 read_only 不是 readOnly。能力上没有 confirm 字段：调用前需要用户同意的敏感操作写 mcp.destructive: true。");
                         sections.add("http_semantics");
                     }
-                    hints.add("YAML 解析或层级结构有误：请检查缩进、冒号、引号（含 {{...}} 模板值建议加双引号）以及是否写了该层不支持的键，可对照 hermit_dev__guide(section=\"starter\") 核对骨架。");
+                    hints.add("YAML 解析或层级结构有误：请检查缩进、冒号、引号（含 {{...}} 模板值建议加双引号）以及是否写了该层不支持的键；min_crab_version >= "
+                            + V118Checks.MIN_CRAB_VERSION
+                            + " 禁止使用 YAML 锚点/别名（&/*/<<），请直接展开字段，可对照 hermit_dev__guide(section=\"starter\") 核对骨架。");
                     sections.add(AuthoringGuide.STARTER_SECTION);
                     sections.add("fields");
+                }
+                case ValidationCodes.DUPLICATE_KEY -> {
+                    hints.add("YAML 同一映射中出现重复键（min_crab_version >= " + V118Checks.MIN_CRAB_VERSION
+                            + " 起阻断）：请按报错行号删除重复键，合并为唯一一项。");
+                    sections.add(AuthoringGuide.STARTER_SECTION);
+                    sections.add("fields");
+                }
+                case ValidationCodes.INPUT_SCHEMA -> {
+                    hints.add("检查入参 input 的 default、enum、minimum、maximum 是否与 type 和范围约束一致（min_crab_version >= "
+                            + V118Checks.MIN_CRAB_VERSION
+                            + " 起阻断）：YAML 1.1 中未加引号的 NO/ON/yes/off 会解析成布尔值，字符串值请加引号；数值字段不要写 .inf 或 .nan。");
+                    sections.add("能力与入参字段");
+                    sections.add(AuthoringGuide.STARTER_SECTION);
                 }
                 case ValidationCodes.MCP_UPSTREAM -> {
                     boolean httpMisuse = msg.contains("只有 driver 为 mcp");
@@ -1991,7 +2007,7 @@ final class AuthoringCalls {
                     sections.add("fields");
                 }
                 case ValidationCodes.CONCH_NAME, ValidationCodes.ACTION_NAME -> {
-                    hints.add("包名与能力名必须以小写字母开头，仅含小写字母、数字和下划线（^[a-z][a-z0-9_]{1,63}$），不能含连字符或大写字母。");
+                    hints.add("包名与能力名必须以小写字母开头，仅含小写字母、数字和下划线（^[a-z][a-z0-9_]{1,63}$），不能含连字符或大写字母；包名不能使用保留名 hermit_dev（Crab 内置开发者工具包名）。");
                     sections.add("fields");
                 }
                 case ValidationCodes.DRIVER -> {
@@ -2076,7 +2092,7 @@ final class AuthoringCalls {
                     sections.add("templates_scripts");
                 }
                 case ValidationCodes.RESERVED_VARIABLE -> {
-                    hints.add("input、input_files、credential、config、response、now、login、auth、loop 是保留变量名，不能用 set/extract/script.into/ask.into/collect 写入，请改用其他业务变量名。");
+                    hints.add("input、input_files、credential、config、response、now、login、loop 是保留变量名（声明了 auth.use 的业务包中 auth 同样是保留变量名），不能用 set/extract/script.into/ask.into/collect 写入，请改用其他业务变量名。");
                     sections.add("templates_scripts");
                     if (fileRelated) {
                         sections.add("上传和下载文件");

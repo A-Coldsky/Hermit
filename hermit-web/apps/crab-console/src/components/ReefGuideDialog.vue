@@ -43,7 +43,7 @@ async function onFile(event: Event) {
   input.value = ''
   if (!file) return
   if (file.size > BOOTSTRAP_MAX_BYTES) {
-    ElMessage.error('文件太大，初始化 JSON 不会超过 64 KB')
+    ElMessage.error('文件太大，初始化 JSON 不会超过 64 KiB')
     return
   }
   text.value = await file.text()

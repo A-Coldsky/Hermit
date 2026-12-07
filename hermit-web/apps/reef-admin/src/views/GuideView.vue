@@ -343,7 +343,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
               alt="Crab 本机控制台连接 Reef 界面截图"
             />
             <figcaption>
-              <span>Crab「系统设置 → 连接 Reef」页：粘贴初始化 JSON 后自动校验证书指纹并开始同步规则目录</span>
+              <span>Crab「系统设置 → 连接 Reef」页：粘贴初始化 JSON 后自动校验签名公钥指纹并开始同步规则目录</span>
               <el-icon><ZoomIn /></el-icon>
             </figcaption>
           </figure>
@@ -532,6 +532,9 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
             完成登录与业务点击后点「停止录制」并「生成脱敏快照」（Cookie 值与密码自动抹除，仅存内存），最后点「复制给 AI」即可让已接入 MCP 的 AI 自动分析接口、编写并校验本地规则包。
             无 Chrome 环境也可直接「导入本地 .har 文件」，或跳过录制参考步骤 2 手动编写 YAML。
           </p>
+          <p class="step-tip">
+            注意：让 AI 读取抓包快照并保存本地规则包时，需使用开启了<strong>「开发者工具（devTools）」</strong>、权限为<strong>「全部权限」</strong>且<strong>未勾选「只允许调用只读能力」</strong>的本机 API Key（请与场景 2 日常调用用的最小权限只读 Key 区分开）。
+          </p>
           <figure class="shot-card single">
             <el-image
               :src="shotCrabRecorder"
@@ -556,6 +559,9 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
           <p class="step-text">
             无论是 AI 通过 MCP 保存还是在 Crab「规则包与账号」手动导入本地 YAML，都可以先配置本机测试账号并在开发者模式下试跑、查看每步请求与提取结果；
             验证无误后可在规则包详情页直接点击「提交到 Reef 审批」（已连接 Reef 时），或点击「导出 YAML」手动上传。下面是一份可直接通过校验的最小示例模板：
+          </p>
+          <p class="step-tip">
+            提示：「提交到 Reef 审批」要求 Crab 当前使用的是在 Reef「我的令牌」中生成的个人连接令牌；静态共享令牌没有归属用户，无法直接提交审批。
           </p>
           <div class="code-card">
             <div class="code-head">

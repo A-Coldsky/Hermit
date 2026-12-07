@@ -303,17 +303,19 @@ write_config() {
     reef_block=$1
     files_block=""
     for pair in \
-        "ttl_seconds:${HERMIT_FILES_TTL_SECONDS:-}" \
-        "max_file_bytes:${HERMIT_FILES_MAX_FILE_BYTES:-}" \
-        "max_total_bytes:${HERMIT_FILES_MAX_TOTAL_BYTES:-}" \
-        "upload_ticket_ttl_seconds:${HERMIT_FILES_UPLOAD_TICKET_TTL_SECONDS:-}"
+        "ttl_seconds:HERMIT_FILES_TTL_SECONDS:${HERMIT_FILES_TTL_SECONDS:-}" \
+        "max_file_bytes:HERMIT_FILES_MAX_FILE_BYTES:${HERMIT_FILES_MAX_FILE_BYTES:-}" \
+        "max_total_bytes:HERMIT_FILES_MAX_TOTAL_BYTES:${HERMIT_FILES_MAX_TOTAL_BYTES:-}" \
+        "upload_ticket_ttl_seconds:HERMIT_FILES_UPLOAD_TICKET_TTL_SECONDS:${HERMIT_FILES_UPLOAD_TICKET_TTL_SECONDS:-}"
     do
         k=${pair%%:*}
-        v=${pair#*:}
+        rest=${pair#*:}
+        env_name=${rest%%:*}
+        v=${rest#*:}
         if [ -n "$v" ]; then
             case "$v" in
                 ''|*[!0-9]*)
-                    echo "HERMIT_FILES_${k} 必须是非负整数" >&2
+                    echo "${env_name} 必须是非负整数" >&2
                     exit 1
                     ;;
             esac

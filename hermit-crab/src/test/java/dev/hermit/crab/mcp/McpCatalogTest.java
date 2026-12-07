@@ -244,7 +244,7 @@ class McpCatalogTest {
                 "hermit_dev__auth_list", "hermit_dev__capture_list", "hermit_dev__validate", "hermit_dev__save_local",
                 "hermit_dev__test_login", "hermit_dev__mcp_refresh", "hermit_dev__trial_run", "hermit_dev__debug_trace");
         assertThat(AuthoringGuide.workflow().toString())
-                .contains("敏感能力（mcp.destructive: true）用 call_sensitive_capability");
+                .contains("敏感能力（mcp.destructive: true，或 driver: mcp 省略时按上游 destructiveHint / 非只读默认判为敏感）用 call_sensitive_capability");
         assertThat(allDev).hasSize(15).allSatisfy(row -> {
             String title = (String) row.get("title");
             assertThat(title).isNotBlank();
@@ -269,6 +269,21 @@ class McpCatalogTest {
                 .filter(t -> McpCatalog.GUIDE.equals(t.name()))
                 .findFirst().orElseThrow();
         assertThat(guideTool.outputSchema()).isNull();
+
+        McpSchema.Tool captureGetTool = catalog.devTools(devKey, true, true).stream()
+                .filter(t -> McpCatalog.CAPTURE_GET.equals(t.name()))
+                .findFirst().orElseThrow();
+        assertThat(captureGetTool.outputSchema()).isNull();
+        assertThat(captureGetTool.description())
+                .contains("前 10 条")
+                .contains("128,000")
+                .contains("truncated/remainingIndices")
+                .contains("content");
+
+        McpSchema.Tool trialRunTool = catalog.devTools(devKey, true, true).stream()
+                .filter(t -> McpCatalog.TRIAL_RUN.equals(t.name()))
+                .findFirst().orElseThrow();
+        assertThat(trialRunTool.description()).contains("destructiveHint");
 
         McpSchema.Tool debugTraceList = catalog.devTools(devKey, true, true).stream()
                 .filter(t -> McpCatalog.DEBUG_TRACE_LIST.equals(t.name()))

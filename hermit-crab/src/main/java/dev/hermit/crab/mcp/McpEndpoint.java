@@ -40,11 +40,22 @@ import io.modelcontextprotocol.spec.McpSchema;
  */
 public final class McpEndpoint {
     static final Duration IDLE_LIMIT = Duration.ofHours(1);
+    static final Duration KEEP_ALIVE_INTERVAL = Duration.ofSeconds(15);
     static final int MAX_SESSIONS = 1000;
 
     private static final Logger LOG = Logger.getLogger(McpEndpoint.class.getName());
     private static final String SESSION_HEADER = "Mcp-Session-Id";
     private static final String TRACE = "hermit.mcp.traceId";
+    private static final String OAUTH_DISCOVERY_BODY =
+            "OAuth discovery is not enabled on this server. Configure a static Hermit API Key via Authorization: Bearer <API Key>.";
+    private static final String REGISTER_ERROR_BODY = McpJson.write(Map.of(
+            "error", "invalid_client_metadata",
+            "error_description",
+            "Dynamic client registration is not supported. Configure a static Hermit API Key in Authorization: Bearer <API Key> and disable oauth in your MCP client."));
+    private static final String TOKEN_ERROR_BODY = McpJson.write(Map.of(
+            "error", "unsupported_grant_type",
+            "error_description",
+            "Token issuance is not supported. Configure a static Hermit API Key in Authorization: Bearer <API Key> and disable oauth in your MCP client."));
     private static final McpSchema.ServerCapabilities CAPABILITIES = McpSchema.ServerCapabilities.builder()
             .tools(true)
             .resources(false, true)
@@ -57,6 +68,7 @@ public final class McpEndpoint {
     private final McpCalls calls;
     private final Clock clock;
     private final long idleMillis;
+    private final long keepAliveMillis;
     private final int maxSessions;
     private final Map<String, McpSession> sessions = new ConcurrentHashMap<>();
     private final Object sessionLock = new Object();
@@ -65,16 +77,22 @@ public final class McpEndpoint {
     private final AtomicBoolean closed = new AtomicBoolean();
 
     public McpEndpoint(CrabRuntime runtime) {
-        this(runtime, Clock.systemUTC(), IDLE_LIMIT, MAX_SESSIONS);
+        this(runtime, Clock.systemUTC(), IDLE_LIMIT, KEEP_ALIVE_INTERVAL, MAX_SESSIONS);
     }
 
     McpEndpoint(CrabRuntime runtime, Clock clock, Duration idleLimit, int maxSessions) {
+        this(runtime, clock, idleLimit, KEEP_ALIVE_INTERVAL, maxSessions);
+    }
+
+    McpEndpoint(CrabRuntime runtime, Clock clock, Duration idleLimit, Duration keepAliveInterval, int maxSessions) {
         this.runtime = runtime;
         this.catalog = new McpCatalog(runtime.registry(), runtime::disabled,
                 () -> runtime.debug().get().enabled(), runtime.config().mcpDirectLimit());
         this.calls = new McpCalls(runtime, catalog);
         this.clock = clock == null ? Clock.systemUTC() : clock;
         this.idleMillis = (idleLimit == null ? IDLE_LIMIT : idleLimit).toMillis();
+        long interval = (keepAliveInterval == null ? KEEP_ALIVE_INTERVAL : keepAliveInterval).toMillis();
+        this.keepAliveMillis = Math.max(1L, interval);
         this.maxSessions = maxSessions;
         runtime.registry().addListener(this::broadcastChanges);
         runtime.addCatalogListener(this::broadcastChanges);
@@ -90,6 +108,37 @@ public final class McpEndpoint {
         http.post("/mcp", this::post);
         http.get("/mcp", this::get);
         http.delete("/mcp", this::delete);
+        http.put("/mcp", this::methodNotAllowed);
+        http.patch("/mcp", this::methodNotAllowed);
+        http.head("/mcp", this::methodNotAllowed);
+        http.options("/mcp", this::methodNotAllowed);
+
+        // RFC 9728 / RFC 8414 / OIDC discovery: return plain-text 404 (not Crab REST JSON)
+        // so MCP SDK clients recognize OAuth is not enabled instead of failing OAuth schema parsing.
+        registerOAuthDiscovery(http, "/.well-known/oauth-protected-resource");
+        registerOAuthDiscovery(http, "/.well-known/oauth-protected-resource/<path>");
+        registerOAuthDiscovery(http, "/.well-known/oauth-authorization-server");
+        registerOAuthDiscovery(http, "/.well-known/oauth-authorization-server/<path>");
+        registerOAuthDiscovery(http, "/.well-known/openid-configuration");
+        registerOAuthDiscovery(http, "/.well-known/openid-configuration/<path>");
+        registerOAuthDiscovery(http, "/mcp/.well-known/oauth-protected-resource");
+        registerOAuthDiscovery(http, "/mcp/.well-known/oauth-authorization-server");
+        registerOAuthDiscovery(http, "/mcp/.well-known/openid-configuration");
+
+        // RFC 7591 / RFC 6749 fallback endpoints probed by MCP SDK clients when discovery is absent:
+        // answer with standard string-error OAuth JSON (never Crab REST object error) unless shadowed by user alias.
+        Map<String, String> aliases = runtime.config().aliases();
+        if (!aliases.containsKey("/register")) {
+            http.post("/register", ctx -> oauthEndpointUnsupported(ctx, REGISTER_ERROR_BODY));
+        }
+        if (!aliases.containsKey("/token")) {
+            http.post("/token", ctx -> oauthEndpointUnsupported(ctx, TOKEN_ERROR_BODY));
+        }
+    }
+
+    private void registerOAuthDiscovery(Javalin http, String path) {
+        http.get(path, this::oauthDiscoveryNotEnabled);
+        http.head(path, this::oauthDiscoveryNotEnabled);
     }
 
     int openSessions() {
@@ -212,6 +261,7 @@ public final class McpEndpoint {
                     McpSchema.ListResourcesResult.builder(catalog.resources(
                             principal, Loopback.address(ctx.req().getRemoteAddr()))).build(),
                     session);
+            case "resources/templates/list" -> writeResult(ctx, id, Map.of("resourceTemplates", List.of()), session);
             case "resources/read" -> readResource(ctx, principal, id, message.get("params"), session);
             default -> writeRpcError(ctx, id, McpErrors.methodNotFound(), session);
         }
@@ -309,15 +359,18 @@ public final class McpEndpoint {
             ctx.header(SESSION_HEADER, session.id);
             OutputStream out = ctx.res().getOutputStream();
             writeEvent(ctx, out, ": open\n\n");
+            touchLive(session);
             while (!closed.get() && !session.closed.get() && !sink.closed.get()) {
-                String json = sink.queue.poll(15, TimeUnit.SECONDS);
+                String json = sink.queue.poll(keepAliveMillis, TimeUnit.MILLISECONDS);
                 if (closed.get() || session.closed.get() || sink.closed.get()) {
                     break;
                 }
                 if (json == null) {
                     writeEvent(ctx, out, ": keep-alive\n\n");
+                    touchLive(session);
                 } else if (!json.isBlank()) {
                     writeEvent(ctx, out, "event: message\ndata: " + json + "\n\n");
+                    touchLive(session);
                 }
             }
         } catch (IOException | InterruptedException ex) {
@@ -353,6 +406,45 @@ public final class McpEndpoint {
         ctx.result("");
     }
 
+    private void methodNotAllowed(Context ctx) {
+        if (closed.get()) {
+            return;
+        }
+        ctx.status(405);
+        ctx.header("Allow", "GET, POST, DELETE");
+        ctx.header("Cache-Control", "no-store");
+        if ("HEAD".equalsIgnoreCase(ctx.method().name())) {
+            ctx.result("");
+            return;
+        }
+        ctx.contentType("text/plain; charset=utf-8");
+        ctx.result("Method not allowed. Use POST, GET, or DELETE on /mcp.");
+    }
+
+    private void oauthDiscoveryNotEnabled(Context ctx) {
+        if (closed.get()) {
+            return;
+        }
+        ctx.status(404);
+        ctx.header("Cache-Control", "no-store");
+        if ("HEAD".equalsIgnoreCase(ctx.method().name())) {
+            ctx.result("");
+            return;
+        }
+        ctx.contentType("text/plain; charset=utf-8");
+        ctx.result(OAUTH_DISCOVERY_BODY);
+    }
+
+    private void oauthEndpointUnsupported(Context ctx, String body) {
+        if (closed.get()) {
+            return;
+        }
+        ctx.status(400);
+        ctx.contentType("application/json; charset=utf-8");
+        ctx.header("Cache-Control", "no-store");
+        ctx.result(body);
+    }
+
     private McpSession requireSession(Context ctx, ApiKeyPrincipal principal, JsonNode requestId) {
         String id = ctx.header(SESSION_HEADER);
         if (id == null || id.isBlank()) {
@@ -365,7 +457,9 @@ public final class McpEndpoint {
             return null;
         }
         if (!session.apiKeyId.equals(principal.id())) {
-            writeAuthFailure(ctx, McpErrors.sessionMismatch());
+            // Do not disclose another API key's session and do not emit HTTP 401
+            // (which would push Streamable HTTP clients into OAuth discovery instead of re-initializing).
+            writeRpcError(ctx, requestId, McpErrors.sessionNotFound(), null);
             return null;
         }
         synchronized (sessionLock) {
@@ -376,6 +470,14 @@ public final class McpEndpoint {
             session.touch(clock.millis(), useSequence.incrementAndGet());
         }
         return session;
+    }
+
+    private void touchLive(McpSession session) {
+        synchronized (sessionLock) {
+            if (!session.closed.get() && sessions.get(session.id) == session) {
+                session.touch(clock.millis(), useSequence.incrementAndGet());
+            }
+        }
     }
 
     private void sweep() {
@@ -392,11 +494,11 @@ public final class McpEndpoint {
         }
     }
 
-    /** Caller holds {@code sessionLock}. Drops sessions idle for an hour, then the least recently used past the cap. */
+    /** Caller holds {@code sessionLock}. Drops non-streaming sessions idle for an hour, then LRU past the cap. */
     private void reap(long now) {
         long cutoff = now - idleMillis;
         for (McpSession session : List.copyOf(sessions.values())) {
-            if (session.lastUsed() <= cutoff) {
+            if (!session.streaming() && session.lastUsed() <= cutoff) {
                 drop(session);
             }
         }

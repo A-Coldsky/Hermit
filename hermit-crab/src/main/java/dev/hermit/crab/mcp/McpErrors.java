@@ -21,7 +21,6 @@ final class McpErrors {
     static final String AUTH_INVALID = "AUTH_INVALID";
     static final String SESSION_REQUIRED = "SESSION_REQUIRED";
     static final String SESSION_NOT_FOUND = "SESSION_NOT_FOUND";
-    static final String SESSION_MISMATCH = "SESSION_MISMATCH";
     static final String PARSE_ERROR = "PARSE_ERROR";
     static final String INVALID_REQUEST = "INVALID_REQUEST";
     static final String INVALID_PARAMS = "INVALID_PARAMS";
@@ -77,15 +76,6 @@ final class McpErrors {
                 "重新调用 initialize。");
     }
 
-    static Failure sessionMismatch() {
-        return new Failure(
-                401,
-                AUTH_RPC,
-                SESSION_MISMATCH,
-                "当前 API Key 与会话不匹配。请使用创建该会话的 Key，或重新调用 initialize。",
-                "使用创建该会话的 API Key，或重新调用 initialize。");
-    }
-
     static Failure parseError() {
         return new Failure(
                 200,
@@ -118,8 +108,8 @@ final class McpErrors {
                 200,
                 McpSchema.ErrorCodes.METHOD_NOT_FOUND,
                 METHOD_NOT_FOUND,
-                "方法不存在。请改用 initialize、ping、tools/list、tools/call、resources/list 或 resources/read。",
-                "改用 initialize、ping、tools/list、tools/call、resources/list 或 resources/read。");
+                "方法不存在。请改用 initialize、ping、tools/list、tools/call、resources/list、resources/templates/list 或 resources/read。",
+                "改用 initialize、ping、tools/list、tools/call、resources/list、resources/templates/list 或 resources/read。");
     }
 
     static Failure requestTooLarge() {

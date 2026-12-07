@@ -566,14 +566,19 @@ MCP 工具 `hermit_dev__debug_trace` 只在开发者模式打开时出现在 `to
 
 ## MCP
 
-`/mcp` 为 Streamable HTTP（MCP 2025-11-25）：POST JSON-RPC、GET SSE、DELETE 会话，使用 `Mcp-Session-Id`；每次仍校验 API Key，并将会话绑定 Key 身份。空闲 1 小时过期，最多 1000 会话。实现使用 SDK 的 Schema 类型和自有 Javalin 传输层，不直接使用 SDK Servlet transport。
+`/mcp` 为 Streamable HTTP（MCP 2025-11-25）：POST JSON-RPC、GET SSE、DELETE 会话，使用 `Mcp-Session-Id`；不支持的 HTTP 方法（`PUT`/`PATCH`/`HEAD`/`OPTIONS`）返回 HTTP `405 Method Not Allowed` 与 `Allow: GET, POST, DELETE`（`Cache-Control: no-store`）。每次仍校验 API Key，并将会话绑定 Key 身份（其他 Key 携带该会话 ID 返回与未知会话相同的 HTTP 404 `SESSION_NOT_FOUND`，既不泄露会话存在性，也避免触发客户端误走 401 OAuth 流程、可直接重新 `initialize`）。会话在**无活跃 GET SSE 连接**且空闲 1 小时后过期；持有活跃 GET SSE 连接期间每 15 秒 `: keep-alive` 自动续期，不因无工具调用而中途断连（仍受最多 1000 会话 LRU 上限约束）。实现使用 SDK 的 Schema 类型和自有 Javalin 传输层，不直接使用 SDK Servlet transport。
+
+Crab 使用静态 API Key（`Authorization: Bearer <API Key>` 或 `X-Hermit-Key`）认证，不提供面向 MCP 客户端的 OAuth 服务。为兼容默认带 OAuth 探测逻辑的主流客户端（如 OpenCode、Claude Code 与 `@modelcontextprotocol/sdk`）：
+- `GET`/`HEAD /.well-known/oauth-protected-resource`（及子路径）、`/.well-known/oauth-authorization-server`（及子路径）、`/.well-known/openid-configuration`（及子路径）以及 `/mcp/.well-known/*` 返回 HTTP `404` 纯文本（`text/plain; charset=utf-8`，`Cache-Control: no-store`），不返回带对象 `error` 的 REST 信封；
+- `POST /register` 与 `POST /token`（未被用户 `aliases` 显式占用时）返回符合 RFC 7591 / RFC 6749 的 HTTP `400` 标准字符串 `error` JSON（`invalid_client_metadata` / `unsupported_grant_type`，`Cache-Control: no-store`），避免 SDK 校验 `OAuthErrorResponseSchema` 失败或误判为 `needs_auth`。接入 OpenCode 时仍建议在 `opencode.jsonc` 为该服务显式配置 `"oauth": false`；接入 Claude Code 时 JSON 配置请保留 `"type": "http"`。
 
 `Origin` 与 `MCP-Protocol-Version` 按这一版传输规范检查：
 
 - 没有 `Origin` 的请求允许通过。CLI、桌面客户端和 `mcp-stdio` 都不带这个头。是否拒绝缺头只由 `McpTransportPolicy.ALLOW_MISSING_ORIGIN` 决定，当前为允许。
 - `Origin` 有值时必须命中下面之一，否则 HTTP 403，body 为 JSON-RPC 错误（`id` 为 null），并且不创建会话：`http://127.0.0.1:<实际监听端口>`、`http://localhost:<实际监听端口>`、`http://[::1]:<实际监听端口>`、`http://<server.host>:<实际监听端口>`（`server.host` 为 `0.0.0.0` 或 `::` 时没有这一条），以及 `mcp.allowed_origins` 里的源站。比较忽略 scheme 和主机大小写，`http` 的 80 与 `https` 的 443 可省略。IPv6 回环按 `[::1]` 比较。Crab 自身只提供 HTTP；反向代理上的 `https://` 源站写入允许列表。多个 `Origin` 头拒绝。
-- 非 `initialize` 的 POST，以及 GET、DELETE：带了 `MCP-Protocol-Version` 且不是 `2024-11-05`、`2025-03-26`、`2025-06-18`、`2025-11-25` 时返回 HTTP 400。不带该头时不拒绝，继续使用该会话在 `initialize` 里协商到的版本。多个版本头同样拒绝。已支持但和会话不一致的版本头放行，不改写会话版本。
+- 非 `initialize` 的 POST，以及 GET、DELETE：带了 `MCP-Protocol-Version` 且不是 `2024-11-05`、`2025-03-26`、`2025-06-18`、`2025-11-25` 时返回 HTTP 400（支持新版客户端发起 2026 协议 `server/discover` 探测后平滑回退到 2025 `initialize`）。不带该头时不拒绝，继续使用该会话在 `initialize` 里协商到的版本。多个版本头同样拒绝。已支持但和会话不一致的版本头放行，不改写会话版本。
 - `initialize` 不看 `MCP-Protocol-Version` 头。请求体里的 `protocolVersion` 不在支持列表时，响应仍返回一个支持的版本（当前 `2025-11-25`）。是否改为直接拒绝只由 `McpTransportPolicy.NEGOTIATE_UNKNOWN_PROTOCOL` 决定，当前为协商。
+- `resources/templates/list` 返回空数组 `{"resourceTemplates": []}`，避免声明 `resources` 能力后客户端拉取模板时报错。
 
 - 默认是目录模式（`mcp.direct_limit` 默认 `0`）：`tools/list` 固定只有下面六个目录工具（只读 Key 为四个），绝不因订阅包增减或含文件能力而变动，确保大模型 Prompt Cache 前缀稳定。能力的说明和参数按需取，不随订阅的规则包增长。内置一次性文件上传票据能力 `_hermit__create_upload`（普通写类别，`kind=write`）在目录模式下同样不进 `tools/list`，而是由 `type: file` 参数说明按需指引通过 `call_write_capability(name="_hermit__create_upload", arguments={filename?, mimeType?})` 或 `call_sensitive_capability` 调用（支持 `describe_capability(name="_hermit__create_upload")` 查阅 schema），返回 `{fileId, uploadUrl, uploadPageUrl, suggestedName?, suggestedMime?, maxFileBytes, expiresAt, next}`。
 - 在 `config.yml` 把 `mcp.direct_limit` 设成 `1–500` 可以打开直接模式：可见能力不超过这个数时，每个能力是一个工具，直接工具名 `conch__action`（若当前非只读 Key 的可见能力中至少含一个 `type: file` 入参，则在列表尾部附带 `_hermit__create_upload` 工具）。已分组的能力在直接工具说明中附带「分组：<分组显示名>」。本地规则包的直接工具说明、资源说明、`list_systems` 里该包的说明，以及 `describe_capability` 的说明，都以 `[本地] ` 开头。使用指南里也会标明这是本地规则包。`all: true` 以及旧的空范围 Key 能看见并调用这些工具。写了 `conches`、`groups` 或 `actions` 的 Key 必须在 `conches` 里点名本地规则包，才能看见并调用。只读 Key 仍不能看见或调用非只读能力。
@@ -610,13 +615,12 @@ MCP 工具 `hermit_dev__debug_trace` 只在开发者模式打开时出现在 `to
 | --- | ---: | ---: | --- |
 | 未带 API Key | 401 | -32001 | `AUTH_MISSING`。说明使用 `Authorization: Bearer <API Key>` 或 `X-Hermit-Key` |
 | Key 无效或已吊销 | 401 | -32001 | `AUTH_INVALID`。到 Crab 本机控制台 `/console/apikeys`，或 CLI `apikey create` 重新签发。Key 由 Crab 签发，不是 Reef |
-| Key 与会话不匹配 | 401 | -32001 | `SESSION_MISMATCH`。换创建该会话的 Key，或重新 `initialize` |
 | 尚未 `initialize` | 400 | -32600 | `SESSION_REQUIRED`。先调用 `initialize`，再带响应头 `Mcp-Session-Id` |
-| 会话不存在或过期 | 404 | -32600 | `SESSION_NOT_FOUND`。重新 `initialize` |
+| 会话不存在、已过期或归属其他 Key | 404 | -32600 | `SESSION_NOT_FOUND`。重新 `initialize`（跨 Key 复用旧会话不返回 401，避免触发客户端 OAuth 误判） |
 | 请求体不是合法 JSON | 200 | -32700 | `PARSE_ERROR`。请发送 `Content-Type: application/json` 的 JSON-RPC 2.0 对象 |
 | JSON-RPC 请求结构不合法 | 200 | -32600 | `INVALID_REQUEST`。需为 `jsonrpc: "2.0"` 且包含 `method` |
 | JSON-RPC 参数类型不合法 | 200 | -32602 | `INVALID_PARAMS` |
-| JSON-RPC 方法不存在 | 200 | -32601 | `METHOD_NOT_FOUND`。仅支持 `initialize`、`ping`、`tools/list`、`tools/call`、`resources/list`、`resources/read` |
+| JSON-RPC 方法不存在 | 200 | -32601 | `METHOD_NOT_FOUND`。仅支持 `initialize`、`ping`、`tools/list`、`tools/call`、`resources/list`、`resources/templates/list`、`resources/read` |
 | 请求体超过网关上限 | 400 | -32600 | `REQUEST_TOO_LARGE`。缩小请求体至 1,000,000 字节以内后重试 |
 | 请求的资源 URI 不存在 | 200 | -32002 | `NOT_FOUND`。`resources/read` 目标不可见或不存在，先用 `resources/list` 查看可见指南 |
 | `Origin` 不在允许范围 | 403 | -32003 | `ORIGIN_REJECTED`。不创建会话。没有 `Origin` 仍允许 |

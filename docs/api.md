@@ -570,7 +570,7 @@ MCP 工具 `hermit_dev__debug_trace` 只在开发者模式打开时出现在 `to
 
 Crab 使用静态 API Key（`Authorization: Bearer <API Key>` 或 `X-Hermit-Key`）认证，不提供面向 MCP 客户端的 OAuth 服务。为兼容默认带 OAuth 探测逻辑的主流客户端（如 OpenCode、Claude Code 与 `@modelcontextprotocol/sdk`）：
 - `GET`/`HEAD /.well-known/oauth-protected-resource`（及子路径）、`/.well-known/oauth-authorization-server`（及子路径）、`/.well-known/openid-configuration`（及子路径）以及 `/mcp/.well-known/*` 返回 HTTP `404` 纯文本（`text/plain; charset=utf-8`，`Cache-Control: no-store`），不返回带对象 `error` 的 REST 信封；
-- `POST /register` 与 `POST /token`（未被用户 `aliases` 显式占用时）返回符合 RFC 7591 / RFC 6749 的 HTTP `400` 标准字符串 `error` JSON（`invalid_client_metadata` / `unsupported_grant_type`，`Cache-Control: no-store`），避免 SDK 校验 `OAuthErrorResponseSchema` 失败或误判为 `needs_auth`。接入 OpenCode 时仍建议在 `opencode.jsonc` 为该服务显式配置 `"oauth": false`；接入 Claude Code 时 JSON 配置请保留 `"type": "http"`。
+- `POST /register` 与 `POST /token`（未被用户 `aliases` 显式占用时）返回符合 RFC 7591 / RFC 6749 的 HTTP `400` 标准字符串 `error` JSON（`invalid_client_metadata` / `unsupported_grant_type`，`Cache-Control: no-store`），避免 SDK 校验 `OAuthErrorResponseSchema` 失败或误判为 `needs_auth`。接入 OpenCode 时仍建议在 `opencode.json` / `opencode.jsonc` 的 `mcp.servers.<name>`（v1 为 `mcp.<name>`，外层不是 `mcpServers`）中配置 `"type": "remote"` 与 `"oauth": false`；接入 Claude Code 时 JSON 配置请保留 `"type": "http"`。
 
 `Origin` 与 `MCP-Protocol-Version` 按这一版传输规范检查：
 

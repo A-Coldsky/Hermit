@@ -466,7 +466,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
             </div>
           </div>
           <p class="step-tip">
-            主流客户端写法提示：<strong>Claude Code</strong> 请在 JSON 中保留 <code class="mono">"type": "http"</code>（或执行 <code class="mono">claude mcp add --transport http hermit http://127.0.0.1:7777/mcp --header "Authorization: Bearer &lt;API Key&gt;"</code>）；<strong>OpenCode</strong> 在 <code class="mono">opencode.jsonc</code> 中写 <code class="mono">"type": "remote"</code> 并务必加上 <code class="mono">"oauth": false</code>，避免对静态 Bearer Key 误触发 OAuth 流程。
+            主流客户端写法提示：<strong>Claude Code</strong> 请在 JSON 中保留 <code class="mono">"type": "http"</code>（或执行 <code class="mono">claude mcp add --transport http hermit http://127.0.0.1:7777/mcp --header "Authorization: Bearer &lt;API Key&gt;"</code>）；<strong>OpenCode</strong>（<code class="mono">opencode.json</code> / <code class="mono">opencode.jsonc</code>）外层不是 <code class="mono">mcpServers</code>，请写在 <code class="mono">mcp.servers.hermit</code>（v1 为 <code class="mono">mcp.hermit</code>）、写 <code class="mono">"type": "remote"</code> 并务必加上 <code class="mono">"oauth": false</code>；<strong>Codex CLI</strong> 在 <code class="mono">~/.codex/config.toml</code> 配 <code class="mono">[mcp_servers.hermit]</code>；<strong>Cursor</strong> 在 <code class="mono">mcp.json</code> 保留 <code class="mono">url</code> 与 <code class="mono">headers</code>。
           </p>
         </article>
       </div>

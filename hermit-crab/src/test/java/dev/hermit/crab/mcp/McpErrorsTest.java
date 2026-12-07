@@ -94,7 +94,18 @@ class McpErrorsTest {
         assertThat(McpErrors.toolHint("CONFLICT", dev.hermit.crab.files.FileStage.TOO_MANY_TICKETS))
                 .contains("复用已发出的上传链接");
         assertThat(McpErrors.toolHint("FORBIDDEN", dev.hermit.crab.runtime.CrabRuntime.FILE_UPLOAD_NO_SCOPE))
-                .contains("type: file").contains("全部权限读写 Key");
+                .contains("type: file").contains("新建一把").contains("全部权限的读写 API Key");
+        assertThat(McpErrors.toolHint("FORBIDDEN", dev.hermit.crab.runtime.CrabRuntime.READ_ONLY_FILE_UPLOAD))
+                .contains("只读能力")
+                .contains("换一把")
+                .doesNotContain("离线试炼")
+                .doesNotContain("试跑");
+        assertThat(McpErrors.toolHint("FORBIDDEN", "当前 API Key 无权访问该规则包"))
+                .contains("新建一把");
+        assertThat(McpErrors.toolHint("FORBIDDEN", McpCalls.TRACE_DENIED))
+                .contains("只读 Key 仅限只读能力")
+                .contains("本地包")
+                .contains("控制台");
     }
 
     @Test
@@ -131,6 +142,7 @@ class McpErrorsTest {
     void idempotencyConflictHintCoversMcpAndHttp() {
         assertThat(McpErrors.toolHint("IDEMPOTENCY_CONFLICT", "同一个幂等键不能用于不同的请求内容"))
                 .contains("idempotencyKey")
+                .contains("_idempotency_key")
                 .contains("Idempotency-Key");
     }
 
@@ -139,7 +151,7 @@ class McpErrorsTest {
         for (String msg : new String[] {
                 AuthoringCalls.READ_ONLY_TEST_LOGIN,
                 AuthoringCalls.READ_ONLY_MCP_REFRESH,
-                "这把 API Key 只允许调用只读能力，不能写入文件暂存区。"
+                AuthoringCalls.READ_ONLY_STAGE_TEXT_FILE
         }) {
             assertThat(McpErrors.toolHint("FORBIDDEN", msg))
                     .contains("只允许调用只读能力")

@@ -456,6 +456,12 @@ class AuthoringMcpTest {
             assertThat(Files.readString(file)).isEqualTo(next);
             assertThat(server.runtime.localConches().pending()).isEmpty();
 
+            // 原样重复保存不会新建备份，此时 structuredContent 省略 backupId（不写 null 以满足 outputSchema string 约束）。
+            JsonNode sameAgain = server.call(session, "hermit_dev__save_local", Map.of("yaml", next));
+            assertThat(structured(sameAgain).path("ok").asBoolean()).as(sameAgain.toString()).isTrue();
+            assertThat(structured(sameAgain).path("replaced").asBoolean()).isTrue();
+            assertThat(structured(sameAgain).has("backupId")).isFalse();
+
             String widened = next.replace("base_url: http://127.0.0.1:9/", "base_url: http://127.0.0.1:10/");
             JsonNode refused = server.call(session, "hermit_dev__save_local", Map.of("yaml", widened));
             assertThat(toolError(refused).path("code").asText()).isEqualTo("CONFIRM_REQUIRED");

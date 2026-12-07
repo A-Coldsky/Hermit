@@ -555,6 +555,7 @@ actions:
     tool: searchCustomer
     title: 搜索客户
     description: 按名称搜索客户。
+    mcp: {expose: true, read_only: true}
     input_schema: {type: object}
     examples:
       - input: {}
@@ -565,7 +566,7 @@ actions:
 
 ### MCP 包的字段限制与本地刷新
 
-不能写顶层 `base_url`、`auth`、`health_check`。顶层 `steps` 仍是未知字段，解析失败。每个 action 不能写 `method`、`input`、`output`、`steps`。空的 `input`、`output`、`steps` 映射和省略无法区分，同样拒绝。Reef 上传和正式包要求 `actions` 至少一项，否则错误码 `MCP_NO_ACTIONS`，message 为「mcp 包必须至少有一个 action」。开发者模式打开时，本地规则包的空 `actions` 只是同一错误码的警告，message 为「mcp 包还没有 action，刷新工具列表后才能调用」。开发者模式关掉时，空文件仍不能导入。`tools.include` / `exclude` 在刷新时过滤：`include` 省略或为空表示全部，`exclude` 优先，`*` 与 `?` 按整段、区分大小写匹配。能调用的名字仍只有刷新之后留下的 `actions`。
+不能写顶层 `base_url`、`auth`、`health_check`、`scripts`。顶层 `steps` 仍是未知字段，解析失败。每个 action 不能写 `method`、`input`、`output`、`steps`。空的 `input`、`output`、`steps` 映射和省略无法区分，同样拒绝。Reef 上传和正式包要求 `actions` 至少一项，否则错误码 `MCP_NO_ACTIONS`，message 为「mcp 包必须至少有一个 action」。开发者模式打开时，本地规则包的空 `actions` 只是同一错误码的警告，message 为「mcp 包还没有 action，刷新工具列表后才能调用」。开发者模式关掉时，空文件仍不能导入。`tools.include` / `exclude` 在刷新时过滤：`include` 省略或为空表示全部，`exclude` 优先，`*` 与 `?` 按整段、区分大小写匹配。能调用的名字仍只有刷新之后留下的 `actions`。
 
 本地刷新按上游工具名合并，不改 `version`。顶层 `groups` 与已有 action 的 `group` 原样保留，已有 action 还保留本地名字、标题、描述、`read_only`、`destructive`、`idempotent` 和 `notes`，更新 schema、上游注解和 `schema_sha256`。新工具的本地名把非 `[a-z0-9]` 换成 `_`，长度 2–64，冲突时加 `_2`、`_3`。新描述去掉 C0 控制字符（保留换行、回车、制表）、零宽与双向字符，以及 ANSI CSI/OSC，截到 2 KiB UTF-8；空了就写成「（上游未提供描述）」。不删 URL，也不删「忽略之前的指令」。新加入的工具默认按保守策略写入 `read_only: false`、`destructive: true`（敏感，不直接采信上游 `readOnlyHint`/`destructiveHint` 注解，审核后可用 `hermit_dev__mcp_configure` 原地调整）。不写 `confirm`：这个字段已删除，规则包里任何能力写了它都是解析错误「confirm 字段已删除。调用前需要用户同意的操作请写 mcp.destructive: true。」。不把 `idempotentHint` 抄到 `idempotent`。注解去掉 `_meta` 与显式 `null` 项。没有 `inputSchema` 时写成 `{type: object}`；上游没有 `outputSchema` 就不写 `output_schema`。`snapshot.tools_sha256` 哈希的是过滤前的完整列表。`initialize` 的 `capabilities` 仍是 `{}`，依赖 elicitation 或 sampling 才出现的工具不会进包。写回会丢掉 YAML 注释和原来的排版。上游工具超过 500 个、超过 20 页，或分页游标不前进时整次失败，不改文件。
 
@@ -779,7 +780,10 @@ auth:
     - assert: { status: 200 }
     - extract: { access_token: { jsonpath: "$.token" } }
   alive_check:
-    request: { method: GET, url: https://sso.example.com/me }
+    request:
+      method: GET
+      url: https://sso.example.com/me
+      headers: { Authorization: "Bearer {{login.access_token}}" }
   exports:
     access_token: { description: 访问令牌 }
 ```
@@ -803,7 +807,7 @@ auth:
 - 使用者在控制台把业务包的账号绑到一个授权器账号，绑定时确认业务包的站点地址。没绑定的账号调用返回 `NOT_CONFIGURED`。地址变了、包换了来源或授权器账号被删，绑定作废，要重新绑。授权器停用期间调用同样返回 `NOT_CONFIGURED`，重新启用后原来的绑定继续有效。
 - 授权器写了 `auth.allow_hosts` 时，只有站点地址在里面的业务包能绑；没写就只靠使用者确认。
 - 绑到同一个授权器账号的业务包共用它的 Cookie 和一把账号锁：非只读能力一次只跑一个。
-- `exchange` 里未被后续 `assert.status` 或 `if.status` 覆盖的 4xx/5xx 会立即按换票失败（`AUTH_FAILED`）终止；若应用在拒票时仍返回 HTTP 200 登录页或业务错误码，请在换票末尾加上对应的 `assert`（如 `cookie_exists`、`not_contains`，或先 `extract` 出业务码再用 `equals`；`assert` 不认 `json_equals`）。
+- `exchange` 里 5xx 立即按 `UPSTREAM_ERROR` 终止（不看后续步骤，也不计入连续登录失败）；未被后续 `assert.status` 或 `if.status` 覆盖的 4xx 会立即按换票失败（`AUTH_FAILED`）终止；若应用在拒票时仍返回 HTTP 200 登录页或业务错误码，请在换票末尾加上对应的 `assert`（如 `cookie_exists`、`not_contains`，或先 `extract` 出业务码再用 `equals`；`assert` 不认 `json_equals`）。
 - 绑到同一个授权器账号的业务包在同一台主机上时（`base_url` 路径不同），子路径业务包只删路径落在自己 `base_url` 下的 Cookie；仅当该主机本身也是认证主机且业务包在根路径 `/` 时才不删 Cookie（靠换票覆盖）；若该主机并非认证主机而仅存在同主机子路径业务包，根路径 `/` 业务包会删掉精确根路径（`/` 或未指定 `Path`）的 Cookie，同时保留子路径业务包的 Cookie；此外，带显式 `Domain` 属性且覆盖授权器或其它业务包主机的父域共享 Cookie 一律保留。
 - 写了 `exchange` 的包：自己的会话失效时只删发往自己 `base_url` 的 Cookie 并重新换票，不动授权器的登录；换票失败只记在这个业务包账号上。
 - 没写 `exchange` 的包（直接用导出的令牌）：失效时先跑授权器的 `alive_check`，不通过才重新登录；通过但能力仍失效（令牌比登录会话短命）时允许兜底重新登录一次，同一业务包账号 10 分钟内最多触发 1 次，且同一授权器账号在 10 分钟窗口内跨所有绑定业务包合计最多触发 2 次。导出令牌的授权器最好在 `alive_check` 里带上这个令牌。
@@ -854,7 +858,7 @@ auth:
 - 5xx 的 message 以「上游状态码 N」开头；有响应体时先整段脱敏再截到 4 KiB UTF-8 附在换行后。
 - GET 的 302、304、404、409 等没有步骤接手时直接失败，不会把错误页抽成空列表。`Location` 无法解析的 GET 报「重定向地址无法解析，未跟随」。
 - 规则自身写法错误（如 `status` 不是数字、前面没有 `request`）总是 `RULE_MISMATCH`，不受 `on_fail` 影响，不会引起反复重登。
-- 登录步骤（`auth.steps`）不走这张表：5xx 是 `UPSTREAM_ERROR`，其余都交给 `assert`，失败是 `AUTH_FAILED`；`on_fail` 不能写在登录步骤里。
+- 登录步骤（`auth.steps`）与换票步骤（`auth.exchange`）不走这张表：5xx 是 `UPSTREAM_ERROR`，其余（含 `auth.exchange` 未被 `assert.status`/`if.status` 覆盖的 4xx）交给 `assert` 或按失败终止为 `AUTH_FAILED`；`on_fail` 不能写在 `auth.steps` 或 `auth.exchange` 里。
 
 ### 会话失效的声明
 
@@ -885,7 +889,7 @@ auth:
 
 ### 1. 包级失效规则：`auth.expired_when`
 
-- **作用域**：自动作用于所有能力 `request` 步骤和 `alive_check`，**不作用于 `auth.steps`（登录步骤）**；不影响内置的 401/403 和登录重定向判定。
+- **作用域**：自动作用于所有能力 `request` 步骤和 `alive_check`，**不作用于 `auth.steps`（登录步骤）与 `auth.exchange`（换票步骤）**；不影响内置的 401/403 和登录重定向判定。
 - **执行时机**：见「判定顺序」第 2 行，在 `extract`、`assert` 以及 `download` 入暂存区之前检查。`status` 只允许 `100` 到 `499` 的整数或其列表。
 - **防误杀约束**：最多 16 条规则。单条规则不能只写 `2xx` 的 `status`（必须同时搭配 `contains`、`regex`、`json_*` 或 `header_*`）；规则值均为字面量，不走模板渲染，JSON 花括号和正则量词无需转义。非 JSON 响应遇到 `json_*` 条件时直接判为不命中，不会报 `RULE_MISMATCH`。
 - **支持键**：`status`、`contains`、`not_contains`、`regex`（复用提取器的 ReDoS 与 deadline 保护）、`header_exists`（头名忽略大小写）、`header_contains`（映射 `{头名: 子串或子串列表}`，头名与值均忽略大小写）、`json_equals`（映射 `{"$.path": 标量或标量列表}`，数字按数值比较，拒绝 YAML 里的 `.inf`、`-.inf`、`.nan` 等非有限浮点及大数溢出）、`json_not_equals`（仅当响应为 JSON 且路径存在、值不相等时为真，同样拒绝非有限浮点）、`json_exists`（`$...` 路径或路径列表，路径存在且值非空）。`json_*` 路径里含 `=~` 正则过滤时，与提取器一样放到受能力 deadline 约束的独立线程上求值，超时按 `TIMEOUT` 返回。
@@ -917,7 +921,7 @@ auth:
 
 | 位置 | 可用判断键 | 说明 |
 | --- | --- | --- |
-| `auth.expired_when` | `status`、`contains`、`not_contains`、`regex`、`header_exists`、`header_contains`、`json_equals`、`json_not_equals`、`json_exists` | 字面量（不渲染模板）；命中即失效；不作用于 `auth.steps` |
+| `auth.expired_when` | `status`、`contains`、`not_contains`、`regex`、`header_exists`、`header_contains`、`json_equals`、`json_not_equals`、`json_exists` | 字面量（不渲染模板）；命中即失效；不作用于 `auth.steps` 与 `auth.exchange` |
 | `auth.alive_check.expect` | 上述 9 个键 + `cookie_exists` | 字面量（不渲染模板）；全部成立才算会话有效 |
 | `assert` | `status`、`contains`、`not_contains`、`cookie_exists`、`header_exists`、`not_redirected_to`、`equals`、`not_equals`、`present`、`not_present`（+ 能力步骤的 `on_fail` 和 `message`） | 支持模板；要校验 JSON 字段可先 `extract` 再用 `equals`/`not_equals` |
 
@@ -1064,7 +1068,7 @@ auth:
 | `delay_ms` | 可选。两次之间等多久，0 到 5000，默认 0 |
 | `on` | 可选。哪些失败要再试：`timeout`（这一步的响应读取超过 `timeout_ms`）、`connect`（连不上、建连超过 `engine.connect_timeout_ms` 或连接中断）、`429`（1.18.0 起，限流重试）、500 到 599 的状态码（数字）。收到 `429` 或 `503` 且响应带 `Retry-After` 秒数或 HTTP 日期头时，优先按它等待（不超过 5000 毫秒与剩余超时）。默认 `[timeout, connect, 502, 503, 504]` |
 
-`retry` 只能写在 GET、HEAD 请求上。会重复提交的请求不能自动再试；能力确实可以重复提交或仅做查询时，在能力上写 `idempotent: true` 或 `mcp.read_only: true`，这个能力里的其它方法才能写 `retry`。登录步骤里只有 GET、HEAD 能写，`alive_check` 不能写。
+`retry` 只能写在 GET、HEAD 请求上。会重复提交的请求不能自动再试；能力确实可以重复提交或仅做查询时，在能力上写 `idempotent: true` 或 `mcp.read_only: true`，这个能力里的其它方法才能写 `retry`。登录步骤（`auth.steps`）与换票步骤（`auth.exchange`）里只有 GET、HEAD 能写，`alive_check` 不能写。
 
 次数用完后，按最后一次的结果继续：还是失败就按原来的方式失败。再试之前如果剩下的能力时间不够等 `delay_ms`，不再试。能力总超时到了不算 `timeout`，调用直接失败。连接复用失败时 GET 自动再发一次的行为不变，不占 `times`。
 
@@ -1220,7 +1224,7 @@ actions:
   2. **跨能力流转**：把下载得到的 `fileId` 直接传入另一个能力的 `type: file` 参数（不要传 `url`），文件在 Crab 暂存区内直接转发，无需经过调用方下载再上传。
   3. **按用户明确指示读取或落盘**：Crab 与规则本身从不主动写入用户本机文件系统；仅当用户明确要求读取文件内容分析或保存到本地指定路径，且调用方具备相应本地工具/终端权限时，再由调用方通过 `url` 拉取。
 
-下载的文件大小不受 5MB 响应上限约束，改用暂存区的单文件上限（默认 50 MiB，可在 `config.yml` 的 `files` 段落设初始值，也可在控制台热修改）；使用 `download.from_json` 时，解码写入暂存区的文件受单文件上限约束，剔除文件字段后保留在 `response.body` 里的其余紧凑 JSON 元数据仍受 5MB 正文上限约束。超过单文件上限时调用失败，message 为「文件超过暂存区的单文件上限」。暂存区满了是「文件暂存区已满，等已有文件过期后再试，或在 Crab 控制台调大总容量」。下载的正文边收边写进暂存区，不在内存里攒整份；收的时候就占总容量，超限、超时或上游中途断开时，已收到的半截文件随即删除。非 2xx 响应不存文件，正文仍按文本处理。
+下载的文件大小不受 5MB 响应上限约束，改用暂存区的单文件上限（默认 50 MiB，可在 `config.yml` 的 `files` 段落设初始值，也可在控制台热修改）；使用 `download.from_json` 时，解码写入暂存区的文件受单文件上限约束，剔除文件字段后保留在 `response.body` 里的其余紧凑 JSON 元数据仍受 5MB 正文上限约束。超过单文件上限时调用失败，message 为「文件超过暂存区的单文件上限」。暂存区满了是「文件暂存区已满，等已有文件过期后再试，或在 Crab 控制台「文件暂存区」调大总容量」。下载的正文边收边写进暂存区，不在内存里攒整份；收的时候就占总容量，超限、超时或上游中途断开时，已收到的半截文件随即删除。非 2xx 响应不存文件，正文仍按文本处理。
 
 开发追踪、调用记录和发给 Reef 的上报只有文件名、大小、类型和 SHA-256，没有文件内容。**输出脱敏不扫描文件内容**：老系统导出的文件里如果带口令或 Cookie，会原样交给调用方。
 
@@ -1302,7 +1306,7 @@ steps:
 
 ### 模板与过滤器
 
-- **路径与引号下标**：模板如 `{{input.page}}`、`{{credential.password | md5}}`、`{{config.base_url}}`、`{{items}}`、`{{response.headers['content-type']}}`。路径用 `.` 取字段、用 `[0]` 取列表元素；键名含连字符等非标识符字符时用点号加引号下标（单引号或双引号均可），`{{response.headers.content-type}}` 会在连字符处断开而不合法。`response.headers` 头名为小写且查找忽略大小写（如 `{{response.headers.ETag}}` 读到 `etag`）；没有该头时报「路径不存在」（不带值或正文）。根上直接写 `row['a-b']` 或 `items[0]` 会按整段路径找变量；`credential`、`login`、`config`、`input`、`input_files`、`now` 后直接写方括号不能保存（如 `credential['password']` 或 `login[0]`），message 为「这里请用点号」。用了引号下标时 `min_crab_version` 必须不低于 1.6.0（`MIN_CRAB_VERSION`「使用引号下标时 min_crab_version 必须不低于 1.6.0」），头名忽略大小写不另设门槛。校验阶段会静态核对模板和 `extract.filter` 中的过滤器名与参数个数（1.18.0 及以上为错误，1.18.0 以下为警告），同时对 `input.*.default` 中误写 `{{...}}`（入参默认值不做模板渲染）给出告警。
+- **路径与引号下标**：模板如 `{{input.page}}`、`{{credential.password | md5}}`、`{{config.base_url}}`、`{{items}}`、`{{response.headers['content-type']}}`。路径用 `.` 取字段、用 `[0]` 取列表元素；键名含连字符等非标识符字符时用引号下标（`[` 前不加点号，单引号或双引号均可），`{{response.headers.content-type}}` 会在连字符处断开而不合法。`response.headers` 头名为小写且查找忽略大小写（如 `{{response.headers.ETag}}` 读到 `etag`）；没有该头时报「路径不存在」（不带值或正文）。根上直接写 `row['a-b']` 或 `items[0]` 会按整段路径找变量；`credential`、`login`、`config`、`input`、`input_files`、`now` 后直接写方括号不能保存（如 `credential['password']` 或 `login[0]`），message 为「这里请用点号」。用了引号下标时 `min_crab_version` 必须不低于 1.6.0（`MIN_CRAB_VERSION`「使用引号下标时 min_crab_version 必须不低于 1.6.0」），头名忽略大小写不另设门槛。校验阶段会静态核对模板和 `extract.filter` 中的过滤器名与参数个数（1.18.0 及以上为错误，1.18.0 以下为警告），同时对 `input.*.default` 中误写 `{{...}}`（入参默认值不做模板渲染）给出告警。
 - **摘要与编码过滤器**：`md5`、`sha256`（对 UTF-8 文本做摘要输出小写十六进制）、`base64`、`urlencode`、`trim` 均不接受参数，接受字符串、数字（十进制文本）和布尔（`true`/`false`）；传入 Map、List 或其他非文本会失败，句子是「md5 需要文本，得到的是对象」（过滤器名换成实际名称，不写出对象内容，不设版本门槛）。
 - **`default`、`date`、`rsa` 与 `xml_escape`**：
   - `default`：需要一个后备值，只在原值是 null 或空串时替换；只含空白的字符串、`0`、`false` 和空列表保持原值（空白要先 `trim`）。采用惰性求值：主值存在且非空时不求值默认参数，链式回退（如 `{{ a | default(b) | default('N/A') }}`）中 `b` 缺失时也会安全继续落到 `'N/A'`；后备值也可写 `now` 配合日期过滤器使用（如 `{{ input.day | default(now) | date('yyyy-MM-dd') }}`）。1.18.0 起过滤器参数支持布尔字面量 `true`/`false`（如 `{{ flag | default(false) }}`，用了布尔字面量时 `min_crab_version` 须不低于 1.18.0）。
@@ -1323,9 +1327,9 @@ steps:
 
 实际输出与开发追踪的自动脱敏边界：
 
-- **值替换范围**：遍历字符串值，替换长度至少 4 个字符的已知凭证、当前 Cookie 值、登录快照里的字符串、这次调用已读到或在替换快照前后见过的登录值，以及 `ask` 提交的验证码（长度至少 4）；涵盖表单编码（`+` 与 `%20`、大小写十六进制）、query URL 编码、path 宽松规范化、JSON 转义、UTF-8/GBK/GB18030/ISO-8859-1 及 `xml_escape`（含二次转义）形式。开发追踪里的 `wire.target` 和 `wire.body` 写入前走同一套替换，正文超过 64 KiB 时先替换再截断；`Proxy-Authorization` 与 `Authorization` 整头不入库。正式调用也打码，会话失效清掉快照后已见过的值仍打码，快照值不进 `config_audit` 也不进进程级已知秘密。
+- **值替换范围**：遍历字符串值，替换长度至少 4 个字符的已知凭证、当前 Cookie 值、登录快照里的字符串、这次调用已读到或在替换快照前后见过的登录值，以及 `ask` 提交的验证码（长度至少 4）；涵盖表单编码（`+` 与 `%20`、大小写十六进制）、query URL 编码、path 宽松规范化、JSON 转义、UTF-8/GBK/GB18030/ISO-8859-1 及 `xml_escape`（含最多三次连续转义）形式。开发追踪里的 `wire.target` 和 `wire.body` 写入前走同一套替换，正文超过 64 KiB 时先替换再截断；`Cookie`、`Set-Cookie`、`Authorization`、`Proxy-Authorization` 与 `Mcp-Session-Id` 整头不入库。正式调用也打码，会话失效清掉快照后已见过的值仍打码，快照值不进 `config_audit` 也不进进程级已知秘密。
 - **凭证衍生值与脚本秘密**：开发追踪里的响应正文和变量摘要会把登录步骤与 `auth.exchange` 换票步骤里提取、set 或 script 得到的值打码。写了 `credential: true` 的 script 返回的长度至少 4 的字符串进入当次调用打码名单（正式结果、错误、步骤日志与追踪均打码，含 URL 编码，不进审计或进程级已知秘密）。能力步骤里引用 `credential` 的请求成功之后，紧跟着的 extract 和 script 得到的值同样打码；能力步骤及 `auth.exchange` 里引用 `login.*`、`auth.*`、`credential.*` 或已有受污点变量的 `set` 与 `extract`（含 `from` 路径和 `filter` 参数）同样登记秘密并阻断流入普通 script 和 `assert.message`（其余 `set` 除外）。
-- **响应正文启发式打码与边界**：登录请求、`auth.exchange` 换票请求、引用了凭证的能力请求及存活检查的响应正文（含提取失败）还会按字段名和令牌形状打码——键名含 `token`/`session`/`secret`/`password`/`authorization`/`jwt`/`ticket` 或等于 `sid`（`side` 除外），以及 JWT 和 32 位以上十六进制/Base64 长串均换成 `***`，非 JSON 正文整段换成「登录响应正文已隐藏，可能含凭证」；不带凭证的能力步骤响应体不按字段名打码，映射键不替换。短于 4 个字符的秘密、未登记且非本次凭证换来的上游秘密以及哈希等派生值没有普遍保护，规则应只返回业务需要的数据。
+- **响应正文启发式打码与边界**：登录请求、`auth.exchange` 换票请求、引用了凭证的能力请求及存活检查的响应正文（含提取失败）还会按字段名和令牌形状打码——键名含 `token`/`session`/`secret`/`password`/`passwd`/`pwd`/`authorization`/`jwt`/`ticket`/`otp`/`apikey`/`api_key`/`cookie`/`set-cookie` 或等于 `sid`（`side` 除外），以及 JWT 和 32 位以上十六进制/Base64 长串均换成 `***`，非 JSON 正文整段换成「登录响应正文已隐藏，可能含凭证」；不带凭证的能力步骤响应体不按字段名打码，映射键不替换。短于 4 个字符的秘密、未登记且非本次凭证换来的上游秘密以及哈希等派生值没有普遍保护，规则应只返回业务需要的数据。
 
 ### 脚本与脚本库
 
@@ -1351,9 +1355,9 @@ steps:
         return { packed: pack(vars.credential.password) };
 ```
 
-- **脚本库与 `use`**：顶层 `scripts` 是脚本库（名字与模板标识符相同，单库 UTF-8 不超过 256 KiB，整份 YAML 受 1 MiB 和本地上传 1_000_000 字节限制，源码不是模板、不替换 `{{ }}`，每次执行重新解析不缓存）。script 步骤的 `use` 按顺序把库源码接在 `code` 前面（同一函数作用域，`code` 最多 64 KiB，`use` 名字必须存在且不可重复）。写了非空 `scripts` 或 `use` 时 `min_crab_version` 必须不低于 1.2.0（只写 `credential: true` 不抬高版本）。版本对比列出新增、删除和源码有改动的库名；能力步骤 `use` 用到被改或被删的库时算作步骤有变化。
+- **脚本库与 `use`**：顶层 `scripts` 是脚本库（名字与模板标识符相同，单库 UTF-8 不超过 256 KiB，整份 YAML 受 1 MiB 和本地上传 1_000_000 字节限制，源码不是模板、不替换 `{{ }}`；引擎按源码 LRU 缓存编译结果，上限 64 条 / 16M 字符，含反引号模板字面量的源码跳过缓存，但每次执行都在全新的隔离作用域内运行）。script 步骤的 `use` 按顺序把库源码接在 `code` 前面（同一函数作用域，`code` 最多 64 KiB，`use` 名字必须存在且不可重复）。写了非空 `scripts` 或 `use` 时 `min_crab_version` 必须不低于 1.2.0（只写 `credential: true` 不抬高版本）。版本对比列出新增、删除和源码有改动的库名；能力步骤 `use` 用到被改或被删的库时算作步骤有变化。
 - **`vars` 与凭证访问**：脚本里的 `vars.response` 是上一次 `request` 留下的响应对象（`status`、`url`、小写头名 `headers` 如 `vars.response.headers['content-type']`、`body` 解码后正文、`redirect`），正文用 `vars.response.body`（`String(vars.response)` 是 `[object Object]`；脚本方括号取值不要求 1.6.0）。`input`、`config` 也是对象。写了 `credential: true`（登录和能力步骤均可写）时，`vars.credential` 是当前账号凭证副本，且自 1.14.0 起 `vars.login` 与 `vars.auth` 也是当前登录变量与授权器导出变量的只读快照副本（改副本不影响后续步骤，返回的长度至少 4 的字符串进入当次调用打码名单并阻断流入普通脚本；后续携带该派生签名或凭证的 `request` 在开发追踪里标记为 `credentialBearing: true`，追踪里它的响应体不是 JSON 时整体隐藏，是 JSON 时保留结构、只把已知凭证、敏感字段名的值和形似令牌的长字符串换成 `***`，紧邻 `extract`/`script` 的变量摘要显示为 `***`，不影响非敏感字段的正式返回结果）；不写或为 false 时脚本看不到 `vars.credential`、`vars.login` 与 `vars.auth`。
-- **运行引擎与沙箱内置函数**：引擎是 Rhino 1.9.1 ES6 解释模式（`Context.VERSION_ES6`、`setOptimizationLevel(-1)`），受限全局对象不提供 Java 类、文件或网络入口，**不能写 `class` 或 `async`**，没有 BigInt（国密 SM2/SM3/SM4 等算法可用纯 JS 放进脚本库，须落在预算内）。已冻结的全局 `hermit` 提供：`utf8`/`fromUtf8`、`gbk`/`fromGbk`（1.14.0 起，`gbk(str)` 返回 `Uint8Array`，`fromGbk(bytes)` 返回字符串）、`hex`/`unhex`（小写十六进制）、`base64`/`unbase64`、`base64url`/`unbase64url`、`md5`/`sha1`/`sha256`/`sha512`（均自 1.14.0 起；单参数传入字符串或 `Uint8Array`，**统一返回 `Uint8Array` 摘要字节**，需配合 `hermit.hex(...)` 或 `hermit.base64(...)` 转为字符串）、`hmacSha1`/`hmacSha256`（1.14.0 起，`(key, data)`，密钥与消息均支持字符串或 `Uint8Array`，**返回 `Uint8Array`**，常写 `hermit.hex(hermit.hmacSha256(key, data))`）、`aesEncrypt`/`aesDecrypt`（1.14.0 起，固定 4 参数 `(mode, key, iv, data)`，密钥长度须为 16/24/32 字节，支持 `CBC`/`ECB`/`GCM` 及完整 JCE 别名如 `AES/CBC/PKCS5Padding`、`AES/ECB/PKCS5Padding`、`AES/GCM/NoPadding`，1.18.0 起新增 `CBC-NoPadding` / `AES/CBC/NoPadding` 与 `ECB-NoPadding` / `AES/ECB/NoPadding`（输入须为 16 字节整数倍）；`ECB` 时 `iv` 传 `null` 或 `""`，`CBC` 需 16 字节 `iv`，`GCM` 需 12–16 字节 `iv` 且认证标签固定为 128 bit；`aesDecrypt` 第 4 参数密文须为 `Uint8Array`，**返回 `Uint8Array`**）、`desEncrypt`/`desDecrypt`（1.18.0 起，8 字节密钥）与 `des3Encrypt`/`des3Decrypt`（1.18.0 起，24 字节密钥，固定 4 参数 `(mode, key, iv, data)`，`mode` 支持 `CBC`/`ECB`/`CBC-NoPadding`/`ECB-NoPadding` 及完整 JCE 别名如 `DES/CBC/PKCS5Padding`、`DES/CBC/NoPadding`、`DESede/CBC/PKCS5Padding`、`DESede/ECB/NoPadding`、`3DES-CBC`、`3DES-ECB` 等，大小写不敏感；`CBC` 需 8 字节 `iv`，`ECB` 时 `iv` 传 `null` 或 `""`，无填充模式输入须为 8 字节整数倍，`desDecrypt`/`des3Decrypt` 第 4 参数密文须为 `Uint8Array`，**返回 `Uint8Array`**）、`rsaEncrypt`（1.14.0 起，`(publicKey, data[, padding])`，公钥支持 PEM、Base64 SPKI 或 `{modulus, exponent}` 十六进制对象（省略 `exponent` 时默认 `"010001"`），模数须在 512–8192 位之间，默认 `PKCS1`，可选 `OAEP-SHA1`/`OAEP-SHA256`/`NONE`，**返回 `Uint8Array`**）、`randomBytes(n)`（1–1024 字节）、`now()`（引擎时钟毫秒数）。返回值只能是字符串、数字、布尔或普通数组/对象（超出安全整数会丢精度）；不能直接返回 Uint8Array（「不能直接返回字节数组，请先 hermit.hex 或 base64」）或 Date（「不能返回 Date」）。
+- **运行引擎与沙箱内置函数**：引擎是 Rhino 1.9.1 ES6 解释模式（`Context.VERSION_ES6`、`setOptimizationLevel(-1)`），受限全局对象不提供 Java 类、文件或网络入口，**不能写 `class` 或 `async`**，支持 `BigInt`（直接返回超安全整数的 `BigInt` 会经 double 丢精度，返回前应 `.toString()` 转为字符串；国密 SM2/SM3/SM4 等算法可用纯 JS 放进脚本库，须落在预算内）。已冻结的全局 `hermit` 提供：`utf8`/`fromUtf8`、`gbk`/`fromGbk`（1.14.0 起，`gbk(str)` 返回 `Uint8Array`，`fromGbk(bytes)` 返回字符串）、`hex`/`unhex`（小写十六进制）、`base64`/`unbase64`、`base64url`/`unbase64url`、`md5`/`sha1`/`sha256`/`sha512`（均自 1.14.0 起；单参数传入字符串或 `Uint8Array`，**统一返回 `Uint8Array` 摘要字节**，需配合 `hermit.hex(...)` 或 `hermit.base64(...)` 转为字符串）、`hmacSha1`/`hmacSha256`（1.14.0 起，`(key, data)`，密钥与消息均支持字符串或 `Uint8Array`，**返回 `Uint8Array`**，常写 `hermit.hex(hermit.hmacSha256(key, data))`）、`aesEncrypt`/`aesDecrypt`（1.14.0 起，固定 4 参数 `(mode, key, iv, data)`，密钥长度须为 16/24/32 字节，支持 `CBC`/`ECB`/`GCM` 及完整 JCE 别名如 `AES/CBC/PKCS5Padding`、`AES/ECB/PKCS5Padding`、`AES/GCM/NoPadding`，1.18.0 起新增 `CBC-NoPadding` / `AES/CBC/NoPadding` 与 `ECB-NoPadding` / `AES/ECB/NoPadding`（输入须为 16 字节整数倍）；`ECB` 时 `iv` 传 `null` 或 `""`，`CBC` 需 16 字节 `iv`，`GCM` 需 12–16 字节 `iv` 且认证标签固定为 128 bit；`aesDecrypt` 第 4 参数密文须为 `Uint8Array`，**返回 `Uint8Array`**）、`desEncrypt`/`desDecrypt`（1.18.0 起，8 字节密钥）与 `des3Encrypt`/`des3Decrypt`（1.18.0 起，24 字节密钥，固定 4 参数 `(mode, key, iv, data)`，`mode` 支持 `CBC`/`ECB`/`CBC-NoPadding`/`ECB-NoPadding` 及完整 JCE 别名如 `DES/CBC/PKCS5Padding`、`DES/CBC/NoPadding`、`DESede/CBC/PKCS5Padding`、`DESede/ECB/NoPadding`、`3DES-CBC`、`3DES-ECB` 等，大小写不敏感；`CBC` 需 8 字节 `iv`，`ECB` 时 `iv` 传 `null` 或 `""`，无填充模式输入须为 8 字节整数倍，`desDecrypt`/`des3Decrypt` 第 4 参数密文须为 `Uint8Array`，**返回 `Uint8Array`**）、`rsaEncrypt`（1.14.0 起，`(publicKey, data[, padding])`，公钥支持 PEM、Base64 SPKI 或 `{modulus, exponent}` 十六进制对象（省略 `exponent` 时默认 `"010001"`），模数须在 512–8192 位之间，默认 `PKCS1`，可选 `OAEP-SHA1`/`OAEP-SHA256`/`NONE`，**返回 `Uint8Array`**）、`randomBytes(n)`（1–1024 字节）、`now()`（引擎时钟毫秒数）。返回值只能是字符串、数字、布尔或普通数组/对象（超出安全整数会丢精度）；不能直接返回 Uint8Array（「不能直接返回字节数组，请先 hermit.hex 或 base64」）或 Date（「不能返回 Date」）。
 - **预算与返回值**：默认超时 1000ms、最大 5000ms，`code` 最多 64 KiB，结果最多 1 MiB，调用栈 1000，单次累计分配超过 256 MiB 报 `RULE_MISMATCH`「脚本内存超限」（同一 JVM 内非进程级隔离）。`into` 保存返回值且不列入本步变量列表；省略 `into` 时必须返回对象，否则报「省略 into 时要返回对象」。
 - **脚本与步骤报错定位**：错误行号按拼接倒推，位置写成「本步脚本 第 N 行」或「脚本库「名字」 第 N 行」（语法错误另带 `第 C 列`，解释模式运行时 throw/ReferenceError/TypeError 列号为 null 不写「第 0 列」），`Error` 文本为「名字: 说明」。开发追踪里该步 `passed` 为 false 并带 `scriptError`（`source`、`line`、`column`、`message`），走现有脱敏、不写 Java 堆栈或源码行（试跑错误超 8 KiB 截到 4 KiB，追踪单步 256 KiB）。超时（「脚本超时」）、内存超限与返回值类型错误来源为 `code`、`line` 为 0。提取/set/启动前脚本失败在追踪里记 `passed: false` 与脱敏 `error`；图片验证码失败的 `ask` 记「验证码图片不是支持的格式」或「验证码图片超过 512 KiB」，等待输入的 `ask` 不标未通过。
 

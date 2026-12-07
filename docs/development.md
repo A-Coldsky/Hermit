@@ -2,7 +2,7 @@
 
 ## 工具链
 
-使用 JDK 17 和仓库 Maven Wrapper。检查 `java -version` 与 `./mvnw -version`：系统、IDE、Homebrew Maven 可能选到不同 JDK。本次机器默认 java 为 8、系统 Maven 使用 26，显式选择 17 后构建通过。
+使用 JDK 17 和仓库 Maven Wrapper（固定 Maven 3.9.16）。构建前先检查 `java -version` 与 `./mvnw -version`，避免系统、IDE 或 Homebrew 默认选到其他 JDK 版本。
 
 macOS/Homebrew 示例，其他系统替换为实际 JDK 17 路径：
 

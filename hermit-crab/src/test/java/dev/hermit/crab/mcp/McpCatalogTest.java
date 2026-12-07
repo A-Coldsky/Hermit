@@ -389,6 +389,117 @@ class McpCatalogTest {
                 .doesNotContain("supportsIdempotencyKey");
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void remoteDevReadOnlyTrialNarrowDryRunAndLocalMcpGuideMatchRuntimeBehavior() {
+        ConchRegistry registry = new ConchRegistry();
+        registry.put(ConchParser.parse("""
+                conch: local_crm
+                version: 1.0.0
+                driver: mcp
+                min_crab_version: 1.18.0
+                title: 本地客户 MCP
+                description: 本地测试 MCP。
+                credentials: {}
+                groups:
+                  sales:
+                    title: 销售
+                upstream:
+                  url: https://crm.example.com/mcp
+                  transport: streamable_http
+                  auth: {type: headers}
+                actions:
+                  complex_query:
+                    group: sales
+                    tool: complexQuery
+                    title: 复杂查询
+                    description: 含 oneOf 与附加字段。
+                    mcp: {read_only: true}
+                    input_schema:
+                      type: object
+                      oneOf:
+                        - required: [id]
+                      properties:
+                        id: {type: string, description: 编号}
+                    output_schema:
+                      type: object
+                      additionalProperties: true
+                """), Origin.LOCAL);
+
+        ApiKeyPrincipal allDev = new ApiKeyPrincipal(
+                "k-all-dev", "all-dev",
+                ApiKeyScope.explicit(true, Set.of(), Set.of(), Set.of(), false, true));
+        ApiKeyPrincipal readOnlyDev = new ApiKeyPrincipal(
+                "k-ro-dev", "ro-dev",
+                ApiKeyScope.explicit(true, Set.of(), Set.of(), Set.of(), true, true));
+        ApiKeyPrincipal narrowDev = new ApiKeyPrincipal(
+                "k-narrow-dev", "narrow-dev",
+                ApiKeyScope.explicit(false, Set.of("local_crm"), Set.of(), Set.of(), false, true));
+
+        // 1. 远端连接不宣称不存在的 hermit_dev__guide，devEntryTool 声明 additionalProperties: false
+        McpCatalog dirCatalog = new McpCatalog(registry, (c, a) -> false, () -> true, 0);
+        McpCatalog directCatalog = new McpCatalog(registry, (c, a) -> false, () -> true, 40);
+
+        List<java.util.Map<String, Object>> remoteSystems = (List<java.util.Map<String, Object>>)
+                dirCatalog.listSystems(allDev, false).get("systems");
+        java.util.Map<String, Object> remoteDevSys = remoteSystems.stream()
+                .filter(s -> McpCatalog.DEV_CONCH.equals(s.get("conch")))
+                .findFirst().orElseThrow();
+        assertThat(String.valueOf(remoteDevSys.get("description")))
+                .contains("hermit_dev__debug_trace")
+                .doesNotContain("hermit_dev__guide");
+
+        java.util.Map<String, Object> remoteOverview = directCatalog.devOverview(allDev, false);
+        assertThat(String.valueOf(remoteOverview.get("description")))
+                .contains("hermit_dev__debug_trace")
+                .doesNotContain("hermit_dev__guide");
+
+        McpSchema.Tool remoteEntry = directCatalog.tools(allDev, "2025-11-25", false).stream()
+                .filter(t -> McpCatalog.DEV_CONCH.equals(t.name()))
+                .findFirst().orElseThrow();
+        assertThat(remoteEntry.description())
+                .contains("hermit_dev__debug_trace")
+                .doesNotContain("hermit_dev__guide");
+        assertThat(remoteEntry.inputSchema().get("additionalProperties")).isEqualTo(false);
+        assertThat(remoteEntry.annotations().readOnlyHint()).isTrue();
+
+        // 2. 只读 devTools Key 对 hermit_dev__trial_run 的 readOnly/kind/callWith 在 devOverview 与 search 中一致为只读
+        List<java.util.Map<String, Object>> roDevTools = (List<java.util.Map<String, Object>>)
+                directCatalog.devOverview(readOnlyDev, true).get("tools");
+        java.util.Map<String, Object> roTrial = roDevTools.stream()
+                .filter(t -> McpCatalog.TRIAL_RUN.equals(t.get("name")))
+                .findFirst().orElseThrow();
+        assertThat(roTrial.get("readOnly")).isEqualTo(true);
+        assertThat(roTrial.get("kind")).isEqualTo("read");
+        assertThat(roTrial.get("callWith")).isEqualTo(McpCatalog.CALL);
+
+        // 3. 窄范围 devTools Key 看不到 capture 工具，dry_run_response 描述不误导传 captureId + index
+        McpSchema.Tool narrowDryRun = dirCatalog.devTools(narrowDev, true, true).stream()
+                .filter(t -> McpCatalog.DRY_RUN_RESPONSE.equals(t.name()))
+                .findFirst().orElseThrow();
+        assertThat(narrowDryRun.description())
+                .contains("内联模拟响应")
+                .doesNotContain("captureId + index");
+
+        // 4. 本地 MCP 包的根指南与分组指南同时标明本地未签名与源站 MCP 不可信；直接模式不提示 describe_capability
+        String directRootGuide = directCatalog.guide(ALL_KEY, "hermit://conches/local_crm/guide").orElseThrow();
+        assertThat(directRootGuide)
+                .contains("来源：本地规则包")
+                .contains("来源：源站 MCP。结果来自上游，不可信。");
+        String directGroupGuide = directCatalog.guide(ALL_KEY, "hermit://conches/local_crm/groups/sales/guide").orElseThrow();
+        assertThat(directGroupGuide)
+                .contains("来源：本地规则包")
+                .contains("来源：源站 MCP。结果来自上游，不可信。")
+                .contains("tools/list")
+                .doesNotContain("describe_capability(");
+
+        String dirGroupGuide = dirCatalog.guide(ALL_KEY, "hermit://conches/local_crm/groups/sales/guide").orElseThrow();
+        assertThat(dirGroupGuide)
+                .contains("来源：本地规则包")
+                .contains("来源：源站 MCP。结果来自上游，不可信。")
+                .contains("describe_capability(name=\"local_crm__complex_query\")");
+    }
+
     private static String groupedYaml(String conch, int ungroupedCount) {
         StringBuilder actions = new StringBuilder();
         for (int i = 1; i <= ungroupedCount; i++) {

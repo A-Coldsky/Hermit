@@ -1958,7 +1958,7 @@ public final class RuleEngine implements ConchExecutor {
                 }
                 block.previousRequest = "request".equals(step.type());
                 block.previousBytes = block.previousRequest ? outcome.bodyBytes() : null;
-                // 只打断能力请求，以及业务包 auth.exchange 里无断言兜底的 4xx/5xx。
+                // 只打断能力请求，以及业务包 auth.exchange 里无断言兜底的 4xx（5xx 已在 HttpCalls 提前按 UPSTREAM_ERROR 终止）。
                 if ("assert".equals(step.type())
                         && (handlesFailure(step) || step.def().containsKey("status"))) {
                     block.pendingStatus = null;
@@ -2964,7 +2964,7 @@ public final class RuleEngine implements ConchExecutor {
      * 其它非 2xx（含 400）：后续有覆盖该状态码的断言/分支/until，或有 {@code on_fail: session_expired} 断言时放行；
      * 非 GET 的 3xx 且不是登录重定向时放行。其余 400 仍按 {@code INVALID_INPUT}，其它非 2xx 按 {@code UPSTREAM_ERROR}，
      * 避免直接进入 extract 抽成空列表。无法解析的 Location 停在 3xx 上时，GET 的调用错误说明未跟随，不单报状态码。
-     * 业务包换票（auth.exchange）里无断言兜底的 4xx/5xx 同样直接判为 AUTH_FAILED，避免把换票失败记成换票成功。
+     * 业务包换票（auth.exchange）里无断言兜底的 4xx 同样直接判为 AUTH_FAILED，避免把换票失败记成换票成功（5xx 已在 HttpCalls 提前按 UPSTREAM_ERROR 终止）。
      */
     private static void rejectCapabilityStatus(
             boolean auth,

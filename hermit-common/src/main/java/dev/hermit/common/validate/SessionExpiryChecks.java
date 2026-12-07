@@ -184,7 +184,7 @@ public final class SessionExpiryChecks {
         if (spec.containsKey("on_fail")) {
             String child = path + ".on_fail";
             if (inAuth) {
-                errors.add(expiry(child, "on_fail 只能写在能力步骤的 assert 里，不能写在 auth.steps"));
+                errors.add(expiry(child, "on_fail 只能写在能力步骤的 assert 里，不能写在 auth.steps 或 auth.exchange"));
             }
             Object value = spec.get("on_fail");
             if (!(value instanceof String text)

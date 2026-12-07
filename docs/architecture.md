@@ -43,7 +43,7 @@ flowchart LR
 | [reef/download](../hermit-reef/src/main/java/dev/hermit/reef/download) | Crab fat JAR 下载分发（内置包、本地文件、管理员在线上传覆盖/回退与外部链接） |
 | [reef/notice](../hermit-reef/src/main/java/dev/hermit/reef/notice) | 公共公告管理与展示 |
 | [reef/tide](../hermit-reef/src/main/java/dev/hermit/reef/tide) / [retention](../hermit-reef/src/main/java/dev/hermit/reef/retention) | 报告入库、聚合、告警/Webhook、过期清理 |
-| [crab/cli](../hermit-crab/src/main/java/dev/hermit/crab/cli) | `CrabMain` 经 `CrabCommand` 分派命令 |
+| [crab/cli](../hermit-crab/src/main/java/dev/hermit/crab/cli) | `dev.hermit.crab.CrabMain` 经 `crab/cli/CrabCommand` 分派命令 |
 | [crab/runtime](../hermit-crab/src/main/java/dev/hermit/crab/runtime) | `CrabRuntime` 装配；`CrabServer` 生命周期；`Invoker` 调用层；`ConchAdmin` 管理操作 |
 | [crab/engine](../hermit-crab/src/main/java/dev/hermit/crab/engine) | 输入校验、规则注册、账号锁/会话、步骤、Rhino 沙箱、离线试炼 `ResponseDryRunner`、输出脱敏。`ConchExecutor` 由 `RuleEngine` 实现 |
 | [crab/files](../hermit-crab/src/main/java/dev/hermit/crab/files) | 文件暂存区 `FileStage`、按 API Key 隔离与一次性免 Key 上传票据、`FileRoutes`、`FileStageSettings` |

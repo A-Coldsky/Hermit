@@ -425,7 +425,7 @@ watch(
           :disabled="!detail || neverPublished"
           lazy
         >
-          <IssueReportsPanel v-if="detail && !neverPublished" :conch="conch" :current-version="detail.version" @changed="load" />
+          <IssueReportsPanel v-if="detail && !neverPublished" :conch="conch" :driver="detail.driver" :current-version="detail.version" @changed="load" />
         </el-tab-pane>
       </el-tabs>
     </template>

@@ -222,12 +222,12 @@ final class McpErrors {
         if (AuthoringCalls.READ_ONLY_SAVE.equals(message)
                 || AuthoringCalls.READ_ONLY_TEST_LOGIN.equals(message)
                 || AuthoringCalls.READ_ONLY_MCP_REFRESH.equals(message)
-                || (message != null && (message.startsWith(AuthoringCalls.READ_ONLY_TRIAL_PREFIX)
-                        || message.startsWith("这把 API Key 只允许调用只读能力，")))) {
+                || AuthoringCalls.READ_ONLY_STAGE_TEXT_FILE.equals(message)
+                || (message != null && message.startsWith(AuthoringCalls.READ_ONLY_TRIAL_PREFIX))) {
             return "换一把没有勾选「只允许调用只读能力」的 Key。只读 Key 仍可以校验、离线试炼，也可以试跑 read_only 为 true 的能力。";
         }
         if (McpCalls.TRACE_DENIED.equals(message)) {
-            return "请使用点名该本地规则包的读写 Key，或本机全部权限读写 Key（可查自己试跑及控制台测试登录/试跑/刷新的本地调试追踪）。其他 API Key 和正式包的追踪不能读。";
+            return "能力追踪按 Key 授权范围查看（只读 Key 仅限只读能力）；测试登录、刷新工具列表或全部控制台本地调试追踪请使用点名该本地包的整包读写 Key 或本机全部权限读写 Key。其他 API Key 和正式包的追踪不能读。";
         }
         if (McpCalls.TRACE_OUT_OF_SCOPE.equals(message)) {
             return "到 Crab 控制台「调用记录」按这个编号查看步骤和错误。只有开发者模式下的本地规则包调用才有开发追踪。";
@@ -273,9 +273,9 @@ final class McpErrors {
                 return "换一把没有勾选「只允许调用只读能力」的 Key。";
             }
             if (CrabRuntime.FILE_UPLOAD_NO_SCOPE.equals(message)) {
-                return "当前 API Key 授权范围内没有含 type: file 入参的能力，不能写入文件暂存区。请在 Crab 控制台为该 Key 勾选对应的文件上传能力，或改用全部权限读写 Key。";
+                return "当前 API Key 授权范围内没有含 type: file 入参的能力，不能写入文件暂存区。请在 Crab 控制台新建一把包含对应文件上传能力或全部权限的读写 API Key 后重试。";
             }
-            return "当前 API Key 无权调用该能力。请在 Crab 控制台或 CLI 调整范围后重试。";
+            return "当前 API Key 无权调用该能力。请在 Crab 控制台或 CLI（apikey create）新建一把包含该能力范围的 Key 后重试。";
         }
         if (dev.hermit.crab.files.FileStage.PENDING_UPLOAD.equals(message)) {
             return "文件尚未完成上传：有本机终端请先执行 curl -X POST \"<uploadUrl>\" -H \"Content-Type: <类型或application/octet-stream>\" --data-binary @<本地路径> 确认成功；"
@@ -339,7 +339,7 @@ final class McpErrors {
                     : "上游返回错误。请稍后重试。";
             case "RULE_MISMATCH" -> "上游的响应和规则预期不一致：可能是这次的参数不被上游接受，也可能是上游改版、规则过期。先核对参数；参数没问题就告诉用户这个规则包需要更新，不要反复重试。";
             case "INTERNAL" -> "内部错误。请稍后重试。";
-            case "IDEMPOTENCY_CONFLICT" -> "这个幂等键（idempotencyKey / Idempotency-Key）已经用于另一组参数或请求体。不同操作请换一个新键，重试同一笔操作请原样重发上次参数。";
+            case "IDEMPOTENCY_CONFLICT" -> "这个幂等键（idempotencyKey / _idempotency_key / Idempotency-Key）已经用于另一组参数或请求体。不同操作请换一个新键，重试同一笔操作请原样重发上次参数。";
             case "LOGIN_INPUT_REQUIRED" -> "请到 Crab 控制台「规则包与账号」打开对应规则包详情的「账号」页签，点「输入验证码」提交后再试。不要把验证码发给 AI。";
             default -> "查看 error.code 后重试。";
         };

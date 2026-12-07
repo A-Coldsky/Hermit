@@ -1,4 +1,4 @@
-# 可发布示例：5.4 的步骤 + 5.7 的说明写法 output + 凭证/配置声明。
+# 可发布示例：包含登录步骤、能力提取与输出说明，以及凭证/配置声明（语法见 docs/conch-reference.md）。
 # 本文件只有 list_todo，不写 related。校验有一条「缺少 related」警告，没有错误。
 conch: legacy_oa
 version: 1.0.0

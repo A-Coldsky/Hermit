@@ -230,7 +230,7 @@ class AuthoringGuideTest {
 
     @Test
     void starterTemplateValidatesCleanlyWithZeroWarningsAndAllRecoverySectionsExist() {
-        assertThat(AuthoringGuide.pitfalls()).hasSize(11);
+        assertThat(AuthoringGuide.pitfalls()).hasSize(13);
         assertThat(AuthoringGuide.pitfalls()).allSatisfy(item -> assertThat(item).contains("❌").contains("✅"));
 
         CrabRuntime runtime = CrabRuntime.open(new CrabPaths(temp.resolve("starter")), CrabConfig.defaults());
@@ -264,6 +264,8 @@ class AuthoringGuideTest {
                 dev.hermit.common.validate.ValidationCodes.MIN_CRAB_VERSION,
                 dev.hermit.common.validate.ValidationCodes.CONCH_NAME,
                 dev.hermit.common.validate.ValidationCodes.DRIVER,
+                dev.hermit.common.validate.ValidationCodes.DUPLICATE_KEY,
+                dev.hermit.common.validate.ValidationCodes.INPUT_SCHEMA,
                 dev.hermit.common.validate.ValidationCodes.MISSING_TITLE,
                 dev.hermit.common.validate.ValidationCodes.MISSING_CREDENTIALS,
                 dev.hermit.common.validate.ValidationCodes.MISSING_OUTPUT,
@@ -372,7 +374,36 @@ class AuthoringGuideTest {
                 "PARSE",
                 "actions.delete_order.confirm",
                 "confirm 字段已删除"))).fixHints().toString())
-                .contains("mcp.destructive: true");
+                .contains("mcp.destructive: true")
+                .contains("YAML 锚点/别名");
+
+        // DUPLICATE_KEY、INPUT_SCHEMA、CONCH_NAME 与 RESERVED_VARIABLE 精准恢复提示
+        AuthoringCalls.Recovery dupRec = AuthoringCalls.recoveryFor(List.of(new ValidationIssue(
+                dev.hermit.common.validate.ValidationCodes.DUPLICATE_KEY,
+                "actions.run.steps[0].request",
+                "重复的键")));
+        assertThat(dupRec.fixHints().toString())
+                .contains("重复键")
+                .contains(dev.hermit.common.validate.V118Checks.MIN_CRAB_VERSION.toString());
+        AuthoringCalls.Recovery inputSchemaRec = AuthoringCalls.recoveryFor(List.of(new ValidationIssue(
+                dev.hermit.common.validate.ValidationCodes.INPUT_SCHEMA,
+                "actions.run.input.flag.enum[0]",
+                "解析为布尔值")));
+        assertThat(inputSchemaRec.fixHints().toString())
+                .contains("NO/ON/yes/off")
+                .contains(".inf")
+                .contains(".nan");
+        assertThat(inputSchemaRec.suggestedSections()).contains("能力与入参字段");
+        assertThat(AuthoringCalls.recoveryFor(List.of(new ValidationIssue(
+                dev.hermit.common.validate.ValidationCodes.CONCH_NAME,
+                "conch",
+                "conch 不能叫 hermit_dev"))).fixHints().toString())
+                .contains("hermit_dev");
+        assertThat(AuthoringCalls.recoveryFor(List.of(new ValidationIssue(
+                dev.hermit.common.validate.ValidationCodes.RESERVED_VARIABLE,
+                "actions.run.steps[0].extract",
+                "业务包里不能写入保留变量 auth"))).fixHints().toString())
+                .contains("声明了 auth.use 的业务包中 auth 同样是保留变量名");
     }
 
     /** 盲测：多个关键词曾被当成一个词，必然 0 条；必填入参和输出改名只在 AI 不一定读的章节里。 */
@@ -399,15 +430,23 @@ class AuthoringGuideTest {
     @Test
     void authenticatorNotesSayExportsAreOptionalAndConfigHasItsOwnSection() {
         String auth = AuthoringGuide.findSection("starter_auth").orElseThrow().content();
-        // 只靠共享 Cookie 的授权器不写 exports；一次性票据不导出
+        // 只靠共享 Cookie 的授权器不写 exports；一次性票据不导出；禁止字段清单与校验器一致
         assertThat(auth).contains("`auth.exports` 可以不写").contains("`auth.exchange`")
+                .contains("`config.base_url`", "`health_check`", "`auth.use`", "`auth.min_version`", "`auth.concurrent_reads`")
                 .contains("声明了的 `auth.exports` 全部非空")
                 .doesNotContain("导出的令牌或票据在 `auth.exports` 声明");
 
         String config = AuthoringGuide.findSection("配置项 `config`").orElseThrow().content();
         assertThat(config).contains("conch: sample_config").contains("vars.config.password_salt")
                 .contains("{{config.tenant_id}}").contains("缺少必填配置").contains("先问用户");
-        assertThat(String.join("\n", AuthoringGuide.pitfalls())).contains("section=配置项 `config`");
+        assertThat(AuthoringGuide.findSection("配置项 config")).isPresent();
+        String allPitfalls = String.join("\n", AuthoringGuide.pitfalls());
+        assertThat(allPitfalls)
+                .contains("section=\"配置项 config\"")
+                .contains("DUPLICATE_KEY")
+                .contains("INPUT_SCHEMA")
+                .contains("auth.steps/auth.exchange")
+                .contains("省略 value");
     }
 
     @Test

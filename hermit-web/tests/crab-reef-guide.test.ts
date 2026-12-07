@@ -248,6 +248,23 @@ describe('未连接 Reef 引导弹窗', () => {
     wrapper.unmount()
   })
 
+  it('选择超过 64 KiB 的初始化 JSON 文件时提示 64 KiB 上限', async () => {
+    const error = vi.spyOn(ElMessage, 'error').mockImplementation(() => ({}) as never)
+    const wrapper = await mountPage(App, { attach: true, path: '/' })
+    await flushPromises()
+
+    const fileInput = document.body.querySelector('input[data-test="reef-guide-file"]') as HTMLInputElement
+    expect(fileInput).toBeTruthy()
+    const oversize = new File([new Uint8Array(64 * 1024 + 1)], 'huge.json', { type: 'application/json' })
+    Object.defineProperty(fileInput, 'files', { value: [oversize], configurable: true })
+    fileInput.dispatchEvent(new Event('change', { bubbles: true }))
+    await flushPromises()
+
+    expect(error).toHaveBeenCalledWith('文件太大，初始化 JSON 不会超过 64 KiB')
+    error.mockRestore()
+    wrapper.unmount()
+  })
+
   it('点击「前往「连接 Reef」页」关闭弹窗并跳转到 /settings/reef', async () => {
     const wrapper = await mountPage(App, { attach: true, path: '/' })
     await flushPromises()

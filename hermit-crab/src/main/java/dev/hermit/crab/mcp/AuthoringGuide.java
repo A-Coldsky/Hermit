@@ -1,5 +1,6 @@
 package dev.hermit.crab.mcp;
 
+import dev.hermit.common.validate.V118Checks;
 import dev.hermit.crab.engine.CrabVersion;
 import java.io.IOException;
 import java.io.InputStream;
@@ -252,21 +253,23 @@ final class AuthoringGuide {
             "9. 用 hermit_dev__trial_run 试跑每个能力；要测文件上传（multipart / body_file / input_files）先用 hermit_dev__stage_text_file 生成 fileId。"
                     + "试跑会真实调用上游：会修改数据的能力先告诉用户，敏感能力先取得用户同意。"
                     + "目录模式下按被试跑能力的类别选调用工具：只读用 call_capability，普通写用 call_write_capability，"
-                    + "敏感能力（mcp.destructive: true）用 call_sensitive_capability，否则会先被拒绝一次。",
+                    + "敏感能力（mcp.destructive: true，或 driver: mcp 省略时按上游 destructiveHint / 非只读默认判为敏感）用 call_sensitive_capability，否则会先被拒绝一次。",
             "10. 失败时用 hermit_dev__debug_trace_list 找到追踪，再用 hermit_dev__debug_trace 看每一步的请求和响应，改完从第 5 步重来，只重新试跑失败的那个能力；已经成功的写能力不要重复试跑，免得重复写入。");
 
     private static final List<String> PITFALLS = List.of(
             "❌ 省略 min_crab_version，或照旧例子写更低的版本（新语法会报错） → ✅ 新规则包统一写 min_crab_version: " + CrabVersion.CURRENT + "。",
             "❌ 省略 credentials、把密钥放进 config(type: secret) 或把抓包里的密码/Cookie/Bearer 原文写进 YAML → ✅ 无登录写 credentials: {}；有秘密放 credentials(type: secret)，步骤里写 {{credential.xxx}}，绝不把真值写进 YAML。",
-            "❌ 把各单位不同的地址、单位编号，或网站前端脚本里的加密常量（盐、固定密钥）写死在步骤或脚本里，或做成入参 → ✅ 属于系统或单位、所有账号都一样的值声明在 config（公开的常量写上 default），模板写 {{config.xxx}}，脚本写 vars.config.xxx；写法见 section=配置项 `config`。",
-            "❌ 在能力步骤里直接写 {{token}} 引用登录提取值，或手写 Cookie/Host/Content-Length 请求头 → ✅ 跨登录读取一律写 {{login.token}}（带连字符 Cookie 先在 auth.cookies 映射）；Cookie 由 Crab 自动管理，不要写 Cookie/Host/Content-Length 头。",
+            "❌ 把各单位不同的地址、单位编号，或网站前端脚本里的加密常量（盐、固定密钥）写死在步骤或脚本里，或做成入参 → ✅ 属于系统或单位、所有账号都一样的值声明在 config（公开的常量写上 default），模板写 {{config.xxx}}，脚本写 vars.config.xxx；写法见 section=\"配置项 config\"。",
+            "❌ 在能力步骤里直接写 {{token}} 引用登录提取值、在 auth.steps/auth.exchange 内部误写 {{login.token}} 引用前步变量，或手写 Cookie/Host/Content-Length 请求头 → ✅ 能力步骤跨登录读取写 {{login.token}}（带连字符 Cookie 先在 auth.cookies 映射），但登录/换票步骤内部引用前步变量直接写 {{token}}（min_crab_version >= " + V118Checks.MIN_CRAB_VERSION + " 误写 {{login.token}} 会报错）；Cookie 由 Crab 自动管理，不要写 Cookie/Host/Content-Length 头。",
             "❌ 写成 assert: {status: \"200\"}（带引号）或 if: \"{{count}} > 0\" / while / elif → ✅ status 写数字（200 或 [200, 302]）；分支和循环用 if / repeat + until，比较大小先用 script 算成变量再用 equals 判断。",
             "❌ 在 if/until/assert 的 equals/not_equals/present/not_present 里写 {{var}}（如 present: \"{{next}}\"） → ✅ 变量判断键直接写变量名，不加双花括号：present: next、equals: {code: \"0\"}；repeat 的 collect 也写变量名：collect: {all_rows: rows}。",
             "❌ 用点号读带连字符的响应头（{{response.headers.content-type}}）或在 credential/login/auth/input/input_files 后写方括号 → ✅ 带连字符用点号加引号下标：{{response.headers['content-type']}}；credential/login/auth/config/input/input_files/now 一律用点号。",
             "❌ 同一 request 同时写 json 和 body/form/multipart/body_file，GBK 老系统错写 charset: GBK，或需 302 跳转时漏写 follow_redirects: true → ✅ body/form/json/multipart/body_file 五选一互斥；字符集写 encoding: GBK；需跟随跳转写 follow_redirects: true；两步上传需要文件名/大小/SHA-256 时直接读 {{input_files.<参数名>.name/size/mime/sha256}}。",
-            "❌ HTTP 规则包漏写 actions.<name>.examples、output，省略 related 产生警告 → ✅ 每个 HTTP 能力必须写 title、description、output、examples 与 related: []；只读查询标 idempotent: true 与 mcp: {expose: true, read_only: true}，会修改数据但影响小、能撤回的（保存草稿、提交审查、打卡）标 mcp: {expose: true}（read_only 和 destructive 都不写），敏感操作（撤不回、涉及钱、影响别人或一次影响很多条）标 mcp: {expose: true, destructive: true}。能力上不能写 confirm。",
+            "❌ HTTP 规则包漏写 actions.<name>.examples、output，省略 related 产生警告，或 output 省略 value 却未在前置步骤声明同名变量 → ✅ 每个 HTTP 能力必须写 title、description、output、examples 与 related: []（min_crab_version >= " + V118Checks.MIN_CRAB_VERSION + " 下，步骤中没有无 into 脚本时，省略 value 的隐式 output 字段要求前面步骤已声明同名变量，否则显式写 value: \"{{变量名}}\"）；只读查询标 idempotent: true 与 mcp: {expose: true, read_only: true}，会修改数据但影响小、能撤回的（保存草稿、提交审查、打卡）标 mcp: {expose: true}（read_only 和 destructive 都不写），敏感操作（撤不回、涉及钱、影响别人或一次影响很多条）标 mcp: {expose: true, destructive: true}。能力上不能写 confirm。",
             "❌ 在 script 里不写 credential: true 就读 vars.credential/vars.login/vars.auth，手写百行 RSA/AES/DES，或直接 return Uint8Array/Date → ✅ 读凭证/登录/授权器变量加 credential: true；md5/sha1/sha256/sha512/hmacSha1/hmacSha256/aesEncrypt/aesDecrypt/desEncrypt/desDecrypt/des3Encrypt/des3Decrypt/rsaEncrypt/gbk 均返回 Uint8Array，返回前必须包一层 hermit.hex(...)、hermit.base64(...)、hermit.fromUtf8(...) 或 hermit.fromGbk(...)。",
-            "❌ 上游用 HTTP 200 加业务码表示掉线或拒绝操作时，只靠默认的 401/403 和普通 assert（或 download 把 200 JSON 报错误存成坏文件、把 JSON 里的 Base64 文件硬塞进 output） → ✅ 表示掉线的业务码或登录页写 auth.expired_when（如 json_equals: {\"$.code\": 40100}）；裸流下载易吐 200 报错文本时写 download.fallback_text_types: [application/json, text/html]，JSON 字段里包 Base64/Data URI 导出时直接用 download.from_json 流式落进暂存区；其余业务拒绝先 extract 再写 assert: {equals: {code: \"0\"}, on_fail: business_error, message: \"{{msg}}\"}。完整规则见 section=session_expiry 及「上传和下载文件」「上传下载：规则示例」「上传下载：规则编写与选型边界」。");
+            "❌ 上游用 HTTP 200 加业务码表示掉线或拒绝操作时，只靠默认的 401/403 和普通 assert（或 download 把 200 JSON 报错误存成坏文件、把 JSON 里的 Base64 文件硬塞进 output） → ✅ 表示掉线的业务码或登录页写 auth.expired_when（如 json_equals: {\"$.code\": 40100}）；裸流下载易吐 200 报错文本时写 download.fallback_text_types: [application/json, text/html]，JSON 字段里包 Base64/Data URI 导出时直接用 download.from_json 流式落进暂存区；其余业务拒绝先 extract 再写 assert: {equals: {code: \"0\"}, on_fail: business_error, message: \"{{msg}}\"}。完整规则见 section=session_expiry 及「上传和下载文件」「上传下载：规则示例」「上传下载：规则编写与选型边界」。",
+            "❌ 使用 YAML 锚点/别名（&/*/<<）或在同一映射里写重复键 → ✅ min_crab_version >= " + V118Checks.MIN_CRAB_VERSION + " 禁止 YAML 锚点/别名（PARSE）与重复键（DUPLICATE_KEY），请直接展开字段并删除重复键。",
+            "❌ input 的 default/enum/minimum/maximum 与 type 或范围不符、字符串枚举未加引号写成 NO/ON/yes/off，或数值写 .inf/.nan → ✅ 保证 default/enum/minimum/maximum 满足 type 与范围约束（INPUT_SCHEMA）；YAML 1.1 中未加引号的 NO/ON/yes/off 会解析成布尔值，字符串请加引号，也不要写 .inf/.nan。");
 
     private static final String STARTER_SECTION_CONTENT = buildStarterSection();
     private static final String STARTER_AUTH_SECTION_CONTENT = buildStarterAuthSection();
@@ -768,7 +771,7 @@ final class AuthoringGuide {
         }
         sb.append("```\n\n");
         sb.append("## 授权器开发与验收要点\n\n");
-        sb.append("1. 授权器只负责登录：必须写 `auth.origins`、`auth.steps`、`auth.alive_check`（请求写完整 `url`），**不能**写 `base_url`、`actions`、`groups`、`auth.expired_when`。\n");
+        sb.append("1. 授权器只负责登录：必须写 `auth.origins`、`auth.steps`、`auth.alive_check`（请求写完整 `url`），**不能**写 `base_url`、`config.base_url`、`actions`、`groups`、`health_check`、`auth.use`、`auth.min_version`、`auth.exchange`、`auth.concurrent_reads`、`auth.expired_when`。\n");
         sb.append("2. `auth.exports` 可以不写。业务站点只靠登录后的 Cookie 就能用时，删掉模板里的 `exports`、提取 `access_token` 的 `extract` 和 `alive_check` 里的 `Authorization` 头：绑到这个授权器的业务包自动共用它的 Cookie。业务包的请求要带令牌（如 `Authorization` 头）时才写 `exports`，并在 `auth.alive_check.request` 中引用至少一个 `{{login.导出名}}`，避免令牌早于会话过期时探活误判通过。只能用一次的票据（如 CAS 的 ticket）不导出，由业务包在自己的 `auth.exchange` 里带着授权器的 Cookie 去换。\n");
         sb.append("3. 用 `hermit_dev__save_local` 保存后，让用户在 Crab 控制台「规则包与账号」（筛选「授权器」）或「授权与身份」点进该授权器详情的「账号」页签新建账号并填写凭证，随后调用 `hermit_dev__test_login`（或在控制台点「测试登录」）：Crab 会依次验证 `auth.steps`、`auth.alive_check`，以及声明了的 `auth.exports` 全部非空。\n");
         sb.append("4. 编写和调试 `driver: auth` 需要勾选了「开发者工具（写规则包用）」的全部权限 API Key。\n");

@@ -456,10 +456,16 @@ describe('GuideView 图文使用教程', () => {
     expect(wrap.findAll('[data-test="guide-tabs"] button')).toHaveLength(4)
     expect(wrap.find('[data-test="guide-panel-quickstart"] svg').exists()).toBe(true)
     expect(wrap.text()).toContain('java -jar hermit-crab-0.1.0-SNAPSHOT-all.jar serve')
+    expect(wrap.text()).toContain('签名公钥指纹')
+    expect(wrap.text()).not.toContain('证书指纹')
 
     await wrap.get('[data-test="guide-tab-authoring"]').trigger('click')
     expect(wrap.get('[data-test="guide-panel-authoring"]').isVisible()).toBe(true)
     expect(wrap.text()).toContain('浏览器录制')
+    expect(wrap.text()).toContain('开发者工具（devTools）')
+    expect(wrap.text()).toContain('全部权限')
+    expect(wrap.text()).toContain('只允许调用只读能力')
+    expect(wrap.text()).toContain('个人连接令牌')
     expect(wrap.text()).toContain('批准并签名发布')
 
     await wrap.get('[data-test="guide-tab-intranet"]').trigger('click')

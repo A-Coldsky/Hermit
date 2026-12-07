@@ -27,7 +27,7 @@ java -jar hermit-reef/target/hermit-reef-0.1.0-SNAPSHOT.jar \
   --hermit.reef.data-dir=./reef-data
 ```
 
-必须设置 Agent token。未配置时 Reef 仍可启动、管理员仍能登录，但 `/agent/**` 拒绝请求。`.env` 不会被直接运行的 Java 自动加载。
+必须设置 Agent token（除非随后在管理端「我的令牌」签发库内个人令牌；仅 Docker Compose 入口强制要求启动环境变量非空）。未配置且库内无可用令牌时 Reef 仍可启动、管理员仍能登录，但 `/agent/**` 拒绝请求。`.env` 不会被直接运行的 Java 自动加载。
 
 ## 3. 登录、取得公钥、发布规则
 
@@ -77,7 +77,7 @@ report:
   interval_seconds: 1800
 ```
 
-`reef.pub` 相对 `HERMIT_HOME` 解析。也可以不手写 `reef.url`、`reef.token` 和 `reef.public_key`，启动后用控制台 `POST /console/api/reef/bootstrap` 或 CLI `reef import <file>` 导入引导 JSON。文件落在 `$HERMIT_HOME/reef-bootstrap.json`，存在时覆盖配置文件里的这三项。引导 JSON 的字段见[接口参考](api.md)。配置写好后：
+`reef.pub` 相对 `HERMIT_HOME` 解析。也可以不手写 `reef.url`、`reef.token` 和 `reef.public_key`，启动后用控制台 `POST /console/api/reef/bootstrap` 或 CLI `reef import <file>` 导入引导 JSON。文件落在 `$HERMIT_HOME/reef-bootstrap.json`：仅在全新实例或首次升级至 schema 24（H2 `reef_connection_state` 为空）时会自动迁移导入为初始连接档案并优先于 `config.yml` 里的这三项；已有连接状态后遵循库内记录（`CONFIG`/`PROFILE`/`DISCONNECTED`），后续变更须经控制台或 `crab reef import`。引导 JSON 的字段见[接口参考](api.md)。配置写好后：
 
 ```bash
 chmod 600 "$HERMIT_HOME/config.yml"

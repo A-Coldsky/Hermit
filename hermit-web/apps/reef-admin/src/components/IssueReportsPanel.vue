@@ -112,7 +112,7 @@ function buildAiDiagnosticPrompt(row: IssueReport): string {
   lines.push(
     '',
     '## 建议排查步骤',
-    '（在本机 Crab 打开开发者模式并使用勾选了「开发者工具（写规则包用）」的本机 API Key 调用 `hermit_dev__*`：目录模式经 `call_capability` / `call_write_capability`，直接模式经 `hermit_dev(tool=..., arguments=...)`）',
+    '（在本机 Crab 打开开发者模式并使用勾选了「开发者工具（写规则包用）」的本机 API Key 调用 `hermit_dev__*`：不要直接以 `hermit_dev__*` 为工具名调用，也不要在 `name` 中加客户端服务前缀；默认目录模式经 `call_capability` / `call_write_capability`（试跑敏感能力用 `call_sensitive_capability`），直接模式经 `hermit_dev(tool=..., arguments=...)`）',
   )
   if (isMcp) {
     lines.push(

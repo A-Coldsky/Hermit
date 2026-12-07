@@ -110,7 +110,8 @@ class McpHttpTest {
             assertThat(listed.header("X-Hermit-Trace")).isNull();
 
             Reply validate = server.post(server.apiKey.plaintext(), session, null, request(4, "tools/call",
-                    Map.of("name", "hermit_dev__validate", "arguments", Map.of("yaml", "conch: x"))));
+                    Map.of("name", "hermit_dev", "arguments", Map.of(
+                            "tool", "hermit_dev__validate", "arguments", Map.of("yaml", "conch: x")))));
             assertThat(validate.header("X-Hermit-Trace")).isNull();
             assertThat(toolError(validate).has("traceId")).isFalse();
             assertThat(toolError(validate).path("requestId").asText()).isNotBlank();
@@ -138,7 +139,8 @@ class McpHttpTest {
 
             server.runtime.debug().setEnabled(true, Actors.CONSOLE);
             Reply official = server.post(server.apiKey.plaintext(), session, null, request(8, "tools/call",
-                    Map.of("name", "hermit_dev__debug_trace", "arguments", Map.of("traceId", traceId))));
+                    Map.of("name", "hermit_dev", "arguments", Map.of(
+                            "tool", "hermit_dev__debug_trace", "arguments", Map.of("traceId", traceId)))));
             assertThat(toolError(official).path("message").asText()).isEqualTo(McpCalls.TRACE_OUT_OF_SCOPE);
         }
     }
@@ -387,7 +389,7 @@ class McpHttpTest {
             server.runtime.registry().put(secret);
             server.runtime.admin().createAccount("bulk_conch", "main", Actors.CLI);
             CreatedApiKey scoped = server.runtime.admin().createApiKey(
-                    "bulk", new ApiKeyScope(Set.of("bulk_conch"), Set.of(), false, false, Set.of(), true), Actors.CLI);
+                    "bulk", new ApiKeyScope(Set.of("bulk_conch"), Set.of(), false, false, Set.of()), Actors.CLI);
 
             Reply initialized = server.post(scoped.plaintext(), null, null, initialize("{}"));
             String session = initialized.header("Mcp-Session-Id");
@@ -592,7 +594,7 @@ class McpHttpTest {
             // 只读 Key：双标记能力是敏感的，直接模式下看不到、调不了，HTTP 接口同样拒绝。
             server.runtime.admin().createAccount("kinds_conch", "main", Actors.CLI);
             CreatedApiKey readOnly = server.runtime.admin().createApiKey(
-                    "kinds-ro", new ApiKeyScope(Set.of("kinds_conch"), Set.of(), true, false, Set.of(), true), Actors.CLI);
+                    "kinds-ro", new ApiKeyScope(Set.of("kinds_conch"), Set.of(), true, false, Set.of()), Actors.CLI);
             String roSession = server.post(readOnly.plaintext(), null, null, initialize("{}")).header("Mcp-Session-Id");
             assertThat(names(server.post(readOnly.plaintext(), roSession, null, request(2, "tools/list", null))
                     .json().path("result").path("tools"))).containsExactly("kinds_conch__look");

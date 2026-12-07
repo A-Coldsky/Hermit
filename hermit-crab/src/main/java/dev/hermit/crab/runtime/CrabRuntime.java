@@ -2687,7 +2687,6 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
                 recorder.clearAll();
             }
         }
-        notifyCatalogListeners();
     }
 
     private void notifyCatalogListeners() {

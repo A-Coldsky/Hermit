@@ -149,7 +149,9 @@ curl -fsS "$CRAB_URL/api/legacy_oa/list_todo?page=1" -H "Authorization: Bearer $
 
 若要将本机 Crab 接入 AI 客户端（MCP Streamable HTTP 地址 `http://127.0.0.1:7777/mcp`）：
 - **Claude Code**：执行 `claude mcp add --transport http hermit http://127.0.0.1:7777/mcp --header "Authorization: Bearer <API Key>"`（手写 JSON 时务必保留 `"type": "http"`）。
-- **OpenCode**：在 `opencode.jsonc` 的 `mcp.hermit` 中配置 `"type": "remote"`、`"url": "http://127.0.0.1:7777/mcp"`、`"headers": { "Authorization": "Bearer <API Key>" }`，并务必加上 **`"oauth": false`** 关闭静态 Bearer 场景下多余的 OAuth 探测。
+- **OpenCode**：在 `opencode.json` / `opencode.jsonc` 的 `mcp.servers.hermit`（OpenCode v1 为 `mcp.hermit`，注意外层不是 `mcpServers`）中配置 `"type": "remote"`、`"url": "http://127.0.0.1:7777/mcp"`、`"headers": { "Authorization": "Bearer <API Key>" }`，并务必加上 **`"oauth": false`** 关闭静态 Bearer 场景下多余的 OAuth 探测（若此前已触发过 OAuth 报错，先执行 `opencode mcp logout hermit` 清理旧缓存）。
+- **Codex CLI**：在 `~/.codex/config.toml` 配置 `[mcp_servers.hermit]`（指定 `url` 及 `http_headers` 或 `bearer_token_env_var`）。
+- **Cursor**：在 `mcp.json` 的 `mcpServers.hermit` 中填写 `url` 与 `headers`（无需也不应填 `"type": "streamable-http"`）。
 
 ## Docker 部署
 

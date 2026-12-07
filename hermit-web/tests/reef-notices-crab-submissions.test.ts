@@ -459,7 +459,10 @@ describe('GuideView 图文使用教程', () => {
     expect(wrap.text()).toContain('签名公钥指纹')
     expect(wrap.text()).not.toContain('证书指纹')
     expect(wrap.text()).toContain('Claude Code')
+    expect(wrap.text()).toContain('mcp.servers.hermit')
+    expect(wrap.text()).toContain('外层不是 mcpServers')
     expect(wrap.text()).toContain('"oauth": false')
+    expect(wrap.text()).toContain('[mcp_servers.hermit]')
 
     await wrap.get('[data-test="guide-tab-authoring"]').trigger('click')
     expect(wrap.get('[data-test="guide-panel-authoring"]').isVisible()).toBe(true)

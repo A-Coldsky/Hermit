@@ -536,7 +536,9 @@ onMounted(load)
       </div>
       <p class="hint">MCP 客户端配置（接入地址 <span class="mono">{{ endpoint }}</span>）</p>
       <pre class="example" data-test="key-example">{{ clientExample }}</pre>
-      <p class="hint">Claude Code 请保留 <code>"type": "http"</code>；OpenCode（<code>opencode.jsonc</code>）请改写为 <code>"type": "remote"</code> 并加上 <code>"oauth": false</code>。</p>
+      <p class="hint" data-test="key-example-hint">
+        <strong>Claude Code</strong> 请保留 <code>"type": "http"</code>；<strong>Cursor</strong> 在 <code>mcp.json</code> 保留 <code>url</code> 与 <code>headers</code>；<strong>OpenCode</strong>（<code>opencode.json</code> / <code>opencode.jsonc</code>）外层不是 <code>mcpServers</code>，请写在 <code>mcp.servers.hermit</code>（v1 为 <code>mcp.hermit</code>）、改写为 <code>"type": "remote"</code> 并加上 <code>"oauth": false</code>；<strong>Codex</strong> 请在 <code>~/.codex/config.toml</code> 配 <code>[mcp_servers.hermit]</code>。
+      </p>
       <p class="hint">OpenAPI 调用</p>
       <pre class="example" data-test="key-openapi-example">{{ openapiExample }}</pre>
       <template #footer>

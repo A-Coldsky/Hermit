@@ -73,7 +73,13 @@ describe('Crab 概览', () => {
     await flushPromises()
     const copied = writeText.mock.calls[0][0] as string
     expect(copied).toContain(`地址是 ${window.location.origin}/mcp`)
+    expect(copied).toContain('mcp.servers.hermit')
+    expect(copied).toContain('"oauth": false')
+    expect(copied).toContain('不要拿占位符测试连接')
     expect(copied).toContain('list_systems')
+    const details = card.get('[data-test="connect-details"]')
+    expect(details.attributes('open')).toBeUndefined()
+    expect(details.get('pre').text()).toBe(copied)
   })
 
   it('没有规则包时先引导取得规则包，不让人先去建 Key', async () => {

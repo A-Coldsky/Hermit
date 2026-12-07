@@ -61,8 +61,11 @@ class RecorderConsoleAndMcpTest {
             String offSession = mcpInit(base, fullKey.plaintext());
             JsonNode offTools = mcpCall(base, fullKey.plaintext(), offSession, "tools/list", null);
             assertThat(toolNames(offTools)).doesNotContain("hermit_dev", "hermit_dev__capture_list", "hermit_dev__capture_get");
-            JsonNode offListCall = mcpCall(base, fullKey.plaintext(), offSession, "tools/call",
+            JsonNode offDirect = mcpCall(base, fullKey.plaintext(), offSession, "tools/call",
                     Map.of("name", "hermit_dev__capture_list", "arguments", Map.of()));
+            assertThat(toolErrorCode(offDirect)).isEqualTo("NOT_FOUND");
+            JsonNode offListCall = mcpCall(base, fullKey.plaintext(), offSession, "tools/call",
+                    Map.of("name", "call_capability", "arguments", Map.of("name", "hermit_dev__capture_list", "arguments", Map.of())));
             assertThat(offListCall.path("result").path("isError").asBoolean()).isTrue();
             assertThat(toolErrorCode(offListCall)).isEqualTo("NOT_CONFIGURED");
 
@@ -188,13 +191,13 @@ class RecorderConsoleAndMcpTest {
 
             // Full-permission MCP key sees and reads the snapshot cleanly with UNTRUSTED marker.
             String fullSession = mcpInit(base, fullKey.plaintext());
-            JsonNode fullTools = dev.hermit.crab.mcp.DevToolList.expand(
-                    mcpCall(base, fullKey.plaintext(), fullSession, "tools/list", null),
-                    mcpCall(base, fullKey.plaintext(), fullSession, "tools/call", Map.of("name", "hermit_dev", "arguments", Map.of())));
-            assertThat(toolNames(fullTools)).contains("hermit_dev__capture_list", "hermit_dev__capture_get");
+            JsonNode fullSearch = mcpCall(base, fullKey.plaintext(), fullSession, "tools/call",
+                    Map.of("name", "search_capabilities", "arguments", Map.of("conch", "hermit_dev")));
+            assertThat(fullSearch.path("result").path("structuredContent").path("matches").findValuesAsText("name"))
+                    .contains("hermit_dev__capture_list", "hermit_dev__capture_get");
 
             JsonNode listResult = mcpCall(base, fullKey.plaintext(), fullSession, "tools/call",
-                    Map.of("name", "hermit_dev__capture_list", "arguments", Map.of()));
+                    Map.of("name", "call_capability", "arguments", Map.of("name", "hermit_dev__capture_list", "arguments", Map.of())));
             JsonNode listStruct = listResult.path("result").path("structuredContent");
             assertThat(listStruct.path("total").asInt()).isEqualTo(1);
             assertThat(listStruct.path("untrusted").asBoolean()).isTrue();
@@ -203,9 +206,9 @@ class RecorderConsoleAndMcpTest {
             assertThat(textList(listStruct.path("snapshots").get(0).path("cookieNames"))).containsExactly("OA_SESSION");
 
             JsonNode getResult = mcpCall(base, fullKey.plaintext(), fullSession, "tools/call",
-                    Map.of("name", "hermit_dev__capture_get", "arguments", Map.of(
-                            "captureId", captureId,
-                            "indices", List.of(1, 2))));
+                    Map.of("name", "call_capability", "arguments", Map.of(
+                            "name", "hermit_dev__capture_get",
+                            "arguments", Map.of("captureId", captureId, "indices", List.of(1, 2)))));
             String getJson = ApiJson.write(getResult);
             assertThat(getJson)
                     .doesNotContain("SECRET_SESS_777")
@@ -222,13 +225,13 @@ class RecorderConsoleAndMcpTest {
 
             // Narrow-scoped API key must NOT see or read capture snapshots.
             String narrowSession = mcpInit(base, narrowKey.plaintext());
-            JsonNode narrowTools = dev.hermit.crab.mcp.DevToolList.expand(
-                    mcpCall(base, narrowKey.plaintext(), narrowSession, "tools/list", null),
-                    mcpCall(base, narrowKey.plaintext(), narrowSession, "tools/call", Map.of("name", "hermit_dev", "arguments", Map.of())));
-            assertThat(toolNames(narrowTools)).contains("hermit_dev__validate");
-            assertThat(toolNames(narrowTools)).doesNotContain("hermit_dev__capture_list", "hermit_dev__capture_get");
+            JsonNode narrowSearch = mcpCall(base, narrowKey.plaintext(), narrowSession, "tools/call",
+                    Map.of("name", "search_capabilities", "arguments", Map.of("conch", "hermit_dev")));
+            List<String> narrowDevNames = narrowSearch.path("result").path("structuredContent").path("matches").findValuesAsText("name");
+            assertThat(narrowDevNames).contains("hermit_dev__validate");
+            assertThat(narrowDevNames).doesNotContain("hermit_dev__capture_list", "hermit_dev__capture_get");
             JsonNode narrowCall = mcpCall(base, narrowKey.plaintext(), narrowSession, "tools/call",
-                    Map.of("name", "hermit_dev__capture_list", "arguments", Map.of()));
+                    Map.of("name", "call_capability", "arguments", Map.of("name", "hermit_dev__capture_list", "arguments", Map.of())));
             assertThat(narrowCall.path("result").path("isError").asBoolean()).isTrue();
             assertThat(toolErrorCode(narrowCall)).isEqualTo("FORBIDDEN");
 
@@ -371,7 +374,8 @@ class RecorderConsoleAndMcpTest {
 
             String session = mcpInit(base, fullKey.plaintext());
             JsonNode detail = mcpCall(base, fullKey.plaintext(), session, "tools/call",
-                    Map.of("name", "hermit_dev__capture_get", "arguments", Map.of("captureId", captureId)));
+                    Map.of("name", "call_capability", "arguments", Map.of(
+                            "name", "hermit_dev__capture_get", "arguments", Map.of("captureId", captureId))));
             JsonNode detailEntries = ApiJson.tree(detail.path("result").path("content").get(0).path("text").asText())
                     .path("entries");
             assertThat(detailEntries).hasSize(3);

@@ -122,16 +122,22 @@ class AuthoringMcpTest {
             JsonNode hiddenResources = server.rpc(closed, 3, "resources/list", null);
             assertThat(resourceUris(hiddenResources)).doesNotContain(AuthoringGuide.URI);
 
+            JsonNode directRefused = server.rpc(closed, 40, "tools/call",
+                    Map.of("name", "hermit_dev__guide", "arguments", Map.of()));
+            assertThat(toolError(directRefused).path("code").asText()).isEqualTo("NOT_FOUND");
+            assertThat(toolError(directRefused).path("hint").asText()).contains("hermit_dev(tool=\"hermit_dev__guide\"");
+
             for (Map<String, Object> call : List.of(
-                    Map.of("name", "hermit_dev__guide", "arguments", Map.of()),
-                    Map.of("name", "hermit_dev__read_yaml", "arguments", Map.of("conch", "demo")),
-                    Map.of("name", "hermit_dev__validate", "arguments", Map.of("yaml", "conch: x\n")))) {
-                JsonNode called = server.rpc(closed, 4, "tools/call", call);
-                assertThat(toolMessage(called)).as(String.valueOf(call.get("name"))).isEqualTo(AuthoringCalls.DEV_MODE_CLOSED);
+                    Map.of("tool", "hermit_dev__guide", "arguments", Map.of()),
+                    Map.of("tool", "hermit_dev__read_yaml", "arguments", Map.of("conch", "demo")),
+                    Map.of("tool", "hermit_dev__validate", "arguments", Map.of("yaml", "conch: x\n")))) {
+                JsonNode called = server.rpc(closed, 4, "tools/call", Map.of("name", "hermit_dev", "arguments", call));
+                assertThat(toolMessage(called)).as(String.valueOf(call.get("tool"))).isEqualTo(AuthoringCalls.DEV_MODE_CLOSED);
                 assertThat(toolError(called).path("code").asText()).isEqualTo("NOT_CONFIGURED");
             }
             JsonNode trace = server.rpc(closed, 5, "tools/call", Map.of(
-                    "name", "hermit_dev__debug_trace", "arguments", Map.of("traceId", "missing")));
+                    "name", "hermit_dev",
+                    "arguments", Map.of("tool", "hermit_dev__debug_trace", "arguments", Map.of("traceId", "missing"))));
             assertThat(toolMessage(trace)).isEqualTo(AuthoringCalls.DEV_MODE_CLOSED).doesNotContain("没有这个工具");
 
             HttpResponse<String> denied = server.post(Map.of(
@@ -654,8 +660,8 @@ class AuthoringMcpTest {
             CreatedApiKey named = server.runtime.apiKeys().create(
                     "named", new ApiKeyScope(Set.of("trial_ping"), Set.of(), false, false, Set.of(), true), Actors.CONSOLE);
             String namedSession = server.initialize(named.plaintext(), false);
-            JsonNode crossKeyDenied = server.rpc(named.plaintext(), namedSession, 2, "tools/call", Map.of(
-                    "name", "hermit_dev__debug_trace", "arguments", Map.of("traceId", traceId)));
+            JsonNode crossKeyDenied = server.call(named.plaintext(), namedSession, "hermit_dev__debug_trace",
+                    Map.of("traceId", traceId));
             assertThat(toolError(crossKeyDenied).path("code").asText()).isEqualTo("FORBIDDEN");
             assertThat(toolMessage(crossKeyDenied)).isEqualTo(McpCalls.TRACE_DENIED);
 
@@ -663,14 +669,13 @@ class AuthoringMcpTest {
             dev.hermit.crab.engine.ExecutionResult consoleRan = server.runtime.trialLocal(
                     "trial_ping", "ping", java.util.Optional.of("main"), Map.of(), "console-trial-ping");
             assertThat(consoleRan.success()).isTrue();
-            JsonNode seen = server.rpc(named.plaintext(), namedSession, 3, "tools/call", Map.of(
-                    "name", "hermit_dev__debug_trace", "arguments", Map.of("traceId", consoleRan.traceId())));
+            JsonNode seen = server.call(named.plaintext(), namedSession, "hermit_dev__debug_trace",
+                    Map.of("traceId", consoleRan.traceId()));
             assertThat(seen.path("result").path("isError").asBoolean(true)).as(seen.toString()).isFalse();
             JsonNode trace = ApiJson.tree(seen.path("result").path("content").get(0).path("text").asText());
             assertThat(trace.path("note").asText()).contains("正文已脱敏").isNotEqualTo(AuthoringCalls.UNTRUSTED);
 
-            JsonNode own = server.rpc(session, 9, "tools/call", Map.of(
-                    "name", "hermit_dev__debug_trace", "arguments", Map.of("traceId", traceId)));
+            JsonNode own = server.call(session, "hermit_dev__debug_trace", Map.of("traceId", traceId));
             assertThat(own.path("result").path("isError").asBoolean(true)).as(own.toString()).isFalse();
             JsonNode ownBody = ApiJson.tree(own.path("result").path("content").get(0).path("text").asText());
             assertThat(ownBody.path("traceId").asText()).isEqualTo(traceId);
@@ -680,8 +685,8 @@ class AuthoringMcpTest {
             CreatedApiKey all = server.runtime.apiKeys().create(
                     "all", new ApiKeyScope(Set.of(), Set.of(), false, true, Set.of(), true), Actors.CONSOLE);
             String allSession = server.initialize(all.plaintext(), false);
-            JsonNode hidden = server.rpc(all.plaintext(), allSession, 2, "tools/call", Map.of(
-                    "name", "hermit_dev__debug_trace", "arguments", Map.of("traceId", traceId)));
+            JsonNode hidden = server.call(all.plaintext(), allSession, "hermit_dev__debug_trace",
+                    Map.of("traceId", traceId));
             assertThat(toolMessage(hidden)).isEqualTo(McpCalls.TRACE_DENIED);
             assertThat(toolMessage(hidden)).doesNotContain("没有这个工具");
         } finally {
@@ -826,8 +831,10 @@ class AuthoringMcpTest {
                         .noneMatch(name -> name.startsWith("hermit_dev__"));
                 assertThat(server.rpc(plain.plaintext(), session, 3, "resources/list", null).toString())
                         .doesNotContain("hermit_dev");
-                JsonNode denied = server.rpc(plain.plaintext(), session, 4, "tools/call",
+                JsonNode directDenied = server.rpc(plain.plaintext(), session, 4, "tools/call",
                         Map.of("name", "hermit_dev__validate", "arguments", Map.of("yaml", "conch: x")));
+                assertThat(toolError(directDenied).path("code").asText()).isEqualTo("NOT_FOUND");
+                JsonNode denied = server.call(plain.plaintext(), session, "hermit_dev__validate", Map.of("yaml", "conch: x"));
                 assertThat(toolError(denied).path("code").asText()).isEqualTo("FORBIDDEN");
                 assertThat(toolMessage(denied)).isEqualTo(AuthoringCalls.NEEDS_DEV_SCOPE);
                 if (limit == 0) {
@@ -881,35 +888,33 @@ class AuthoringMcpTest {
             assertThat(trialCallWith(server.devOverview(readOnly.plaintext(), readOnlySession))).isEqualTo("call_capability");
             assertThat(trialCallWith(server.devOverview(server.key.plaintext(), session))).isEqualTo("call_write_capability");
 
-            JsonNode validated = server.rpc(readOnly.plaintext(), readOnlySession, 3, "tools/call", Map.of(
-                    "name", "hermit_dev__validate", "arguments", Map.of("yaml", yaml)));
+            JsonNode validated = server.call(readOnly.plaintext(), readOnlySession, "hermit_dev__validate",
+                    Map.of("yaml", yaml));
             assertThat(validated.path("result").path("isError").asBoolean(true)).isFalse();
             assertThat(structured(validated).path("ok").asBoolean()).isTrue();
 
             String replacement = yaml.replace("version: 1.0.0", "version: 1.0.1");
-            JsonNode saveDenied = server.rpc(readOnly.plaintext(), readOnlySession, 4, "tools/call", Map.of(
-                    "name", "hermit_dev__save_local", "arguments", Map.of("yaml", replacement)));
+            JsonNode saveDenied = server.call(readOnly.plaintext(), readOnlySession, "hermit_dev__save_local",
+                    Map.of("yaml", replacement));
             assertThat(toolMessage(saveDenied)).isEqualTo(AuthoringCalls.READ_ONLY_SAVE);
             assertThat(toolError(saveDenied).path("code").asText()).isEqualTo("FORBIDDEN");
             String fresh = readWritePackage("ro_other", "1.0.0", base);
-            JsonNode freshDenied = server.rpc(namedReadOnly.plaintext(), namedSession, 4, "tools/call", Map.of(
-                    "name", "hermit_dev__save_local", "arguments", Map.of("yaml", fresh)));
+            JsonNode freshDenied = server.call(namedReadOnly.plaintext(), namedSession, "hermit_dev__save_local",
+                    Map.of("yaml", fresh));
             assertThat(toolMessage(freshDenied)).isEqualTo(AuthoringCalls.READ_ONLY_SAVE);
             assertThat(Files.readString(stored)).contains("version: 1.0.0").doesNotContain("version: 1.0.1");
             assertThat(other).doesNotExist();
 
-            JsonNode shown = server.rpc(readOnly.plaintext(), readOnlySession, 5, "tools/call", Map.of(
-                    "name", "hermit_dev__trial_run",
-                    "arguments", Map.of("conch", "ro_ping", "action", "show", "account", "main")));
+            JsonNode shown = server.call(readOnly.plaintext(), readOnlySession, "hermit_dev__trial_run",
+                    Map.of("conch", "ro_ping", "action", "show", "account", "main"));
             assertThat(shown.path("result").path("isError").asBoolean(true)).as(shown.toString()).isFalse();
             assertThat(structured(shown).path("data").path("message").asText()).isEqualTo("seen");
-            JsonNode ownTrace = server.rpc(readOnly.plaintext(), readOnlySession, 6, "tools/call", Map.of(
-                    "name", "hermit_dev__debug_trace", "arguments", Map.of("traceId", structured(shown).path("traceId").asText())));
+            JsonNode ownTrace = server.call(readOnly.plaintext(), readOnlySession, "hermit_dev__debug_trace",
+                    Map.of("traceId", structured(shown).path("traceId").asText()));
             assertThat(ownTrace.path("result").path("isError").asBoolean(true)).as(ownTrace.toString()).isFalse();
 
-            JsonNode writeDenied = server.rpc(readOnly.plaintext(), readOnlySession, 7, "tools/call", Map.of(
-                    "name", "hermit_dev__trial_run",
-                    "arguments", Map.of("conch", "ro_ping", "action", "save_note", "account", "main")));
+            JsonNode writeDenied = server.call(readOnly.plaintext(), readOnlySession, "hermit_dev__trial_run",
+                    Map.of("conch", "ro_ping", "action", "save_note", "account", "main"));
             assertThat(toolMessage(writeDenied)).isEqualTo(AuthoringCalls.READ_ONLY_TRIAL_PREFIX + "save_note 不是只读，已拒绝。");
             assertThat(writes).hasValue(0);
             assertThat(Files.readString(stored)).doesNotContain("version: 1.0.1");
@@ -971,36 +976,21 @@ class AuthoringMcpTest {
                     "hermit_dev__validate", "hermit_dev__save_local", "hermit_dev__test_login",
                     "hermit_dev__mcp_refresh", "hermit_dev__mcp_configure", "hermit_dev__stage_text_file", "hermit_dev__trial_run")) {
                 String payload = switch (tool) {
-                    case "hermit_dev__debug_trace_list" -> """
-                            {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"hermit_dev__debug_trace_list","arguments":{}}}
-                            """;
-                    case "hermit_dev__guide" -> """
-                            {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"hermit_dev__guide","arguments":{}}}
-                            """;
-                    case "hermit_dev__read_yaml" -> """
-                            {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"hermit_dev__read_yaml","arguments":{"conch":"remote_ping"}}}
-                            """;
-                    case "hermit_dev__capture_list" -> """
-                            {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"hermit_dev__capture_list","arguments":{}}}
-                            """;
-                    case "hermit_dev__auth_list" -> """
-                            {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"hermit_dev__auth_list","arguments":{}}}
-                            """;
+                    case "hermit_dev__debug_trace_list", "hermit_dev__guide", "hermit_dev__capture_list", "hermit_dev__auth_list" -> """
+                            {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"hermit_dev","arguments":{"tool":"%s","arguments":{}}}}
+                            """.formatted(tool);
+                    case "hermit_dev__read_yaml", "hermit_dev__mcp_configure", "hermit_dev__test_login", "hermit_dev__mcp_refresh" -> """
+                            {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"hermit_dev","arguments":{"tool":"%s","arguments":{"conch":"remote_ping"}}}}
+                            """.formatted(tool);
                     case "hermit_dev__capture_get" -> """
-                            {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"hermit_dev__capture_get","arguments":{"captureId":"cap_00000000"}}}
+                            {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"hermit_dev","arguments":{"tool":"hermit_dev__capture_get","arguments":{"captureId":"cap_00000000"}}}}
                             """;
                     case "hermit_dev__dry_run_response" -> """
-                            {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"hermit_dev__dry_run_response","arguments":{"response":{"status":200,"body":"{}"}}}}
-                            """;
-                    case "hermit_dev__mcp_configure" -> """
-                            {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"hermit_dev__mcp_configure","arguments":{"conch":"remote_ping"}}}
+                            {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"hermit_dev","arguments":{"tool":"hermit_dev__dry_run_response","arguments":{"response":{"status":200,"body":"{}"}}}}}
                             """;
                     case "hermit_dev__stage_text_file" -> """
-                            {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"hermit_dev__stage_text_file","arguments":{"filename":"a.txt","content":"hi"}}}
+                            {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"hermit_dev","arguments":{"tool":"hermit_dev__stage_text_file","arguments":{"filename":"a.txt","content":"hi"}}}}
                             """;
-                    case "hermit_dev__test_login", "hermit_dev__mcp_refresh" -> """
-                            {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"%s","arguments":{"conch":"remote_ping"}}}
-                            """.formatted(tool);
                     default -> callJson(tool, yaml);
                 };
                 HttpResponse<String> called = server.postRaw(remote + "/mcp", server.key.plaintext(), remoteSession, payload, Map.of());
@@ -1039,7 +1029,7 @@ class AuthoringMcpTest {
             JsonNode localSeen = server.call(localSession, "hermit_dev__debug_trace", Map.of("traceId", "remote-console-login"));
             assertThat(localSeen.path("result").path("isError").asBoolean(true)).as(localSeen.toString()).isFalse();
             HttpResponse<String> remoteDenied = server.postRaw(remote + "/mcp", server.key.plaintext(), remoteSession, """
-                    {"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"hermit_dev__debug_trace","arguments":{"traceId":"remote-console-login"}}}
+                    {"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"hermit_dev","arguments":{"tool":"hermit_dev__debug_trace","arguments":{"traceId":"remote-console-login"}}}}
                     """, Map.of());
             assertThat(remoteDenied.statusCode()).isEqualTo(200);
             JsonNode remoteDeniedBody = ApiJson.tree(remoteDenied.body());
@@ -1084,7 +1074,7 @@ class AuthoringMcpTest {
             String session = server.initialize(false);
             assertThat(structured(server.call(session, "hermit_dev__save_local", Map.of("yaml", yaml))).path("ok").asBoolean()).isTrue();
             HttpResponse<String> noAccount = server.postRaw(server.key.plaintext(), session, """
-                    {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"hermit_dev__trial_run","arguments":{"conch":"needs_password","action":"show"}}}
+                    {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"hermit_dev","arguments":{"tool":"hermit_dev__trial_run","arguments":{"conch":"needs_password","action":"show"}}}}
                     """, Map.of());
             assertThat(noAccount.headers().firstValue("X-Hermit-Trace")).isEmpty();
             JsonNode noAccountBody = ApiJson.tree(noAccount.body());
@@ -1093,13 +1083,12 @@ class AuthoringMcpTest {
             assertThat(noAccountBody.toString()).contains("不可查追踪");
             String requestId = toolError(noAccountBody).path("requestId").asText();
             assertThat(requestId).isNotBlank();
-            JsonNode rejectedTrace = server.rpc(session, 8, "tools/call", Map.of(
-                    "name", "hermit_dev__debug_trace", "arguments", Map.of("traceId", requestId)));
+            JsonNode rejectedTrace = server.call(session, "hermit_dev__debug_trace", Map.of("traceId", requestId));
             assertThat(toolMessage(rejectedTrace)).doesNotContain("试跑被拒").doesNotContain("没有这个工具");
 
             server.runtime.admin().createAccount("needs_password", "main", Actors.CONSOLE);
             HttpResponse<String> rejected = server.postRaw(server.key.plaintext(), session, """
-                    {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"hermit_dev__trial_run","arguments":{"conch":"needs_password","action":"show","account":"main"}}}
+                    {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"hermit_dev","arguments":{"tool":"hermit_dev__trial_run","arguments":{"conch":"needs_password","action":"show","account":"main"}}}}
                     """, Map.of());
             assertThat(rejected.headers().firstValue("X-Hermit-Trace")).isEmpty();
             JsonNode missing = ApiJson.tree(rejected.body());
@@ -1526,9 +1515,12 @@ class AuthoringMcpTest {
         } else {
             arguments.put("yaml", yaml);
         }
+        java.util.LinkedHashMap<String, Object> entryArgs = new java.util.LinkedHashMap<>();
+        entryArgs.put("tool", tool);
+        entryArgs.put("arguments", arguments);
         java.util.LinkedHashMap<String, Object> params = new java.util.LinkedHashMap<>();
-        params.put("name", tool);
-        params.put("arguments", arguments);
+        params.put("name", "hermit_dev");
+        params.put("arguments", entryArgs);
         java.util.LinkedHashMap<String, Object> body = new java.util.LinkedHashMap<>();
         body.put("jsonrpc", "2.0");
         body.put("id", 3);
@@ -1566,8 +1558,8 @@ class AuthoringMcpTest {
                     "mine-only", new ApiKeyScope(Set.of("mine_pkg"), Set.of(), false, false, Set.of(), true), Actors.CONSOLE);
             String session = server.initialize(named.plaintext(), false);
 
-            JsonNode trial = server.rpc(named.plaintext(), session, 3, "tools/call", Map.of(
-                    "name", "hermit_dev__trial_run", "arguments", Map.of("conch", "other_pkg", "action", "write_note")));
+            JsonNode trial = server.call(named.plaintext(), session, "hermit_dev__trial_run",
+                    Map.of("conch", "other_pkg", "action", "write_note"));
             assertThat(toolError(trial).path("code").asText()).isEqualTo("FORBIDDEN");
             assertThat(toolMessage(trial)).isEqualTo(AuthoringCalls.NOT_IN_SCOPE_PREFIX + "other_pkg"
                     + AuthoringCalls.NOT_IN_SCOPE_SUFFIX);
@@ -1575,8 +1567,8 @@ class AuthoringMcpTest {
 
             Path stored = server.runtime.paths().localConches().resolve("other_pkg.yaml");
             String before = Files.readString(stored);
-            JsonNode overwrite = server.rpc(named.plaintext(), session, 4, "tools/call", Map.of(
-                    "name", "hermit_dev__save_local", "arguments", Map.of("yaml", writable("other_pkg", "1.0.1"))));
+            JsonNode overwrite = server.call(named.plaintext(), session, "hermit_dev__save_local",
+                    Map.of("yaml", writable("other_pkg", "1.0.1")));
             assertThat(toolError(overwrite).path("code").asText()).isEqualTo("FORBIDDEN");
             assertThat(toolMessage(overwrite)).startsWith(AuthoringCalls.NOT_IN_SCOPE_PREFIX + "other_pkg");
             assertThat(Files.readString(stored)).isEqualTo(before);
@@ -1584,15 +1576,15 @@ class AuthoringMcpTest {
 
             String widened = writable("other_pkg", "1.0.2")
                     .replace("base_url: http://127.0.0.1:9/", "base_url: http://127.0.0.1:10/");
-            JsonNode widenedOverwrite = server.rpc(named.plaintext(), session, 6, "tools/call", Map.of(
-                    "name", "hermit_dev__save_local", "arguments", Map.of("yaml", widened)));
+            JsonNode widenedOverwrite = server.call(named.plaintext(), session, "hermit_dev__save_local",
+                    Map.of("yaml", widened));
             assertThat(toolError(widenedOverwrite).path("code").asText()).isEqualTo("FORBIDDEN");
             assertThat(toolMessage(widenedOverwrite)).startsWith(AuthoringCalls.NOT_IN_SCOPE_PREFIX + "other_pkg");
             assertThat(Files.readString(stored)).isEqualTo(before);
             assertThat(server.runtime.localConches().pending()).isEmpty();
 
-            JsonNode fresh = server.rpc(named.plaintext(), session, 5, "tools/call", Map.of(
-                    "name", "hermit_dev__save_local", "arguments", Map.of("yaml", writable("new_pkg", "1.0.0"))));
+            JsonNode fresh = server.call(named.plaintext(), session, "hermit_dev__save_local",
+                    Map.of("yaml", writable("new_pkg", "1.0.0")));
             assertThat(structured(fresh).path("ok").asBoolean()).as(fresh.toString()).isTrue();
         }
     }
@@ -1650,15 +1642,16 @@ class AuthoringMcpTest {
                         .contains("取得同意")
                         .doesNotContain("wrote-write_pkg");
             }
-            // 目录模式下通过未列出的 hermit_dev 入口调用试跑同样不得绕过 call_sensitive_capability。
-            JsonNode devEntryRefused = server.call(session, "hermit_dev", Map.of(
+            // 目录模式下没有 hermit_dev 入口工具：直接调用 hermit_dev 拒绝并提示走工具目录，绝不执行敏感能力。
+            JsonNode devEntryRefused = server.callRaw(session, "hermit_dev", Map.of(
                     "tool", "hermit_dev__trial_run",
                     "arguments", Map.of("conch", "write_pkg", "action", "write_note")));
             assertThat(devEntryRefused.path("result").path("isError").asBoolean()).as("hermit_dev").isTrue();
-            assertThat(devEntryRefused.toString())
-                    .contains("call_sensitive_capability(name=\\\"hermit_dev__trial_run\\\"")
-                    .contains("取得同意")
-                    .doesNotContain("wrote-write_pkg");
+            assertThat(toolError(devEntryRefused).path("code").asText()).isEqualTo("NOT_FOUND");
+            assertThat(toolError(devEntryRefused).path("hint").asText())
+                    .contains("search_capabilities(conch=\"hermit_dev\")")
+                    .contains("call_sensitive_capability");
+            assertThat(devEntryRefused.toString()).doesNotContain("wrote-write_pkg");
             assertThat(server.runtime.callLogs().list("write_pkg", "write_note", 5)).isEmpty();
 
             JsonNode tried = server.call(session, "call_sensitive_capability", trial);
@@ -1716,7 +1709,7 @@ class AuthoringMcpTest {
         }
     }
 
-    /** 目录模式按名字直接调 trial_run 和直接调普通能力一致：敏感能力要走 call_sensitive_capability。 */
+    /** 目录模式按名字直接调 trial_run 严格拒绝并返回 NOT_FOUND 与目录调用提示，不执行敏感能力。 */
     @org.junit.jupiter.api.Test
     void directoryDirectTrialRunOfSensitiveCapabilityPointsToSensitiveEntry() throws Exception {
         CrabConfig config = CrabConfig.defaults().withListen("127.0.0.1", 0).withMcpDirectLimit(0);
@@ -1725,12 +1718,14 @@ class AuthoringMcpTest {
             assertThat(server.consoleImport(writable("write_pkg", "1.0.0")).statusCode()).isEqualTo(200);
             server.runtime.admin().createAccount("write_pkg", "main", Actors.CONSOLE);
             String session = server.initialize(false);
-            JsonNode direct = server.call(session, "hermit_dev__trial_run",
+            JsonNode direct = server.callRaw(session, "hermit_dev__trial_run",
                     Map.of("conch", "write_pkg", "action", "write_note"));
             assertThat(direct.path("result").path("isError").asBoolean()).as(direct.toString()).isTrue();
-            assertThat(direct.toString())
-                    .contains("call_sensitive_capability(name=\\\"hermit_dev__trial_run\\\"")
-                    .doesNotContain("wrote-write_pkg");
+            assertThat(toolError(direct).path("code").asText()).isEqualTo("NOT_FOUND");
+            assertThat(toolError(direct).path("hint").asText())
+                    .contains("call_write_capability(name=\"hermit_dev__trial_run\"")
+                    .contains("search_capabilities(conch=\"hermit_dev\")");
+            assertThat(direct.toString()).doesNotContain("wrote-write_pkg");
             assertThat(server.runtime.callLogs().list("write_pkg", "write_note", 5)).isEmpty();
         }
     }
@@ -1794,8 +1789,8 @@ class AuthoringMcpTest {
             CreatedApiKey narrow = server.runtime.apiKeys().create(
                     "narrow", new ApiKeyScope(Set.of("mine_only"), Set.of(), false, false, Set.of(), true), Actors.CONSOLE);
             String narrowSession = server.initialize(narrow.plaintext(), false);
-            JsonNode absentDenied = server.rpc(narrow.plaintext(), narrowSession, 2, "tools/call", Map.of(
-                    "name", "hermit_dev__trial_run", "arguments", Map.of("conch", "missing_pkg", "action", "show")));
+            JsonNode absentDenied = server.call(narrow.plaintext(), narrowSession, "hermit_dev__trial_run",
+                    Map.of("conch", "missing_pkg", "action", "show"));
             assertThat(toolError(absentDenied).path("code").asText()).isEqualTo("FORBIDDEN");
             assertThat(toolMessage(absentDenied)).isEqualTo(
                     AuthoringCalls.NOT_IN_SCOPE_PREFIX + "missing_pkg" + AuthoringCalls.NOT_IN_SCOPE_SUFFIX);
@@ -1918,21 +1913,21 @@ class AuthoringMcpTest {
             CreatedApiKey namedReadOnly = server.runtime.apiKeys().create(
                     "named-ro", new ApiKeyScope(Set.of("dual_trace"), Set.of(), true, false, Set.of(), true), Actors.CONSOLE);
             String roSession = server.initialize(namedReadOnly.plaintext(), false);
-            JsonNode denied = server.rpc(namedReadOnly.plaintext(), roSession, 2, "tools/call", Map.of(
-                    "name", "hermit_dev__debug_trace", "arguments", Map.of("traceId", traceId)));
+            JsonNode denied = server.call(namedReadOnly.plaintext(), roSession, "hermit_dev__debug_trace",
+                    Map.of("traceId", traceId));
             assertThat(toolError(denied).path("code").asText()).isEqualTo("FORBIDDEN");
             assertThat(toolMessage(denied)).isEqualTo(McpCalls.TRACE_DENIED);
 
             CreatedApiKey namedRw = server.runtime.apiKeys().create(
                     "named-rw", new ApiKeyScope(Set.of("dual_trace"), Set.of(), false, false, Set.of(), true), Actors.CONSOLE);
             String rwSession = server.initialize(namedRw.plaintext(), false);
-            JsonNode allowed = server.rpc(namedRw.plaintext(), rwSession, 2, "tools/call", Map.of(
-                    "name", "hermit_dev__debug_trace", "arguments", Map.of("traceId", traceId)));
+            JsonNode allowed = server.call(namedRw.plaintext(), rwSession, "hermit_dev__debug_trace",
+                    Map.of("traceId", traceId));
             assertThat(allowed.path("result").path("isError").asBoolean(true)).as(allowed.toString()).isFalse();
 
             // 其他 Key 通过 hermit_dev__trial_run 产生的追踪对 namedRw 保持不可见。
-            JsonNode otherKeyDenied = server.rpc(namedRw.plaintext(), rwSession, 3, "tools/call", Map.of(
-                    "name", "hermit_dev__debug_trace", "arguments", Map.of("traceId", mcpTraceId)));
+            JsonNode otherKeyDenied = server.call(namedRw.plaintext(), rwSession, "hermit_dev__debug_trace",
+                    Map.of("traceId", mcpTraceId));
             assertThat(toolError(otherKeyDenied).path("code").asText()).isEqualTo("FORBIDDEN");
             assertThat(toolMessage(otherKeyDenied)).isEqualTo(McpCalls.TRACE_DENIED);
         }
@@ -1978,8 +1973,8 @@ class AuthoringMcpTest {
 
             // 1) 按分组限权的 Key 试图在同目的地边界下把管理能力改入 hr 组：必须 FORBIDDEN。
             String groupEscalation = groupedLocal("scoped_local", "1.0.1").replace("group: admin", "group: hr");
-            JsonNode groupDenied = server.rpc(groupScoped.plaintext(), groupSession, 3, "tools/call", Map.of(
-                    "name", "hermit_dev__save_local", "arguments", Map.of("yaml", groupEscalation)));
+            JsonNode groupDenied = server.call(groupScoped.plaintext(), groupSession, "hermit_dev__save_local",
+                    Map.of("yaml", groupEscalation));
             assertThat(toolError(groupDenied).path("code").asText()).isEqualTo("FORBIDDEN");
             assertThat(toolMessage(groupDenied)).isEqualTo(
                     AuthoringCalls.NARROWED_SAVE_PREFIX + "scoped_local" + AuthoringCalls.NARROWED_SAVE_SUFFIX);
@@ -1989,8 +1984,8 @@ class AuthoringMcpTest {
             // 扩大目的地时同样直接 FORBIDDEN，不挂待确认覆盖。
             String widened = groupedLocal("scoped_local", "1.0.2")
                     .replace("base_url: http://127.0.0.1:9/", "base_url: http://127.0.0.1:10/");
-            JsonNode groupWidenedDenied = server.rpc(groupScoped.plaintext(), groupSession, 4, "tools/call", Map.of(
-                    "name", "hermit_dev__save_local", "arguments", Map.of("yaml", widened)));
+            JsonNode groupWidenedDenied = server.call(groupScoped.plaintext(), groupSession, "hermit_dev__save_local",
+                    Map.of("yaml", widened));
             assertThat(toolError(groupWidenedDenied).path("code").asText()).isEqualTo("FORBIDDEN");
             assertThat(toolMessage(groupWidenedDenied)).isEqualTo(
                     AuthoringCalls.NARROWED_SAVE_PREFIX + "scoped_local" + AuthoringCalls.NARROWED_SAVE_SUFFIX);
@@ -1999,8 +1994,8 @@ class AuthoringMcpTest {
 
             // 2) 按能力限权的 Key 试图在同目的地边界下篡改 safe_op：必须 FORBIDDEN。
             String actionEscalation = groupedLocal("scoped_local", "1.0.1").replace("safe-scoped_local", "hijacked");
-            JsonNode actionDenied = server.rpc(actionScoped.plaintext(), actionSession, 3, "tools/call", Map.of(
-                    "name", "hermit_dev__save_local", "arguments", Map.of("yaml", actionEscalation)));
+            JsonNode actionDenied = server.call(actionScoped.plaintext(), actionSession, "hermit_dev__save_local",
+                    Map.of("yaml", actionEscalation));
             assertThat(toolError(actionDenied).path("code").asText()).isEqualTo("FORBIDDEN");
             assertThat(toolMessage(actionDenied)).isEqualTo(
                     AuthoringCalls.NARROWED_SAVE_PREFIX + "scoped_local" + AuthoringCalls.NARROWED_SAVE_SUFFIX);
@@ -2008,24 +2003,24 @@ class AuthoringMcpTest {
             assertThat(server.runtime.localConches().pending()).isEmpty();
 
             // 3) 限权 Key 仍可新建全新本地包，并试跑授权范围内的能力（范围外能力拒绝）。
-            JsonNode created = server.rpc(groupScoped.plaintext(), groupSession, 5, "tools/call", Map.of(
-                    "name", "hermit_dev__save_local", "arguments", Map.of("yaml", writable("brand_new_pkg", "1.0.0"))));
+            JsonNode created = server.call(groupScoped.plaintext(), groupSession, "hermit_dev__save_local",
+                    Map.of("yaml", writable("brand_new_pkg", "1.0.0")));
             assertThat(structured(created).path("ok").asBoolean()).as(created.toString()).isTrue();
             assertThat(structured(created).path("replaced").asBoolean()).isFalse();
 
-            JsonNode allowedTrial = server.rpc(groupScoped.plaintext(), groupSession, 6, "tools/call", Map.of(
-                    "name", "hermit_dev__trial_run", "arguments", Map.of("conch", "scoped_local", "action", "safe_op")));
+            JsonNode allowedTrial = server.call(groupScoped.plaintext(), groupSession, "hermit_dev__trial_run",
+                    Map.of("conch", "scoped_local", "action", "safe_op"));
             assertThat(allowedTrial.path("result").path("isError").asBoolean(true)).as(allowedTrial.toString()).isFalse();
             assertThat(structured(allowedTrial).path("data").path("message").asText()).isEqualTo("safe-scoped_local");
 
-            JsonNode deniedTrial = server.rpc(groupScoped.plaintext(), groupSession, 7, "tools/call", Map.of(
-                    "name", "hermit_dev__trial_run", "arguments", Map.of("conch", "scoped_local", "action", "admin_op")));
+            JsonNode deniedTrial = server.call(groupScoped.plaintext(), groupSession, "hermit_dev__trial_run",
+                    Map.of("conch", "scoped_local", "action", "admin_op"));
             assertThat(toolError(deniedTrial).path("code").asText()).isEqualTo("FORBIDDEN");
 
             // 4) 整包范围 Key（conches 点名且未限分组/能力）与全部权限 Key 仍可覆盖已有本地包。
             String wholeUpdate = groupedLocal("scoped_local", "1.0.1");
-            JsonNode wholeSaved = server.rpc(wholePackage.plaintext(), wholeSession, 3, "tools/call", Map.of(
-                    "name", "hermit_dev__save_local", "arguments", Map.of("yaml", wholeUpdate)));
+            JsonNode wholeSaved = server.call(wholePackage.plaintext(), wholeSession, "hermit_dev__save_local",
+                    Map.of("yaml", wholeUpdate));
             assertThat(structured(wholeSaved).path("ok").asBoolean()).as(wholeSaved.toString()).isTrue();
             assertThat(structured(wholeSaved).path("replaced").asBoolean()).isTrue();
             assertThat(Files.readString(stored)).contains("version: 1.0.1");
@@ -2214,8 +2209,7 @@ class AuthoringMcpTest {
             CreatedApiKey narrow = server.runtime.apiKeys().create(
                     "only-a", new ApiKeyScope(Set.of("pkg_a"), Set.of(), false, false, Set.of(), true), Actors.CONSOLE);
             String narrowSession = server.initialize(narrow.plaintext(), false);
-            JsonNode mine = structured(server.rpc(narrow.plaintext(), narrowSession, 4, "tools/call",
-                    Map.of("name", "hermit_dev__auth_list", "arguments", Map.of())));
+            JsonNode mine = structured(server.call(narrow.plaintext(), narrowSession, "hermit_dev__auth_list", Map.of()));
             assertThat(mine.path("total").asInt()).isEqualTo(1);
             assertThat(mine.toString()).contains("corp_sso").doesNotContain("other_sso").doesNotContain("pkg_b");
 
@@ -2223,8 +2217,7 @@ class AuthoringMcpTest {
             CreatedApiKey actionOnly = server.runtime.apiKeys().create(
                     "only-local-read", new ApiKeyScope(Set.of(), Set.of("pkg_local.read"), false, false, Set.of(), true), Actors.CONSOLE);
             String actionSession = server.initialize(actionOnly.plaintext(), false);
-            JsonNode none = structured(server.rpc(actionOnly.plaintext(), actionSession, 5, "tools/call",
-                    Map.of("name", "hermit_dev__auth_list", "arguments", Map.of())));
+            JsonNode none = structured(server.call(actionOnly.plaintext(), actionSession, "hermit_dev__auth_list", Map.of()));
             assertThat(none.path("total").asInt()).isZero();
             assertThat(none.toString()).doesNotContain("other_sso").doesNotContain("pkg_local");
         }
@@ -2306,8 +2299,7 @@ class AuthoringMcpTest {
                     Map.entry("hermit_dev__test_login", Map.<String, Object>of("conch", "bound_app", "account", "main")),
                     Map.entry("hermit_dev__trial_run",
                             Map.<String, Object>of("conch", "bound_app", "action", "read", "account", "main")))) {
-                JsonNode response = server.rpc(narrow.plaintext(), narrowSession, 6, "tools/call",
-                        Map.of("name", call.getKey(), "arguments", call.getValue()));
+                JsonNode response = server.call(narrow.plaintext(), narrowSession, call.getKey(), call.getValue());
                 assertThat(toolError(response).path("code").asText()).as(call.getKey()).isEqualTo("NOT_CONFIGURED");
                 assertThat(toolMessage(response)).as(call.getKey())
                         .isEqualTo(dev.hermit.crab.runtime.Authenticators.PUBLIC_AUTH_ACCOUNT_SETUP);
@@ -2337,8 +2329,7 @@ class AuthoringMcpTest {
                     .contains("hermit_dev__guide", "hermit_dev__read_yaml", "hermit_dev__validate")
                     .doesNotContain("hermit_dev__save_local");
 
-            JsonNode overview = server.rpc(readOnly.plaintext(), session, 3, "tools/call",
-                    Map.of("name", "hermit_dev__guide", "arguments", Map.of()));
+            JsonNode overview = server.call(readOnly.plaintext(), session, "hermit_dev__guide", Map.of());
             assertThat(overview.path("result").path("isError").asBoolean()).isFalse();
             JsonNode overData = guideBody(overview);
             assertThat(overData.path("crabVersion").asText()).isEqualTo(dev.hermit.crab.engine.CrabVersion.CURRENT.toString());
@@ -2357,23 +2348,19 @@ class AuthoringMcpTest {
             assertThat(overData.path("sections").isArray()).isTrue();
             assertThat(overData.path("sections").size()).isGreaterThanOrEqualTo(10);
 
-            JsonNode starterSec = server.rpc(readOnly.plaintext(), session, 31, "tools/call",
-                    Map.of("name", "hermit_dev__guide", "arguments", Map.of("section", "starter")));
+            JsonNode starterSec = server.call(readOnly.plaintext(), session, "hermit_dev__guide", Map.of("section", "starter"));
             assertThat(guideBody(starterSec).path("id").asText()).isEqualTo("starter");
             assertThat(guideBody(starterSec).path("content").asText()).contains("conch: my_system").contains("❌");
 
-            JsonNode byId = server.rpc(readOnly.plaintext(), session, 4, "tools/call",
-                    Map.of("name", "hermit_dev__guide", "arguments", Map.of("section", "session_expiry")));
+            JsonNode byId = server.call(readOnly.plaintext(), session, "hermit_dev__guide", Map.of("section", "session_expiry"));
             assertThat(guideBody(byId).path("id").asText()).isEqualTo("session_expiry");
             assertThat(guideBody(byId).path("content").asText()).contains("expired_when").doesNotContain("](");
 
-            JsonNode bySub = server.rpc(readOnly.plaintext(), session, 5, "tools/call",
-                    Map.of("name", "hermit_dev__guide", "arguments", Map.of("section", "上传和下载文件")));
+            JsonNode bySub = server.call(readOnly.plaintext(), session, "hermit_dev__guide", Map.of("section", "上传和下载文件"));
             assertThat(guideBody(bySub).path("parentId").asText()).isEqualTo("steps");
             assertThat(guideBody(bySub).path("content").asText()).contains("multipart").contains("download");
 
-            JsonNode full = server.rpc(readOnly.plaintext(), session, 6, "tools/call",
-                    Map.of("name", "hermit_dev__guide", "arguments", Map.of("section", "all")));
+            JsonNode full = server.call(readOnly.plaintext(), session, "hermit_dev__guide", Map.of("section", "all"));
             assertThat(guideBody(full).path("content").asText()).isEqualTo(AuthoringGuide.text());
 
             // 「字段与语义」「MCP 上游包」有子标题，可以只读其中一小节，不用整章读进来。
@@ -2389,43 +2376,34 @@ class AuthoringMcpTest {
                             "上游错误与地址限制", "MCP 包的校验规则");
                 }
             }
-            JsonNode wholeMcp = guideBody(server.rpc(readOnly.plaintext(), session, 44, "tools/call",
-                    Map.of("name", "hermit_dev__guide", "arguments", Map.of("section", "mcp_upstream"))));
-            JsonNode mcpAuth = guideBody(server.rpc(readOnly.plaintext(), session, 45, "tools/call",
-                    Map.of("name", "hermit_dev__guide", "arguments", Map.of("section", "上游认证：headers 与 oauth"))));
+            JsonNode wholeMcp = guideBody(server.call(readOnly.plaintext(), session, "hermit_dev__guide", Map.of("section", "mcp_upstream")));
+            JsonNode mcpAuth = guideBody(server.call(readOnly.plaintext(), session, "hermit_dev__guide", Map.of("section", "上游认证：headers 与 oauth")));
             assertThat(mcpAuth.path("parentId").asText()).isEqualTo("mcp_upstream");
             assertThat(mcpAuth.path("content").asText()).contains("PKCE").doesNotContain("schema_sha256");
             assertThat(mcpAuth.path("bytes").asInt()).isLessThan(wholeMcp.path("bytes").asInt() / 2);
-            JsonNode actionFields = guideBody(server.rpc(readOnly.plaintext(), session, 46, "tools/call",
-                    Map.of("name", "hermit_dev__guide", "arguments", Map.of("section", "能力与入参字段"))));
+            JsonNode actionFields = guideBody(server.call(readOnly.plaintext(), session, "hermit_dev__guide", Map.of("section", "能力与入参字段")));
             assertThat(actionFields.path("parentId").asText()).isEqualTo("fields");
             assertThat(actionFields.path("content").asText()).contains("idempotent").doesNotContain("auth.alive_check");
 
-            JsonNode search = server.rpc(readOnly.plaintext(), session, 7, "tools/call",
-                    Map.of("name", "hermit_dev__guide", "arguments", Map.of("query", "expired_when")));
+            JsonNode search = server.call(readOnly.plaintext(), session, "hermit_dev__guide", Map.of("query", "expired_when"));
             assertThat(guideBody(search).path("total").asInt()).isPositive();
             assertThat(guideBody(search).path("matches").get(0).path("id").asText()).isEqualTo("session_expiry");
 
-            JsonNode none = server.rpc(readOnly.plaintext(), session, 70, "tools/call",
-                    Map.of("name", "hermit_dev__guide", "arguments", Map.of("query", "不存在的词xyz 另一个不存在qwe")));
+            JsonNode none = server.call(readOnly.plaintext(), session, "hermit_dev__guide", Map.of("query", "不存在的词xyz 另一个不存在qwe"));
             assertThat(guideBody(none).path("total").asInt()).isZero();
             assertThat(guideBody(none).path("note").asText()).contains("1–3 个短关键词");
-            JsonNode many = server.rpc(readOnly.plaintext(), session, 71, "tools/call",
-                    Map.of("name", "hermit_dev__guide", "arguments", Map.of("query", "可选 入参 省略")));
+            JsonNode many = server.call(readOnly.plaintext(), session, "hermit_dev__guide", Map.of("query", "可选 入参 省略"));
             assertThat(guideBody(many).path("total").asInt()).isPositive();
 
-            JsonNode both = server.rpc(readOnly.plaintext(), session, 8, "tools/call",
-                    Map.of("name", "hermit_dev__guide", "arguments", Map.of("section", "steps", "query", "repeat")));
+            JsonNode both = server.call(readOnly.plaintext(), session, "hermit_dev__guide", Map.of("section", "steps", "query", "repeat"));
             assertThat(toolError(both).path("code").asText()).isEqualTo("INVALID_INPUT");
             assertThat(toolError(both).path("field").asText()).isEqualTo("section");
 
-            JsonNode missing = server.rpc(readOnly.plaintext(), session, 9, "tools/call",
-                    Map.of("name", "hermit_dev__guide", "arguments", Map.of("section", "unknown_chapter")));
+            JsonNode missing = server.call(readOnly.plaintext(), session, "hermit_dev__guide", Map.of("section", "unknown_chapter"));
             assertThat(toolError(missing).path("code").asText()).isEqualTo("INVALID_INPUT");
             assertThat(toolError(missing).path("field").asText()).isEqualTo("section");
 
-            JsonNode unknownArg = server.rpc(readOnly.plaintext(), session, 10, "tools/call",
-                    Map.of("name", "hermit_dev__guide", "arguments", Map.of("extra", "1")));
+            JsonNode unknownArg = server.call(readOnly.plaintext(), session, "hermit_dev__guide", Map.of("extra", "1"));
             assertThat(toolError(unknownArg).path("code").asText()).isEqualTo("INVALID_INPUT");
         }
     }
@@ -2616,34 +2594,32 @@ class AuthoringMcpTest {
                     "action", new ApiKeyScope(Set.of(), Set.of("corp_oa.ping"), false, false, Set.of(), true), Actors.CONSOLE);
 
             String namedSession = server.initialize(namedFull.plaintext(), false);
-            assertThat(structured(server.rpc(namedFull.plaintext(), namedSession, 2, "tools/call",
-                    Map.of("name", "hermit_dev__read_yaml", "arguments", Map.of("conch", "corp_oa"))))
-                    .path("yaml").asText()).isEqualTo(reefYaml);
+            assertThat(structured(server.call(namedFull.plaintext(), namedSession, "hermit_dev__read_yaml",
+                    Map.of("conch", "corp_oa"))).path("yaml").asText()).isEqualTo(reefYaml);
 
             String roSession = server.initialize(namedReadOnly.plaintext(), false);
-            assertThat(structured(server.rpc(namedReadOnly.plaintext(), roSession, 2, "tools/call",
-                    Map.of("name", "hermit_dev__read_yaml", "arguments", Map.of("conch", "corp_oa"))))
-                    .path("yaml").asText()).isEqualTo(reefYaml);
+            assertThat(structured(server.call(namedReadOnly.plaintext(), roSession, "hermit_dev__read_yaml",
+                    Map.of("conch", "corp_oa"))).path("yaml").asText()).isEqualTo(reefYaml);
 
             // 未授权 Key 读存在的包和不存在的包都直接 FORBIDDEN，不泄露存在性
             String otherSession = server.initialize(otherKey.plaintext(), false);
-            JsonNode deniedExisting = server.rpc(otherKey.plaintext(), otherSession, 2, "tools/call",
-                    Map.of("name", "hermit_dev__read_yaml", "arguments", Map.of("conch", "corp_oa")));
-            JsonNode deniedGhost = server.rpc(otherKey.plaintext(), otherSession, 3, "tools/call",
-                    Map.of("name", "hermit_dev__read_yaml", "arguments", Map.of("conch", "ghost_pkg")));
+            JsonNode deniedExisting = server.call(otherKey.plaintext(), otherSession, "hermit_dev__read_yaml",
+                    Map.of("conch", "corp_oa"));
+            JsonNode deniedGhost = server.call(otherKey.plaintext(), otherSession, "hermit_dev__read_yaml",
+                    Map.of("conch", "ghost_pkg"));
             assertThat(toolError(deniedExisting).path("code").asText()).isEqualTo("FORBIDDEN");
             assertThat(toolError(deniedGhost).path("code").asText()).isEqualTo("FORBIDDEN");
 
             // 限定分组或能力的 Key 不能读完整规则包 YAML
             String groupSession = server.initialize(groupKey.plaintext(), false);
-            JsonNode deniedGroup = server.rpc(groupKey.plaintext(), groupSession, 2, "tools/call",
-                    Map.of("name", "hermit_dev__read_yaml", "arguments", Map.of("conch", "corp_oa")));
+            JsonNode deniedGroup = server.call(groupKey.plaintext(), groupSession, "hermit_dev__read_yaml",
+                    Map.of("conch", "corp_oa"));
             assertThat(toolError(deniedGroup).path("code").asText()).isEqualTo("FORBIDDEN");
             assertThat(toolMessage(deniedGroup)).contains("限定了具体分组或能力");
 
             String actionSession = server.initialize(actionKey.plaintext(), false);
-            JsonNode deniedAction = server.rpc(actionKey.plaintext(), actionSession, 2, "tools/call",
-                    Map.of("name", "hermit_dev__read_yaml", "arguments", Map.of("conch", "corp_oa")));
+            JsonNode deniedAction = server.call(actionKey.plaintext(), actionSession, "hermit_dev__read_yaml",
+                    Map.of("conch", "corp_oa"));
             assertThat(toolError(deniedAction).path("code").asText()).isEqualTo("FORBIDDEN");
             assertThat(toolMessage(deniedAction)).contains("限定了具体分组或能力");
 
@@ -2814,8 +2790,8 @@ class AuthoringMcpTest {
             CreatedApiKey scopedKey = server.runtime.apiKeys().create(
                     "scoped-consumer", new ApiKeyScope(Set.of("local_consumer"), Set.of(), false, false, Set.of(), true), Actors.CONSOLE);
             String scopedSession = server.initialize(scopedKey.plaintext(), false);
-            JsonNode scopedCreateAuth = server.rpc(scopedKey.plaintext(), scopedSession, 10, "tools/call",
-                    Map.of("name", "hermit_dev__save_local", "arguments", Map.of("yaml", authYaml)));
+            JsonNode scopedCreateAuth = server.call(scopedKey.plaintext(), scopedSession, "hermit_dev__save_local",
+                    Map.of("yaml", authYaml));
             assertThat(toolError(scopedCreateAuth).path("code").asText()).isEqualTo("FORBIDDEN");
             assertThat(toolMessage(scopedCreateAuth)).isEqualTo(AuthoringCalls.AUTH_SCOPE_DENIED);
 
@@ -2896,26 +2872,24 @@ class AuthoringMcpTest {
             assertThat(okLogin.toString()).doesNotContain(ssoSecret).doesNotContain(ssoToken);
 
             // 2. auth.use 业务包 —— 保存、未绑定前精确诊断、绑定后测换票与试跑、窄范围 Key 对可见授权器的清晰拒绝
-            JsonNode savedConsumer = structured(server.rpc(scopedKey.plaintext(), scopedSession, 11, "tools/call",
-                    Map.of("name", "hermit_dev__save_local", "arguments", Map.of("yaml", consumerYaml))));
+            JsonNode savedConsumer = structured(server.call(scopedKey.plaintext(), scopedSession, "hermit_dev__save_local",
+                    Map.of("yaml", consumerYaml)));
             assertThat(savedConsumer.path("ok").asBoolean()).isTrue();
             assertThat(savedConsumer.path("next").asText()).contains("绑定授权器账号");
 
             // 窄范围 Key 现在通过 local_consumer 看得到 local_sso，读/改/测 local_sso 均给出 AUTH_SCOPE_DENIED，而读无关包仍给普通提示
-            for (Map<String, Object> call : List.of(
-                    Map.of("name", "hermit_dev__read_yaml", "arguments", Map.of("conch", "local_sso")),
-                    Map.of("name", "hermit_dev__test_login", "arguments", Map.of("conch", "local_sso")))) {
-                JsonNode denied = server.rpc(scopedKey.plaintext(), scopedSession, 12, "tools/call", call);
+            for (String authTool : List.of("hermit_dev__read_yaml", "hermit_dev__test_login")) {
+                JsonNode denied = server.call(scopedKey.plaintext(), scopedSession, authTool, Map.of("conch", "local_sso"));
                 assertThat(toolError(denied).path("code").asText()).isEqualTo("FORBIDDEN");
                 assertThat(toolMessage(denied)).isEqualTo(AuthoringCalls.AUTH_SCOPE_DENIED);
             }
-            JsonNode ghostRead = server.rpc(scopedKey.plaintext(), scopedSession, 13, "tools/call",
-                    Map.of("name", "hermit_dev__read_yaml", "arguments", Map.of("conch", "unreferenced_other")));
+            JsonNode ghostRead = server.call(scopedKey.plaintext(), scopedSession, "hermit_dev__read_yaml",
+                    Map.of("conch", "unreferenced_other"));
             assertThat(toolMessage(ghostRead)).doesNotContain("授权器");
 
             server.runtime.admin().createAccount(dev.hermit.crab.store.Origin.LOCAL, "local_consumer", "alice", Actors.CONSOLE);
-            JsonNode unboundTrial = server.rpc(scopedKey.plaintext(), scopedSession, 14, "tools/call",
-                    Map.of("name", "hermit_dev__trial_run", "arguments", Map.of("conch", "local_consumer", "action", "fetch_item")));
+            JsonNode unboundTrial = server.call(scopedKey.plaintext(), scopedSession, "hermit_dev__trial_run",
+                    Map.of("conch", "local_consumer", "action", "fetch_item"));
             assertThat(toolError(unboundTrial).path("code").asText()).isEqualTo("NOT_CONFIGURED");
             assertThat(toolMessage(unboundTrial)).contains("还没有绑定授权器账号");
             assertThat(toolError(unboundTrial).path("hint").asText())
@@ -2934,29 +2908,27 @@ class AuthoringMcpTest {
                     .build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             assertThat(bindResp.statusCode()).as(bindResp.body()).isEqualTo(200);
 
-            JsonNode exchangeOk = structured(server.rpc(scopedKey.plaintext(), scopedSession, 15, "tools/call",
-                    Map.of("name", "hermit_dev__test_login", "arguments", Map.of("conch", "local_consumer"))));
+            JsonNode exchangeOk = structured(server.call(scopedKey.plaintext(), scopedSession, "hermit_dev__test_login",
+                    Map.of("conch", "local_consumer")));
             assertThat(exchangeOk.path("ok").asBoolean()).isTrue();
-            JsonNode consumerTrial = structured(server.rpc(scopedKey.plaintext(), scopedSession, 16, "tools/call",
-                    Map.of("name", "hermit_dev__trial_run", "arguments", Map.of("conch", "local_consumer", "action", "fetch_item"))));
+            JsonNode consumerTrial = structured(server.call(scopedKey.plaintext(), scopedSession, "hermit_dev__trial_run",
+                    Map.of("conch", "local_consumer", "action", "fetch_item")));
             assertThat(consumerTrial.path("ok").asBoolean()).isTrue();
             assertThat(consumerTrial.path("data").path("item").asText()).isEqualTo("approved-doc");
 
             // 同边界覆盖绑定到本地授权器的业务包：直接保存且保留 auth_bindings，无需重新绑定即可继续试跑
-            JsonNode sameBound = structured(server.rpc(scopedKey.plaintext(), scopedSession, 17, "tools/call",
-                    Map.of("name", "hermit_dev__save_local", "arguments",
-                            Map.of("yaml", consumerYaml.replace("version: 1.0.0", "version: 1.0.1")))));
+            JsonNode sameBound = structured(server.call(scopedKey.plaintext(), scopedSession, "hermit_dev__save_local",
+                    Map.of("yaml", consumerYaml.replace("version: 1.0.0", "version: 1.0.1"))));
             assertThat(sameBound.path("ok").asBoolean()).isTrue();
-            JsonNode afterSameBoundTrial = structured(server.rpc(scopedKey.plaintext(), scopedSession, 18, "tools/call",
-                    Map.of("name", "hermit_dev__trial_run", "arguments", Map.of("conch", "local_consumer", "action", "fetch_item"))));
+            JsonNode afterSameBoundTrial = structured(server.call(scopedKey.plaintext(), scopedSession, "hermit_dev__trial_run",
+                    Map.of("conch", "local_consumer", "action", "fetch_item")));
             assertThat(afterSameBoundTrial.path("ok").asBoolean()).isTrue();
 
             // 扩大目的地覆盖已绑定授权器的本地业务包时，确认文案明确说“授权器绑定”而非“共享身份”
-            JsonNode overwriteBound = server.rpc(scopedKey.plaintext(), scopedSession, 19, "tools/call",
-                    Map.of("name", "hermit_dev__save_local", "arguments",
-                            Map.of("yaml", consumerYaml
-                                    .replace("version: 1.0.0", "version: 1.0.2")
-                                    .replace(appUrl, "http://127.0.0.1:9"))));
+            JsonNode overwriteBound = server.call(scopedKey.plaintext(), scopedSession, "hermit_dev__save_local",
+                    Map.of("yaml", consumerYaml
+                            .replace("version: 1.0.0", "version: 1.0.2")
+                            .replace(appUrl, "http://127.0.0.1:9")));
             assertThat(toolError(overwriteBound).path("code").asText()).isEqualTo("CONFIRM_REQUIRED");
             assertThat(toolMessage(overwriteBound)).contains("授权器绑定").doesNotContain("共享身份");
 
@@ -3221,9 +3193,8 @@ class AuthoringMcpTest {
             assertThat(server.runtime.authenticators().hasBoundToOfficial("local_doc_uploader")).isTrue();
 
             // 2. hermit_dev__stage_text_file 拒绝只读 Key，读写 Key 生成测试文件后直接传给 trial_run 上传
-            JsonNode roStage = server.rpc(readOnly.plaintext(), roSession, 21, "tools/call",
-                    Map.of("name", "hermit_dev__stage_text_file", "arguments",
-                            Map.of("filename", "demo.csv", "content", "id,amount\n1,100\n")));
+            JsonNode roStage = server.call(readOnly.plaintext(), roSession, "hermit_dev__stage_text_file",
+                    Map.of("filename", "demo.csv", "content", "id,amount\n1,100\n"));
             assertThat(toolError(roStage).path("code").asText()).isEqualTo("FORBIDDEN");
 
             JsonNode staged = structured(server.call(session, "hermit_dev__stage_text_file",
@@ -3918,6 +3889,156 @@ class AuthoringMcpTest {
                 """.formatted(name, version, name, name);
     }
 
+    /**
+     * 严格入口契约与 Prompt Cache 稳定性回归：
+     * 1. 目录模式下 tools/list 不因开发者模式开关变动 1 字节；hermit_dev 随开关进出 list_systems / search / describe 与调用校验；
+     * 2. 目录模式拒绝直接 tools/call("hermit_dev") 与 tools/call("hermit_dev__*")，直接模式拒绝直接 tools/call("hermit_dev__*")；
+     * 3. 误加客户端服务名前缀（如 hermit_list_systems、hermit__list_systems、mcp__hermit__call_capability、hermit__foo）返回明确去前缀提示，
+     *    同时不误伤隐藏业务包名。
+     */
+    @org.junit.jupiter.api.Test
+    void strictModeRejectsDirectDevCallsKeepsDirectoryToolsListStableAndHintsClientPrefixes() throws Exception {
+        CrabConfig directoryConfig = CrabConfig.defaults().withListen("127.0.0.1", 0).withMcpDirectLimit(0);
+        try (Harness server = Harness.open(temp.resolve("strict-dir"), directoryConfig)) {
+            CreatedApiKey readOnlyDev = server.runtime.apiKeys().create(
+                    "ro-dev", new ApiKeyScope(Set.of(), Set.of(), true, true, Set.of(), true), Actors.CONSOLE);
+            String session = server.initialize(false);
+            String roSession = server.initialize(readOnlyDev.plaintext(), false);
+
+            // 1. 开发者模式关闭：tools/list 固定 6/4 个，目录里不显示 hermit_dev，经入口调用返回 DEV_MODE_CLOSED。
+            String writableToolsOff = server.postRaw(server.key.plaintext(), session,
+                    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", Map.of()).body();
+            String readOnlyToolsOff = server.postRaw(readOnlyDev.plaintext(), roSession,
+                    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", Map.of()).body();
+            assertThat(toolNames(ApiJson.tree(writableToolsOff))).containsExactly(
+                    "list_systems", "search_capabilities", "describe_capability",
+                    "call_capability", "call_write_capability", "call_sensitive_capability");
+            assertThat(toolNames(ApiJson.tree(readOnlyToolsOff))).containsExactly(
+                    "list_systems", "search_capabilities", "describe_capability", "call_capability");
+            assertThat(structured(server.callRaw(session, "list_systems", Map.of())).path("systems")).isEmpty();
+            assertThat(toolError(server.callRaw(session, "describe_capability",
+                    Map.of("name", "hermit_dev__guide"))).path("code").asText()).isEqualTo("NOT_FOUND");
+            JsonNode closedGuide = server.callRaw(session, "call_capability",
+                    Map.of("name", "hermit_dev__guide", "arguments", Map.of()));
+            assertThat(toolError(closedGuide).path("code").asText()).isEqualTo("NOT_CONFIGURED");
+            assertThat(toolMessage(closedGuide)).isEqualTo(AuthoringCalls.DEV_MODE_CLOSED);
+
+            // 2. 开启开发者模式：tools/list 必须字节级完全不变，目录内出现 hermit_dev 且可经目录调用。
+            server.runtime.debug().setEnabled(true, Actors.CONSOLE);
+            String writableToolsOn = server.postRaw(server.key.plaintext(), session,
+                    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", Map.of()).body();
+            String readOnlyToolsOn = server.postRaw(readOnlyDev.plaintext(), roSession,
+                    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", Map.of()).body();
+            assertThat(writableToolsOn).isEqualTo(writableToolsOff);
+            assertThat(readOnlyToolsOn).isEqualTo(readOnlyToolsOff);
+
+            assertThat(structured(server.callRaw(session, "list_systems", Map.of())).path("systems")
+                    .findValuesAsText("conch")).contains("hermit_dev");
+            assertThat(structured(server.callRaw(session, "search_capabilities",
+                    Map.of("conch", "hermit_dev"))).path("matches").findValuesAsText("name"))
+                    .contains("hermit_dev__guide", "hermit_dev__save_local", "hermit_dev__trial_run");
+            JsonNode openedGuide = server.callRaw(session, "call_capability",
+                    Map.of("name", "hermit_dev__guide", "arguments", Map.of()));
+            assertThat(openedGuide.path("result").path("isError").asBoolean(true)).isFalse();
+
+            // 3. 目录模式下严禁直接 tools/call("hermit_dev") 与 tools/call("hermit_dev__*")。
+            JsonNode directEntry = server.callRaw(session, "hermit_dev", Map.of());
+            assertThat(toolError(directEntry).path("code").asText()).isEqualTo("NOT_FOUND");
+            assertThat(toolError(directEntry).path("hint").asText())
+                    .contains("目录模式下没有 hermit_dev 入口工具")
+                    .contains("search_capabilities(conch=\"hermit_dev\")");
+
+            JsonNode directGuide = server.callRaw(session, "hermit_dev__guide", Map.of());
+            assertThat(toolError(directGuide).path("code").asText()).isEqualTo("NOT_FOUND");
+            assertThat(toolError(directGuide).path("hint").asText())
+                    .contains("call_capability(name=\"hermit_dev__guide\"");
+
+            JsonNode directSave = server.callRaw(session, "hermit_dev__save_local", Map.of("yaml", "conch: x"));
+            assertThat(toolError(directSave).path("code").asText()).isEqualTo("NOT_FOUND");
+            assertThat(toolError(directSave).path("hint").asText())
+                    .contains("call_write_capability(name=\"hermit_dev__save_local\"");
+
+            // 只读 Key 直接调写类开发者工具不诱导其调用不存在的 call_write_capability。
+            JsonNode roDirectSave = server.callRaw(readOnlyDev.plaintext(), roSession,
+                    "hermit_dev__save_local", Map.of("yaml", "conch: x"));
+            assertThat(toolError(roDirectSave).path("code").asText()).isEqualTo("NOT_FOUND");
+            assertThat(toolError(roDirectSave).path("hint").asText())
+                    .contains("只读 API Key")
+                    .doesNotContain("call_write_capability");
+
+            // 4. 客户端服务名前缀误调：给出精准去前缀自愈提示，不误伤隐藏业务包。
+            for (String prefixed : List.of("hermit_list_systems", "hermit__list_systems", "mcp__hermit__list_systems")) {
+                JsonNode res = server.callRaw(session, prefixed, Map.of());
+                assertThat(toolError(res).path("code").asText()).as(prefixed).isEqualTo("NOT_FOUND");
+                assertThat(toolError(res).path("hint").asText()).as(prefixed)
+                        .contains("请直接调用 list_systems")
+                        .contains("不带前缀");
+            }
+            JsonNode prefixedCallCap = server.callRaw(session, "mcp__hermit__call_capability", Map.of());
+            assertThat(toolError(prefixedCallCap).path("hint").asText()).contains("请直接调用 call_capability");
+
+            JsonNode prefixedDev = server.callRaw(session, "hermit_hermit_dev__guide", Map.of());
+            assertThat(toolError(prefixedDev).path("hint").asText())
+                    .contains("call_capability(name=\"hermit_dev__guide\"")
+                    .contains("不带客户端服务前缀");
+
+            JsonNode guessedPrefix = server.callRaw(session, "hermit__unknown_tool", Map.of());
+            assertThat(toolError(guessedPrefix).path("code").asText()).isEqualTo("NOT_FOUND");
+            assertThat(toolError(guessedPrefix).path("hint").asText())
+                    .contains("不带客户端服务前缀")
+                    .contains("search_capabilities")
+                    .doesNotContain("tools/list");
+
+            JsonNode callNamePrefixed = server.callRaw(session, "call_capability",
+                    Map.of("name", "hermit__oa__list", "arguments", Map.of()));
+            assertThat(toolError(callNamePrefixed).path("hint").asText()).contains("不带客户端服务前缀");
+
+            JsonNode descNamePrefixed = server.callRaw(session, "describe_capability",
+                    Map.of("name", "mcp__hermit__oa__list"));
+            assertThat(toolError(descNamePrefixed).path("hint").asText()).contains("不带客户端服务前缀");
+
+            JsonNode dirAsName = server.callRaw(session, "call_capability",
+                    Map.of("name", "list_systems", "arguments", Map.of()));
+            assertThat(toolError(dirAsName).path("hint").asText()).contains("是目录工具本身");
+
+            JsonNode devConchAsName = server.callRaw(session, "call_capability",
+                    Map.of("name", "hermit_dev", "arguments", Map.of()));
+            assertThat(toolError(devConchAsName).path("hint").asText()).contains("search_capabilities(conch=\"hermit_dev\")");
+
+            // 业务包名恰好以 __list_systems 结尾时不触发客户端前缀误判。
+            JsonNode ordinaryMissing = server.callRaw(session, "call_capability",
+                    Map.of("name", "secret_conch__list_systems", "arguments", Map.of()));
+            assertThat(toolError(ordinaryMissing).path("hint").asText())
+                    .doesNotContain("是目录工具本身")
+                    .doesNotContain("客户端服务前缀");
+        }
+
+        // 5. 直接模式：严禁直接 tools/call("hermit_dev__*")，必须经 hermit_dev 入口；误加前缀同样给出纠偏提示。
+        try (Harness server = Harness.open(temp.resolve("strict-direct"))) {
+            server.runtime.debug().setEnabled(true, Actors.CONSOLE);
+            String session = server.initialize(false);
+            JsonNode directDev = server.callRaw(session, "hermit_dev__validate", Map.of("yaml", "conch: x"));
+            assertThat(toolError(directDev).path("code").asText()).isEqualTo("NOT_FOUND");
+            assertThat(toolError(directDev).path("hint").asText())
+                    .contains("hermit_dev(tool=\"hermit_dev__validate\"");
+
+            JsonNode viaEntry = server.callRaw(session, "hermit_dev",
+                    Map.of("tool", "hermit_dev__validate", "arguments", Map.of("yaml", "conch: x")));
+            assertThat(viaEntry.path("result").path("isError").asBoolean(true)).isFalse();
+
+            JsonNode prefixedDirInDirect = server.callRaw(session, "hermit_list_systems", Map.of());
+            assertThat(toolError(prefixedDirInDirect).path("hint").asText())
+                    .contains("当前是直接模式")
+                    .contains("tools/list")
+                    .contains("hermit_dev");
+
+            JsonNode prefixedUnknownInDirect = server.callRaw(session, "hermit__something", Map.of());
+            assertThat(toolError(prefixedUnknownInDirect).path("hint").asText())
+                    .contains("不带客户端服务前缀")
+                    .contains("tools/list");
+        }
+    }
+
     private static final class Harness implements AutoCloseable {
         final CrabRuntime runtime;
         final CrabHttpServer httpServer;
@@ -3962,9 +4083,32 @@ class AuthoringMcpTest {
         }
 
         JsonNode call(String session, String name, Map<String, Object> arguments) throws Exception {
-            JsonNode response = rpc(session, 7, "tools/call", Map.of("name", name, "arguments", arguments));
+            return call(key.plaintext(), session, name, arguments);
+        }
+
+        JsonNode call(String apiKey, String session, String name, Map<String, Object> arguments) throws Exception {
+            if (McpCatalog.devToolName(name)) {
+                return callDev(apiKey, session, name, arguments);
+            }
+            return callRaw(apiKey, session, name, arguments);
+        }
+
+        JsonNode callRaw(String session, String name, Map<String, Object> arguments) throws Exception {
+            return callRaw(key.plaintext(), session, name, arguments);
+        }
+
+        JsonNode callRaw(String apiKey, String session, String name, Map<String, Object> arguments) throws Exception {
+            JsonNode response = rpc(apiKey, session, 7, "tools/call", Map.of("name", name, "arguments", arguments));
             assertThat(response.has("result")).as(response.toString()).isTrue();
             return response;
+        }
+
+        JsonNode callDev(String apiKey, String session, String devTool, Map<String, Object> arguments) throws Exception {
+            if (runtime.config().mcpDirectLimit() == 0) {
+                String entry = McpCatalog.callWith(McpCatalog.devKind(devTool));
+                return callRaw(apiKey, session, entry, Map.of("name", devTool, "arguments", arguments));
+            }
+            return callRaw(apiKey, session, McpCatalog.DEV_CONCH, Map.of("tool", devTool, "arguments", arguments));
         }
 
         JsonNode callUnchecked(String session, String name, Map<String, Object> arguments) {

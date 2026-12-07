@@ -177,23 +177,14 @@ final class McpCalls {
             return fail(attempt, "INVALID_INPUT", "name is required");
         }
         Map<String, Object> arguments = request.arguments() == null ? Map.of() : request.arguments();
+        if (attempt.directory()) {
+            return directory(principal, session, headerAccount, name, arguments, localCaller, attempt);
+        }
         if (McpCatalog.DEV_CONCH.equals(name)) {
             return devEntry(principal, session, headerAccount, arguments, localCaller, attempt);
         }
         if (McpCatalog.devToolName(name)) {
-            LinkedHashMap<String, Object> devInput = new LinkedHashMap<>(arguments);
-            McpSchema.CallToolResult accountFailure = devAccount(attempt, name, devInput, null, headerAccount);
-            if (accountFailure != null) {
-                return accountFailure;
-            }
-            // 目录模式不列出 trial_run，按名字直接调时没有 destructiveHint：和普通能力一样，敏感能力要走 call_sensitive_capability。
-            CapabilityKind entry = attempt.directory() && McpCatalog.TRIAL_RUN.equals(name)
-                    ? CapabilityKind.WRITE
-                    : CapabilityKind.SENSITIVE;
-            return devCall(principal, session, name, devInput, localCaller, attempt, entry);
-        }
-        if (attempt.directory()) {
-            return directory(principal, session, headerAccount, name, arguments, localCaller, attempt);
+            return directDevNotDirect(principal, name, attempt);
         }
         if (McpCatalog.CREATE_UPLOAD.equals(name)) {
             return createUpload(principal, arguments, attempt, CapabilityKind.SENSITIVE);
@@ -203,12 +194,11 @@ final class McpCalls {
             if (McpCatalog.directoryToolName(name)) {
                 return failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null, DIRECT_MODE_HINT);
             }
-            return missingTool(attempt, name);
+            return missingTool(attempt, name, true);
         }
         return invokeDirect(principal, session, headerAccount, found.get(), arguments, attempt);
     }
 
-    /** 内置开发者工具包（hermit_dev）的工具。直接调用和 call_capability 都走这里。 */
     /** 直接模式下开发者工具包的唯一入口：不带 tool 返回清单，带 tool 转给对应的开发者工具。 */
     private McpSchema.CallToolResult devEntry(
             ApiKeyPrincipal principal,
@@ -246,12 +236,36 @@ final class McpCalls {
         if (accountFailure != null) {
             return accountFailure;
         }
-        // 直接模式下入口工具标成有破坏性；目录模式不列出 hermit_dev，客户端拿不到 destructiveHint，
-        // 试跑敏感能力必须改走 call_sensitive_capability（与按名字直接调 hermit_dev__trial_run 一致）。
-        CapabilityKind entry = attempt.directory() && McpCatalog.TRIAL_RUN.equals(text)
-                ? CapabilityKind.WRITE
-                : CapabilityKind.SENSITIVE;
-        return devCall(principal, session, text, devInput, localCaller, attempt, entry);
+        return devCall(principal, session, text, devInput, localCaller, attempt, CapabilityKind.SENSITIVE);
+    }
+
+    private McpSchema.CallToolResult directDevNotDirect(ApiKeyPrincipal principal, String name, Attempt attempt) {
+        String hint = "开发者工具不平铺在工具列表里，不能直接以工具名调用。请通过入口工具 hermit_dev(tool=\""
+                + name + "\", arguments={…}) 调用"
+                + (catalog.devVisible(principal)
+                        ? "（不带参数调用 hermit_dev 可查看可用工具）。"
+                        : "（需先在 Crab 控制台打开开发者模式并使用勾选了开发者工具的 API Key）。");
+        return failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null, hint);
+    }
+
+    private McpSchema.CallToolResult directoryDevNotDirect(ApiKeyPrincipal principal, String name, Attempt attempt) {
+        boolean readOnlyKey = principal != null && principal.scope().readOnlyOnly();
+        boolean readOnlyTrial = McpCatalog.TRIAL_RUN.equals(name) && readOnlyKey;
+        CapabilityKind kind = readOnlyTrial ? CapabilityKind.READ : McpCatalog.devKind(name);
+        if (readOnlyKey && kind != CapabilityKind.READ) {
+            return failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null,
+                    "开发者工具不直接出现在工具列表里，且当前只读 API Key 只能调用只读能力"
+                            + (catalog.devVisible(principal)
+                                    ? "（可用 list_systems 或 search_capabilities(conch=\"hermit_dev\") 查看当前 Key 可用的开发者工具）。"
+                                    : "（需先在 Crab 控制台打开开发者模式并使用具备写权限且勾选开发者工具的 API Key）。"));
+        }
+        String callTool = McpCatalog.callWith(kind);
+        String hint = "开发者工具不直接出现在工具列表里，不能直接以工具名调用。请用 "
+                + callTool + "(name=\"" + name + "\", arguments={…}) 调用"
+                + (catalog.devVisible(principal)
+                        ? "（可用 list_systems 或 search_capabilities(conch=\"hermit_dev\") 查看全部开发者工具）。"
+                        : "（需先在 Crab 控制台打开开发者模式并使用勾选了开发者工具的 API Key）。");
+        return failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null, hint);
     }
 
     /**
@@ -350,6 +364,13 @@ final class McpCalls {
                     principal, session, headerAccount, arguments, localCaller, attempt, CapabilityKind.WRITE);
             case McpCatalog.CALL_SENSITIVE -> callCapability(
                     principal, session, headerAccount, arguments, localCaller, attempt, CapabilityKind.SENSITIVE);
+            case McpCatalog.DEV_CONCH -> failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null,
+                    "目录模式下没有 hermit_dev 入口工具，内置开发者工具已收进工具目录。"
+                            + (catalog.devVisible(principal)
+                                    ? "请用 list_systems、search_capabilities(conch=\"hermit_dev\") 查看，"
+                                            + "再按 callWith 用 call_capability / call_write_capability / call_sensitive_capability 调用。"
+                                    : "需先在 Crab 控制台打开开发者模式并使用勾选了开发者工具的 API Key，"
+                                            + "再通过 list_systems 或 search_capabilities(conch=\"hermit_dev\") 查看并按 callWith 调用。"));
             case McpCatalog.CREATE_UPLOAD -> {
                 String denied = runtime.fileUploadDeniedReason(principal);
                 yield denied != null
@@ -358,13 +379,20 @@ final class McpCalls {
                                 "能力不直接出现在工具列表里。请用 " + McpCatalog.CALL_WRITE
                                         + "(name=\"" + McpCatalog.CREATE_UPLOAD + "\", arguments={…}) 调用。");
             }
-            default -> catalog.find(principal, name).isPresent()
-                    // 升级前的提示词会按「规则包__能力」直接调用。工具列表里只有目录工具，要告诉它怎么调。
-                    ? failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null,
+            default -> {
+                if (McpCatalog.devToolName(name)) {
+                    yield directoryDevNotDirect(principal, name, attempt);
+                }
+                Optional<McpCatalog.CapabilityRef> found = catalog.find(principal, name);
+                if (found.isPresent()) {
+                    // 目录模式下工具列表只有目录工具，业务能力必须经 callWith 指明的目录工具调用。
+                    yield failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null,
                             "能力不直接出现在工具列表里。请用 "
-                                    + McpCatalog.callWith(catalog.find(principal, name).get().action().kind())
-                                    + "(name=\"" + name + "\", arguments={…}) 调用。")
-                    : missingTool(attempt, name);
+                                    + McpCatalog.callWith(found.get().action().kind())
+                                    + "(name=\"" + name + "\", arguments={…}) 调用。");
+                }
+                yield missingTool(attempt, name, true);
+            }
         };
     }
 
@@ -471,7 +499,9 @@ final class McpCalls {
         }
         return catalog.describe(principal, text, localCaller)
                 .map(McpCalls::ok)
-                .orElseGet(() -> failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL));
+                .orElseGet(() -> hasClientPrefix(text)
+                        ? failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null, CAPABILITY_NAME_PREFIX_HINT)
+                        : failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL));
     }
 
     private McpSchema.CallToolResult callCapability(
@@ -558,7 +588,7 @@ final class McpCalls {
         }
         Optional<McpCatalog.CapabilityRef> found = catalog.find(principal, text);
         if (found.isEmpty()) {
-            return missingTool(attempt, text);
+            return missingTool(attempt, text, false);
         }
         Object rawArguments = arguments.get("arguments");
         Map<String, Object> input = copyObject(rawArguments);
@@ -673,12 +703,21 @@ final class McpCalls {
         return invoke(principal, ref, input, account, idempotencyKey, attempt);
     }
 
+    private static final String CAPABILITY_NAME_PREFIX_HINT =
+            "能力名（name）不带客户端服务前缀（如 hermit_ / hermit__ / mcp__），格式为「系统__能力」（内置开发者工具为 hermit_dev__工具名）。请用 list_systems 或 search_capabilities 核对准确的能力名。";
+
+    private static boolean hasClientPrefix(String name) {
+        return name != null && (name.startsWith("hermit__")
+                || name.startsWith("mcp__")
+                || name.endsWith("_hermit_dev"));
+    }
+
     /**
      * A tool name is {@code conch__action}. A tombstoned conch that is not loaded is
      * {@code CONCH_DISABLED}. A loaded conch, including one Reef has stopped distributing,
      * is called through {@code Invoker} and is not handled here.
      */
-    private McpSchema.CallToolResult missingTool(Attempt attempt, String toolName) {
+    private McpSchema.CallToolResult missingTool(Attempt attempt, String toolName, boolean topLevelTool) {
         String disabled = longestConchPrefix(toolName, callableNames(runtime.disabledConches().names()));
         if (disabled != null && runtime.registry().find(disabled).isEmpty()) {
             String live = longestConchPrefix(toolName, runtime.registry().snapshot().keySet());
@@ -701,6 +740,54 @@ final class McpCalls {
             if (live == null || live.length() <= rejected.length()) {
                 return failAsRequest(attempt, "CONCH_DISABLED", Invoker.RULE_DISABLED_CALL);
             }
+        }
+        if (!topLevelTool) {
+            if (McpCatalog.directoryToolName(toolName)) {
+                return failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null,
+                        toolName + " 是目录工具本身，不是能力名；请直接调用工具 " + toolName + "。");
+            }
+            if (McpCatalog.DEV_CONCH.equals(toolName)) {
+                return failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null,
+                        "hermit_dev 是内置开发者工具包的系统名，不是具体能力名。请先用 search_capabilities(conch=\"hermit_dev\") 查看具体的 hermit_dev__* 能力名及 callWith，再调用。");
+            }
+        }
+        String prefixedDir = McpCatalog.matchPrefixedDirectoryTool(toolName);
+        if (prefixedDir != null) {
+            if (!topLevelTool) {
+                return failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null,
+                        prefixedDir + " 是目录工具本身，不是业务能力名；请直接调用工具 " + prefixedDir + "（不带客户端服务前缀），不要传给 name 参数。");
+            }
+            if (attempt.directory()) {
+                return failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null,
+                        "客户端展示工具时可能会自动加上服务名前缀，但协议原始工具名不带前缀。请直接调用 " + prefixedDir + "（不要加服务名前缀）。");
+            }
+            return failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null,
+                    "当前是直接模式，没有目录工具 " + prefixedDir + "，且协议原始工具名不带客户端服务前缀。请先核对 tools/list，直接调用其中的「系统__能力」（内置开发者工具通过 hermit_dev 入口调用）。");
+        }
+        String prefixedDev = McpCatalog.matchPrefixedDevTool(toolName);
+        if (prefixedDev != null) {
+            if (attempt.directory()) {
+                String callTool = McpCatalog.callWith(McpCatalog.devKind(prefixedDev));
+                return failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null,
+                        "能力名不带客户端服务前缀，且开发者工具不平铺在工具列表里。请用 "
+                                + callTool + "(name=\"" + prefixedDev + "\", arguments={…}) 调用（不要加服务名前缀）。");
+            }
+            return failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null,
+                    "协议工具名不带客户端服务前缀，且开发者工具不平铺在工具列表里。请通过 hermit_dev(tool=\""
+                            + prefixedDev + "\", arguments={…}) 调用。");
+        }
+        if (hasClientPrefix(toolName)) {
+            if (!topLevelTool) {
+                return failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null, CAPABILITY_NAME_PREFIX_HINT);
+            }
+            if (attempt.directory()) {
+                return failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null,
+                        "协议原始工具名不带客户端服务前缀（如 hermit_ / hermit__ / mcp__）。"
+                                + "目录模式下工具列表只有 list_systems、search_capabilities、describe_capability、call_capability、call_write_capability、call_sensitive_capability；"
+                                + "请先用 list_systems 或 search_capabilities 查找真实能力名（形如 系统__能力 或 hermit_dev__工具名）。");
+            }
+            return failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null,
+                    "协议原始工具名不带客户端服务前缀（如 hermit_ / hermit__ / mcp__）。请先核对 tools/list，直接调用其中的「系统__能力」（内置开发者工具通过 hermit_dev 入口调用）。");
         }
         return failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL);
     }

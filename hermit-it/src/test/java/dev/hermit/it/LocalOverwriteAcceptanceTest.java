@@ -53,7 +53,7 @@ class LocalOverwriteAcceptanceTest {
     private static final String ALPHA = "alpha-session-cookie";
     private static final String BRAVO = "bravo-session-cookie";
     private static final String CONFIRM_PARAM = "不能用参数确认覆盖。覆盖已有本地规则包时，要在客户端里确认。";
-    private static final String READ_ONLY_SAVE = "这把 API Key 只允许调用只读能力，不能保存本地规则包。";
+    private static final String READ_ONLY_KEY = "这把 API Key 只允许调用只读能力。";
     private static final String SAME_NAME = "改已有的包就用同一个名字保存；如果需要确认，请让用户确认，不要换名字。";
     private static final String NOT_IN_SCOPE = "这把 API Key 不能使用本地规则包 " + CONCH
             + "。请用全部权限的 Key，或在 conches 里点名这个包的 Key。";
@@ -149,8 +149,12 @@ class LocalOverwriteAcceptanceTest {
         JsonNode denied = save(new McpClient(otherKey), v12);
         assertToolError(denied, "FORBIDDEN", NOT_IN_SCOPE);
         assertThat(packageFile()).isEqualTo(v11.getBytes(StandardCharsets.UTF_8));
+        JsonNode directBlocked = tool(agent, "hermit_dev__save_local", Map.of("yaml", v12));
+        assertToolError(directBlocked, "NOT_FOUND", null);
+        assertThat(directBlocked.path("structuredContent").path("error").path("hint").asText())
+                .contains("call_write_capability(name=\"hermit_dev__save_local\"");
         JsonNode readOnly = save(new McpClient(readOnlyKey), v12);
-        assertToolError(readOnly, "FORBIDDEN", READ_ONLY_SAVE);
+        assertToolError(readOnly, "FORBIDDEN", READ_ONLY_KEY);
         JsonNode confirmArg = saveConfirm(agent, v12);
         assertToolError(confirmArg, "INVALID_INPUT", CONFIRM_PARAM);
         assertThat(packageFile()).isEqualTo(v11.getBytes(StandardCharsets.UTF_8));
@@ -317,11 +321,13 @@ class LocalOverwriteAcceptanceTest {
     }
 
     private JsonNode save(McpClient client, String yaml) throws Exception {
-        return tool(client, "hermit_dev__save_local", Map.of("yaml", yaml));
+        return tool(client, "call_write_capability", Map.of(
+                "name", "hermit_dev__save_local", "arguments", Map.of("yaml", yaml)));
     }
 
     private JsonNode saveConfirm(McpClient client, String yaml) throws Exception {
-        return tool(client, "hermit_dev__save_local", Map.of("yaml", yaml, "confirm", true));
+        return tool(client, "call_write_capability", Map.of(
+                "name", "hermit_dev__save_local", "arguments", Map.of("yaml", yaml, "confirm", true)));
     }
 
     private JsonNode tool(McpClient client, String name, Map<String, Object> arguments) throws Exception {

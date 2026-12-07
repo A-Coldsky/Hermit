@@ -120,12 +120,15 @@ describe('Crab 开发者模式', () => {
     const prompt = wrapper.get('[data-test="authoring-prompt"]').text()
     expect(prompt).toContain('hermit_dev__guide')
     expect(prompt).toContain('hermit_dev(tool=工具名, arguments=参数)')
+    expect(prompt).toContain('call_capability(name=工具名, arguments=参数)')
     expect(prompt).toContain('call_write_capability(name=工具名, arguments=参数)')
-    // 完整流程只在 hermit_dev__guide 的 workflow 里，提示词不再手写一份
+    expect(prompt).toContain('不能直接以 hermit_dev__* 为工具名调用')
+    expect(prompt).toContain('传入 name 参数时一律不带服务前缀')
+    // 提示词里告知常用能力名便于理解，完整步骤仍以 hermit_dev__guide 的 workflow 为准
     expect(prompt).toContain('hermit_dev__guide（不带参数）')
     expect(prompt).toContain('workflow')
-    expect(prompt).not.toContain('hermit_dev__save_local')
-    expect(prompt).not.toContain('hermit_dev__trial_run')
+    expect(prompt).toContain('hermit_dev__save_local')
+    expect(prompt).toContain('hermit_dev__trial_run')
     expect(prompt).not.toContain('推荐顺序')
     expect(prompt).toContain('不要索要')
     expect(prompt).toContain('/mcp')

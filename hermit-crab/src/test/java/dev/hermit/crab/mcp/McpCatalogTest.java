@@ -553,4 +553,55 @@ class McpCatalogTest {
                 %s
                 """.formatted(conch, actions);
     }
+
+    @Test
+    void directoryToolsKeepStaticDevDescriptionsAndPrefixMatchersAvoidFalsePositives() {
+        ConchRegistry registry = new ConchRegistry();
+        java.util.concurrent.atomic.AtomicBoolean devMode = new java.util.concurrent.atomic.AtomicBoolean(false);
+        McpCatalog catalog = new McpCatalog(registry, (c, a) -> false, devMode::get, 0);
+        ApiKeyPrincipal devKey = new ApiKeyPrincipal(
+                "k-dev", "dev", ApiKeyScope.explicit(true, Set.of(), Set.of(), Set.of(), false, true));
+
+        List<McpSchema.Tool> toolsOff = catalog.tools(devKey, "2025-11-25");
+        devMode.set(true);
+        List<McpSchema.Tool> toolsOn = catalog.tools(devKey, "2025-11-25");
+        // 目录模式 tools/list 不随开发者模式开关变动，保证大模型 Prompt Cache 命中率。
+        assertThat(toolsOn).isEqualTo(toolsOff);
+        assertThat(toolsOn).extracting(McpSchema.Tool::name).containsExactly(
+                McpCatalog.LIST_SYSTEMS, McpCatalog.SEARCH, McpCatalog.DESCRIBE,
+                McpCatalog.CALL, McpCatalog.CALL_WRITE, McpCatalog.CALL_SENSITIVE);
+
+        java.util.Map<String, String> desc = new java.util.LinkedHashMap<>();
+        for (McpSchema.Tool tool : toolsOn) {
+            desc.put(tool.name(), tool.description());
+        }
+        assertThat(desc.get(McpCatalog.LIST_SYSTEMS)).contains("hermit_dev");
+        assertThat(desc.get(McpCatalog.SEARCH)).contains("conch=\"hermit_dev\"");
+        assertThat(desc.get(McpCatalog.DESCRIBE)).contains("hermit_dev__*").contains("不带客户端服务前缀");
+        assertThat(desc.get(McpCatalog.CALL))
+                .contains("hermit_dev__guide")
+                .contains("hermit_dev__read_yaml")
+                .contains("hermit_dev__validate")
+                .contains("hermit_dev__debug_trace");
+        assertThat(desc.get(McpCatalog.CALL_WRITE))
+                .contains("hermit_dev__save_local")
+                .contains("hermit_dev__trial_run")
+                .contains("hermit_dev__test_login")
+                .doesNotContain(McpCatalog.CREATE_UPLOAD);
+
+        // 客户端服务名前缀识别：命中真实客户端前缀，不误伤业务包能力名。
+        assertThat(McpCatalog.matchPrefixedDirectoryTool("hermit_list_systems")).isEqualTo(McpCatalog.LIST_SYSTEMS);
+        assertThat(McpCatalog.matchPrefixedDirectoryTool("hermit__list_systems")).isEqualTo(McpCatalog.LIST_SYSTEMS);
+        assertThat(McpCatalog.matchPrefixedDirectoryTool("mcp__hermit__call_capability")).isEqualTo(McpCatalog.CALL);
+        assertThat(McpCatalog.matchPrefixedDirectoryTool("my_crab_search_capabilities")).isEqualTo(McpCatalog.SEARCH);
+        assertThat(McpCatalog.matchPrefixedDirectoryTool("oa__list_systems")).isNull();
+        assertThat(McpCatalog.matchPrefixedDirectoryTool("secret_conch__call_capability")).isNull();
+        assertThat(McpCatalog.matchPrefixedDirectoryTool("list_systems")).isNull();
+
+        assertThat(McpCatalog.matchPrefixedDevTool("hermit_hermit_dev__guide")).isEqualTo(McpCatalog.GUIDE);
+        assertThat(McpCatalog.matchPrefixedDevTool("hermit__hermit_dev__guide")).isEqualTo(McpCatalog.GUIDE);
+        assertThat(McpCatalog.matchPrefixedDevTool("mcp__hermit__hermit_dev__save_local")).isEqualTo(McpCatalog.SAVE_LOCAL);
+        assertThat(McpCatalog.matchPrefixedDevTool("other_hermit_dev__guide")).isNull();
+        assertThat(McpCatalog.matchPrefixedDevTool("hermit_dev__guide")).isNull();
+    }
 }

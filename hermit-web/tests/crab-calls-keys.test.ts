@@ -204,6 +204,9 @@ describe('Crab API Keys', () => {
     expect(text).toContain('Crab 控制台的「API Key」页')
     expect(text).toContain('tools/list')
     expect(text).toContain('list_systems')
+    expect(text).toContain('都不带服务前缀')
+    expect(text).toContain('search_capabilities(conch="hermit_dev")')
+    expect(text).toContain('hermit_dev__guide')
     expect(text).not.toMatch(/hk_[A-Za-z0-9]/)
 
     await wrapper.find('[data-test="copy-connect"]').trigger('click')

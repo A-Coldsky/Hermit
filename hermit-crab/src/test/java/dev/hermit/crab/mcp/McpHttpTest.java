@@ -110,7 +110,8 @@ class McpHttpTest {
             assertThat(listed.header("X-Hermit-Trace")).isNull();
 
             Reply validate = server.post(server.apiKey.plaintext(), session, null, request(4, "tools/call",
-                    Map.of("name", "hermit_dev__validate", "arguments", Map.of("yaml", "conch: x"))));
+                    Map.of("name", "hermit_dev", "arguments", Map.of(
+                            "tool", "hermit_dev__validate", "arguments", Map.of("yaml", "conch: x")))));
             assertThat(validate.header("X-Hermit-Trace")).isNull();
             assertThat(toolError(validate).has("traceId")).isFalse();
             assertThat(toolError(validate).path("requestId").asText()).isNotBlank();
@@ -138,7 +139,8 @@ class McpHttpTest {
 
             server.runtime.debug().setEnabled(true, Actors.CONSOLE);
             Reply official = server.post(server.apiKey.plaintext(), session, null, request(8, "tools/call",
-                    Map.of("name", "hermit_dev__debug_trace", "arguments", Map.of("traceId", traceId))));
+                    Map.of("name", "hermit_dev", "arguments", Map.of(
+                            "tool", "hermit_dev__debug_trace", "arguments", Map.of("traceId", traceId)))));
             assertThat(toolError(official).path("message").asText()).isEqualTo(McpCalls.TRACE_OUT_OF_SCOPE);
         }
     }

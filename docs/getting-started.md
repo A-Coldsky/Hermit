@@ -147,6 +147,10 @@ curl -fsS "$CRAB_URL/api/legacy_oa/list_todo?page=1" -H "Authorization: Bearer $
 
 第一个账号成为默认账号，不必传 `X-Hermit-Account`。创建并配置第二个账号后，可加 `-H 'X-Hermit-Account: bob'` 点名；不存在的账号返回 `ACCOUNT_NOT_FOUND`。API Key 明文仅创建时返回一次，请保存到调用端的秘密配置中。
 
+若要将本机 Crab 接入 AI 客户端（MCP Streamable HTTP 地址 `http://127.0.0.1:7777/mcp`）：
+- **Claude Code**：执行 `claude mcp add --transport http hermit http://127.0.0.1:7777/mcp --header "Authorization: Bearer <API Key>"`（手写 JSON 时务必保留 `"type": "http"`）。
+- **OpenCode**：在 `opencode.jsonc` 的 `mcp.hermit` 中配置 `"type": "remote"`、`"url": "http://127.0.0.1:7777/mcp"`、`"headers": { "Authorization": "Bearer <API Key>" }`，并务必加上 **`"oauth": false`** 关闭静态 Bearer 场景下多余的 OAuth 探测。
+
 ## Docker 部署
 
 默认部署 Reef、Nginx 和 MySQL：

@@ -458,6 +458,8 @@ describe('GuideView 图文使用教程', () => {
     expect(wrap.text()).toContain('java -jar hermit-crab-0.1.0-SNAPSHOT-all.jar serve')
     expect(wrap.text()).toContain('签名公钥指纹')
     expect(wrap.text()).not.toContain('证书指纹')
+    expect(wrap.text()).toContain('Claude Code')
+    expect(wrap.text()).toContain('"oauth": false')
 
     await wrap.get('[data-test="guide-tab-authoring"]').trigger('click')
     expect(wrap.get('[data-test="guide-panel-authoring"]').isVisible()).toBe(true)

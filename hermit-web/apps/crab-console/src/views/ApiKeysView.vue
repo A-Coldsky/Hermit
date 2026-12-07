@@ -47,6 +47,7 @@ const openapiExample = computed(() => {
 const clientExample = computed(() => `{
   "mcpServers": {
     "hermit": {
+      "type": "http",
       "url": "${endpoint.value}",
       "headers": { "Authorization": "Bearer <API Key>" }
     }
@@ -535,6 +536,7 @@ onMounted(load)
       </div>
       <p class="hint">MCP 客户端配置（接入地址 <span class="mono">{{ endpoint }}</span>）</p>
       <pre class="example" data-test="key-example">{{ clientExample }}</pre>
+      <p class="hint">Claude Code 请保留 <code>"type": "http"</code>；OpenCode（<code>opencode.jsonc</code>）请改写为 <code>"type": "remote"</code> 并加上 <code>"oauth": false</code>。</p>
       <p class="hint">OpenAPI 调用</p>
       <pre class="example" data-test="key-openapi-example">{{ openapiExample }}</pre>
       <template #footer>

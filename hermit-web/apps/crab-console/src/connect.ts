@@ -7,7 +7,7 @@ export function connectPrompt(endpoint: string): string {
     '请帮我把 Hermit Crab 接入为你的 MCP 服务，之后用它提供的工具访问内部系统。',
     '',
     '一、配置',
-    `1. 在你的 MCP 配置里新增一个服务，名字用 hermit，地址是 ${endpoint}，传输方式是 Streamable HTTP（有的客户端写作 http），请求头是 Authorization: Bearer <API Key>。`,
+    `1. 在你的 MCP 配置里新增一个服务，名字用 hermit，地址是 ${endpoint}，传输方式是 Streamable HTTP（Claude Code 等客户端写 "type": "http"，OpenCode 在 opencode.jsonc 里写 "type": "remote" 且务必加上 "oauth": false 关闭 OAuth 探测），请求头是 Authorization: Bearer <API Key>。`,
     '2. Key 的位置先原样写占位符 <API Key>。不要向我索要 Key，也不要让我把 Key 发到对话里。',
     '3. 你能修改自己的配置就直接改；不能改，就给我完整的配置内容，并说明要放到哪个文件或哪个设置页。',
     '4. 配好后明确告诉我三件事：配置写在哪个文件（完整路径）；占位符 <API Key> 在其中的哪个位置；我替换后需不需要重启或重新加载才生效。Key 我会在 Crab 控制台的「API Key」页创建，然后自己替换占位符。',

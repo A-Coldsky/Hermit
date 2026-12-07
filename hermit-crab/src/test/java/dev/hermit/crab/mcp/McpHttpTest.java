@@ -1242,9 +1242,10 @@ class McpHttpTest {
             CreatedApiKey other = server.runtime.admin().createApiKey(
                     "other", new ApiKeyScope(Set.of(), Set.of(), false, false, Set.of(), true), Actors.CLI);
             Reply mismatch = server.post(other.plaintext(), session, null, request(5, "tools/list", null));
-            assertThat(mismatch.status()).isEqualTo(401);
-            assertThat(mismatch.json().path("error").path("data").path("code").asText()).isEqualTo(McpErrors.SESSION_MISMATCH);
-            assertThat(mismatch.json().path("error").path("message").asText()).contains("不匹配").contains("initialize");
+            assertThat(mismatch.status()).isEqualTo(404);
+            assertThat(mismatch.json().path("id").asInt()).isEqualTo(5);
+            assertThat(mismatch.json().path("error").path("data").path("code").asText()).isEqualTo(McpErrors.SESSION_NOT_FOUND);
+            assertThat(mismatch.json().path("error").path("message").asText()).contains("initialize");
             SecretChecks.absent(mismatch.body(), other.plaintext());
 
             Reply illegal = server.post(server.apiKey.plaintext(), session, null,

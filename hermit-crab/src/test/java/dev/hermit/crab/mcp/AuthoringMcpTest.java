@@ -142,6 +142,12 @@ class AuthoringMcpTest {
                     "name", "hermit_dev",
                     "arguments", Map.of("tool", "hermit_dev__debug_trace", "arguments", Map.of("traceId", "missing"))));
             assertThat(toolMessage(trace)).isEqualTo(AuthoringCalls.DEV_MODE_CLOSED).doesNotContain("没有这个工具");
+            assertThat(toolError(trace).path("code").asText()).isEqualTo("NOT_CONFIGURED");
+            JsonNode traceList = server.rpc(closed, 5, "tools/call", Map.of(
+                    "name", "hermit_dev",
+                    "arguments", Map.of("tool", "hermit_dev__debug_trace_list")));
+            assertThat(toolMessage(traceList)).isEqualTo(AuthoringCalls.DEV_MODE_CLOSED);
+            assertThat(toolError(traceList).path("code").asText()).isEqualTo("NOT_CONFIGURED");
 
             HttpResponse<String> denied = server.post(Map.of(
                     "jsonrpc", "2.0", "id", 6, "method", "resources/read",
@@ -4063,6 +4069,16 @@ class AuthoringMcpTest {
             assertThat(toolError(prefixedDev).path("hint").asText())
                     .contains("call_capability(name=\"hermit_dev__guide\"")
                     .contains("不带客户端服务前缀");
+
+            // 只读 Key 带前缀调试跑：指向它有的只读入口，不指向不存在的 call_write_capability。
+            JsonNode roPrefixedTrial = server.callRaw(readOnlyDev.plaintext(), roSession,
+                    "hermit_hermit_dev__trial_run", Map.of());
+            assertThat(toolError(roPrefixedTrial).path("hint").asText())
+                    .contains("call_capability(name=\"hermit_dev__trial_run\"")
+                    .doesNotContain("call_write_capability");
+            JsonNode prefixedTrial = server.callRaw(session, "hermit_hermit_dev__trial_run", Map.of());
+            assertThat(toolError(prefixedTrial).path("hint").asText())
+                    .contains("call_write_capability(name=\"hermit_dev__trial_run\"");
 
             JsonNode guessedPrefix = server.callRaw(session, "hermit__unknown_tool", Map.of());
             assertThat(toolError(guessedPrefix).path("code").asText()).isEqualTo("NOT_FOUND");

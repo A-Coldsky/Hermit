@@ -194,7 +194,7 @@ final class McpCalls {
             if (McpCatalog.directoryToolName(name)) {
                 return failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null, DIRECT_MODE_HINT);
             }
-            return missingTool(attempt, name, true);
+            return missingTool(principal, attempt, name, true);
         }
         return invokeDirect(principal, session, headerAccount, found.get(), arguments, attempt);
     }
@@ -252,8 +252,7 @@ final class McpCalls {
 
     private McpSchema.CallToolResult directoryDevNotDirect(ApiKeyPrincipal principal, String name, Attempt attempt) {
         boolean readOnlyKey = principal != null && principal.scope().readOnlyOnly();
-        boolean readOnlyTrial = McpCatalog.TRIAL_RUN.equals(name) && readOnlyKey;
-        CapabilityKind kind = readOnlyTrial ? CapabilityKind.READ : McpCatalog.devKind(name);
+        CapabilityKind kind = McpCatalog.devKind(name, principal);
         if (readOnlyKey && kind != CapabilityKind.READ) {
             return failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null,
                     "开发者工具不直接出现在工具列表里，且当前只读 API Key 只能调用只读能力"
@@ -398,7 +397,7 @@ final class McpCalls {
                                     + McpCatalog.callWith(found.get().action().kind())
                                     + "(name=\"" + name + "\", arguments={…}) 调用。");
                 }
-                yield missingTool(attempt, name, true);
+                yield missingTool(principal, attempt, name, true);
             }
         };
     }
@@ -595,7 +594,7 @@ final class McpCalls {
         }
         Optional<McpCatalog.CapabilityRef> found = catalog.find(principal, text);
         if (found.isEmpty()) {
-            return missingTool(attempt, text, false);
+            return missingTool(principal, attempt, text, false);
         }
         Object rawArguments = arguments.get("arguments");
         Map<String, Object> input = copyObject(rawArguments);
@@ -724,7 +723,8 @@ final class McpCalls {
      * {@code CONCH_DISABLED}. A loaded conch, including one Reef has stopped distributing,
      * is called through {@code Invoker} and is not handled here.
      */
-    private McpSchema.CallToolResult missingTool(Attempt attempt, String toolName, boolean topLevelTool) {
+    private McpSchema.CallToolResult missingTool(
+            ApiKeyPrincipal principal, Attempt attempt, String toolName, boolean topLevelTool) {
         String disabled = longestConchPrefix(toolName, callableNames(runtime.disabledConches().names()));
         if (disabled != null && runtime.registry().find(disabled).isEmpty()) {
             String live = longestConchPrefix(toolName, runtime.registry().snapshot().keySet());
@@ -774,7 +774,7 @@ final class McpCalls {
         String prefixedDev = McpCatalog.matchPrefixedDevTool(toolName);
         if (prefixedDev != null) {
             if (attempt.directory()) {
-                String callTool = McpCatalog.callWith(McpCatalog.devKind(prefixedDev));
+                String callTool = McpCatalog.callWith(McpCatalog.devKind(prefixedDev, principal));
                 return failAsRequest(attempt, "NOT_FOUND", McpErrors.UNKNOWN_TOOL, null,
                         "能力名不带客户端服务前缀，且开发者工具不平铺在工具列表里。请用 "
                                 + callTool + "(name=\"" + prefixedDev + "\", arguments={…}) 调用（不要加服务名前缀）。");
@@ -823,7 +823,7 @@ final class McpCalls {
             if (runtime.deletedTrace(id)) {
                 return fail(attempt, "NOT_FOUND", TRACE_DELETED);
             }
-            return fail(attempt, "NOT_FOUND", AuthoringCalls.DEV_MODE_CLOSED);
+            return fail(attempt, "NOT_CONFIGURED", AuthoringCalls.DEV_MODE_CLOSED);
         }
         if (arguments.size() != 1 || !arguments.containsKey("traceId")) {
             return fail(attempt, "INVALID_INPUT", arguments.containsKey("traceId")
@@ -897,7 +897,7 @@ final class McpCalls {
             boolean localCaller
     ) {
         if (!runtime.debug().get().enabled()) {
-            return fail(attempt, "NOT_FOUND", AuthoringCalls.DEV_MODE_CLOSED);
+            return fail(attempt, "NOT_CONFIGURED", AuthoringCalls.DEV_MODE_CLOSED);
         }
         for (String key : arguments.keySet()) {
             if (!TRACE_LIST_FIELDS.contains(key)) {

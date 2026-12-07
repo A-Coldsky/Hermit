@@ -333,6 +333,12 @@ final class McpCatalog {
         return DEV_WRITE_TOOLS.contains(name) ? CapabilityKind.WRITE : CapabilityKind.READ;
     }
 
+    /** 只读 Key 只能试跑只读能力，也看不到两个写入口：给它指只读入口。 */
+    static CapabilityKind devKind(String name, ApiKeyPrincipal principal) {
+        boolean readOnlyTrial = TRIAL_RUN.equals(name) && principal != null && principal.scope().readOnlyOnly();
+        return readOnlyTrial ? CapabilityKind.READ : devKind(name);
+    }
+
     private static void putKind(Map<String, Object> row, CapabilityKind kind) {
         row.put("kind", kind.wire());
         row.put("callWith", callWith(kind));
@@ -405,9 +411,7 @@ final class McpCatalog {
     }
 
     private static CapabilityKind effectiveDevKind(McpSchema.Tool tool, ApiKeyPrincipal principal) {
-        // 只读 Key 只能试跑只读能力，也看不到两个写入口：给它指只读入口。
-        boolean readOnlyTrial = TRIAL_RUN.equals(tool.name()) && principal != null && principal.scope().readOnlyOnly();
-        return readOnlyTrial ? CapabilityKind.READ : devKind(tool.name());
+        return devKind(tool.name(), principal);
     }
 
     private static String devTitle(McpSchema.Tool tool) {

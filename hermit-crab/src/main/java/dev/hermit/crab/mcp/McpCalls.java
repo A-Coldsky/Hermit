@@ -68,7 +68,7 @@ final class McpCalls {
     /** 只读 Key 调用两个写入口，或经它们调写能力。 */
     static final String READ_ONLY_KEY = "这把 API Key 只允许调用只读能力。";
     static final String TRACE_DENIED =
-            "这把 API Key 不能读取这条追踪。点名了该本地规则包的读写 Key 可以读，本机全部权限读写 Key 可读自己用 hermit_dev__trial_run 试跑出来的以及控制台触发的本地调试追踪（含授权器测试登录）。其他 API Key 和正式包的追踪不能读。";
+            "这把 API Key 不能读取这条追踪。能力追踪按 Key 授权范围查看（只读 Key 仅限只读能力），测试登录、刷新工具列表及全部控制台本地调试追踪需要点名该本地包的整包读写 Key 或本机全部权限读写 Key。其他 API Key 和正式包的追踪不能读。";
     static final String TRACE_ABSENT = "没有这条追踪。编号不存在。";
     /** 编号对得上一条调用记录，但那次调用没有开发追踪（正式规则包，或开发者模式关着时的调用）。 */
     static final String TRACE_OUT_OF_SCOPE =
@@ -664,7 +664,7 @@ final class McpCalls {
                         return failAsRequest(
                                 attempt,
                                 "INVALID_INPUT",
-                                "idempotencyKey 格式不对：1 到 128 个可见 ASCII 字符。",
+                                idemField + " 格式不对：1 到 128 个可见 ASCII 字符。",
                                 idemField);
                     }
                 }
@@ -1122,7 +1122,7 @@ final class McpCalls {
         String code = envelope.path("error").path("code").asText("INTERNAL");
         String message = envelope.path("error").path("message").asText("");
         if ("IDEMPOTENCY_CONFLICT".equals(code) && Invoker.IDEMPOTENCY_CONFLICT.equals(message)) {
-            message = "同一个 idempotencyKey 已用于另一组参数，无法重复使用。";
+            message = "同一个 idempotencyKey（直接模式同名冲突时为 _idempotency_key）已用于另一组参数，无法重复使用。";
         }
         if (outcome.requestOnly()) {
             return failAsRequest(attempt, code, message);

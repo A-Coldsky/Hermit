@@ -84,7 +84,7 @@ onMounted(async () => {
 
 const mcpConfigSnippet = `{
   "mcpServers": {
-    "hermit-crab": {
+    "hermit": {
       "type": "http",
       "url": "http://127.0.0.1:7777/mcp",
       "headers": {
@@ -100,7 +100,7 @@ const curlSnippet = `curl "http://127.0.0.1:7777/api/demo_oa/list_todo?page=1" \
 const sampleRuleYaml = `conch: demo_oa
 version: 1.0.0
 driver: http
-min_crab_version: 1.0.0
+min_crab_version: 1.18.0
 base_url: "http://oa.example.internal"
 title: 协同办公 OA（示例）
 description: 查询当前账号的待办审批列表。
@@ -536,7 +536,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
             无 Chrome 环境也可直接「导入本地 .har 文件」，或跳过录制参考步骤 2 手动编写 YAML。
           </p>
           <p class="step-tip">
-            注意：让 AI 读取抓包快照并保存本地规则包时，需使用开启了<strong>「开发者工具（devTools）」</strong>、权限为<strong>「全部权限」</strong>且<strong>未勾选「只允许调用只读能力」</strong>的本机 API Key（请与场景 2 日常调用用的最小权限只读 Key 区分开）。
+            注意：让 AI 读取抓包快照并保存本地规则包时，需使用开启了<strong>「开发者工具（写规则包用）」</strong>、权限为<strong>「全部权限」</strong>且<strong>未勾选「只允许调用只读能力」</strong>的本机 API Key（请与场景 2 日常调用用的最小权限只读 Key 区分开）。
           </p>
           <figure class="shot-card single">
             <el-image
@@ -630,7 +630,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
             老系统使用企业内部 CA 或自签证书时，不要关闭全局 TLS 校验，推荐以下两种安全做法：
           </p>
           <ul class="bullet-list">
-            <li><strong>组织根证书</strong>：把 PEM 格式内部 CA 证书放入 <code class="mono">$HERMIT_HOME/trust/ca/</code>（或在 Crab 控制台「系统设置 → HTTPS 信任」导入），即可自动信任。</li>
+            <li><strong>组织根证书</strong>：在 Crab 控制台「系统设置 → HTTPS 信任」导入 PEM 证书后立即生效；也可手动把 PEM 证书放入 <code class="mono">$HERMIT_HOME/trust/ca/</code>，再重启 Crab 或在「系统设置 → HTTPS 信任」点「重新加载」。</li>
             <li><strong>单站点证书固定</strong>：先尝试连接或测试登录触发一次 TLS 校验，再到 Crab 控制台「系统设置 → HTTPS 信任」的「最近的连接问题」里核对指纹并点「信任这个站点」即可。</li>
           </ul>
         </article>

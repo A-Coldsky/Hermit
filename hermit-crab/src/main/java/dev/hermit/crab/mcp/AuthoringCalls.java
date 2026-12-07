@@ -71,6 +71,7 @@ final class AuthoringCalls {
     static final String READ_ONLY_SAVE = "这把 API Key 只允许调用只读能力，不能保存本地规则包。";
     static final String READ_ONLY_TEST_LOGIN = "这把 API Key 只允许调用只读能力，不能执行测试登录。";
     static final String READ_ONLY_MCP_REFRESH = "这把 API Key 只允许调用只读能力，不能刷新并改写本地 MCP 规则包。";
+    static final String READ_ONLY_STAGE_TEXT_FILE = "这把 API Key 只允许调用只读能力，不能写入文件暂存区。";
     static final String READ_ONLY_TRIAL_PREFIX = "这把 API Key 只允许调用只读能力。能力 ";
     /** 试跑已有本地规则包或覆盖未点名的本地规则包时，这把 Key 必须能调用它：全部权限，或在 conches 里点名。 */
     static final String NOT_IN_SCOPE_PREFIX = "这把 API Key 不能使用本地规则包 ";
@@ -1458,7 +1459,7 @@ final class AuthoringCalls {
             return McpCalls.fail(attempt, "NOT_CONFIGURED", DEV_MODE_CLOSED);
         }
         if (principal != null && principal.scope().readOnlyOnly()) {
-            return McpCalls.failAsRequest(attempt, "FORBIDDEN", "这把 API Key 只允许调用只读能力，不能写入文件暂存区。");
+            return McpCalls.failAsRequest(attempt, "FORBIDDEN", READ_ONLY_STAGE_TEXT_FILE);
         }
         String unknown = unknownField(arguments, STAGE_TEXT_FILE_FIELDS);
         if (unknown != null) {
@@ -1913,8 +1914,12 @@ final class AuthoringCalls {
             body.put("active", active);
         }
         if (Boolean.TRUE.equals(replaced)) {
-            body.put("previousVersion", previousVersion);
-            body.put("backupId", backupId);
+            if (previousVersion != null) {
+                body.put("previousVersion", previousVersion);
+            }
+            if (backupId != null) {
+                body.put("backupId", backupId);
+            }
         }
         body.put("errors", issueMaps(errors));
         body.put("warnings", issueMaps(warnings));
@@ -2100,7 +2105,7 @@ final class AuthoringCalls {
                     }
                 }
                 case ValidationCodes.TEMPLATE_SYNTAX -> {
-                    hints.add("检查 {{ ... }} 模板与过滤器语法：核对过滤器名与参数个数；带连字符的头名请用点号加引号下标 {{response.headers['content-type']}}；credential/login/auth/config/input/input_files/now 后一律用点号。");
+                    hints.add("检查 {{ ... }} 模板与过滤器语法：核对过滤器名与参数个数；带连字符的头名请用引号下标 {{response.headers['content-type']}}（[ 前不加点号）；credential/login/auth/config/input/input_files/now 后一律用点号。");
                     if (fileRelated) {
                         hints.add("input_files.<文件参数名>.<字段> 仅支持 id、name、size、mime、sha256 五个只读字段。");
                         sections.add("上传和下载文件");

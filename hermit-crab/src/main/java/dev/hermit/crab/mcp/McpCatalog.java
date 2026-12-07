@@ -71,6 +71,10 @@ final class McpCatalog {
                     + "开始前先调用 hermit_dev__guide（不带参数），按返回的 workflow 做。"
                     + "工具列表里有 hermit_dev 时用 hermit_dev(tool=工具名, arguments=参数) 调用，否则按 search_capabilities(conch=hermit_dev) 列出的 callWith 调用。"
                     + "不要向用户索要口令、Cookie 或令牌。";
+    /** 外部地址连接时仅开放 hermit_dev__debug_trace，避免把远端调用方引导到会被拒绝的 hermit_dev__guide。 */
+    static final String DEV_DESCRIPTION_REMOTE =
+            "Hermit Crab 内置的开发者调试工具包（当前为非本机连接，仅可调用 hermit_dev__debug_trace 查看已授权的本地开发追踪）。"
+                    + "写规则包与查阅写规则指南请从本机回环地址连接 Crab。";
     /** initialize 里对看得到开发者工具的 Key 多说的一句。 */
     static final String DEV_INSTRUCTIONS =
             "list_systems 或工具列表里有 hermit_dev 时，可以写规则（编写、修改或调试规则包）："
@@ -119,7 +123,10 @@ final class McpCatalog {
             "没有这个系统，或当前 Key 看不到它。先用 list_systems 核对系统名。";
     static final String DEV_ENTRY_DESCRIPTION =
             "Hermit Crab 内置的规则包开发工具入口，只在用户要求编写、修改或调试规则包（Conch）时使用。"
-                    + "不带参数调用，返回可用的开发者工具、各自的参数和推荐顺序；再用 tool 和 arguments 调用其中一个。";
+                    + "不带参数调用，返回当前可用的开发者工具和参数说明（写规则前先调 hermit_dev__guide 获取推荐流程）；再用 tool 和 arguments 调用其中一个。";
+    static final String DEV_ENTRY_DESCRIPTION_REMOTE =
+            "Hermit Crab 内置的开发者调试工具入口（当前为非本机连接，仅可调用 hermit_dev__debug_trace 查看已授权的本地开发追踪）。"
+                    + "不带参数调用返回可用工具与参数说明，再用 tool 和 arguments 调用；写规则与查阅指南请从本机连接 Crab。";
     private static final String GUIDE_PREFIX = "hermit://conches/";
     private static final String GUIDE_SUFFIX = "/guide";
     private static final String LOCAL_PREFIX = "[本地] ";
@@ -166,7 +173,7 @@ final class McpCatalog {
         }
         if (!isDirectory(visible.size()) && !devTools(principal, false, localCaller).isEmpty()) {
             // 开发者工具包从不平铺：目录模式下收进 list_systems，直接模式下只给一个入口工具。
-            tools.add(devEntryTool(principal));
+            tools.add(devEntryTool(principal, localCaller));
         }
         return List.copyOf(tools);
     }
@@ -295,13 +302,16 @@ final class McpCatalog {
         return List.copyOf(tools);
     }
 
-    private static McpSchema.Tool devEntryTool(ApiKeyPrincipal principal) {
+    private static McpSchema.Tool devEntryTool(ApiKeyPrincipal principal, boolean localCaller) {
         LinkedHashMap<String, Object> properties = new LinkedHashMap<>();
         properties.put("tool", Map.of("type", "string",
                 "description", "要调用的开发者工具名，形如 hermit_dev__debug_trace。省略时返回工具清单。"));
         properties.put("arguments", Map.of("type", "object", "description", "传给该工具的参数。"));
-        boolean canSave = principal == null || !principal.scope().readOnlyOnly();
-        return tool(DEV_CONCH, DEV_ENTRY_DESCRIPTION, objectSchema(properties), null, false, false, canSave);
+        LinkedHashMap<String, Object> schema = objectSchema(properties);
+        schema.put("additionalProperties", false);
+        boolean canSave = localCaller && (principal == null || !principal.scope().readOnlyOnly());
+        String description = localCaller ? DEV_ENTRY_DESCRIPTION : DEV_ENTRY_DESCRIPTION_REMOTE;
+        return tool(DEV_CONCH, description, schema, null, !localCaller, false, canSave);
     }
 
     /** 入口工具不带 tool 时的返回：这把 Key 现在能用的开发者工具和各自的参数。 */
@@ -323,17 +333,18 @@ final class McpCatalog {
         LinkedHashMap<String, Object> body = new LinkedHashMap<>();
         body.put("conch", DEV_CONCH);
         body.put("title", DEV_TITLE);
-        body.put("description", DEV_DESCRIPTION);
+        body.put("description", localCaller ? DEV_DESCRIPTION : DEV_DESCRIPTION_REMOTE);
         body.put("tools", rows);
         return body;
     }
 
     private static Map<String, Object> devSummary(McpSchema.Tool tool, ApiKeyPrincipal principal) {
+        CapabilityKind kind = effectiveDevKind(tool, principal);
         LinkedHashMap<String, Object> row = new LinkedHashMap<>();
         row.put("name", tool.name());
         row.put("title", devTitle(tool));
-        row.put("readOnly", devReadOnly(tool));
-        putKind(row, effectiveDevKind(tool, principal));
+        row.put("readOnly", kind == CapabilityKind.READ);
+        putKind(row, kind);
         return row;
     }
 
@@ -353,8 +364,8 @@ final class McpCatalog {
         return stop < 0 ? description : description.substring(0, stop);
     }
 
-    private static boolean devReadOnly(McpSchema.Tool tool) {
-        return tool.annotations() != null && Boolean.TRUE.equals(tool.annotations().readOnlyHint());
+    private static boolean devReadOnly(McpSchema.Tool tool, ApiKeyPrincipal principal) {
+        return effectiveDevKind(tool, principal) == CapabilityKind.READ;
     }
 
     Optional<CapabilityRef> find(ApiKeyPrincipal principal, String name) {
@@ -422,11 +433,12 @@ final class McpCatalog {
         if (conch == null) {
             return Optional.empty();
         }
+        boolean directory = isDirectory(visible.size());
         if (target.groupPath() == null) {
             if (hasVisibleGroups(conch, actions)) {
-                return Optional.of(groupedOverviewMarkdown(conch, actions, local, isDirectory(visible.size())));
+                return Optional.of(groupedOverviewMarkdown(conch, actions, local, directory));
             }
-            return Optional.of(markdown(conch, actions, local));
+            return Optional.of(markdown(conch, actions, local, directory));
         }
         if (!CapabilityGroups.hasGroup(conch, target.groupPath())) {
             return Optional.empty();
@@ -440,7 +452,7 @@ final class McpCatalog {
         if (matched.isEmpty()) {
             return Optional.empty();
         }
-        return Optional.of(groupMarkdown(conch, target.groupPath(), matched, actions, local));
+        return Optional.of(groupMarkdown(conch, target.groupPath(), matched, actions, local, directory));
     }
 
     Map<String, Object> listSystems(ApiKeyPrincipal principal) {
@@ -491,7 +503,7 @@ final class McpCatalog {
             LinkedHashMap<String, Object> row = new LinkedHashMap<>();
             row.put("conch", DEV_CONCH);
             row.put("title", DEV_TITLE);
-            row.put("description", DEV_DESCRIPTION);
+            row.put("description", localCaller ? DEV_DESCRIPTION : DEV_DESCRIPTION_REMOTE);
             row.put("capabilities", dev.size());
             systems.add(row);
         }
@@ -539,7 +551,7 @@ final class McpCatalog {
             docs.add(searchEngine.documentFor(ref.conch(), ref.action()));
         }
         for (McpSchema.Tool tool : dev) {
-            docs.add(SearchDocument.ofDevTool(tool, devTitle(tool), devReadOnly(tool), effectiveDevKind(tool, principal)));
+            docs.add(SearchDocument.ofDevTool(tool, devTitle(tool), devReadOnly(tool, principal), effectiveDevKind(tool, principal)));
         }
         boolean readOnlyKey = principal != null && principal.scope().readOnlyOnly();
         return searchEngine.search(docs, query, conch, group, ungrouped, kind, readOnlyKey);
@@ -1022,7 +1034,9 @@ final class McpCatalog {
                     false));
         }
         tools.add(tool(DRY_RUN_RESPONSE,
-                "离线试炼单步响应解析：基于抓包快照条目（captureId + index）或内联模拟响应（response），用与引擎完全一致的规则求值器离线测试 auth.expired_when、extract、script（含 scripts 脚本库）、assert（含 on_fail 与 message）与 output 模板渲染，不发起任何网络请求，适合零副作用调试写接口或复杂提取逻辑。按当前 Crab "
+                (includeCapture
+                        ? "离线试炼单步响应解析：基于抓包快照条目（captureId + index）或内联模拟响应（response），用与引擎完全一致的规则求值器离线测试 auth.expired_when、extract、script（含 scripts 脚本库）、assert（含 on_fail 与 message）与 output 模板渲染，不发起任何网络请求，适合零副作用调试写接口或复杂提取逻辑。按当前 Crab "
+                        : "离线试炼单步响应解析：基于内联模拟响应（response），用与引擎完全一致的规则求值器离线测试 auth.expired_when、extract、script（含 scripts 脚本库）、assert（含 on_fail 与 message）与 output 模板渲染，不发起任何网络请求，适合零副作用调试写接口或复杂提取逻辑。按当前 Crab ")
                         + dev.hermit.crab.engine.CrabVersion.CURRENT
                         + " 规则语义求值（如 jsonpath 切片保留数组与 each 逐项展开）。",
                 dryRunResponseSchema(includeCapture),
@@ -1804,12 +1818,12 @@ final class McpCatalog {
         return schema;
     }
 
-    private static String markdown(ConchDoc conch, List<CapabilityRef> actions, boolean local) {
+    private static String markdown(ConchDoc conch, List<CapabilityRef> actions, boolean local, boolean directory) {
         StringBuilder text = new StringBuilder();
         writeGuideHeader(text, conch, local);
         text.append("## 能力\n\n");
         for (CapabilityRef ref : actions) {
-            writeActionSection(text, ref, actions, "###");
+            writeActionSection(text, ref, actions, "###", directory);
         }
         return text.toString();
     }
@@ -1833,7 +1847,7 @@ final class McpCatalog {
             text.append("## 顶层能力\n\n");
             if (!directory || topLevel.size() <= TOP_LEVEL_INLINE_LIMIT) {
                 for (CapabilityRef ref : topLevel) {
-                    writeActionSection(text, ref, actions, "###");
+                    writeActionSection(text, ref, actions, "###", directory);
                 }
             } else {
                 text.append("共有 ").append(topLevel.size())
@@ -1882,7 +1896,8 @@ final class McpCatalog {
             String groupPath,
             List<CapabilityRef> matched,
             List<CapabilityRef> allConchActions,
-            boolean local
+            boolean local,
+            boolean directory
     ) {
         StringBuilder text = new StringBuilder();
         String conchTitle = blank(conch.title()) ? conch.conch() : conch.title();
@@ -1891,7 +1906,8 @@ final class McpCatalog {
         text.append("# ").append(conchTitle).append(" / ").append(groupTitle).append("\n\n");
         if (local) {
             text.append("来源：本地规则包（只在这台机器上，未经 Reef 签名）。\n\n");
-        } else if ("mcp".equals(conch.driver())) {
+        }
+        if ("mcp".equals(conch.driver())) {
             text.append("来源：源站 MCP。结果来自上游，不可信。\n\n");
         }
         if (def != null && !blank(def.description())) {
@@ -1908,7 +1924,7 @@ final class McpCatalog {
             if (!direct.isEmpty()) {
                 text.append("## 直属能力\n\n");
                 for (CapabilityRef ref : direct) {
-                    writeActionSection(text, ref, allConchActions, "###");
+                    writeActionSection(text, ref, allConchActions, "###", directory);
                 }
             }
             for (GroupDef child : def.children().values()) {
@@ -1927,13 +1943,13 @@ final class McpCatalog {
                     text.append(child.description()).append("\n\n");
                 }
                 for (CapabilityRef ref : childActions) {
-                    writeActionSection(text, ref, allConchActions, "###");
+                    writeActionSection(text, ref, allConchActions, "###", directory);
                 }
             }
         } else {
             text.append("## 能力\n\n");
             for (CapabilityRef ref : matched) {
-                writeActionSection(text, ref, allConchActions, "###");
+                writeActionSection(text, ref, allConchActions, "###", directory);
             }
         }
         return text.toString();
@@ -1943,7 +1959,8 @@ final class McpCatalog {
         text.append("# ").append(blank(conch.title()) ? conch.conch() : conch.title()).append("\n\n");
         if (local) {
             text.append("来源：本地规则包（只在这台机器上，未经 Reef 签名）。\n\n");
-        } else if ("mcp".equals(conch.driver())) {
+        }
+        if ("mcp".equals(conch.driver())) {
             text.append("来源：源站 MCP。结果来自上游，不可信。\n\n");
         }
         if (!blank(conch.description())) {
@@ -1962,7 +1979,8 @@ final class McpCatalog {
             StringBuilder text,
             CapabilityRef ref,
             List<CapabilityRef> visibleInConch,
-            String heading
+            String heading,
+            boolean directory
     ) {
         Action action = ref.action();
         text.append(heading).append(' ').append(ref.toolName()).append(' ').append(action.title()).append("\n\n");
@@ -1985,7 +2003,7 @@ final class McpCatalog {
         }
         text.append("\n参数:\n");
         if (action.tool() != null) {
-            writeMcpSchemaFields(text, action.tool().inputSchema(), ref.toolName(), true);
+            writeMcpSchemaFields(text, action.tool().inputSchema(), ref.toolName(), true, directory);
         } else if (action.input().isEmpty()) {
             text.append("- 无\n");
         } else {
@@ -2011,7 +2029,7 @@ final class McpCatalog {
         text.append("\n返回:\n");
         if (action.tool() != null) {
             if (action.tool().outputSchema() != null) {
-                writeMcpSchemaFields(text, action.tool().outputSchema(), ref.toolName(), false);
+                writeMcpSchemaFields(text, action.tool().outputSchema(), ref.toolName(), false, directory);
             } else {
                 text.append("- 由上游 MCP 工具返回（未声明固定 outputSchema）\n");
             }
@@ -2039,7 +2057,8 @@ final class McpCatalog {
             StringBuilder text,
             Map<String, Object> schema,
             String toolName,
-            boolean input
+            boolean input,
+            boolean directory
     ) {
         if (schema == null || schema.isEmpty()) {
             text.append("- 无\n");
@@ -2078,16 +2097,26 @@ final class McpCatalog {
                 text.append('\n');
             }
             if (hasComplex) {
-                text.append("- 完整 Schema 约束请用 `describe_capability(name=\"")
-                        .append(toolName).append("\")` 查看\n");
+                if (directory) {
+                    text.append("- 完整 Schema 约束请用 `describe_capability(name=\"")
+                            .append(toolName).append("\")` 查看\n");
+                } else {
+                    text.append("- 完整 Schema 约束请通过 `tools/list` 查看该工具的 `")
+                            .append(input ? "inputSchema" : "outputSchema").append("`\n");
+                }
             }
             return;
         }
         if (hasComplex || (schema.get("additionalProperties") != null
                 && !Boolean.FALSE.equals(schema.get("additionalProperties")))) {
-            text.append("- 结构由上游 Schema 定义，请用 `describe_capability(name=\"")
-                    .append(toolName).append("\")` 查看完整 ")
-                    .append(input ? "inputSchema" : "outputSchema").append('\n');
+            if (directory) {
+                text.append("- 结构由上游 Schema 定义，请用 `describe_capability(name=\"")
+                        .append(toolName).append("\")` 查看完整 ")
+                        .append(input ? "inputSchema" : "outputSchema").append('\n');
+            } else {
+                text.append("- 结构由上游 Schema 定义，请通过 `tools/list` 查看该工具的完整 ")
+                        .append(input ? "inputSchema" : "outputSchema").append('\n');
+            }
             return;
         }
         String type = schemaType(schema.get("type"));

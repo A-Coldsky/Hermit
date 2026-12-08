@@ -18,6 +18,30 @@ public final class ConchPaths {
     }
 
     /**
+     * 规则包目录必须落在 {@code data-dir/conches} 的真实路径下，不能是符号链接。
+     */
+    public static Path conchDirectory(Path dataDir, String conch, boolean create) throws IOException {
+        if (!singleSegment(conch)) {
+            throw new ConchPathException();
+        }
+        Path root = conchesRoot(dataDir);
+        Path conchDir = root.resolve(conch).normalize();
+        if (!conchDir.startsWith(root) || Files.isSymbolicLink(conchDir)) {
+            throw new ConchPathException();
+        }
+        if (create) {
+            Files.createDirectories(conchDir);
+        } else if (!Files.isDirectory(conchDir)) {
+            throw new ConchPathException();
+        }
+        Path real = conchDir.toRealPath();
+        if (!real.startsWith(root)) {
+            throw new ConchPathException();
+        }
+        return real;
+    }
+
+    /**
      * 版本目录必须落在 {@code data-dir/conches} 的真实路径下。
      * {@code conch}、{@code version} 只能各占一个路径段，不能是符号链接。
      */

@@ -40,6 +40,8 @@ class ConchSubmissionTransaction {
     private final SubmissionStorage submissionStorage;
     private final ConchRepository conchRepository;
     private final ConchAvailabilityRepository availability;
+    private final ConchIconRepository iconRepository;
+    private final ConchIconService iconService;
     private final ConchStorage conchStorage;
     private final ConchPublishService publishService;
     private final AuditService auditService;
@@ -52,6 +54,8 @@ class ConchSubmissionTransaction {
             SubmissionStorage submissionStorage,
             ConchRepository conchRepository,
             ConchAvailabilityRepository availability,
+            ConchIconRepository iconRepository,
+            ConchIconService iconService,
             ConchStorage conchStorage,
             ConchPublishService publishService,
             AuditService auditService,
@@ -62,6 +66,8 @@ class ConchSubmissionTransaction {
         this.submissionStorage = submissionStorage;
         this.conchRepository = conchRepository;
         this.availability = availability;
+        this.iconRepository = iconRepository;
+        this.iconService = iconService;
         this.conchStorage = conchStorage;
         this.publishService = publishService;
         this.auditService = auditService;
@@ -75,7 +81,8 @@ class ConchSubmissionTransaction {
             String actor,
             ConchUploadService.PreparedUpload prepared,
             List<ValidationIssue> sameSiteWarnings,
-            String submitNote) {
+            String submitNote,
+            dev.hermit.common.pkg.ConchIcon.Validated validatedIcon) {
         if (submissions.countPending(actor) >= MAX_PENDING_PER_USER) {
             throw conflict(TOO_MANY_PENDING);
         }
@@ -122,6 +129,8 @@ class ConchSubmissionTransaction {
         String driver = (doc.driver() == null || doc.driver().isBlank()) ? "http" : doc.driver();
         String title = safeTitle(doc.title(), conch);
         Instant now = clock.instant();
+        String iconSha256 = validatedIcon == null ? null : validatedIcon.sha256();
+        String currentIconSha256 = iconRepository.find(conch).map(ConchIconRow::sha256).orElse(null);
 
         long id = 0;
         boolean wroteFile = false;
@@ -143,15 +152,26 @@ class ConchSubmissionTransaction {
                     now,
                     null,
                     null,
-                    null));
+                    null,
+                    iconSha256,
+                    validatedIcon == null ? null : validatedIcon.contentType(),
+                    validatedIcon == null ? null : validatedIcon.sizeBytes(),
+                    validatedIcon == null ? null : validatedIcon.width(),
+                    validatedIcon == null ? null : validatedIcon.height()));
             String relativePath = submissionStorage.writeYaml(id, prepared.yaml());
             wroteFile = true;
+            if (validatedIcon != null) {
+                submissionStorage.writeIcon(id, validatedIcon.bytes());
+            }
             submissions.updateYamlPath(id, relativePath);
 
             Map<String, Object> detail = new LinkedHashMap<>();
             detail.put("submissionId", id);
             if (submitNote != null) {
                 detail.put("note", submitNote);
+            }
+            if (iconSha256 != null) {
+                detail.put("iconSha256", iconSha256);
             }
             auditService.record(actor, AuditAction.SUBMISSION_CREATED, conch, version, json(detail));
 
@@ -176,7 +196,9 @@ class ConchSubmissionTransaction {
                     currentRow == null ? null : currentRow.version(),
                     false,
                     conflictNow,
-                    doc);
+                    doc,
+                    iconSha256,
+                    currentIconSha256);
         } catch (RuntimeException ex) {
             if (wroteFile && id > 0) {
                 submissionStorage.deleteYaml(id);
@@ -249,6 +271,27 @@ class ConchSubmissionTransaction {
         return submissionStorage.readYaml(row.id());
     }
 
+    public ConchIconService.IconPayload icon(long id, String actor, boolean admin, String ifNoneMatch) {
+        SubmissionRow row = requireReadable(id, actor, admin);
+        if (row.iconSha256() == null || row.iconContentType() == null) {
+            throw notFound();
+        }
+        String etag = "\"" + row.iconSha256() + "\"";
+        if (ConchDistributionService.noneMatch(ifNoneMatch, etag)) {
+            return new ConchIconService.IconPayload(true, null, row.iconContentType(), row.iconSha256(), etag);
+        }
+        byte[] bytes;
+        try {
+            bytes = submissionStorage.readIcon(row.id());
+        } catch (ConchPathException ex) {
+            throw notFound();
+        }
+        if (!dev.hermit.common.pkg.ConchIcon.sha256Hex(bytes).equals(row.iconSha256())) {
+            throw new ApiException(500, ReefErrorCode.INTERNAL, ReefErrorCode.INTERNAL.message());
+        }
+        return new ConchIconService.IconPayload(false, bytes, row.iconContentType(), row.iconSha256(), etag);
+    }
+
     public SubmissionRow requireRowForApprovalPrep(long id) {
         return submissions.findById(id).orElseThrow(ConchSubmissionTransaction::notFound);
     }
@@ -303,6 +346,14 @@ class ConchSubmissionTransaction {
         byte[] yamlBytes = submissionStorage.readYaml(row.id());
         if (!ConchHashes.sha256(yamlBytes).equals(row.sha256())) {
             throw new ApiException(500, ReefErrorCode.INTERNAL, ReefErrorCode.INTERNAL.message());
+        }
+        dev.hermit.common.pkg.ConchIcon.Validated submittedIcon = null;
+        if (row.iconSha256() != null) {
+            byte[] iconBytes = submissionStorage.readIcon(row.id());
+            submittedIcon = ConchIconService.validateBytes(iconBytes);
+            if (!submittedIcon.sha256().equals(row.iconSha256())) {
+                throw new ApiException(500, ReefErrorCode.INTERNAL, ReefErrorCode.INTERNAL.message());
+            }
         }
         ConchUploadService.PreparedUpload prepared = ConchUploadService.prepare(yamlBytes);
         ConchDoc doc = prepared.doc();
@@ -366,6 +417,9 @@ class ConchSubmissionTransaction {
                     validationJson,
                     diffJson);
             publishService.publish(actor, conch, version);
+            if (submittedIcon != null) {
+                iconService.promoteFromSubmissionInActiveTx(conch, submittedIcon, actor);
+            }
             Instant now = clock.instant();
             if (submissions.markReviewed(id, SubmissionStatus.APPROVED, actor, now, comment) != 1) {
                 throw conflict(ONLY_PENDING_CAN_APPROVE);
@@ -376,7 +430,13 @@ class ConchSubmissionTransaction {
             if (comment != null) {
                 detail.put("comment", comment);
             }
+            if (row.iconSha256() != null) {
+                detail.put("iconSha256", row.iconSha256());
+            }
             auditService.record(actor, AuditAction.SUBMISSION_APPROVED, conch, version, json(detail));
+            String currentIconSha256 = submittedIcon != null
+                    ? submittedIcon.sha256()
+                    : iconRepository.find(conch).map(ConchIconRow::sha256).orElse(null);
             return buildDetail(
                     id,
                     conch,
@@ -397,7 +457,9 @@ class ConchSubmissionTransaction {
                     version,
                     false,
                     false,
-                    doc);
+                    doc,
+                    row.iconSha256(),
+                    currentIconSha256);
         } catch (RuntimeException ex) {
             if (wroteConchFiles) {
                 conchStorage.deleteUploadedFiles(conch, version);
@@ -433,7 +495,8 @@ class ConchSubmissionTransaction {
                 row.reviewedBy(),
                 row.reviewedAt(),
                 row.reviewComment(),
-                parseWarnings(row.validationJson()).size());
+                parseWarnings(row.validationJson()).size(),
+                row.iconSha256());
     }
 
     private SubmissionDetail toDetail(SubmissionRow row) {
@@ -458,6 +521,7 @@ class ConchSubmissionTransaction {
                 diff = objectMapper.createObjectNode();
             }
         }
+        String currentIconSha256 = iconRepository.find(row.conch()).map(ConchIconRow::sha256).orElse(null);
         return buildDetail(
                 row.id(),
                 row.conch(),
@@ -478,7 +542,9 @@ class ConchSubmissionTransaction {
                 currentRow == null ? null : currentRow.version(),
                 disabled,
                 versionConflict,
-                submittedDoc);
+                submittedDoc,
+                row.iconSha256(),
+                currentIconSha256);
     }
 
     private ConchDoc readSubmittedDocQuietly(long id) {
@@ -509,7 +575,9 @@ class ConchSubmissionTransaction {
             String currentPublishedVersion,
             boolean conchDisabled,
             boolean versionConflict,
-            ConchDoc doc
+            ConchDoc doc,
+            String iconSha256,
+            String currentIconSha256
     ) {
         return new SubmissionDetail(
                 id,
@@ -534,7 +602,9 @@ class ConchSubmissionTransaction {
                 doc == null ? null : AuthDependencies.authUse(doc),
                 doc == null || doc.auth() == null ? null : doc.auth().minVersion(),
                 doc == null || doc.auth() == null ? List.of() : List.copyOf(doc.auth().exports().keySet()),
-                doc == null || doc.auth() == null ? List.of() : doc.auth().allowHosts());
+                doc == null || doc.auth() == null ? List.of() : doc.auth().allowHosts(),
+                iconSha256,
+                currentIconSha256);
     }
 
     private static VersionRow currentPublishedRow(List<VersionRow> rows) {

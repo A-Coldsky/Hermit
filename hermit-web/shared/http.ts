@@ -61,11 +61,11 @@ export function createClient(options: ClientOptions = {}) {
     return body
   }
 
-  /** 二进制响应。不走 JSON 信封；失败时仍按信封解析错误。`cache: no-store` 避免浏览器留下图片。 */
-  async function blob(path: string, query?: Query): Promise<Blob> {
+  /** 二进制响应。不走 JSON 信封；失败时仍按信封解析错误。默认 `cache: no-store` 避免浏览器留下敏感图片；不可变图标可显式传 `force-cache`。 */
+  async function blob(path: string, query?: Query, cache: RequestCache = 'no-store'): Promise<Blob> {
     const response = await send(withQuery(path, query), {
       headers: options.headers?.() ?? {},
-      cache: 'no-store',
+      cache,
     })
     if (!response.ok) {
       throw fail(response.status, parseEnvelope(await response.text()))
@@ -115,6 +115,7 @@ export function createClient(options: ClientOptions = {}) {
     post: <T>(path: string, body?: unknown) => request<T>('POST', path, body ?? {}),
     postEnvelope: <T>(path: string, body?: unknown) => requestEnvelope<T>('POST', path, body ?? {}),
     put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body ?? {}),
+    putForm: <T>(path: string, form: FormData) => request<T>('PUT', path, form),
     patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body ?? {}),
     del: <T>(path: string) => request<T>('DELETE', path),
     upload: <T>(path: string, form: FormData) => request<T>('POST', path, form),

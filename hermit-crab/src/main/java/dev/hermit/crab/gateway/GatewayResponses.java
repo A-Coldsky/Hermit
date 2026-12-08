@@ -86,6 +86,16 @@ final class GatewayResponses {
         ctx.result(body);
     }
 
+    static void writeNotModified(Context ctx, String cacheControl) {
+        if (written(ctx)) {
+            return;
+        }
+        ctx.attribute(WRITTEN, Boolean.TRUE);
+        ctx.status(304);
+        ctx.header("Cache-Control", cacheControl);
+        ctx.header("X-Hermit-Trace", trace(ctx));
+    }
+
     static void write(Context ctx, int status, byte[] body, String traceId, boolean replayed) {
         write(ctx, status, body, traceId, replayed, null);
     }

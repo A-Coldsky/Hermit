@@ -19,6 +19,7 @@ class SubmissionStorage {
 
     private static final String SUBMISSIONS_DIR = "submissions";
     private static final String YAML_FILE = "conch.yaml";
+    private static final String ICON_FILE = "icon.bin";
 
     private final Path dataDir;
 
@@ -27,20 +28,47 @@ class SubmissionStorage {
     }
 
     String writeYaml(long id, byte[] yaml) {
-        Path dir = submissionDir(id, true);
-        Path target = dir.resolve(YAML_FILE);
+        writeAtomic(submissionDir(id, true), YAML_FILE, yaml);
+        return relativePath(id);
+    }
+
+    void writeIcon(long id, byte[] icon) {
+        writeAtomic(submissionDir(id, true), ICON_FILE, icon);
+    }
+
+    byte[] readYaml(long id) {
+        return readFile(id, YAML_FILE);
+    }
+
+    byte[] readIcon(long id) {
+        return readFile(id, ICON_FILE);
+    }
+
+    void deleteYaml(long id) {
+        try {
+            Path dir = submissionDir(id, false);
+            deleteRegular(dir.resolve(YAML_FILE));
+            deleteRegular(dir.resolve(ICON_FILE));
+            Files.deleteIfExists(dir);
+        } catch (ConchPathException ex) {
+            return;
+        } catch (IOException ignored) {
+        }
+    }
+
+    private void writeAtomic(Path dir, String fileName, byte[] bytes) {
+        Path target = dir.resolve(fileName);
         Path temp = null;
         boolean moved = false;
         try {
             temp = Files.createTempFile(dir, ".part-", ".tmp");
-            Files.write(temp, yaml);
+            Files.write(temp, bytes);
             try {
                 Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } catch (AtomicMoveNotSupportedException ex) {
                 Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
             }
             moved = true;
-            return relativePath(id);
         } catch (IOException ex) {
             throw internal();
         } finally {
@@ -53,8 +81,8 @@ class SubmissionStorage {
         }
     }
 
-    byte[] readYaml(long id) {
-        Path file = submissionDir(id, false).resolve(YAML_FILE);
+    private byte[] readFile(long id, String fileName) {
+        Path file = submissionDir(id, false).resolve(fileName);
         try {
             if (!Files.isRegularFile(file) || Files.isSymbolicLink(file)) {
                 throw new ConchPathException();
@@ -65,19 +93,11 @@ class SubmissionStorage {
         }
     }
 
-    void deleteYaml(long id) {
-        try {
-            Path dir = submissionDir(id, false);
-            Path file = dir.resolve(YAML_FILE);
-            if (Files.isSymbolicLink(file)) {
-                throw new ConchPathException();
-            }
-            Files.deleteIfExists(file);
-            Files.deleteIfExists(dir);
-        } catch (ConchPathException ex) {
-            return;
-        } catch (IOException ignored) {
+    private static void deleteRegular(Path file) throws IOException {
+        if (Files.isSymbolicLink(file)) {
+            throw new ConchPathException();
         }
+        Files.deleteIfExists(file);
     }
 
     static String relativePath(long id) {

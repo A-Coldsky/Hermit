@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Clock, Delete, Download, Refresh, Upload } from '@element-plus/icons-vue'
+import { Clock, Delete, Download, Picture, Refresh, Upload } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -7,6 +7,7 @@ import PageHeader from '@shared/components/PageHeader.vue'
 import ConchAvatar from '@shared/components/ConchAvatar.vue'
 import KindBadge from '@shared/components/KindBadge.vue'
 import TimeText from '@shared/components/TimeText.vue'
+import { ICON_ACCEPT, crabConchIconPath as conchIconPath, validateIconFileClient } from '@shared/conch-icon'
 import { ApiError } from '@shared/http'
 import { notifyError } from '@shared/format'
 import {
@@ -51,6 +52,8 @@ const localHistory = ref<LocalConchHistoryEntry[]>([])
 const historyLoading = ref(false)
 const historyError = ref<string | null>(null)
 const restoringId = ref<string | null>(null)
+const iconInputRef = ref<HTMLInputElement | null>(null)
+const iconBusy = ref(false)
 
 const missingConfig = computed(() => Object.entries(config.value).filter(([, f]) => f.missing).map(([name]) => name))
 const incompleteAccounts = computed(() =>
@@ -631,6 +634,59 @@ async function unsubscribe() {
   }
 }
 
+function triggerLocalIconUpload() {
+  iconInputRef.value?.click()
+}
+
+async function onLocalIconSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  const problem = validateIconFileClient(file)
+  if (problem) {
+    ElMessage.warning(problem)
+    return
+  }
+  iconBusy.value = true
+  try {
+    const saved = await api.uploadLocalConchIcon(props.conch, file)
+    if (detail.value) {
+      detail.value = { ...detail.value, iconSha256: saved.iconSha256 }
+    }
+    ElMessage.success('本地规则包图标已更新；提交到 Reef 审批时将一并附带')
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    iconBusy.value = false
+  }
+}
+
+async function removeLocalIcon() {
+  if (!detail.value?.iconSha256) return
+  try {
+    await ElMessageBox.confirm('确认移除本地自定义图标并恢复为默认字母头像？', '恢复默认图标', {
+      confirmButtonText: '移除图标',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  iconBusy.value = true
+  try {
+    await api.deleteLocalConchIcon(props.conch)
+    if (detail.value) {
+      detail.value = { ...detail.value, iconSha256: null }
+    }
+    ElMessage.success('已恢复默认字母图标')
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    iconBusy.value = false
+  }
+}
+
 watch(
   () => props.conch,
   () => {
@@ -668,7 +724,13 @@ watch(reefConnectedSeq, () => {
         <span class="hm-muted"> / {{ conch }}</span>
       </template>
       <template #icon>
-        <ConchAvatar :name="conch" :title="detail?.title" :size="48" />
+        <ConchAvatar
+          :name="conch"
+          :title="detail?.title"
+          :size="48"
+          :icon-path="conchIconPath(conch, detail?.source)"
+          :icon-hash="detail?.iconSha256"
+        />
       </template>
       <template #badge>
         <KindBadge v-if="detail" :kind="detail.isAuthenticator ? 'auth' : detail.driver ?? 'http'" large />
@@ -684,12 +746,36 @@ watch(reefConnectedSeq, () => {
         <el-tag v-if="detail?.reefDisabled" type="warning" effect="plain" round>Reef 已停用</el-tag>
         <el-tag v-if="detail?.updateAvailable" type="warning" effect="plain" round class="mono">有新版本 v{{ detail.latestVersion }}</el-tag>
       </template>
+      <input
+        ref="iconInputRef"
+        type="file"
+        :accept="ICON_ACCEPT"
+        style="display: none"
+        data-test="local-icon-input"
+        @change="onLocalIconSelected"
+      />
       <el-button :icon="Refresh" @click="load">刷新</el-button>
       <template v-if="detail && detail.switchedOff !== undefined">
         <el-button v-if="detail.switchedOff" type="primary" :disabled="working" data-test="conch-enable" @click="setEnabled(true)">启用规则包</el-button>
         <el-button v-else type="warning" plain :disabled="working" data-test="conch-disable" @click="setEnabled(false)">停用规则包</el-button>
       </template>
       <template v-if="local">
+        <el-button
+          :icon="Picture"
+          :loading="iconBusy"
+          :disabled="working"
+          data-test="upload-local-icon-btn"
+          @click="triggerLocalIconUpload"
+        >{{ detail?.iconSha256 ? '更换图标' : '上传图标' }}</el-button>
+        <el-button
+          v-if="detail?.iconSha256"
+          plain
+          :icon="Delete"
+          :loading="iconBusy"
+          :disabled="working"
+          data-test="delete-local-icon-btn"
+          @click="removeLocalIcon"
+        >恢复默认图标</el-button>
         <el-button
           v-if="detail && !detail.ruleDisabled && detail.reefConnected"
           type="primary"
@@ -1069,6 +1155,16 @@ watch(reefConnectedSeq, () => {
       <p class="to-reef-text">
         将当前本地规则包（<span class="mono">v{{ detail?.version }}</span>）上传至已连接的 Reef 待审批队列。管理员审核通过后才会签名并发布给订阅方。
       </p>
+      <div v-if="detail?.iconSha256" class="submit-icon-chip" data-test="submit-reef-icon-preview">
+        <ConchAvatar
+          :name="conch"
+          :title="detail.title"
+          :size="36"
+          :icon-path="conchIconPath(conch, 'LOCAL')"
+          :icon-hash="detail.iconSha256"
+        />
+        <span class="hm-muted">将一并附带当前本地自定义图标，管理员审批时可同步预览</span>
+      </div>
       <el-input
         v-model="submitDialog.note"
         type="textarea"
@@ -1090,6 +1186,17 @@ watch(reefConnectedSeq, () => {
 .to-reef-text {
   margin: 0 0 14px;
   line-height: 1.6;
+}
+.submit-icon-chip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--hm-border);
+  background: var(--hm-subtle);
+  font-size: 12.5px;
 }
 .to-reef-note {
   margin: 6px 0 0;

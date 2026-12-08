@@ -7,6 +7,7 @@ import PageHeader from '@shared/components/PageHeader.vue'
 import ConchAvatar from '@shared/components/ConchAvatar.vue'
 import KindShell from '@shared/components/KindShell.vue'
 import HermitMark from '@shared/components/HermitMark.vue'
+import { reefConchIconPath as conchIconPath } from '@shared/conch-icon'
 import { formatTime, notifyError, relativeTime } from '@shared/format'
 import { api, type ConchSummary } from '../api'
 import DriverBadge from '../components/DriverBadge.vue'
@@ -165,7 +166,7 @@ onMounted(load)
       <div v-if="filtered.length" class="cards">
         <RouterLink v-for="row in filtered" :key="row.conch" :to="`/conches/${encodeURIComponent(row.conch)}`" class="hm-card conch" :class="{ off: row.disabled }">
           <div class="top">
-            <ConchAvatar :name="row.conch" :title="row.title" />
+            <ConchAvatar :name="row.conch" :title="row.title" :icon-path="conchIconPath(row.conch)" :icon-hash="row.iconSha256" />
             <div class="name">
               <strong :title="row.title || row.conch">{{ row.title || row.conch }}</strong>
               <span class="mono hm-muted">{{ row.conch }}</span>
@@ -220,7 +221,7 @@ onMounted(load)
         <el-table-column label="规则包" min-width="220">
           <template #default="{ row }">
             <div class="row-name">
-              <ConchAvatar :name="row.conch" :title="row.title" :size="32" />
+              <ConchAvatar :name="row.conch" :title="row.title" :size="32" :icon-path="conchIconPath(row.conch)" :icon-hash="row.iconSha256" />
               <div class="name">
                 <strong>{{ row.title || row.conch }}</strong>
                 <span class="mono hm-muted">{{ row.conch }}</span>

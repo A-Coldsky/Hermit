@@ -107,6 +107,7 @@ import dev.hermit.crab.store.Origin;
 import dev.hermit.crab.store.ConchConfigStore;
 import dev.hermit.crab.store.ConsolePassword;
 import dev.hermit.crab.sync.ConchCatalog;
+import dev.hermit.crab.sync.ConchIcons;
 import dev.hermit.crab.sync.ConchOutcome;
 import dev.hermit.crab.sync.CredentialDeclarationChange;
 import dev.hermit.crab.sync.DisabledConches;
@@ -167,6 +168,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
     private final TraceMemory traceMemory = new TraceMemory();
     private final DisabledConches disabledConches;
     private final Subscriptions subscriptions;
+    private final ConchIcons icons;
     private final Invoker invoker;
     private final ConchAdmin admin;
     private final LocalConches localConches;
@@ -309,6 +311,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         this.registry.onRemove(name -> sessions.pending().discardConch(name));
         this.disabledConches.onDisabled(name -> sessions.pending().discardConch(name));
         this.subscriptions = new Subscriptions(database.dataSource());
+        this.icons = new ConchIcons(paths);
         this.invoker = new Invoker(
                 registry, accounts, vault, conchConfig, engine, callLogs, idempotency, this, disabledConches);
         this.invoker.bindKnownSecrets(knownSecrets);
@@ -337,7 +340,10 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
                 paths, registry.scoped(Origin.LOCAL), database.dataSource(), () -> debug.get().enabled(), clock);
         this.localConches.onWidened(this::clearWidenedSessions);
         this.localConches.onAuthSpecChanged(this::invalidateLocalAuthSnapshots);
-        this.localConches.onDeleted((name, actor) -> identities.packageRemoved(Origin.LOCAL, name, actor));
+        this.localConches.onDeleted((name, actor) -> {
+            identities.packageRemoved(Origin.LOCAL, name, actor);
+            icons.deleteLocal(name);
+        });
         this.localConches.onBoundCheck(identities::hasSharedIdentityLocal);
         this.localConches.onBoundAuthChecks(authenticators::hasBoundToOfficial, authenticators::hasBoundLocal);
         this.localConches.onAuthorizedOrigins(authenticators::authorizedOriginsForLocal);
@@ -2017,6 +2023,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
 
     public void unsubscribe(String conch, String actor) {
         prepare();
+        String keyId = officialIconKeyId(conch);
         if (conchSync != null) {
             conchSync.unsubscribe(conch, actor);
         } else {
@@ -2024,6 +2031,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
                     null, paths, registry.scoped(Origin.OFFICIAL), disabledConches, subscriptions, database.dataSource(),
                     conch, actor, clock);
         }
+        icons.clearOfficialRef(keyId, conch);
         // 正式包不在了：它的账号离开身份，授权器绑定留着等重新订阅。同名的本地包不受影响。
         identities.packageUnsubscribed(conch, actor);
         pruneOrphanReefKeys();
@@ -2409,7 +2417,117 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
                     checked.warnings(),
                     conch);
         }
-        return sync.submitSubmission(exported.bytes(), note);
+        byte[] iconBytes = icons.readLocal(conch).map(ConchIcons.StoredIcon::bytes).orElse(null);
+        return sync.submitSubmission(exported.bytes(), note, iconBytes);
+    }
+
+    public ConchIcons icons() {
+        return icons;
+    }
+
+    /** 返回本机当前已缓存的规则包图标 SHA-256（无图标或尚未缓存时返回 null）。 */
+    public String iconSha256(Origin origin, String conch) {
+        if (origin == null || conch == null || conch.isBlank()) {
+            return null;
+        }
+        if (origin == Origin.LOCAL) {
+            return icons.localSha256(conch).orElse(null);
+        }
+        return icons.officialSha256(officialIconKeyId(conch), conch).orElse(null);
+    }
+
+    /** 读取指定来源的规则包图标；若为在线且已订阅的正式包且本地缺失则尝试按需补拉一次。 */
+    public Optional<ConchIcons.StoredIcon> readConchIcon(Origin origin, String conch) {
+        if (origin == null || conch == null || conch.isBlank()) {
+            return Optional.empty();
+        }
+        if (origin == Origin.LOCAL) {
+            return icons.readLocal(conch);
+        }
+        Optional<ConchIcons.StoredIcon> localCached = icons.readOfficial(officialIconKeyId(conch), conch);
+        if (localCached.isPresent()) {
+            return localCached;
+        }
+        ConchSync sync = conchSync;
+        if (sync != null && subscriptions.contains(conch) && !isOfficialOffline(conch)) {
+            return sync.fetchCatalogIcon(conch);
+        }
+        return Optional.empty();
+    }
+
+    /** 读取商店目录条目的图标（优先命中本地内容寻址缓存，未命中时向当前 Reef 按需拉取并落盘）。 */
+    public Optional<ConchIcons.StoredIcon> readCatalogIcon(String conch) {
+        if (conch == null || conch.isBlank()) {
+            return Optional.empty();
+        }
+        ConchSync sync = conchSync;
+        if (sync != null) {
+            Optional<ConchIcons.StoredIcon> fetched = sync.fetchCatalogIcon(conch);
+            if (fetched.isPresent()) {
+                return fetched;
+            }
+        }
+        return icons.readOfficial(officialIconKeyId(conch), conch);
+    }
+
+    public ConchIcons.UploadResult saveLocalConchIcon(String conch, byte[] rawBytes, String actor) {
+        if (!Actors.CLI.equals(actor) && !Actors.CONSOLE.equals(actor)) {
+            throw new IllegalArgumentException("actor must be cli or console");
+        }
+        if (conch == null || !hasLocalConch(conch)) {
+            throw new IllegalArgumentException("conch not found");
+        }
+        ConchIcons.UploadResult saved = icons.saveLocal(conch, rawBytes);
+        LinkedHashMap<String, Object> detail = new LinkedHashMap<>();
+        detail.put("sha256", saved.iconSha256());
+        detail.put("contentType", saved.contentType());
+        detail.put("sizeBytes", saved.sizeBytes());
+        detail.put("width", saved.width());
+        detail.put("height", saved.height());
+        AuditLog.record(
+                database.dataSource(),
+                clock.instant(),
+                actor,
+                AuditKind.LOCAL_CONCH_ICON_UPDATED,
+                "LOCAL/" + conch,
+                ApiJson.write(detail));
+        return saved;
+    }
+
+    public boolean deleteLocalConchIcon(String conch, String actor) {
+        if (!Actors.CLI.equals(actor) && !Actors.CONSOLE.equals(actor)) {
+            throw new IllegalArgumentException("actor must be cli or console");
+        }
+        if (conch == null || !hasLocalConch(conch)) {
+            throw new IllegalArgumentException("conch not found");
+        }
+        boolean deleted = icons.deleteLocal(conch);
+        if (deleted) {
+            AuditLog.record(
+                    database.dataSource(),
+                    clock.instant(),
+                    actor,
+                    AuditKind.LOCAL_CONCH_ICON_DELETED,
+                    "LOCAL/" + conch,
+                    "{}");
+        }
+        return deleted;
+    }
+
+    private boolean hasLocalConch(String conch) {
+        return registry.has(conch, Origin.LOCAL)
+                || localConches.occupies(conch)
+                || localConches.hasYamlFile(conch);
+    }
+
+    private String officialIconKeyId(String conch) {
+        if (conch != null && !conch.isBlank()) {
+            String sourceFp = reefProfiles.sourceFingerprint(conch).orElse(null);
+            if (sourceFp != null && !sourceFp.isBlank()) {
+                return sourceFp;
+            }
+        }
+        return activeReefFingerprint;
     }
 
     public record IssueReportPreview(
@@ -2911,6 +3029,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
                 syncSettings, paths, registry.scoped(Origin.OFFICIAL), vault, database.dataSource(), clock, disabledConches);
         sync.onReport(this::rememberCompletedSync);
         sync.bindSourceTracker(officialSourceTracker());
+        sync.bindIcons(icons);
         this.conchSync = sync;
         admin.bindStagedDeclarations(sync::stagedDeclaration);
         ReportSettings reportSettings = new ReportSettings(
@@ -3036,6 +3155,16 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
             @Override
             public PublicKey keyForOfficial(String conch) {
                 return publicKeyForOfficial(conch);
+            }
+
+            @Override
+            public String sourceKeyId(String conch) {
+                return officialIconKeyId(conch);
+            }
+
+            @Override
+            public String activeKeyId() {
+                return activeReefFingerprint;
             }
         };
     }

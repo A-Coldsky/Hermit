@@ -100,13 +100,40 @@ final class ReefClient {
         }
     }
 
+    Optional<byte[]> fetchIcon(String conch) {
+        if (conch == null || conch.isBlank()) {
+            return Optional.empty();
+        }
+        HttpResponse<InputStream> response = send(get(endpoint("agent/conches/" + conch + "/icon")));
+        try (InputStream body = response.body()) {
+            int status = response.statusCode();
+            if (status != 200) {
+                return Optional.empty();
+            }
+            byte[] bytes = readLimited(body, dev.hermit.common.pkg.ConchIcon.MAX_BYTES);
+            if (bytes == null || bytes.length == 0) {
+                return Optional.empty();
+            }
+            return Optional.of(bytes);
+        } catch (IOException ex) {
+            return Optional.empty();
+        }
+    }
+
     SubmittedConch submitSubmission(byte[] yaml, String note) {
+        return submitSubmission(yaml, note, null);
+    }
+
+    SubmittedConch submitSubmission(byte[] yaml, String note, byte[] iconBytes) {
         byte[] payload;
         try {
             java.util.LinkedHashMap<String, Object> body = new java.util.LinkedHashMap<>();
             body.put("yaml", new String(yaml, java.nio.charset.StandardCharsets.UTF_8));
             if (note != null && !note.isBlank()) {
                 body.put("note", note.trim());
+            }
+            if (iconBytes != null && iconBytes.length > 0) {
+                body.put("icon", java.util.Base64.getEncoder().encodeToString(iconBytes));
             }
             payload = JSON.writeValueAsBytes(body);
         } catch (IOException ex) {
@@ -316,7 +343,8 @@ final class ReefClient {
                     known ? credentialNames(credentials) : List.of(),
                     known,
                     textOrNull(node, "driver"),
-                    textOrNull(node, "authUse")));
+                    textOrNull(node, "authUse"),
+                    textOrNull(node, "iconSha256")));
         }
         return entries;
     }
@@ -383,14 +411,35 @@ final class ReefClient {
             List<String> requiredCredentials,
             boolean requiredCredentialsKnown,
             String driver,
-            String authUse
+            String authUse,
+            String iconSha256
     ) {
+        CatalogEntry(
+                String conch,
+                String version,
+                String sha256,
+                String minCrabVersion,
+                String title,
+                String description,
+                int capabilityCount,
+                List<String> requiredCredentials,
+                boolean requiredCredentialsKnown,
+                String driver,
+                String authUse
+        ) {
+            this(conch, version, sha256, minCrabVersion, title, description, capabilityCount,
+                    requiredCredentials, requiredCredentialsKnown, driver, authUse, null);
+        }
+
         CatalogEntry {
             if (driver == null || driver.isBlank()) {
                 driver = "http";
             }
             if (authUse != null && authUse.isBlank()) {
                 authUse = null;
+            }
+            if (iconSha256 != null && !dev.hermit.common.pkg.ConchIcon.isValidSha256(iconSha256)) {
+                iconSha256 = null;
             }
             if (title == null || title.isBlank()) {
                 title = conch == null ? "" : conch;

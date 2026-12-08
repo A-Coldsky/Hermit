@@ -1,7 +1,8 @@
 import { createClient, seg } from '@shared/http'
+import { createConchIconLoader } from '@shared/conch-icon'
 import type { GroupDef } from '@shared/groups'
 import { router } from './router'
-import { markExpiredRedirect, session, signOut } from './auth'
+import { markExpiredRedirect, onSignOut, session, signOut } from './auth'
 
 export type { GroupDef }
 
@@ -16,6 +17,17 @@ const http = createClient({
     }
   },
 })
+
+export const conchIconLoader = createConchIconLoader((url) => http.blob(url, undefined, 'force-cache'))
+onSignOut(() => conchIconLoader.clear())
+
+export function conchIconPath(conch: string): string {
+  return `/api/admin/conches/${seg(conch)}/icon`
+}
+
+export function submissionIconPath(id: number): string {
+  return `/api/admin/submissions/${id}/icon`
+}
 
 // 匿名只读接口不附带 Authorization，也不触发登录失效跳转。
 const publicHttp = createClient()
@@ -165,6 +177,17 @@ export interface ConchSummary {
   snapshot: McpSnapshotInfo | null
   /** HTTP 包为 null。MCP 包是工具表，可以是空数组。 */
   tools: McpToolRow[] | null
+  /** 规则包自定义图标内容 SHA-256；未设置时为 null。 */
+  iconSha256?: string | null
+}
+
+export interface ConchIconInfo {
+  conch: string
+  iconSha256: string
+  contentType: string
+  sizeBytes: number
+  width: number
+  height: number
 }
 
 export interface FieldDeclaration {
@@ -235,6 +258,10 @@ export interface ConchDetail {
   snapshot: McpSnapshotInfo | null
   /** HTTP 包为 null。MCP 包是工具表，可以是空数组。 */
   tools: McpToolRow[] | null
+  /** 规则包自定义图标内容 SHA-256；未设置时为 null。 */
+  iconSha256?: string | null
+  /** 当前登录用户是否有权修改/删除该包图标（管理员或经审批成为该包维护者）。 */
+  canEditIcon?: boolean
 }
 
 export interface ConchVersion {
@@ -490,6 +517,7 @@ export interface SubmissionSummary {
   reviewedAt: string | null
   reviewComment: string | null
   warningCount: number
+  iconSha256?: string | null
 }
 
 export interface SubmissionDetail {
@@ -516,6 +544,8 @@ export interface SubmissionDetail {
   currentPublishedVersion: string | null
   conchDisabled: boolean
   versionConflict: boolean
+  iconSha256?: string | null
+  currentIconSha256?: string | null
 }
 
 function browserZone(): string | undefined {
@@ -553,6 +583,13 @@ export const api = {
 
   conches: () => http.get<ConchSummary[]>('/api/admin/conches'),
   conch: (conch: string) => http.get<ConchDetail>(`/api/admin/conches/${seg(conch)}`),
+  uploadConchIcon: (conch: string, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return http.putForm<ConchIconInfo>(`/api/admin/conches/${seg(conch)}/icon`, form)
+  },
+  deleteConchIcon: (conch: string) =>
+    http.del<{ conch: string; deleted: boolean }>(`/api/admin/conches/${seg(conch)}/icon`),
   versions: (conch: string) => http.get<ConchVersion[]>(`/api/admin/conches/${seg(conch)}/versions`),
   yaml: (conch: string, version: string) =>
     http.text(`/api/admin/conches/${seg(conch)}/versions/${seg(version)}/yaml`),
@@ -593,11 +630,14 @@ export const api = {
   pendingSubmissionsCount: () => http.get<{ count: number }>('/api/admin/submissions/pending-count'),
   submission: (id: number) => http.get<SubmissionDetail>(`/api/admin/submissions/${id}`),
   submissionYaml: (id: number) => http.text(`/api/admin/submissions/${id}/yaml`),
-  submitConch: (file: File, note?: string) => {
+  submitConch: (file: File, note?: string, iconFile?: File | null) => {
     const form = new FormData()
     form.append('file', file)
     if (note && note.trim()) {
       form.append('note', note.trim())
+    }
+    if (iconFile) {
+      form.append('icon', iconFile)
     }
     return http.upload<SubmissionDetail>('/api/admin/submissions', form)
   },

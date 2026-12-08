@@ -62,9 +62,16 @@ public class AgentSubmissionController {
         if (yamlBytes.length > ConchPaths.MAX_UPLOAD_BYTES) {
             throw ConchRequestException.invalid(null);
         }
-        return ApiResponse.ok(submissions.submit(owner, yamlBytes, body.note()), TraceIds.current(request));
+        byte[] iconBytes = null;
+        if (body.icon() != null && !body.icon().isBlank()) {
+            iconBytes = ConchIconService.decodeBase64(body.icon()).bytes();
+        }
+        return ApiResponse.ok(submissions.submit(owner, yamlBytes, body.note(), iconBytes), TraceIds.current(request));
     }
 
-    public record SubmitRequest(String yaml, String note) {
+    public record SubmitRequest(String yaml, String note, String icon) {
+        public SubmitRequest(String yaml, String note) {
+            this(yaml, note, null);
+        }
     }
 }

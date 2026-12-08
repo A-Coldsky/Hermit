@@ -57,21 +57,40 @@ public class ConchSubmissionController {
                 .body(submissions.yaml(id, actor(), isAdmin()));
     }
 
+    @GetMapping("/{id}/icon")
+    public ResponseEntity<byte[]> icon(
+            @PathVariable("id") long id,
+            @RequestParam(name = "v", required = false) String version,
+            @org.springframework.web.bind.annotation.RequestHeader(name = HttpHeaders.IF_NONE_MATCH, required = false)
+            String ifNoneMatch) {
+        ConchIconService.IconPayload payload = submissions.icon(id, actor(), isAdmin(), ifNoneMatch);
+        boolean immutable = version != null && version.equals(payload.sha256());
+        return ConchIconService.toResponseEntity(payload, immutable);
+    }
+
     @PostMapping
     public ApiResponse<SubmissionDetail> submit(
             @RequestParam("file") MultipartFile file,
             @RequestParam(name = "note", required = false) String note,
+            @RequestParam(name = "icon", required = false) MultipartFile icon,
             HttpServletRequest request) {
         if (file.getSize() > ConchPaths.MAX_UPLOAD_BYTES) {
             throw ConchRequestException.invalid(null);
         }
         byte[] body;
+        byte[] iconBytes = null;
         try {
             body = file.getBytes();
+            if (icon != null && !icon.isEmpty()) {
+                if (icon.getSize() > dev.hermit.common.pkg.ConchIcon.MAX_BYTES) {
+                    throw new ApiException(400, ReefErrorCode.INVALID_INPUT, "图标大小不能超过 64 KiB");
+                }
+                iconBytes = icon.getBytes();
+            }
         } catch (IOException ex) {
             throw new ApiException(500, ReefErrorCode.INTERNAL, ReefErrorCode.INTERNAL.message());
         }
-        return ApiResponse.ok(submissions.submit(actor(), body, note), TraceIds.current(request));
+        return ApiResponse.ok(submissions.submit(actor(), body, note, iconBytes), TraceIds.current(request));
     }
 
     @PostMapping("/{id}/withdraw")

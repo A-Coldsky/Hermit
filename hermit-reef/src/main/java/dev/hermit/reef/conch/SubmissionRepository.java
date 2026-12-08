@@ -20,7 +20,8 @@ class SubmissionRepository {
     private static final String COLUMNS =
             "SELECT id, conch, version, sha256, min_crab_version, driver, title, yaml_path, "
                     + "validation_json, diff_json, submit_note, status, submitted_by, submitted_at, "
-                    + "reviewed_by, reviewed_at, review_comment "
+                    + "reviewed_by, reviewed_at, review_comment, "
+                    + "icon_sha256, icon_content_type, icon_size_bytes, icon_width, icon_height "
                     + "FROM hermit_conch_submissions ";
 
     private static final RowMapper<SubmissionRow> ROWS = (rs, rowNum) -> new SubmissionRow(
@@ -40,7 +41,12 @@ class SubmissionRepository {
             instant(rs.getTimestamp("submitted_at")),
             rs.getString("reviewed_by"),
             instant(rs.getTimestamp("reviewed_at")),
-            rs.getString("review_comment"));
+            rs.getString("review_comment"),
+            rs.getString("icon_sha256"),
+            rs.getString("icon_content_type"),
+            nullableInt(rs, "icon_size_bytes"),
+            nullableInt(rs, "icon_width"),
+            nullableInt(rs, "icon_height"));
 
     private final JdbcTemplate jdbc;
 
@@ -54,8 +60,9 @@ class SubmissionRepository {
             PreparedStatement ps = con.prepareStatement(
                     "INSERT INTO hermit_conch_submissions "
                             + "(conch, version, sha256, min_crab_version, driver, title, yaml_path, "
-                            + "validation_json, diff_json, submit_note, status, submitted_by, submitted_at) "
-                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)",
+                            + "validation_json, diff_json, submit_note, status, submitted_by, submitted_at, "
+                            + "icon_sha256, icon_content_type, icon_size_bytes, icon_width, icon_height) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?, ?, ?)",
                     Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, row.conch());
             ps.setString(2, row.version());
@@ -69,6 +76,11 @@ class SubmissionRepository {
             ps.setString(10, row.submitNote());
             ps.setString(11, row.submittedBy());
             ps.setTimestamp(12, Timestamp.from(row.submittedAt()));
+            ps.setString(13, row.iconSha256());
+            ps.setString(14, row.iconContentType());
+            setNullableInt(ps, 15, row.iconSizeBytes());
+            setNullableInt(ps, 16, row.iconWidth());
+            setNullableInt(ps, 17, row.iconHeight());
             return ps;
         }, keyHolder);
         Number key = keyHolder.getKey();
@@ -76,6 +88,19 @@ class SubmissionRepository {
             throw new IllegalStateException("submission id missing");
         }
         return key.longValue();
+    }
+
+    private static Integer nullableInt(java.sql.ResultSet rs, String column) throws java.sql.SQLException {
+        int val = rs.getInt(column);
+        return rs.wasNull() ? null : val;
+    }
+
+    private static void setNullableInt(PreparedStatement ps, int index, Integer value) throws java.sql.SQLException {
+        if (value == null) {
+            ps.setNull(index, java.sql.Types.INTEGER);
+        } else {
+            ps.setInt(index, value);
+        }
     }
 
     void updateYamlPath(long id, String yamlPath) {

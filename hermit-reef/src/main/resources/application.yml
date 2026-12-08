@@ -28,9 +28,9 @@ spring:
     name: hermit-reef
   servlet:
     multipart:
-      # Conch 上传上限。容器先拒绝，服务里再查一次字节长度。
+      # Conch 上传上限。单文件仍限 1MB，整次请求放宽至 2MB（与 nginx 对齐），以支持 1MB YAML 附带 64 KiB 图标与说明。
       max-file-size: 1MB
-      max-request-size: 1MB
+      max-request-size: 2MB
   datasource:
     url: jdbc:h2:file:${hermit.reef.data-dir}/db/reef;MODE=REGULAR
     username: sa

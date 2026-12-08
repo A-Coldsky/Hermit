@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { isAdmin } from '../auth'
-import { CircleClose, Refresh, VideoPlay } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { CircleClose, Delete, Picture, Refresh, VideoPlay } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '@shared/components/PageHeader.vue'
 import ConchAvatar from '@shared/components/ConchAvatar.vue'
+import { ICON_ACCEPT, reefConchIconPath as conchIconPath, validateIconFileClient } from '@shared/conch-icon'
 import { ApiError } from '@shared/http'
 import { formatTime, notifyError } from '@shared/format'
 import { api, type ConchDetail, type ConchVersion } from '../api'
@@ -28,6 +29,8 @@ const detail = ref<ConchDetail | null>(null)
 const versions = ref<ConchVersion[]>([])
 const missing = ref(false)
 const tab = ref(typeof route.query.tab === 'string' && route.query.tab ? route.query.tab : 'overview')
+const iconInputRef = ref<HTMLInputElement | null>(null)
+const iconBusy = ref(false)
 let loadSeq = 0
 
 const credentialCount = computed(() => Object.keys(detail.value?.credentials ?? {}).length)
@@ -121,6 +124,59 @@ async function load() {
   }
 }
 
+function triggerIconUpload() {
+  iconInputRef.value?.click()
+}
+
+async function onIconFileSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  const problem = validateIconFileClient(file)
+  if (problem) {
+    ElMessage.warning(problem)
+    return
+  }
+  iconBusy.value = true
+  try {
+    const saved = await api.uploadConchIcon(props.conch, file)
+    if (detail.value) {
+      detail.value = { ...detail.value, iconSha256: saved.iconSha256 }
+    }
+    ElMessage.success('规则包图标已更新，各 Crab 下次同步时将自动获取新图标')
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    iconBusy.value = false
+  }
+}
+
+async function removeIcon() {
+  if (!detail.value?.iconSha256) return
+  try {
+    await ElMessageBox.confirm('确认移除自定义图标并恢复为默认字母头像？', '恢复默认图标', {
+      confirmButtonText: '移除图标',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  iconBusy.value = true
+  try {
+    await api.deleteConchIcon(props.conch)
+    if (detail.value) {
+      detail.value = { ...detail.value, iconSha256: null }
+    }
+    ElMessage.success('已恢复默认字母图标')
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    iconBusy.value = false
+  }
+}
+
 const availability = reactive({ open: false, reason: '', saving: false })
 
 function openAvailability() {
@@ -177,13 +233,36 @@ watch(
         <span class="hm-muted"> / {{ conch }}</span>
       </template>
       <template #icon>
-        <ConchAvatar :name="conch" :title="detail?.title" :size="48" />
+        <ConchAvatar :name="conch" :title="detail?.title" :size="48" :icon-path="conchIconPath(conch)" :icon-hash="detail?.iconSha256" />
       </template>
       <template #badge>
         <el-tag v-if="neverPublished" type="info" effect="light" round data-test="unpublished-badge">未发布</el-tag>
         <el-tag v-else-if="detail" :type="detail.disabled ? 'info' : 'success'" effect="light" round class="mono">v{{ detail.version }}</el-tag>
         <el-tag v-if="detail?.disabled" type="warning" effect="light" round class="off">已停用</el-tag>
         <DriverBadge v-if="detail" :driver="detail.driver" size="default" class="off" />
+      </template>
+      <input
+        ref="iconInputRef"
+        type="file"
+        :accept="ICON_ACCEPT"
+        style="display: none"
+        data-test="conch-icon-input"
+        @change="onIconFileSelected"
+      />
+      <template v-if="detail?.canEditIcon">
+        <el-button :icon="Picture" :loading="iconBusy" data-test="upload-conch-icon-btn" @click="triggerIconUpload">
+          {{ detail.iconSha256 ? '更换图标' : '上传图标' }}
+        </el-button>
+        <el-button
+          v-if="detail.iconSha256"
+          :icon="Delete"
+          plain
+          :loading="iconBusy"
+          data-test="delete-conch-icon-btn"
+          @click="removeIcon"
+        >
+          恢复默认图标
+        </el-button>
       </template>
       <el-button :icon="Refresh" @click="load">刷新</el-button>
       <template v-if="detail && isAdmin">

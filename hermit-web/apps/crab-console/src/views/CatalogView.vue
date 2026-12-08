@@ -8,6 +8,7 @@ import ConchAvatar from '@shared/components/ConchAvatar.vue'
 import HermitDuet from '@shared/components/HermitDuet.vue'
 import KindBadge from '@shared/components/KindBadge.vue'
 import TimeText from '@shared/components/TimeText.vue'
+import { crabCatalogIconPath as catalogIconPath } from '@shared/conch-icon'
 import { notifyError } from '@shared/format'
 import { useNarrow } from '@shared/narrow'
 import { api, type Catalog, type CatalogConch } from '../api'
@@ -297,7 +298,13 @@ watch(reefConnectedSeq, () => {
         <el-table-column :label="tab === 'authenticators' ? '授权器' : '规则包'" min-width="260">
           <template #default="{ row }">
             <div class="name">
-              <ConchAvatar :name="row.conch" :title="row.title" :size="32" />
+              <ConchAvatar
+                :name="row.conch"
+                :title="row.title"
+                :size="32"
+                :icon-path="catalogIconPath(row.conch)"
+                :icon-hash="row.iconSha256"
+              />
               <div class="text">
                 <strong>{{ row.title || row.conch }} <KindBadge :kind="row.driver" /></strong>
                 <span class="mono hm-muted">{{ row.conch }}</span>

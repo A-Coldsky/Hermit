@@ -22,6 +22,7 @@ import java.util.TreeSet;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import dev.hermit.common.error.ErrorCode;
+import dev.hermit.common.pkg.ConchIcon;
 import dev.hermit.common.pkg.PackageReason;
 import dev.hermit.common.model.Action;
 import dev.hermit.common.model.ConfigField;
@@ -54,6 +55,7 @@ import dev.hermit.crab.runtime.TrialRejected;
 import dev.hermit.crab.tls.TlsTrust;
 import dev.hermit.crab.secure.CredentialDecryptException;
 import dev.hermit.crab.report.FlushResult;
+import dev.hermit.crab.sync.ConchIcons;
 import dev.hermit.crab.sync.ConchSync;
 import dev.hermit.crab.sync.SignatureDamage;
 import dev.hermit.crab.store.Account;
@@ -111,6 +113,7 @@ final class ConsoleApi {
         put(app, "/console/api/engine/settings", ctx -> updateEngineSettings(runtime, ctx));
         get(app, "/console/api/conches", ctx -> conches(runtime, ctx));
         get(app, "/console/api/conches/{conch}", ctx -> conch(runtime, ctx));
+        get(app, "/console/api/conches/{conch}/icon", ctx -> conchIcon(runtime, ctx));
         get(app, "/console/api/conches/{conch}/accounts", ctx -> accounts(runtime, ctx));
         post(app, "/console/api/conches/{conch}/accounts", ctx -> createAccount(runtime, ctx));
         delete(app, "/console/api/conches/{conch}/accounts/{account}", ctx -> deleteAccount(runtime, ctx));
@@ -162,6 +165,7 @@ final class ConsoleApi {
         post(app, "/console/api/sync", ctx -> sync(runtime, ctx));
         get(app, "/console/api/sync", ctx -> syncStatus(runtime, ctx));
         get(app, "/console/api/catalog", ctx -> catalog(runtime, ctx));
+        get(app, "/console/api/catalog/{conch}/icon", ctx -> catalogIcon(runtime, ctx));
         post(app, "/console/api/conches/{conch}/subscription", ctx -> subscribe(runtime, ctx));
         post(app, "/console/api/conches/{conch}/update", ctx -> update(runtime, ctx));
         post(app, "/console/api/conches/{conch}/rollback", ctx -> rollback(runtime, ctx));
@@ -197,6 +201,8 @@ final class ConsoleApi {
         post(app, "/console/api/local-conches/{conch}/actions/{action}/run", ctx -> runLocal(runtime, ctx));
         post(app, "/console/api/local-conches/{conch}/mcp/refresh", ctx -> refreshLocalMcp(runtime, ctx));
         post(app, "/console/api/local-conches/{conch}/submit", ctx -> submitLocalConch(runtime, ctx));
+        put(app, "/console/api/local-conches/{conch}/icon", ctx -> uploadLocalIcon(runtime, ctx));
+        delete(app, "/console/api/local-conches/{conch}/icon", ctx -> deleteLocalIcon(runtime, ctx));
         get(app, "/console/api/tls/trust", ctx -> GatewayResponses.writeData(ctx, runtime.tlsTrust().view()));
         get(app, "/console/api/tls/failures", ctx -> GatewayResponses.writeData(ctx, runtime.tlsTrust().failures()));
         post(app, "/console/api/tls/ca", ctx -> importTlsCa(runtime, ctx));
@@ -242,6 +248,7 @@ final class ConsoleApi {
             putUpdateFields(catalog.get(doc.conch()), row);
             putPrevious(runtime, doc.conch(), row);
             row.put("updatedAt", conchUpdatedAt(runtime, source, doc.conch(), doc.version().toString()));
+            row.put("iconSha256", runtime.iconSha256(source, doc.conch()));
             rows.add(row);
         }
         appendDisabled(runtime, rows);
@@ -291,7 +298,7 @@ final class ConsoleApi {
             ConchSync sync = runtime.conchSync();
             ConchSync.UntrustedSignature damaged = sync == null ? null : sync.untrustedSignature(name).orElse(null);
             if (damaged != null) {
-                GatewayResponses.writeData(ctx, untrustedConch(damaged));
+                GatewayResponses.writeData(ctx, untrustedConch(runtime, damaged));
                 return;
             }
             ConchSync.DisabledRule disabled = sync == null ? null : sync.disabledRule(name).orElse(null);
@@ -327,6 +334,7 @@ final class ConsoleApi {
         putUpdateFields(catalogByName(runtime).get(doc.conch()), body);
         putPrevious(runtime, doc.conch(), body);
         body.put("updatedAt", conchUpdatedAt(runtime, source, doc.conch(), doc.version().toString()));
+        body.put("iconSha256", runtime.iconSha256(source, doc.conch()));
         body.put("isAuthenticator", AuthenticatorChecks.isAuthenticator(doc));
         if (AuthenticatorChecks.uses(doc)) {
             LinkedHashMap<String, Object> use = new LinkedHashMap<>();
@@ -349,7 +357,7 @@ final class ConsoleApi {
      * Subscribed, but the on-disk zip fails signature verification and is not loaded.
      * Capabilities stay empty: the untrusted package is not a callable install.
      */
-    private static Map<String, Object> untrustedConch(ConchSync.UntrustedSignature damaged) {
+    private static Map<String, Object> untrustedConch(CrabRuntime runtime, ConchSync.UntrustedSignature damaged) {
         LinkedHashMap<String, Object> body = new LinkedHashMap<>();
         body.put("conch", damaged.conch());
         body.put("version", null);
@@ -379,6 +387,7 @@ final class ConsoleApi {
         body.put("previousPresent", false);
         body.put("previousUpdatedAt", null);
         body.put("updatedAt", null);
+        body.put("iconSha256", runtime.iconSha256(Origin.OFFICIAL, damaged.conch()));
         return body;
     }
 
@@ -420,6 +429,7 @@ final class ConsoleApi {
                 ? officialVersionUpdatedAt(runtime, disabled.conch(), disabled.previousVersion())
                 : null);
         body.put("updatedAt", conchUpdatedAt(runtime, Origin.OFFICIAL, disabled.conch(), disabled.version()));
+        body.put("iconSha256", runtime.iconSha256(Origin.OFFICIAL, disabled.conch()));
         body.put("fixHint", disabled.fixHint());
         ConchCatalog.Entry row = catalogByName(runtime).get(disabled.conch());
         body.put("updateAvailable", row != null && row.updateAvailable());
@@ -493,6 +503,7 @@ final class ConsoleApi {
                 ? officialVersionUpdatedAt(runtime, disabled.conch(), disabled.previousVersion())
                 : null);
         row.put("updatedAt", conchUpdatedAt(runtime, Origin.OFFICIAL, disabled.conch(), disabled.version()));
+        row.put("iconSha256", runtime.iconSha256(Origin.OFFICIAL, disabled.conch()));
         row.put("fixHint", disabled.fixHint());
         return row;
     }
@@ -547,6 +558,7 @@ final class ConsoleApi {
         body.put("previousPresent", false);
         body.put("previousUpdatedAt", null);
         body.put("updatedAt", localFileUpdatedAt(runtime, pkg.file()));
+        body.put("iconSha256", runtime.iconSha256(Origin.LOCAL, pkg.conch()));
         body.put("fixHint", RuleDisabled.fixHint(true, false));
         body.put("updateAvailable", false);
         body.put("latestVersion", null);
@@ -956,6 +968,7 @@ final class ConsoleApi {
                 row.put("previousUpdatedAt", null);
             }
             row.put("updatedAt", conchUpdatedAt(runtime, source, doc.conch(), doc.version().toString()));
+            row.put("iconSha256", runtime.iconSha256(source, doc.conch()));
             ArrayList<Map<String, Object>> accounts = new ArrayList<>();
             for (Account account : accountList) {
                 LinkedHashMap<String, Object> entry = new LinkedHashMap<>();
@@ -1046,6 +1059,7 @@ final class ConsoleApi {
                 ? officialVersionUpdatedAt(runtime, disabled.conch(), disabled.previousVersion())
                 : null);
         row.put("updatedAt", conchUpdatedAt(runtime, Origin.OFFICIAL, disabled.conch(), disabled.version()));
+        row.put("iconSha256", runtime.iconSha256(Origin.OFFICIAL, disabled.conch()));
         row.put("accounts", List.of());
         return row;
     }
@@ -2127,6 +2141,7 @@ final class ConsoleApi {
             row.put("driver", entry.driver());
             row.put("authUse", entry.authUse());
             row.put("otherReefConflict", entry.otherReefConflict());
+            row.put("iconSha256", entry.iconSha256());
             if (entry.ruleDisabled()) {
                 putRuleHint(runtime, entry.conch(), row);
             }
@@ -2718,6 +2733,7 @@ final class ConsoleApi {
             row.put("version", pkg.version());
             row.put("updatedAt", localFileUpdatedAt(runtime, pkg.file()));
             row.put("driver", readable == null ? null : driver(readable));
+            row.put("iconSha256", pkg.conch() == null ? null : runtime.iconSha256(Origin.LOCAL, pkg.conch()));
             row.put("loaded", pkg.loaded());
             row.put("active", pkg.loaded() && runtime.registry().origin(pkg.conch()) == Origin.LOCAL);
             row.put("broken", pkg.broken());
@@ -2818,6 +2834,141 @@ final class ConsoleApi {
         } catch (dev.hermit.crab.sync.SyncException ex) {
             GatewayResponses.writeError(ctx, StatusCodes.of(ErrorCode.NOT_CONFIGURED), ErrorCode.NOT_CONFIGURED, ex.getMessage());
         }
+    }
+
+    private static void conchIcon(CrabRuntime runtime, Context ctx) {
+        String conch = ctx.pathParam("conch");
+        Origin origin;
+        String sourceParam = ctx.queryParam("source");
+        if (sourceParam != null && !sourceParam.isBlank()) {
+            String upper = sourceParam.trim().toUpperCase(Locale.ROOT);
+            if ("LOCAL".equals(upper)) {
+                origin = Origin.LOCAL;
+            } else if ("OFFICIAL".equals(upper) || "REEF".equals(upper)) {
+                origin = Origin.OFFICIAL;
+            } else {
+                throw new IllegalArgumentException("source must be LOCAL or REEF");
+            }
+        } else {
+            ConchRegistry.Active active = runtime.registry().installed(conch).orElse(null);
+            if (active != null) {
+                origin = active.origin();
+            } else if (localPackage(runtime, conch) != null) {
+                origin = Origin.LOCAL;
+            } else {
+                origin = Origin.OFFICIAL;
+            }
+        }
+        Optional<ConchIcons.StoredIcon> icon = runtime.readConchIcon(origin, conch);
+        if (icon.isEmpty()) {
+            GatewayResponses.writeError(ctx, 404, ErrorCode.NOT_FOUND, "icon not found");
+            return;
+        }
+        writeIconResponse(ctx, icon.get());
+    }
+
+    private static void catalogIcon(CrabRuntime runtime, Context ctx) {
+        Optional<ConchIcons.StoredIcon> icon = runtime.readCatalogIcon(ctx.pathParam("conch"));
+        if (icon.isEmpty()) {
+            GatewayResponses.writeError(ctx, 404, ErrorCode.NOT_FOUND, "icon not found");
+            return;
+        }
+        writeIconResponse(ctx, icon.get());
+    }
+
+    private static void uploadLocalIcon(CrabRuntime runtime, Context ctx) throws Exception {
+        if (apiKeyPresented(ctx)) {
+            throw LocalConchException.forbidden("API Key 不能修改本地规则包图标，请在 Crab 控制台操作。");
+        }
+        String conch = ctx.pathParam("conch");
+        byte[] bytes = iconUploadBytes(ctx);
+        ConchIcons.UploadResult saved = runtime.saveLocalConchIcon(conch, bytes, Actors.CONSOLE);
+        LinkedHashMap<String, Object> out = new LinkedHashMap<>();
+        out.put("conch", saved.conch());
+        out.put("iconSha256", saved.iconSha256());
+        out.put("contentType", saved.contentType());
+        out.put("sizeBytes", saved.sizeBytes());
+        out.put("width", saved.width());
+        out.put("height", saved.height());
+        GatewayResponses.writeData(ctx, out);
+    }
+
+    private static void deleteLocalIcon(CrabRuntime runtime, Context ctx) {
+        if (apiKeyPresented(ctx)) {
+            throw LocalConchException.forbidden("API Key 不能删除本地规则包图标，请在 Crab 控制台操作。");
+        }
+        String conch = ctx.pathParam("conch");
+        boolean deleted = runtime.deleteLocalConchIcon(conch, Actors.CONSOLE);
+        GatewayResponses.writeData(ctx, Map.of("conch", conch, "deleted", deleted));
+    }
+
+    private static void writeIconResponse(Context ctx, ConchIcons.StoredIcon icon) {
+        String etag = "\"" + icon.sha256() + "\"";
+        String requestedV = ctx.queryParam("v");
+        String cacheControl = requestedV != null && requestedV.equals(icon.sha256())
+                ? "private, max-age=31536000, immutable"
+                : "private, no-cache";
+        ctx.header("ETag", etag);
+        ctx.header("X-Content-Type-Options", "nosniff");
+        ctx.header("Content-Security-Policy", "default-src 'none'; sandbox");
+        if (ifNoneMatchMatches(ctx.header("If-None-Match"), etag)) {
+            GatewayResponses.writeNotModified(ctx, cacheControl);
+            return;
+        }
+        GatewayResponses.writeBytes(ctx, 200, icon.contentType(), cacheControl, icon.bytes());
+    }
+
+    private static boolean ifNoneMatchMatches(String header, String etag) {
+        if (header == null || header.isBlank()) {
+            return false;
+        }
+        for (String part : header.split(",")) {
+            String candidate = part.trim();
+            if ("*".equals(candidate) || etag.equals(candidate) || ("W/" + etag).equals(candidate)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static byte[] iconUploadBytes(Context ctx) throws Exception {
+        String type = ctx.contentType();
+        if (type == null || type.isBlank()) {
+            throw new IllegalArgumentException("请上传 PNG、WebP 或 JPEG 图标文件");
+        }
+        String lower = type.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("multipart/")) {
+            long len = ctx.req().getContentLengthLong();
+            if (len > ConchIcon.MAX_BYTES + 16_384L) {
+                throw new IllegalArgumentException("图标大小不能超过 64 KiB");
+            }
+            UploadedFile file = ctx.uploadedFile("file");
+            if (file == null) {
+                throw new IllegalArgumentException("请通过 file 字段上传图标文件");
+            }
+            try (InputStream in = file.content()) {
+                return readBoundedIcon(in);
+            }
+        }
+        if (lower.startsWith("image/png")
+                || lower.startsWith("image/webp")
+                || lower.startsWith("image/jpeg")
+                || lower.startsWith("application/octet-stream")) {
+            long len = ctx.req().getContentLengthLong();
+            if (len > ConchIcon.MAX_BYTES) {
+                throw new IllegalArgumentException("图标大小不能超过 64 KiB");
+            }
+            return readBoundedIcon(ctx.req().getInputStream());
+        }
+        throw new IllegalArgumentException("仅支持 PNG、WebP、JPEG 图标格式");
+    }
+
+    private static byte[] readBoundedIcon(InputStream in) throws IOException {
+        byte[] chunk = in.readNBytes(ConchIcon.MAX_BYTES + 1);
+        if (chunk.length > ConchIcon.MAX_BYTES) {
+            throw new IllegalArgumentException("图标大小不能超过 64 KiB");
+        }
+        return chunk;
     }
 
     private static byte[] localBody(Context ctx) throws Exception {

@@ -54,7 +54,7 @@
 
 ## 从 HAR 写规则
 
-在开发者模式下，用户可以直接在 Crab 控制台「浏览器录制」里直连本机 Chrome/Edge 录制网络请求（或导入本地 `.har` 文件），勾选业务请求并经 Crab 服务端自动脱敏（抹掉口令、Cookie/Set-Cookie 值与 Authorization 凭证，同时保留 Cookie 名称和接口结构）后生成纯内存快照。AI 优先调用 `hermit_dev__capture_list` 查看快照目录和涉及域名/Cookie 名，再按需调用 `hermit_dev__capture_get` 读取指定序号的脱敏详情（省略 `index`/`indices` 时默认最多取前 10 条，单次最多 10 条、累计上限 128,000 字符，超限序号留在 `remainingIndices` 供分批读取，且结果仅在 `content` 返回单份文本）；也兼容用户直接在外部环境提供的脱敏 HAR。这一节讲怎么把抓包/HAR 写成 Hermit 能校验的规则。字段是否合法以校验器为准，后面的字段说明是同一份规则的展开。
+在开发者模式下，用户可以直接在 Crab 控制台「浏览器录制」里直连本机 Chrome/Edge 录制网络请求（或导入本地 `.har` 文件），勾选业务请求并经 Crab 服务端自动脱敏（抹掉口令、Cookie/Set-Cookie 值与 Authorization 凭证，同时保留 Cookie 名称和接口结构）后生成纯内存快照。AI 优先调用 `hermit_dev__capture_list` 查看快照目录和涉及域名/Cookie 名，再按需调用 `hermit_dev__capture_get` 读取指定序号的脱敏详情（省略 `index`/`indices`/`range` 时默认最多取前 10 条，`indices` 或连续区间 `range: [起, 止]` 单次最多 50 条、累计上限 128,000 字符，超限序号留在 `remainingIndices` 供分批读取；单条正文超过 `maxBodyChars` 时按返回的 `responseBodyNextOffset` 填 `bodyOffset` 续读，且结果仅在 `content` 返回单份文本）；也兼容用户直接在外部环境提供的脱敏 HAR。这一节讲怎么把抓包/HAR 写成 Hermit 能校验的规则。字段是否合法以校验器为准，后面的字段说明是同一份规则的展开。
 
 ### 先和用户确定要做哪些功能
 
@@ -1329,7 +1329,7 @@ steps:
 
 - **值替换范围**：遍历字符串值，替换长度至少 4 个字符的已知凭证、当前 Cookie 值、登录快照里的字符串、这次调用已读到或在替换快照前后见过的登录值，以及 `ask` 提交的验证码（长度至少 4）；涵盖表单编码（`+` 与 `%20`、大小写十六进制）、query URL 编码、path 宽松规范化、JSON 转义、UTF-8/GBK/GB18030/ISO-8859-1 及 `xml_escape`（含最多三次连续转义）形式。开发追踪里的 `wire.target` 和 `wire.body` 写入前走同一套替换，正文超过 64 KiB 时先替换再截断；`Cookie`、`Set-Cookie`、`Authorization`、`Proxy-Authorization` 与 `Mcp-Session-Id` 整头不入库。正式调用也打码，会话失效清掉快照后已见过的值仍打码，快照值不进 `config_audit` 也不进进程级已知秘密。
 - **凭证衍生值与脚本秘密**：开发追踪里的响应正文和变量摘要会把登录步骤与 `auth.exchange` 换票步骤里提取、set 或 script 得到的值打码。写了 `credential: true` 的 script 返回的长度至少 4 的字符串进入当次调用打码名单（正式结果、错误、步骤日志与追踪均打码，含 URL 编码，不进审计或进程级已知秘密）。能力步骤里引用 `credential` 的请求成功之后，紧跟着的 extract 和 script 得到的值同样打码；能力步骤及 `auth.exchange` 里引用 `login.*`、`auth.*`、`credential.*` 或已有受污点变量的 `set` 与 `extract`（含 `from` 路径和 `filter` 参数）同样登记秘密并阻断流入普通 script 和 `assert.message`（其余 `set` 除外）。
-- **响应正文启发式打码与边界**：登录请求、`auth.exchange` 换票请求、引用了凭证的能力请求及存活检查的响应正文（含提取失败）还会按字段名和令牌形状打码——键名含 `token`/`session`/`secret`/`password`/`passwd`/`pwd`/`authorization`/`jwt`/`ticket`/`otp`/`apikey`/`api_key`/`cookie`/`set-cookie` 或等于 `sid`（`side` 除外），以及 JWT 和 32 位以上十六进制/Base64 长串均换成 `***`，非 JSON 正文整段换成「登录响应正文已隐藏，可能含凭证」；不带凭证的能力步骤响应体不按字段名打码，映射键不替换。短于 4 个字符的秘密、未登记且非本次凭证换来的上游秘密以及哈希等派生值没有普遍保护，规则应只返回业务需要的数据。
+- **响应正文启发式打码与边界**：登录请求、`auth.exchange` 换票请求、引用了凭证的能力请求及存活检查的响应正文（含提取失败）还会按字段名和令牌形状打码——键名含 `token`/`session`/`secret`/`password`/`passwd`/`pwd`/`authorization`/`jwt`/`ticket`/`otp`/`apikey`/`api_key`/`cookie`/`set-cookie` 或等于 `sid`（`side` 除外），以及 JWT 和 32 位以上十六进制/Base64 长串均换成 `***`，JSON 对象或数组（含带 BOM 的和 `回调名(JSON)` 形式的 JSONP）保留结构，其余正文整段换成「响应正文不是 JSON，已整段隐藏（这一步的请求带凭证，正文可能含凭证）」；不带凭证的能力步骤响应体不按字段名打码，映射键不替换。短于 4 个字符的秘密、未登记且非本次凭证换来的上游秘密以及哈希等派生值没有普遍保护，规则应只返回业务需要的数据。
 
 ### 脚本与脚本库
 

@@ -112,6 +112,8 @@ final class AuthoringCalls {
             "检测到抓包跨越多个源站（如统一认证 SSO 与业务系统分离）：落盘前请先询问用户该登录是否会被多个内部系统共用——若多系统共用，建议拆分为可复用授权器（driver: auth）+ 业务包（auth.use）；若仅当前单一系统使用，直接在业务包配置 auth.origins 即可。";
     static final String NEXT_CAPTURE_FILES =
             "检测到抓包包含文件上传或下载请求（hasUploads / hasDownloads）：编写前请依次调用 hermit_dev__guide 查阅「上传和下载文件」「上传下载：规则示例」「上传下载：规则编写与选型边界」（区分是否走暂存区、拆分上传普通写与正式发送敏感能力、用 input_files 读元数据、用 body_file 传原始二进制、用 download.from_json 流式解码 JSON 包装的 Base64/Data URI 文件，以及给易吐 200 报错的下载接口配 fallback_text_types），并和用户确认导出结果是要作为文件下载/转发还是直接解析文本。";
+    static final String NEXT_CAPTURE_GET_FILES =
+            "这份快照含文件上传或下载请求，编写前先用 hermit_dev__guide 查阅「上传和下载文件」。";
     static final String GUIDE_OVERVIEW_NOTE =
             "写规则按 workflow 的顺序做。建议直接复制 starterTemplate（或按 section 传 starter_auth / starter_auth_use / starter_mcp 获取授权器、引用授权器、MCP 起始模板）按抓包或接口结构修改，并对照 pitfalls 避坑；传 section（章节 id、章节标题、子标题，或 all 获取全文）按需阅读，大章节（如 steps、templates_scripts）建议直接按子标题或 matchedSubsections 精确读取以节省上下文；也可传 query 按关键词定位章节与子标题。同源资源 URI 为 hermit://conches/hermit_dev/guide。";
     static final String REEF_READ_ONLY_NOTE =
@@ -133,14 +135,16 @@ final class AuthoringCalls {
     private static final Pattern CONCH_NAME = Pattern.compile("^[a-z][a-z0-9_]{1,63}$");
     private static final Set<String> GUIDE_FIELDS = Set.of("section", "query");
     private static final Set<String> READ_YAML_FIELDS = Set.of("conch", "source", "omitSchemas");
-    private static final Set<String> CAPTURE_GET_FIELDS = Set.of("captureId", "index", "indices", "includeBody", "maxBodyChars");
+    private static final Set<String> CAPTURE_GET_FIELDS = Set.of(
+            "captureId", "index", "indices", "range", "includeBody", "maxBodyChars", "bodyOffset");
     private static final Set<String> MCP_CONFIGURE_FIELDS = Set.of(
             "conch", "version", "groups", "tools", "defaults", "actions");
     private static final Set<String> DRY_RUN_FIELDS = Set.of(
             "captureId", "index", "response", "vars", "extract", "script", "scripts", "assert", "expiredWhen", "output");
     private static final Set<String> STAGE_TEXT_FILE_FIELDS = Set.of("filename", "content", "mimeType");
     private static final int MAX_STAGED_TEXT_BYTES = 64 * 1024;
-    private static final int MAX_CAPTURE_BATCH = 10;
+    private static final int MAX_CAPTURE_BATCH = 50;
+    private static final int DEFAULT_CAPTURE_BATCH = 10;
     private static final int DEFAULT_CAPTURE_BODY_CHARS = 8_000;
     private static final int MAX_CAPTURE_BODY_CHARS = 32_000;
     /** capture_get 一次返回的条目（序列化后）累计上限；超出的序号放进 remainingIndices。 */
@@ -508,6 +512,7 @@ final class AuthoringCalls {
             for (RecordedEntry entry : snapshot.entries()) {
                 LinkedHashMap<String, Object> item = new LinkedHashMap<>();
                 item.put("index", entry.index());
+                item.put("startTime", entry.startedAt().toEpochMilli());
                 item.put("method", entry.method());
                 item.put("status", entry.status());
                 item.put("url", entry.url());
@@ -559,8 +564,10 @@ final class AuthoringCalls {
         }
         boolean hasIndex = arguments.containsKey("index") && arguments.get("index") != null;
         boolean hasIndices = arguments.containsKey("indices") && arguments.get("indices") != null;
-        if (hasIndex && hasIndices) {
-            return McpCalls.failAsRequest(attempt, "INVALID_INPUT", "index 和 indices 不能同时使用。", "index");
+        boolean hasRange = arguments.containsKey("range") && arguments.get("range") != null;
+        if ((hasIndex ? 1 : 0) + (hasIndices ? 1 : 0) + (hasRange ? 1 : 0) > 1) {
+            return McpCalls.failAsRequest(attempt, "INVALID_INPUT",
+                    "index、indices 和 range 只能用一个。", hasIndex ? "index" : "indices");
         }
         ArrayList<Integer> requestedIndices = new ArrayList<>();
         if (hasIndex) {
@@ -588,6 +595,39 @@ final class AuthoringCalls {
                 }
             }
         }
+        if (hasRange) {
+            Integer from = null;
+            Integer to = null;
+            if (arguments.get("range") instanceof List<?> list && list.size() == 2) {
+                from = parsePositiveInt(list.get(0));
+                to = parsePositiveInt(list.get(1));
+            }
+            if (from == null || to == null || from > to) {
+                return McpCalls.failAsRequest(attempt, "INVALID_INPUT",
+                        "range 必须是 [起始序号, 结束序号]，两个都是大于 0 的整数，且起始不大于结束。", "range");
+            }
+            if (to - from + 1 > MAX_CAPTURE_BATCH) {
+                return McpCalls.failAsRequest(attempt, "INVALID_INPUT",
+                        "单次最多读取 " + MAX_CAPTURE_BATCH + " 条请求，请分批调用。", "range");
+            }
+            for (int i = from; i <= to; i++) {
+                requestedIndices.add(i);
+            }
+        }
+        int bodyOffset = 0;
+        if (arguments.containsKey("bodyOffset") && arguments.get("bodyOffset") != null) {
+            Object raw = arguments.get("bodyOffset");
+            boolean zero = (raw instanceof Integer || raw instanceof Long) && ((Number) raw).longValue() == 0;
+            Integer parsed = zero ? Integer.valueOf(0) : parsePositiveInt(raw);
+            if (parsed == null) {
+                return McpCalls.failAsRequest(attempt, "INVALID_INPUT", "bodyOffset 必须是不小于 0 的整数。", "bodyOffset");
+            }
+            if (parsed > 0 && !hasIndex) {
+                return McpCalls.failAsRequest(attempt, "INVALID_INPUT",
+                        "bodyOffset 大于 0 时只能配合 index 读单条请求。", "bodyOffset");
+            }
+            bodyOffset = parsed;
+        }
         boolean includeBody = true;
         if (arguments.containsKey("includeBody") && arguments.get("includeBody") != null) {
             Object raw = arguments.get("includeBody");
@@ -613,7 +653,7 @@ final class AuthoringCalls {
         }
         CaptureSnapshot snapshot = found.get();
         if (requestedIndices.isEmpty()) {
-            int count = Math.min(snapshot.entries().size(), MAX_CAPTURE_BATCH);
+            int count = Math.min(snapshot.entries().size(), DEFAULT_CAPTURE_BATCH);
             for (int i = 1; i <= count; i++) {
                 requestedIndices.add(i);
             }
@@ -633,7 +673,7 @@ final class AuthoringCalls {
                 continue;
             }
             RecordedEntry entry = snapshot.entries().get(idx - 1);
-            Map<String, Object> detail = captureEntryDetail(entry, includeBody, maxBodyChars);
+            Map<String, Object> detail = captureEntryDetail(entry, includeBody, maxBodyChars, bodyOffset);
             int size = ApiJson.write(detail).length();
             // 第一条总要返回；之后超出累计上限就停，剩下的让调用方分批再读。
             if (!details.isEmpty() && total + size > MAX_CAPTURE_TOTAL_CHARS) {
@@ -660,19 +700,22 @@ final class AuthoringCalls {
         if (snapshot.origins().size() > 1) {
             nextText = nextText + " " + NEXT_CAPTURE_MULTI_ORIGIN;
         }
+        // 上传下载的长提示只在 capture_list 给；控制台复制的提示词会直接跳到这里，所以留一句指路。
         if (snapshot.hasDownloads() || snapshot.hasUploads()) {
-            nextText = nextText + " " + NEXT_CAPTURE_FILES;
+            nextText = nextText + " " + NEXT_CAPTURE_GET_FILES;
         }
         body.put("next", nextText);
         return McpCalls.okTextOnly(body);
     }
 
     static final String CAPTURE_GET_TRUNCATED =
-            "本次结果已到单次上限，没有返回全部条目。需要时用 indices 分批读取剩下的序号（或调小 maxBodyChars、设 includeBody=false）：";
+            "本次结果已到单次上限，没有返回全部条目。需要时用 indices 或 range 分批读取剩下的序号（或调小 maxBodyChars、设 includeBody=false）：";
 
-    private static Map<String, Object> captureEntryDetail(RecordedEntry entry, boolean includeBody, int maxBodyChars) {
+    private static Map<String, Object> captureEntryDetail(
+            RecordedEntry entry, boolean includeBody, int maxBodyChars, int bodyOffset) {
         LinkedHashMap<String, Object> map = new LinkedHashMap<>();
         map.put("index", entry.index());
+        map.put("startTime", entry.startedAt().toEpochMilli());
         map.put("method", entry.method());
         map.put("url", entry.url());
         map.put("origin", entry.origin());
@@ -691,27 +734,45 @@ final class AuthoringCalls {
         map.put("responseHeaders", captureHeaderList(entry.responseHeaders()));
         if (includeBody) {
             if (entry.requestBody() != null) {
-                boolean cut = entry.requestBodyTruncated() || entry.requestBody().length() > maxBodyChars;
-                map.put("requestBody", entry.requestBody().length() > maxBodyChars
-                        ? entry.requestBody().substring(0, maxBodyChars)
-                        : entry.requestBody());
-                map.put("requestBodyTruncated", cut);
+                putBodySlice(map, "requestBody", entry.requestBody(), entry.requestBodyTruncated(),
+                        maxBodyChars, bodyOffset);
             } else {
                 map.put("requestBody", null);
                 map.put("requestBodyTruncated", false);
             }
             if (!entry.binary() && entry.responseBody() != null) {
-                boolean cut = entry.responseBodyTruncated() || entry.responseBody().length() > maxBodyChars;
-                map.put("responseBody", entry.responseBody().length() > maxBodyChars
-                        ? entry.responseBody().substring(0, maxBodyChars)
-                        : entry.responseBody());
-                map.put("responseBodyTruncated", cut);
+                putBodySlice(map, "responseBody", entry.responseBody(), entry.responseBodyTruncated(),
+                        maxBodyChars, bodyOffset);
             } else {
                 map.put("responseBody", null);
                 map.put("responseBodyTruncated", false);
             }
         }
         return map;
+    }
+
+    /**
+     * 从 offset 起取最多 max 个字符。{@code <field>Chars} 是快照里这段正文的总长，
+     * 后面还有内容时给 {@code <field>NextOffset}，供下一次调用的 bodyOffset 续读。
+     */
+    private static void putBodySlice(
+            Map<String, Object> map, String field, String stored, boolean storedTruncated, int max, int offset) {
+        int length = stored.length();
+        int start = Math.min(offset, length);
+        int end = (int) Math.min((long) start + max, length);
+        // 不把一个代理对切成两半。
+        if (end < length && end > start && Character.isHighSurrogate(stored.charAt(end - 1))) {
+            end--;
+        }
+        if (start > 0 && start < length && Character.isLowSurrogate(stored.charAt(start))) {
+            start--;
+        }
+        map.put(field, stored.substring(start, end));
+        map.put(field + "Truncated", storedTruncated || end < length);
+        map.put(field + "Chars", length);
+        if (end < length) {
+            map.put(field + "NextOffset", end);
+        }
     }
 
     private static List<Map<String, String>> captureHeaderList(List<RecordedEntry.HeaderPair> headers) {

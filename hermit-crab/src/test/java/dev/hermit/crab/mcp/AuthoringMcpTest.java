@@ -447,6 +447,221 @@ class AuthoringMcpTest {
         }
     }
 
+    private static Map<String, Object> harItem(int second, String url, String mime, String text, String disposition) {
+        List<Map<String, String>> headers = new ArrayList<>();
+        headers.add(Map.of("name", "Content-Type", "value", mime));
+        if (disposition != null) {
+            headers.add(Map.of("name", "Content-Disposition", "value", disposition));
+        }
+        return Map.of(
+                "startedDateTime", "2026-11-26T12:00:%02d.250Z".formatted(second),
+                "time", 5,
+                "request", Map.of("method", "GET", "url", url, "headers", List.of()),
+                "response", Map.of("status", 200, "statusText", "OK", "headers", headers,
+                        "content", Map.of("size", text.length(), "mimeType", mime, "text", text)));
+    }
+
+    private static dev.hermit.crab.recorder.CaptureSnapshot snapshotOf(
+            Harness server, List<Map<String, Object>> items, Integer maxBodyChars) {
+        String har = ApiJson.write(Map.of("log", Map.of("version", "1.2", "entries", items)));
+        server.runtime.recorder().importHar(har.getBytes(StandardCharsets.UTF_8), "t.har");
+        var entries = server.runtime.recorder().listSessionEntries(true);
+        return server.runtime.recorder().createSnapshot(
+                "t", entries.stream().map(dev.hermit.crab.recorder.RecordedEntry::id).toList(), List.of(), maxBodyChars);
+    }
+
+    /** 目录和详情都带 startTime（Unix 毫秒）；102 KB 的页面整份留在快照里，用 bodyOffset 一段段读完。 */
+    @org.junit.jupiter.api.Test
+    void captureEntriesCarryStartTimeAndLongBodiesCanBeReadToTheEnd() throws Exception {
+        try (Harness server = Harness.open(temp.resolve("capture-offset"))) {
+            server.runtime.debug().setEnabled(true, Actors.CONSOLE);
+            StringBuilder page = new StringBuilder("<html>");
+            while (page.length() < 100_000) {
+                page.append("<p>row ").append(page.length()).append("</p>");
+            }
+            // 代理对正好跨在 32000 的切点上。
+            page.replace(31_999, 32_001, "\uD83D\uDE00");
+            page.append("<input name=\"frmId\" value=\"FORM-9001\"></html>");
+            var snap = snapshotOf(server, List.of(
+                    harItem(1, "https://oa.corp.local/page", "text/html", page.toString(), null),
+                    harItem(2, "https://oa.corp.local/api/a", "application/json", "{\"a\":1}", null)), null);
+            String session = server.initialize(false);
+
+            JsonNode list = structured(server.call(session, "hermit_dev__capture_list", Map.of()));
+            JsonNode listed = list.path("snapshots").get(0).path("entries");
+            long first = java.time.Instant.parse("2026-11-26T12:00:01.250Z").toEpochMilli();
+            assertThat(listed.get(0).path("startTime").asLong()).isEqualTo(first);
+            assertThat(listed.get(1).path("startTime").asLong()).isEqualTo(first + 1000);
+
+            StringBuilder read = new StringBuilder();
+            int offset = 0;
+            int calls = 0;
+            while (true) {
+                JsonNode entry = structured(server.call(session, "hermit_dev__capture_get", Map.of(
+                        "captureId", snap.id(), "index", 1, "maxBodyChars", 32_000, "bodyOffset", offset)))
+                        .path("entries").get(0);
+                calls++;
+                assertThat(entry.path("startTime").asLong()).isEqualTo(first);
+                assertThat(entry.path("responseBodyChars").asInt()).isEqualTo(page.length());
+                String piece = entry.path("responseBody").asText();
+                assertThat(Character.isHighSurrogate(piece.charAt(piece.length() - 1))).isFalse();
+                read.append(piece);
+                if (!entry.has("responseBodyNextOffset")) {
+                    assertThat(entry.path("responseBodyTruncated").asBoolean()).isFalse();
+                    break;
+                }
+                assertThat(entry.path("responseBodyTruncated").asBoolean()).isTrue();
+                offset = entry.path("responseBodyNextOffset").asInt();
+            }
+            assertThat(read.toString()).isEqualTo(page.toString()).contains("FORM-9001");
+            assertThat(calls).isEqualTo(4);
+
+            // 偏移超过正文长度：空串，没有下一段。
+            JsonNode past = structured(server.call(session, "hermit_dev__capture_get", Map.of(
+                    "captureId", snap.id(), "index", 2, "bodyOffset", 5_000))).path("entries").get(0);
+            assertThat(past.path("responseBody").asText()).isEmpty();
+            assertThat(past.has("responseBodyNextOffset")).isFalse();
+
+            for (Map<String, Object> bad : List.of(
+                    Map.<String, Object>of("captureId", snap.id(), "bodyOffset", 10),
+                    Map.<String, Object>of("captureId", snap.id(), "range", List.of(1, 2), "bodyOffset", 10),
+                    Map.<String, Object>of("captureId", snap.id(), "index", 1, "bodyOffset", -1),
+                    Map.<String, Object>of("captureId", snap.id(), "index", 1, "bodyOffset", 1.5))) {
+                JsonNode result = server.call(session, "hermit_dev__capture_get", bad).path("result");
+                assertThat(result.path("isError").asBoolean()).as(bad.toString()).isTrue();
+                assertThat(result.toString()).contains("bodyOffset");
+            }
+        }
+    }
+
+    /** range 读连续一段，单次最多 50 条；不传选择器仍是前 10 条。 */
+    @org.junit.jupiter.api.Test
+    void captureGetReadsAContiguousRangeUpToFiftyEntries() throws Exception {
+        try (Harness server = Harness.open(temp.resolve("capture-range"))) {
+            server.runtime.debug().setEnabled(true, Actors.CONSOLE);
+            List<Map<String, Object>> items = new ArrayList<>();
+            for (int i = 0; i < 60; i++) {
+                items.add(harItem(i % 60, "https://oa.corp.local/api/x" + i, "application/json", "{\"i\":" + i + "}", null));
+            }
+            var snap = snapshotOf(server, items, null);
+            String session = server.initialize(false);
+
+            JsonNode ranged = structured(server.call(session, "hermit_dev__capture_get",
+                    Map.of("captureId", snap.id(), "range", List.of(9, 56))));
+            assertThat(ranged.path("entries")).hasSize(48);
+            assertThat(ranged.path("entries").get(0).path("index").asInt()).isEqualTo(9);
+            assertThat(ranged.path("entries").get(47).path("index").asInt()).isEqualTo(56);
+            assertThat(ranged.path("truncated").asBoolean()).isFalse();
+
+            List<Integer> fifty = new ArrayList<>();
+            for (int i = 1; i <= 50; i++) {
+                fifty.add(i);
+            }
+            assertThat(structured(server.call(session, "hermit_dev__capture_get",
+                    Map.of("captureId", snap.id(), "indices", fifty))).path("entries")).hasSize(50);
+            assertThat(structured(server.call(session, "hermit_dev__capture_get",
+                    Map.of("captureId", snap.id()))).path("entries")).hasSize(10);
+
+            // 超出快照末尾的序号进 missingIndices。
+            JsonNode tail = structured(server.call(session, "hermit_dev__capture_get",
+                    Map.of("captureId", snap.id(), "range", List.of(58, 62))));
+            assertThat(tail.path("entries")).hasSize(3);
+            assertThat(tail.path("missingIndices")).hasSize(2);
+
+            for (Map<String, Object> bad : List.of(
+                    Map.<String, Object>of("captureId", snap.id(), "range", List.of(1, 51)),
+                    Map.<String, Object>of("captureId", snap.id(), "range", List.of(5, 4)),
+                    Map.<String, Object>of("captureId", snap.id(), "range", List.of(0, 4)),
+                    Map.<String, Object>of("captureId", snap.id(), "range", List.of(1)),
+                    Map.<String, Object>of("captureId", snap.id(), "range", "1-5"),
+                    Map.<String, Object>of("captureId", snap.id(), "range", List.of(1, 2), "index", 1),
+                    Map.<String, Object>of("captureId", snap.id(), "range", List.of(1, 2), "indices", List.of(1)))) {
+                assertThat(server.call(session, "hermit_dev__capture_get", bad).path("result").path("isError").asBoolean())
+                        .as(bad.toString()).isTrue();
+            }
+            fifty.add(51);
+            assertThat(server.call(session, "hermit_dev__capture_get", Map.of("captureId", snap.id(), "indices", fifty))
+                    .path("result").path("isError").asBoolean()).isTrue();
+        }
+    }
+
+    /** 图片、字体是二进制但不算下载；带 attachment 或其他二进制才标 hasDownloads。长提示只在 capture_list 出现。 */
+    @org.junit.jupiter.api.Test
+    void hasDownloadsIgnoresPageImagesAndCaptureGetDoesNotRepeatTheFileGuide() throws Exception {
+        try (Harness server = Harness.open(temp.resolve("capture-downloads"))) {
+            server.runtime.debug().setEnabled(true, Actors.CONSOLE);
+            var plain = snapshotOf(server, List.of(
+                    harItem(1, "https://oa.corp.local/captcha", "image/png", "iVBORw0KGgo=", null),
+                    harItem(2, "https://oa.corp.local/f.woff2", "font/woff2", "d09GMg==", null),
+                    harItem(3, "https://oa.corp.local/api/a", "application/json", "{\"a\":1}", null)), null);
+            assertThat(plain.hasDownloads()).isFalse();
+            String session = server.initialize(false);
+            JsonNode list = structured(server.call(session, "hermit_dev__capture_list", Map.of()));
+            assertThat(list.path("snapshots").get(0).path("hasDownloads").asBoolean()).isFalse();
+            assertThat(list.path("snapshots").get(0).path("entries").get(0).path("binary").asBoolean()).isTrue();
+            assertThat(list.path("next").asText()).doesNotContain(AuthoringCalls.NEXT_CAPTURE_FILES);
+            assertThat(structured(server.call(session, "hermit_dev__capture_get", Map.of("captureId", plain.id())))
+                    .path("next").asText()).doesNotContain("上传和下载文件");
+
+            server.runtime.recorder().clearSession();
+            var files = snapshotOf(server, List.of(
+                    harItem(1, "https://oa.corp.local/export", "text/csv", "a,b", "attachment; filename=\"a.csv\"")), null);
+            assertThat(files.hasDownloads()).isTrue();
+            assertThat(structured(server.call(session, "hermit_dev__capture_list", Map.of())).path("next").asText())
+                    .contains(AuthoringCalls.NEXT_CAPTURE_FILES);
+            String next = structured(server.call(session, "hermit_dev__capture_get", Map.of("captureId", files.id())))
+                    .path("next").asText();
+            assertThat(next).contains(AuthoringCalls.NEXT_CAPTURE_GET_FILES).doesNotContain(AuthoringCalls.NEXT_CAPTURE_FILES);
+        }
+    }
+
+    /** 快照单条正文上限可以调：默认留 512 KiB，调小后按新上限截断；超出范围和合计超限都拒绝。 */
+    @org.junit.jupiter.api.Test
+    void snapshotBodyLimitIsConfigurableAndBounded() throws Exception {
+        try (Harness server = Harness.open(temp.resolve("capture-limit"))) {
+            server.runtime.debug().setEnabled(true, Actors.CONSOLE);
+            String body = "b".repeat(200_000);
+            List<Map<String, Object>> one = List.of(harItem(1, "https://oa.corp.local/big", "text/plain", body, null));
+            var full = snapshotOf(server, one, null);
+            assertThat(full.entries().get(0).responseBody()).hasSize(200_000);
+            assertThat(full.entries().get(0).responseBodyTruncated()).isFalse();
+            server.runtime.recorder().clearSession();
+            var small = snapshotOf(server, one, 65_536);
+            assertThat(small.entries().get(0).responseBody().length()).isLessThanOrEqualTo(65_536);
+            assertThat(small.entries().get(0).responseBodyTruncated()).isTrue();
+
+            // 快照里截断的正文读到末尾：没有下一段，但 Truncated 仍是 true。
+            String session = server.initialize(false);
+            JsonNode last = structured(server.call(session, "hermit_dev__capture_get", Map.of(
+                    "captureId", small.id(), "index", 1, "maxBodyChars", 32_000, "bodyOffset", 60_000)))
+                    .path("entries").get(0);
+            assertThat(last.has("responseBodyNextOffset")).isFalse();
+            assertThat(last.path("responseBodyTruncated").asBoolean()).isTrue();
+
+            var ids = server.runtime.recorder().listSessionEntries(false).stream()
+                    .map(dev.hermit.crab.recorder.RecordedEntry::id).toList();
+            for (int bad : new int[] {8_191, 524_289, 0}) {
+                org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> server.runtime.recorder().createSnapshot("t", ids, List.of(), bad))
+                        .hasMessageContaining("maxBodyChars");
+            }
+
+            server.runtime.recorder().clearSession();
+            String huge = "c".repeat(500_000);
+            List<Map<String, Object>> many = new ArrayList<>();
+            for (int i = 0; i < 40; i++) {
+                many.add(harItem(i, "https://oa.corp.local/h" + i, "text/plain", huge, null));
+            }
+            int before = server.runtime.recorder().listSnapshots().size();
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> snapshotOf(server, many, null))
+                    .hasMessageContaining("单条正文保留");
+            assertThat(server.runtime.recorder().listSnapshots()).hasSize(before);
+            var all = server.runtime.recorder().listSessionEntries(true).stream()
+                    .map(dev.hermit.crab.recorder.RecordedEntry::id).toList();
+            assertThat(server.runtime.recorder().createSnapshot("t", all, List.of(), 131_072).entries()).hasSize(40);
+        }
+    }
+
     @org.junit.jupiter.api.Test
     void saveRequiresUserConfirmationAndRefusesOfficialPackages() throws Exception {
         try (Harness server = Harness.open(temp.resolve("save"))) {

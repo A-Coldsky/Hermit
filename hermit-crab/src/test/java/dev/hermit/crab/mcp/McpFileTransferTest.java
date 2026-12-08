@@ -326,16 +326,15 @@ class McpFileTransferTest {
                     .contains("input_files")
                     .contains("fallback_text_types");
 
-            // Console-copied prompts jump directly to capture_get: next MUST also carry file authoring guidance.
+            // 控制台复制的提示词会直接跳到 capture_get：这里只留一句指路，长提示不重复。
             JsonNode getBody = structured(server.rpc(devKey.plaintext(), session, 3, "tools/call",
                     Map.of("name", "call_capability", "arguments", Map.of(
                             "name", "hermit_dev__capture_get",
                             "arguments", Map.of("captureId", captureId)))));
             assertThat(getBody.path("next").asText())
                     .contains("上传和下载文件")
-                    .contains("body_file")
-                    .contains("input_files")
-                    .contains("fallback_text_types");
+                    .doesNotContain("body_file")
+                    .doesNotContain("fallback_text_types");
 
             // stage_text_file tool description and response next cover body_file & input_files too.
             JsonNode stageDesc = structured(server.rpc(devKey.plaintext(), session, 4, "tools/call",

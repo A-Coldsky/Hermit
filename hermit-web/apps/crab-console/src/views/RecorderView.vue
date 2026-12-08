@@ -52,10 +52,43 @@ const form = reactive({
   ignoreCertErrors: false,
 })
 
+const BODY_CHARS_KEY = 'hermit.recorder.snapshotBodyChars'
+const BODY_CHARS_OPTIONS = [
+  { value: 65536, label: '64 KB' },
+  { value: 131072, label: '128 KB' },
+  { value: 262144, label: '256 KB' },
+  { value: 524288, label: '512 KB（默认）' },
+]
+const DEFAULT_BODY_CHARS = 524288
+
+function initialBodyChars(): number {
+  try {
+    const stored = Number(localStorage.getItem(BODY_CHARS_KEY))
+    if (BODY_CHARS_OPTIONS.some((option) => option.value === stored)) {
+      return stored
+    }
+  } catch {
+    // 读不到就用默认值
+  }
+  return DEFAULT_BODY_CHARS
+}
+
 const snapshotForm = reactive({
   title: '',
   extraSecretsText: '',
+  maxBodyChars: initialBodyChars(),
 })
+
+watch(
+  () => snapshotForm.maxBodyChars,
+  (value) => {
+    try {
+      localStorage.setItem(BODY_CHARS_KEY, String(value))
+    } catch {
+      // 写不进去只影响下次打开
+    }
+  },
+)
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
@@ -407,6 +440,7 @@ async function createSnapshot() {
       title: snapshotForm.title.trim() || undefined,
       entryIds: selectedIds.value,
       extraSecrets: extraSecrets.length > 0 ? extraSecrets : undefined,
+      maxBodyChars: snapshotForm.maxBodyChars,
     })
     snapshotForm.title = ''
     snapshotForm.extraSecretsText = ''
@@ -769,6 +803,18 @@ onBeforeUnmount(() => {
                 placeholder="如刚才在网页里手输了密码或验证码，可每行贴一个，确保彻底打码（绝不保存）"
                 data-test="extra-secrets"
               />
+            </label>
+            <label class="field">
+              <span class="hm-muted">单条正文保留</span>
+              <el-select v-model="snapshotForm.maxBodyChars" data-test="snapshot-body-chars">
+                <el-option
+                  v-for="option in BODY_CHARS_OPTIONS"
+                  :key="option.value"
+                  :label="option.label"
+                  :value="option.value"
+                />
+              </el-select>
+              <span class="hm-muted">超出的请求体、响应体在快照里截断；页面很大、快照生成失败时调小</span>
             </label>
           </div>
           <div class="builder-actions">

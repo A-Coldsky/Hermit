@@ -989,7 +989,7 @@ class AuthenticatorEngineTest {
             assertThat(trace).isNotNull();
             assertThat(trace).contains("\"phase\":\"exchange\"");
             assertThat(trace).contains("\"credentialBearing\":true");
-            assertThat(trace).contains("登录响应正文已隐藏");
+            assertThat(trace).contains(DevTraceDraft.HIDDEN_CREDENTIAL_BODY);
             assertThat(trace).doesNotContain("oa-csrf-9999");
             assertThat(trace).doesNotContain("unextracted-raw-ticket-8888");
         }

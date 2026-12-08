@@ -406,7 +406,7 @@ onMounted(load)
       </el-table>
     </div>
 
-    <el-dialog v-model="form.open" title="创建 API Key" width="600px">
+    <el-dialog v-model="form.open" title="创建 API Key" width="600px" top="6vh">
       <el-alert type="info" :closable="false" show-icon title="创建后完整的 Key 只显示一次，请准备好立即复制保存。" class="once" />
       <el-form label-position="top" @submit.prevent="create">
         <el-form-item label="名称" required>
@@ -414,16 +414,6 @@ onMounted(load)
         </el-form-item>
         <el-form-item>
           <el-checkbox v-model="form.readOnly">只允许调用只读能力</el-checkbox>
-        </el-form-item>
-        <el-form-item>
-          <el-checkbox v-model="form.devTools" data-test="scope-dev-tools">开发者工具（写规则包用）</el-checkbox>
-          <div class="hm-muted dev-hint">
-            勾选后，这把 Key 在工具目录里固定可见内置的 <span class="mono">hermit_dev</span> 工具包，在本机开启开发者模式后即可调用（校验、保存本地规则包、试跑、读开发追踪）。
-            需要写规则时只需在客户端配好这一把 Key，日常直接在概览开关开发者模式即可，无需来回换 Key 或重连（不影响提示词缓存）。「全部权限」不包含它；只用来调用能力的 Key 不要勾选。
-          </div>
-          <div v-if="form.devTools && form.readOnly" class="hm-muted dev-hint" data-test="scope-dev-readonly-hint">
-            同时勾选只读时，只能使用只读开发工具（编写指南、读 YAML、授权器清单、离线试炼、校验语法、开发追踪列表/详情及只读能力试跑；全部权限时还可读抓包快照；点名本地包时可看对应只读能力的控制台试跑追踪），<strong>不能保存本地规则包、测试登录、刷新/配置 MCP 或生成测试文件，也不能读取本机全部权限控制台调试追踪</strong>。
-          </div>
         </el-form-item>
         <el-form-item label="范围" required>
           <el-radio-group v-model="form.all" data-test="scope-mode">
@@ -521,6 +511,22 @@ onMounted(load)
             </el-option-group>
           </el-select>
         </el-form-item>
+        <el-form-item class="dev-tools-item" data-test="dev-tools-section">
+          <div class="dev-tools-box" :class="{ active: form.devTools }">
+            <div class="dev-tools-head">
+              <el-checkbox v-model="form.devTools" data-test="scope-dev-tools">开发者工具（写规则包用）</el-checkbox>
+              <el-tag v-if="form.devTools" type="warning" effect="plain" size="small">开发者工具</el-tag>
+              <el-tag v-else type="info" effect="plain" size="small" data-test="dev-tools-audience-tag">高级 · 仅限规则包开发者</el-tag>
+            </div>
+            <div class="hm-muted dev-hint">
+              普通日常使用者无需勾选（不影响已订阅正式规则包的正常调用）。勾选后，这把 Key 在工具目录里固定可见内置的 <span class="mono">hermit_dev</span> 工具包，在本机开启开发者模式后即可调用（校验、保存本地规则包、试跑、读开发追踪）。
+              需要写规则时只需在客户端配好这一把 Key，日常直接在概览开关开发者模式即可，无需来回换 Key 或重连（不影响提示词缓存）。「全部权限」不包含它；只用来调用能力的 Key 不要勾选。
+            </div>
+            <div v-if="form.devTools && form.readOnly" class="hm-muted dev-hint dev-readonly-hint" data-test="scope-dev-readonly-hint">
+              同时勾选只读时，只能使用只读开发工具（编写指南、读 YAML、授权器清单、离线试炼、校验语法、开发追踪列表/详情及只读能力试跑；全部权限时还可读抓包快照；点名本地包时可看对应只读能力的控制台试跑追踪），<strong>不能保存本地规则包、测试登录、刷新/配置 MCP 或生成测试文件，也不能读取本机全部权限控制台调试追踪</strong>。
+            </div>
+          </div>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="form.open = false">取消</el-button>
@@ -549,9 +555,44 @@ onMounted(load)
 </template>
 
 <style scoped>
+.dev-tools-item {
+  margin-top: 20px;
+  margin-bottom: 0;
+}
+
+.dev-tools-box {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px dashed var(--hm-border);
+  background: var(--hm-subtle);
+  transition: border-color 0.2s, background-color 0.2s;
+}
+
+.dev-tools-box.active {
+  border-style: solid;
+  border-color: var(--el-color-warning-light-5);
+  background: var(--hm-surface);
+}
+
+.dev-tools-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .dev-hint {
-  line-height: 1.5;
+  margin-top: 6px;
+  line-height: 1.55;
   font-size: 12px;
+}
+
+.dev-readonly-hint {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--hm-border);
 }
 .connect {
   margin-bottom: 16px;

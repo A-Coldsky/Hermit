@@ -63,6 +63,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  localStorage.clear()
   vi.restoreAllMocks()
 })
 
@@ -159,6 +160,8 @@ describe('Crab 浏览器录制页面', () => {
       entries: sampleEntries,
     }
     crab.recorderCreateSnapshot.mockResolvedValue(createdSnap)
+    // 上次选的「单条正文保留」记在浏览器里，生成快照时带上。
+    localStorage.setItem('hermit.recorder.snapshotBodyChars', '131072')
 
     const wrapper = await mountPage(RecorderView)
     await flushPromises()
@@ -195,6 +198,7 @@ describe('Crab 浏览器录制页面', () => {
       title: 'OA 待办',
       entryIds: ['e1', 'e2'],
       extraSecrets: ['MySecretPass1!', '13800138000'],
+      maxBodyChars: 131072,
     })
 
     const snapCard = wrapper.get('[data-test="snapshot-cap_a1b2c3d4"]')

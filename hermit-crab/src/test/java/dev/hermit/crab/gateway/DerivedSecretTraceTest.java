@@ -252,7 +252,7 @@ class DerivedSecretTraceTest {
             String loginTrace = failedTrace(http, server.port(), "secret_fail");
             String loginStored = runtime.devTraces().find(loginTrace).orElseThrow().body();
             assertThat(loginStored).doesNotContain(TOKEN).doesNotContain(random).doesNotContain(PASSWORD);
-            assertThat(loginStored).contains("left").contains("登录响应正文已隐藏，可能含凭证");
+            assertThat(loginStored).contains("left").contains(dev.hermit.crab.engine.DevTraceDraft.HIDDEN_CREDENTIAL_BODY);
 
             String actionTrace = failedTrace(http, server.port(), "secret_action");
             String actionStored = runtime.devTraces().find(actionTrace).orElseThrow().body();

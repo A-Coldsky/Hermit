@@ -31,7 +31,7 @@ final class RecorderConsoleApi {
     private static final Set<String> START_FIELDS = Set.of(
             "mode", "startUrl", "browserPath", "debugEndpoint", "headless", "ignoreCertErrors");
     private static final Set<String> SNAPSHOT_FIELDS = Set.of(
-            "title", "entryIds", "extraSecrets");
+            "title", "entryIds", "extraSecrets", "maxBodyChars");
 
     private RecorderConsoleApi() {
     }
@@ -133,7 +133,15 @@ final class RecorderConsoleApi {
         String title = optionalText(body, "title");
         List<String> entryIds = stringList(body.get("entryIds"), true);
         List<String> extraSecrets = stringList(body.get("extraSecrets"), false);
-        CaptureSnapshot created = runtime.recorder().createSnapshot(title, entryIds, extraSecrets);
+        Integer maxBodyChars = null;
+        JsonNode limit = body.get("maxBodyChars");
+        if (limit != null && !limit.isNull()) {
+            if (!limit.isInt()) {
+                throw new RecorderException(400, ErrorCode.INVALID_INPUT, "maxBodyChars 必须是整数。");
+            }
+            maxBodyChars = limit.intValue();
+        }
+        CaptureSnapshot created = runtime.recorder().createSnapshot(title, entryIds, extraSecrets, maxBodyChars);
         GatewayResponses.writeData(ctx, snapshotDetailView(created));
     }
 

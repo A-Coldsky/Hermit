@@ -29,6 +29,8 @@ import dev.hermit.common.error.ErrorCode;
  */
 public final class RecorderManager implements AutoCloseable {
     public static final int MAX_SNAPSHOTS = 10;
+    /** 一份快照里全部请求体和响应体的字符数合计上限。 */
+    public static final long MAX_SNAPSHOT_TOTAL_CHARS = 16L * 1024 * 1024;
     public static final int MAX_SESSION_ENTRIES = CdpNetworkCollector.DEFAULT_MAX_ENTRIES;
     private static final String DEV_MODE_REQUIRED = "先打开开发者模式。";
 
@@ -376,7 +378,23 @@ public final class RecorderManager implements AutoCloseable {
             List<String> entryIds,
             Collection<String> extraSecrets
     ) {
+        return createSnapshot(rawTitle, entryIds, extraSecrets, null);
+    }
+
+    /** @param maxBodyChars 快照里单条正文保留的字符数；{@code null} 用默认值。 */
+    public CaptureSnapshot createSnapshot(
+            String rawTitle,
+            List<String> entryIds,
+            Collection<String> extraSecrets,
+            Integer maxBodyChars
+    ) {
         requireDevMode();
+        int bodyChars = maxBodyChars == null ? CaptureRedactor.DEFAULT_SNAPSHOT_BODY_CHARS : maxBodyChars;
+        if (bodyChars < CaptureRedactor.MIN_SNAPSHOT_BODY_CHARS || bodyChars > CaptureRedactor.MAX_SNAPSHOT_BODY_CHARS) {
+            throw new RecorderException(400, ErrorCode.INVALID_INPUT,
+                    "maxBodyChars 必须在 " + CaptureRedactor.MIN_SNAPSHOT_BODY_CHARS + " 到 "
+                            + CaptureRedactor.MAX_SNAPSHOT_BODY_CHARS + " 之间。");
+        }
         if (entryIds == null || entryIds.isEmpty()) {
             throw new RecorderException(400, ErrorCode.INVALID_INPUT, "请至少勾选一条请求再生成脱敏快照。");
         }
@@ -411,14 +429,21 @@ public final class RecorderManager implements AutoCloseable {
         boolean hasDownloads = false;
         boolean hasUploads = false;
         int idx = 0;
+        long totalChars = 0;
         for (RecordedEntry raw : selectedRaw) {
             idx++;
-            RecordedEntry clean = CaptureRedactor.redactEntry(
-                    raw, idx, extraSecrets, CaptureRedactor.DEFAULT_SNAPSHOT_BODY_CHARS);
+            RecordedEntry clean = CaptureRedactor.redactEntry(raw, idx, extraSecrets, bodyChars);
+            totalChars += clean.requestBody() == null ? 0 : clean.requestBody().length();
+            totalChars += clean.responseBody() == null ? 0 : clean.responseBody().length();
+            if (totalChars > MAX_SNAPSHOT_TOTAL_CHARS) {
+                throw new RecorderException(400, ErrorCode.INVALID_INPUT,
+                        "勾选的请求正文合计超过 " + MAX_SNAPSHOT_TOTAL_CHARS / (1024 * 1024)
+                                + " MiB 字符。请少勾选一些请求，或调低「单条正文保留」后再生成快照。");
+            }
             if (clean.redirectTo() != null && !clean.redirectTo().isBlank()) {
                 hasRedirects = true;
             }
-            if (clean.binary()) {
+            if (CaptureRedactor.looksLikeDownload(clean.mimeType(), clean.contentDisposition())) {
                 hasDownloads = true;
             }
             if (looksLikeUpload(clean)) {

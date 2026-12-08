@@ -30,7 +30,10 @@ import dev.hermit.crab.secure.Redactor;
 public final class CaptureRedactor {
     public static final String MASK = "***";
     public static final int DEFAULT_PREVIEW_BODY_CHARS = 32_768;
-    public static final int DEFAULT_SNAPSHOT_BODY_CHARS = 65_536;
+    /** 快照里单条请求体/响应体默认保留的字符数，和录制时保留的原始正文上限一致。 */
+    public static final int DEFAULT_SNAPSHOT_BODY_CHARS = 512 * 1024;
+    public static final int MIN_SNAPSHOT_BODY_CHARS = 8 * 1024;
+    public static final int MAX_SNAPSHOT_BODY_CHARS = 512 * 1024;
 
     private static final Set<String> STATIC_RESOURCE_TYPES = Set.of(
             "image", "stylesheet", "font", "media", "manifest", "script",
@@ -235,6 +238,24 @@ public final class CaptureRedactor {
             return false;
         }
         return true;
+    }
+
+    /**
+     * 是否算一次文件下载：带 {@code attachment} 的响应，或图片、字体、音视频以外的二进制响应。
+     * 验证码图片、网页字体这类页面资源是二进制，但不是下载。
+     */
+    public static boolean looksLikeDownload(String mimeType, String contentDisposition) {
+        if (contentDisposition != null && contentDisposition.toLowerCase(Locale.ROOT).contains("attachment")) {
+            return true;
+        }
+        if (!isBinaryContent(mimeType, contentDisposition)) {
+            return false;
+        }
+        String base = baseMime(mimeType);
+        return !(base.startsWith("image/") || base.startsWith("font/") || base.startsWith("audio/")
+                || base.startsWith("video/") || base.startsWith("application/font")
+                || "application/vnd.ms-fontobject".equals(base) || "application/x-font-ttf".equals(base)
+                || "application/x-font-woff".equals(base));
     }
 
     /**

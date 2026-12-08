@@ -1712,6 +1712,8 @@ export interface RecorderCreateSnapshotRequest {
   title?: string
   entryIds: string[]
   extraSecrets?: string[]
+  /** 快照里单条请求体/响应体保留的字符数，8192–524288，省略用默认 524288。 */
+  maxBodyChars?: number
 }
 
 export interface IssueReportStep {

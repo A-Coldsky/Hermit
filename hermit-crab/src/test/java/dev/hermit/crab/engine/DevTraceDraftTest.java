@@ -220,6 +220,61 @@ class DevTraceDraftTest {
         assertThat(rendered).contains(DevTraceDraft.HIDDEN_CREDENTIAL_BODY);
     }
 
+    private static String credentialStepBody(String body, Set<String> secrets) {
+        DevTraceDraft draft = new DevTraceDraft(null);
+        Map<String, Object> piece = DevTraceDraft.requestPiece(Map.of(), "GET", "/x", 200, Map.of(), body);
+        piece.put("credentialBearing", Boolean.TRUE);
+        draft.add("action", 0, 1, piece);
+        String rendered = draft.render(Redactor.of(secrets), List.of(), false);
+        return ApiJson.tree(rendered).path("steps").get(0).path("responseBody").asText();
+    }
+
+    @Test
+    void credentialBearingJsonKeepsItsShapeWhenASecretSitsInsideANumberOrLiteral() {
+        // 秘密恰好是数字的一部分：以前整段文本先替换，JSON 被弄坏后整段隐藏。
+        String number = credentialStepBody(
+                "{\"code\":0,\"data\":{\"taskId\":12345678,\"name\":\"report\",\"pin\":3456}}", Set.of("3456"));
+        assertThat(number).doesNotContain(DevTraceDraft.HIDDEN_CREDENTIAL_BODY).doesNotContain("3456");
+        JsonNode parsed = ApiJson.tree(number);
+        assertThat(parsed.path("code").asInt()).isZero();
+        assertThat(parsed.path("data").path("name").asText()).isEqualTo("report");
+        assertThat(parsed.path("data").path("taskId").asText()).isEqualTo("***");
+        assertThat(parsed.path("data").path("pin").asText()).isEqualTo("***");
+
+        String literal = credentialStepBody("{\"ok\":true,\"rows\":[1,2]}", Set.of("true"));
+        assertThat(literal).doesNotContain(DevTraceDraft.HIDDEN_CREDENTIAL_BODY).doesNotContain("true");
+        assertThat(ApiJson.tree(literal).path("rows").size()).isEqualTo(2);
+
+        String nulls = credentialStepBody("{\"a\":null,\"b\":[null,1]}", Set.of("null"));
+        assertThat(nulls).doesNotContain("null");
+        assertThat(ApiJson.tree(nulls).path("b").get(1).asInt()).isEqualTo(1);
+    }
+
+    @Test
+    void credentialBearingJsonWithBomOrJsonpWrapperKeepsItsShape() {
+        String token = "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0";
+        String bom = credentialStepBody("\uFEFF{\"code\":0,\"title\":\"hello\",\"token\":\"abcd-1234\"}", Set.of());
+        assertThat(bom).doesNotContain(DevTraceDraft.HIDDEN_CREDENTIAL_BODY).doesNotContain("abcd-1234");
+        assertThat(ApiJson.tree(bom).path("title").asText()).isEqualTo("hello");
+
+        String jsonp = credentialStepBody(
+                " jQuery_cb1({\"title\":\"hello\",\"note\":\"" + token + "\",\"session\":\"abc\"}); ", Set.of());
+        assertThat(jsonp).startsWith("jQuery_cb1(").endsWith(")")
+                .contains("hello").doesNotContain(token).doesNotContain("abc");
+
+        assertThat(credentialStepBody("cb ({\"title\":\"hello\"}) ;", Set.of())).isEqualTo("cb({\"title\":\"hello\"})");
+        // 很长的畸形 JSONP 立刻判成非 JSON，不卡住。
+        assertThat(credentialStepBody("cb()" + " ".repeat(2_000_000) + "x", Set.of()))
+                .isEqualTo(DevTraceDraft.HIDDEN_CREDENTIAL_BODY);
+        // 没有结构可依赖的正文仍然整段隐藏。
+        assertThat(credentialStepBody("<html>" + token + "</html>", Set.of()))
+                .isEqualTo(DevTraceDraft.HIDDEN_CREDENTIAL_BODY);
+        assertThat(credentialStepBody("cb(not json " + token + ")", Set.of()))
+                .isEqualTo(DevTraceDraft.HIDDEN_CREDENTIAL_BODY);
+        assertThat(credentialStepBody("\"" + token + "\"", Set.of()))
+                .isEqualTo(DevTraceDraft.HIDDEN_CREDENTIAL_BODY);
+    }
+
     @Test
     void credentialBearingJsonDoesNotRestoreEscapedSecrets() {
         String secret = "secret/value";

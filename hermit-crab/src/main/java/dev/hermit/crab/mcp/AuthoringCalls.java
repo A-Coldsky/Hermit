@@ -606,7 +606,7 @@ final class AuthoringCalls {
                 return McpCalls.failAsRequest(attempt, "INVALID_INPUT",
                         "range 必须是 [起始序号, 结束序号]，两个都是大于 0 的整数，且起始不大于结束。", "range");
             }
-            if (to - from + 1 > MAX_CAPTURE_BATCH) {
+            if ((long) to - from + 1 > MAX_CAPTURE_BATCH) {
                 return McpCalls.failAsRequest(attempt, "INVALID_INPUT",
                         "单次最多读取 " + MAX_CAPTURE_BATCH + " 条请求，请分批调用。", "range");
             }
@@ -758,6 +758,10 @@ final class AuthoringCalls {
     private static void putBodySlice(
             Map<String, Object> map, String field, String stored, boolean storedTruncated, int max, int offset) {
         int length = stored.length();
+        // 快照截断处可能留下半个代理对，不算进正文。
+        if (length > 0 && Character.isHighSurrogate(stored.charAt(length - 1))) {
+            length--;
+        }
         int start = Math.min(offset, length);
         int end = (int) Math.min((long) start + max, length);
         // 不把一个代理对切成两半。

@@ -244,6 +244,10 @@ class DevTraceDraftTest {
         String literal = credentialStepBody("{\"ok\":true,\"rows\":[1,2]}", Set.of("true"));
         assertThat(literal).doesNotContain(DevTraceDraft.HIDDEN_CREDENTIAL_BODY).doesNotContain("true");
         assertThat(ApiJson.tree(literal).path("rows").size()).isEqualTo(2);
+
+        String nulls = credentialStepBody("{\"a\":null,\"b\":[null,1]}", Set.of("null"));
+        assertThat(nulls).doesNotContain("null");
+        assertThat(ApiJson.tree(nulls).path("b").get(1).asInt()).isEqualTo(1);
     }
 
     @Test
@@ -258,6 +262,10 @@ class DevTraceDraftTest {
         assertThat(jsonp).startsWith("jQuery_cb1(").endsWith(")")
                 .contains("hello").doesNotContain(token).doesNotContain("abc");
 
+        assertThat(credentialStepBody("cb ({\"title\":\"hello\"}) ;", Set.of())).isEqualTo("cb({\"title\":\"hello\"})");
+        // 很长的畸形 JSONP 立刻判成非 JSON，不卡住。
+        assertThat(credentialStepBody("cb()" + " ".repeat(2_000_000) + "x", Set.of()))
+                .isEqualTo(DevTraceDraft.HIDDEN_CREDENTIAL_BODY);
         // 没有结构可依赖的正文仍然整段隐藏。
         assertThat(credentialStepBody("<html>" + token + "</html>", Set.of()))
                 .isEqualTo(DevTraceDraft.HIDDEN_CREDENTIAL_BODY);

@@ -630,8 +630,7 @@ public final class DevTraceDraft {
         }
     }
 
-    private static final Pattern JSONP = Pattern.compile(
-            "\\A\\s*([A-Za-z_$][\\w$.]{0,127})\\s*\\((.*)\\)\\s*;?\\s*\\z", Pattern.DOTALL);
+    private static final Pattern JSONP_CALLBACK = Pattern.compile("[A-Za-z_$][\\w$.]{0,127}");
 
     private static String maskCredentialBody(String raw, Redactor redactor) {
         String text = raw.startsWith("\uFEFF") ? raw.substring(1) : raw;
@@ -639,11 +638,19 @@ public final class DevTraceDraft {
         if (masked != null) {
             return masked;
         }
-        java.util.regex.Matcher jsonp = JSONP.matcher(text);
-        if (jsonp.matches()) {
-            String inner = maskJsonText(jsonp.group(2), redactor);
-            if (inner != null) {
-                return redactText(jsonp.group(1), redactor) + "(" + inner + ")";
+        // 回调名(JSON) 或 回调名(JSON);  不用整段正则，正文是上游给的，可能很长。
+        String trimmed = text.strip();
+        if (trimmed.endsWith(";")) {
+            trimmed = trimmed.substring(0, trimmed.length() - 1).stripTrailing();
+        }
+        int open = trimmed.indexOf('(');
+        if (open > 0 && open <= 160 && trimmed.endsWith(")")) {
+            String callback = trimmed.substring(0, open).stripTrailing();
+            if (JSONP_CALLBACK.matcher(callback).matches()) {
+                String inner = maskJsonText(trimmed.substring(open + 1, trimmed.length() - 1), redactor);
+                if (inner != null) {
+                    return redactText(callback, redactor) + "(" + inner + ")";
+                }
             }
         }
         return HIDDEN_CREDENTIAL_BODY;
@@ -661,11 +668,21 @@ public final class DevTraceDraft {
             return null;
         }
         // 序列化之后再整体替换一遍：兜住数字等没有按字符串处理的值。
-        return redactor.redact(ApiJson.write(maskJsonValue(fromNode(node), redactor)));
+        String masked = redactor.redact(ApiJson.write(maskJsonValue(fromNode(node), redactor)));
+        try {
+            ApiJson.tree(masked);
+        } catch (IllegalArgumentException ex) {
+            // 秘密落在 JSON 的语法部分（如 null），替换后不再是 JSON：整段隐藏。
+            return null;
+        }
+        return masked;
     }
 
     /** 数字、布尔写成文本后含秘密的，整个换成 {@code ***}。 */
     private static Object maskScalar(Object value, Redactor redactor) {
+        if (value == null) {
+            return redactor.redact("null").equals("null") ? null : "***";
+        }
         if (value instanceof Number || value instanceof Boolean) {
             String text = String.valueOf(value);
             return redactor.redact(text).equals(text) ? value : "***";

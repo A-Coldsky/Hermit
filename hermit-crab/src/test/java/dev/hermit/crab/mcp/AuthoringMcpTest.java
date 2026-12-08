@@ -571,6 +571,7 @@ class AuthoringMcpTest {
             for (Map<String, Object> bad : List.of(
                     Map.<String, Object>of("captureId", snap.id(), "range", List.of(1, 51)),
                     Map.<String, Object>of("captureId", snap.id(), "range", List.of(5, 4)),
+                    Map.<String, Object>of("captureId", snap.id(), "range", List.of(1, Integer.MAX_VALUE)),
                     Map.<String, Object>of("captureId", snap.id(), "range", List.of(0, 4)),
                     Map.<String, Object>of("captureId", snap.id(), "range", List.of(1)),
                     Map.<String, Object>of("captureId", snap.id(), "range", "1-5"),

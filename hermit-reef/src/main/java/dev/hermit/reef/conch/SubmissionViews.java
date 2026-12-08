@@ -22,7 +22,12 @@ record SubmissionRow(
         Instant submittedAt,
         String reviewedBy,
         Instant reviewedAt,
-        String reviewComment) {
+        String reviewComment,
+        String iconSha256,
+        String iconContentType,
+        Integer iconSizeBytes,
+        Integer iconWidth,
+        Integer iconHeight) {
 }
 
 record SubmissionSummary(
@@ -40,7 +45,8 @@ record SubmissionSummary(
         String reviewedBy,
         Instant reviewedAt,
         String reviewComment,
-        int warningCount) {
+        int warningCount,
+        String iconSha256) {
 }
 
 record SubmissionDetail(
@@ -66,7 +72,9 @@ record SubmissionDetail(
         String authUse,
         String authMinVersion,
         List<String> authExports,
-        List<String> authAllowHosts) {
+        List<String> authAllowHosts,
+        String iconSha256,
+        String currentIconSha256) {
 }
 
 record PendingCountResponse(long count) {

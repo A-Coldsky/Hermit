@@ -20,9 +20,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class AgentConchController {
 
     private final ConchDistributionService distribution;
+    private final ConchIconService iconService;
 
-    public AgentConchController(ConchDistributionService distribution) {
+    public AgentConchController(ConchDistributionService distribution, ConchIconService iconService) {
         this.distribution = distribution;
+        this.iconService = iconService;
     }
 
     @GetMapping("/manifest")
@@ -38,6 +40,14 @@ public class AgentConchController {
         return ResponseEntity.ok()
                 .headers(headers)
                 .body(ApiResponse.ok(negotiation.entries(), TraceIds.current(request)));
+    }
+
+    @GetMapping("/{conch}/icon")
+    public ResponseEntity<byte[]> icon(
+            @PathVariable("conch") String conch,
+            @RequestHeader(name = HttpHeaders.IF_NONE_MATCH, required = false) String ifNoneMatch) {
+        ConchIconService.IconPayload payload = iconService.readForAgent(conch, ifNoneMatch);
+        return ConchIconService.toResponseEntity(payload, false);
     }
 
     @GetMapping("/{conch}/{version:.+}")

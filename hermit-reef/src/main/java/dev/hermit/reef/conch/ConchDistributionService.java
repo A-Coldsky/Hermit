@@ -27,22 +27,25 @@ public class ConchDistributionService {
 
     private final ConchRepository repository;
     private final ConchAvailabilityRepository availability;
+    private final ConchIconRepository iconRepository;
     private final ConchStorage storage;
     private final SigningKeyStore keys;
     private final PackageVerifier verifier;
     private final ObjectMapper objectMapper;
     private final Clock clock;
     /**
-     * 已验签包的清单条目，键是 zip 字节的 SHA-256。每次轮询仍然读文件、算摘要，
+     * 已验签包的清单基础条目，键是 zip 字节的 SHA-256。每次轮询仍然读文件、算摘要，
      * 磁盘上的包被改动后摘要对不上，会重新验签并失败；签名公钥在进程内不变。
+     * 图标哈希独立于签名 ZIP，每次构造清单时实时叠加后再计算 ETag。
      */
     private final ConcurrentHashMap<String, ManifestEntry> verifiedEntries = new ConcurrentHashMap<>();
 
     public ConchDistributionService(ConchRepository repository, ConchAvailabilityRepository availability,
-            ConchStorage storage, SigningKeyStore keys, PackageVerifier verifier, ObjectMapper objectMapper,
-            Clock clock) {
+            ConchIconRepository iconRepository, ConchStorage storage, SigningKeyStore keys, PackageVerifier verifier,
+            ObjectMapper objectMapper, Clock clock) {
         this.repository = repository;
         this.availability = availability;
+        this.iconRepository = iconRepository;
         this.storage = storage;
         this.keys = keys;
         this.verifier = verifier;
@@ -51,17 +54,18 @@ public class ConchDistributionService {
     }
 
     public ManifestNegotiation manifest(String ifNoneMatch) {
+        java.util.Map<String, String> liveIcons = iconRepository.allHashes();
         List<ManifestEntry> entries = new ArrayList<>();
         HashMap<String, ManifestEntry> seen = new HashMap<>();
         for (VersionRow row : currentRows()) {
             byte[] zip = storage.readZip(row.conch(), row.version());
             String digest = ConchHashes.sha256(zip);
-            ManifestEntry entry = verifiedEntries.get(digest);
-            if (entry == null) {
-                entry = entry(verified(zip));
+            ManifestEntry base = verifiedEntries.get(digest);
+            if (base == null) {
+                base = entry(verified(zip));
             }
-            seen.put(digest, entry);
-            entries.add(entry);
+            seen.put(digest, base);
+            entries.add(base.withIconSha256(liveIcons.get(base.conch())));
         }
         // 只留当前清单用到的条目：换版本、停用后旧条目随之丢弃。
         verifiedEntries.keySet().retainAll(seen.keySet());
@@ -73,7 +77,7 @@ public class ConchDistributionService {
         } catch (JsonProcessingException ex) {
             throw new ApiException(500, ReefErrorCode.INTERNAL, ReefErrorCode.INTERNAL.message());
         }
-        // ETag 只覆盖清单数组，含 driver 与 upstreamHost。信封里的 traceId 每次都会变，不能拿去算标签。
+        // ETag 覆盖清单数组，含 driver、upstreamHost、authUse 与 iconSha256。信封里的 traceId 每次都会变，不能拿去算标签。
         String etag = "\"" + ConchHashes.sha256(canonical) + "\"";
         if (noneMatch(ifNoneMatch, etag)) {
             return new ManifestNegotiation(true, List.of(), etag);

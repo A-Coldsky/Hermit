@@ -51,8 +51,63 @@ class ConchStorage {
         deleteZip(conch, version);
     }
 
+    void writeIcon(String conch, String sha256, byte[] bytes) {
+        String fileName = iconFileName(sha256);
+        Path dir = conchDir(conch, true);
+        writeFile(dir, fileName, bytes);
+    }
+
+    byte[] readIcon(String conch, String sha256) {
+        String fileName = iconFileName(sha256);
+        Path file = conchDir(conch, false).resolve(fileName);
+        try {
+            if (!Files.isRegularFile(file) || Files.isSymbolicLink(file)) {
+                throw new ConchPathException();
+            }
+            return Files.readAllBytes(file);
+        } catch (IOException ex) {
+            throw internal();
+        }
+    }
+
+    void deleteIcon(String conch, String sha256) {
+        if (!dev.hermit.common.pkg.ConchIcon.isValidSha256(sha256)) {
+            return;
+        }
+        try {
+            Path dir = ConchPaths.conchDirectory(dataDir, conch, false);
+            Path file = dir.resolve("icon-" + sha256 + ".bin");
+            if (Files.isSymbolicLink(file)) {
+                throw new ConchPathException();
+            }
+            Files.deleteIfExists(file);
+        } catch (ConchPathException ex) {
+            return;
+        } catch (IOException ignored) {
+            // 事务提交后清理旧图标失败不阻塞主流程。
+        }
+    }
+
+    private static String iconFileName(String sha256) {
+        if (!dev.hermit.common.pkg.ConchIcon.isValidSha256(sha256)) {
+            throw new ConchPathException();
+        }
+        return "icon-" + sha256 + ".bin";
+    }
+
+    private Path conchDir(String conch, boolean create) {
+        try {
+            return ConchPaths.conchDirectory(dataDir, conch, create);
+        } catch (IOException ex) {
+            throw internal();
+        }
+    }
+
     private void write(String conch, String version, String fileName, byte[] bytes) {
-        Path dir = versionDir(conch, version, true);
+        writeFile(versionDir(conch, version, true), fileName, bytes);
+    }
+
+    private void writeFile(Path dir, String fileName, byte[] bytes) {
         Path target = dir.resolve(fileName);
         Path temp = null;
         boolean moved = false;

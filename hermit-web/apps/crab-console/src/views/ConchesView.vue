@@ -21,6 +21,7 @@ import KindBadge from '@shared/components/KindBadge.vue'
 import KindShell from '@shared/components/KindShell.vue'
 import HermitMark from '@shared/components/HermitMark.vue'
 import TimeText from '@shared/components/TimeText.vue'
+import { crabConchIconPath as conchIconPath } from '@shared/conch-icon'
 import { ApiError } from '@shared/http'
 import { formatTime, notifyError } from '@shared/format'
 import {
@@ -682,7 +683,12 @@ watch(reefConnectedSeq, () => {
         @keyup.enter="open(row)"
       >
         <div class="top">
-          <ConchAvatar :name="row.conch" :title="row.title" />
+          <ConchAvatar
+            :name="row.conch"
+            :title="row.title"
+            :icon-path="conchIconPath(row.conch, row.source)"
+            :icon-hash="row.iconSha256"
+          />
           <div class="name">
             <strong :title="row.title || row.conch">{{ row.title || row.conch }}</strong>
             <span class="mono hm-muted">{{ row.conch }} · v{{ row.version }}</span>
@@ -761,7 +767,12 @@ watch(reefConnectedSeq, () => {
         @keyup.enter="open(row)"
       >
         <div class="top">
-          <ConchAvatar :name="row.conch" :title="row.title" />
+          <ConchAvatar
+            :name="row.conch"
+            :title="row.title"
+            :icon-path="conchIconPath(row.conch, row.source)"
+            :icon-hash="row.iconSha256"
+          />
           <div class="name">
             <strong :title="row.title || row.conch">{{ row.title || row.conch }}</strong>
             <span class="mono hm-muted">{{ row.conch }} · {{ versionLabel(row.version) }}</span>
@@ -840,7 +851,11 @@ watch(reefConnectedSeq, () => {
         @click="openBroken(row)"
       >
         <div class="top">
-          <ConchAvatar :name="row.conch" />
+          <ConchAvatar
+            :name="row.conch"
+            :icon-path="conchIconPath(row.conch, 'LOCAL')"
+            :icon-hash="row.iconSha256"
+          />
           <div class="name">
             <strong :title="row.conch">{{ row.conch }}</strong>
             <span class="mono hm-muted">{{ row.file }}</span>

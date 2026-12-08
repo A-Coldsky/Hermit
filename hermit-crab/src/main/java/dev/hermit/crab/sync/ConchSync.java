@@ -35,6 +35,7 @@ import dev.hermit.common.error.ErrorCode;
 import dev.hermit.common.model.CredentialField;
 import dev.hermit.crab.upstream.McpOAuthToken;
 import dev.hermit.common.model.ConchDoc;
+import dev.hermit.common.pkg.ConchIcon;
 import dev.hermit.common.pkg.PackageReason;
 import dev.hermit.common.pkg.PackageVerificationException;
 import dev.hermit.common.pkg.ConchManifest;
@@ -49,6 +50,7 @@ import dev.hermit.crab.engine.CrabVersion;
 import dev.hermit.crab.engine.ConchRegistry;
 import dev.hermit.crab.engine.ConchRejectedException;
 import dev.hermit.crab.runtime.ApiJson;
+import dev.hermit.crab.runtime.ReefBootstrap;
 import dev.hermit.crab.store.AccountNotFoundException;
 import dev.hermit.crab.tls.OutboundTls;
 import dev.hermit.crab.store.AccountStore;
@@ -84,6 +86,7 @@ public final class ConchSync {
     private final ReentrantLock syncLock = new ReentrantLock();
     private volatile Consumer<SyncReport> reportListener;
     private volatile OfficialSourceTracker sourceTracker = OfficialSourceTracker.SINGLE_REEF;
+    private volatile ConchIcons icons;
     private int credentialDeleteFailures;
 
     /**
@@ -119,6 +122,14 @@ public final class ConchSync {
         void recordCurrentSource(String conch);
 
         PublicKey keyForOfficial(String conch);
+
+        default String sourceKeyId(String conch) {
+            return null;
+        }
+
+        default String activeKeyId() {
+            return null;
+        }
     }
 
     public ConchSync(
@@ -181,10 +192,19 @@ public final class ConchSync {
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
         this.reef = new ReefClient(this.settings, client);
+        this.icons = new ConchIcons(paths);
     }
 
     public void bindSourceTracker(OfficialSourceTracker tracker) {
         this.sourceTracker = tracker == null ? OfficialSourceTracker.SINGLE_REEF : tracker;
+    }
+
+    public void bindIcons(ConchIcons icons) {
+        this.icons = icons == null ? new ConchIcons(paths) : icons;
+    }
+
+    public ConchIcons icons() {
+        return icons;
     }
 
     public static void clearSyncCache(DataSource dataSource) {
@@ -365,8 +385,13 @@ public final class ConchSync {
     }
 
     public void unsubscribe(String conch, String actor) {
+        String keyId = officialKeyId(conch);
         SubscriptionCommands.unsubscribe(
                 syncLock, paths, registry, disabledConches, subscriptions, dataSource, conch, actor, clock);
+        ConchIcons iconStore = this.icons;
+        if (iconStore != null) {
+            iconStore.clearOfficialRef(keyId, conch);
+        }
     }
 
     /**
@@ -802,6 +827,7 @@ public final class ConchSync {
         List<ConchOutcome> conches = new ArrayList<>();
         List<CredentialDeclarationChange> changes = new ArrayList<>();
         Set<String> present = new LinkedHashSet<>();
+        Set<String> catalogIconShas = new LinkedHashSet<>();
         for (ReefClient.CatalogEntry entry : manifest.entries()) {
             try {
                 if (!ConchValidator.isConchName(entry.conch())) {
@@ -809,7 +835,13 @@ public final class ConchSync {
                     continue;
                 }
                 present.add(entry.conch());
+                if (ConchIcon.isValidSha256(entry.iconSha256())) {
+                    catalogIconShas.add(entry.iconSha256());
+                }
                 if (isLocal(entry.conch())) {
+                    if (subscriptions.contains(entry.conch()) && !sourceTracker.isFromOtherReef(entry.conch())) {
+                        syncOfficialIcon(entry);
+                    }
                     conches.add(outcome(entry, OutcomeKind.SKIPPED_LOCAL, SyncReasons.LOCAL_KEPT));
                     continue;
                 }
@@ -833,6 +865,7 @@ public final class ConchSync {
                 InstallResult result = installEntry(entry);
                 conches.add(result.outcome());
                 result.change().ifPresent(changes::add);
+                syncOfficialIcon(entry);
             } catch (RuntimeException ex) {
                 conches.add(new ConchOutcome(entry.conch(), entry.version(), OutcomeKind.REJECTED, safeReason(ex)));
             }
@@ -861,12 +894,71 @@ public final class ConchSync {
             }
             deactivate(conch, conches);
         }
+        ConchIcons iconStore = this.icons;
+        if (iconStore != null) {
+            iconStore.pruneUnreferencedBlobs(catalogIconShas);
+        }
         if (conches.stream().anyMatch(SyncFailures::retryable)) {
             store.clearEtagAndSnapshot();
         } else if (manifest.etag() != null) {
             store.saveEtagAndSnapshot(manifest.etag(), expectedVersions(conches));
         }
         return new SyncReport(false, conches, removed, changes, latest);
+    }
+
+    private void syncOfficialIcon(ReefClient.CatalogEntry entry) {
+        ConchIcons iconStore = this.icons;
+        if (iconStore == null || entry == null || !ConchValidator.isConchName(entry.conch())) {
+            return;
+        }
+        iconStore.syncOfficialIcon(
+                activeKeyId(),
+                entry.conch(),
+                entry.iconSha256(),
+                () -> reef.fetchIcon(entry.conch()));
+    }
+
+    private String activeKeyId() {
+        String id = sourceTracker.activeKeyId();
+        if (id != null && !id.isBlank()) {
+            return id;
+        }
+        PublicKey key = settings().reefKey();
+        return key == null ? null : ReefBootstrap.fingerprint(key);
+    }
+
+    private String officialKeyId(String conch) {
+        String id = sourceTracker.sourceKeyId(conch);
+        if (id != null && !id.isBlank()) {
+            return id;
+        }
+        return activeKeyId();
+    }
+
+    /**
+     * 按需拉取并缓存商店目录条目的图标：命中本地哈希缓存时零网络请求，并发请求同一哈希时去重。
+     * 若条目为当前 Reef 已订阅正式包，同时回填官方图标引用以便离线展示。
+     */
+    public Optional<ConchIcons.StoredIcon> fetchCatalogIcon(String conch) {
+        ConchIcons iconStore = this.icons;
+        if (iconStore == null || !ConchValidator.isConchName(conch)) {
+            return Optional.empty();
+        }
+        Optional<ReefClient.CatalogEntry> found = forDisplay(() -> cached(conch));
+        if (found.isEmpty()) {
+            return Optional.empty();
+        }
+        String expectedSha = found.get().iconSha256();
+        if (!ConchIcon.isValidSha256(expectedSha)) {
+            return Optional.empty();
+        }
+        Optional<ConchIcons.StoredIcon> fetched = iconStore.fetchAndCache(expectedSha, () -> reef.fetchIcon(conch));
+        if (fetched.isPresent()
+                && subscriptions.contains(conch)
+                && !sourceTracker.isFromOtherReef(conch)) {
+            iconStore.setOfficialRef(activeKeyId(), conch, expectedSha);
+        }
+        return fetched;
     }
 
     private boolean snapshotMatches() {
@@ -944,6 +1036,8 @@ public final class ConchSync {
         String installedVersion = doc != null ? doc.version().toString() : pointer;
         String title = doc != null && doc.title() != null && !doc.title().isBlank() ? doc.title() : name;
         int count = doc == null || doc.actions() == null ? 0 : doc.actions().size();
+        ConchIcons iconStore = this.icons;
+        String iconSha256 = iconStore == null ? null : iconStore.officialSha256(officialKeyId(name), name).orElse(null);
         return new ConchCatalog.Entry(
                 name,
                 null,
@@ -963,7 +1057,9 @@ public final class ConchSync {
                 null,
                 false,
                 doc == null ? "http" : driverOf(doc),
-                doc != null && AuthenticatorChecks.uses(doc) ? doc.auth().use() : null);
+                doc != null && AuthenticatorChecks.uses(doc) ? doc.auth().use() : null,
+                false,
+                iconSha256);
     }
 
     private static String driverOf(ConchDoc doc) {
@@ -1015,7 +1111,8 @@ public final class ConchSync {
                 ruleDisabled,
                 entry.driver(),
                 entry.authUse(),
-                otherReef);
+                otherReef,
+                entry.iconSha256());
     }
 
     /**
@@ -2118,7 +2215,11 @@ public final class ConchSync {
     }
 
     public SubmittedConch submitSubmission(byte[] yaml, String note) {
-        ReefClient.SubmittedConch done = reef.submitSubmission(yaml, note);
+        return submitSubmission(yaml, note, null);
+    }
+
+    public SubmittedConch submitSubmission(byte[] yaml, String note, byte[] iconBytes) {
+        ReefClient.SubmittedConch done = reef.submitSubmission(yaml, note, iconBytes);
         return new SubmittedConch(
                 done.id(),
                 done.conch(),

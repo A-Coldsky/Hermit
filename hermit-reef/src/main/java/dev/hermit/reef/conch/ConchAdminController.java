@@ -33,16 +33,19 @@ public class ConchAdminController {
     private final ConchDiscardService discardService;
     private final ConchAvailabilityService availability;
     private final ConchCatalogService catalog;
+    private final ConchIconService iconService;
 
     public ConchAdminController(SigningKeyStore signingKeys, ConchUploadService uploads,
             ConchPublishService publishService, ConchDiscardService discardService,
-            ConchAvailabilityService availability, ConchCatalogService catalog) {
+            ConchAvailabilityService availability, ConchCatalogService catalog,
+            ConchIconService iconService) {
         this.signingKeys = signingKeys;
         this.uploads = uploads;
         this.publishService = publishService;
         this.discardService = discardService;
         this.availability = availability;
         this.catalog = catalog;
+        this.iconService = iconService;
     }
 
     @GetMapping("/signing-key")
@@ -71,7 +74,46 @@ public class ConchAdminController {
 
     @GetMapping("/conches/{conch}")
     public ApiResponse<ConchDetail> detail(@PathVariable("conch") String conch, HttpServletRequest request) {
-        return ApiResponse.ok(catalog.detail(conch, includeUnpublished()), TraceIds.current(request));
+        return ApiResponse.ok(catalog.detail(conch, actor(), includeUnpublished()), TraceIds.current(request));
+    }
+
+    @GetMapping("/conches/{conch}/icon")
+    public ResponseEntity<byte[]> icon(
+            @PathVariable("conch") String conch,
+            @RequestParam(name = "v", required = false) String version,
+            @org.springframework.web.bind.annotation.RequestHeader(name = HttpHeaders.IF_NONE_MATCH, required = false)
+            String ifNoneMatch) {
+        ConchIconService.IconPayload payload = iconService.readForAdmin(conch, includeUnpublished(), ifNoneMatch);
+        boolean immutable = version != null && version.equals(payload.sha256());
+        return ConchIconService.toResponseEntity(payload, immutable);
+    }
+
+    @org.springframework.web.bind.annotation.PutMapping("/conches/{conch}/icon")
+    public ApiResponse<ConchIconService.IconUploadResponse> uploadIcon(
+            @PathVariable("conch") String conch,
+            @RequestParam("file") MultipartFile file,
+            HttpServletRequest request) {
+        if (file.getSize() > dev.hermit.common.pkg.ConchIcon.MAX_BYTES) {
+            throw new ApiException(400, ReefErrorCode.INVALID_INPUT, "图标大小不能超过 64 KiB");
+        }
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (IOException ex) {
+            throw new ApiException(500, ReefErrorCode.INTERNAL, ReefErrorCode.INTERNAL.message());
+        }
+        return ApiResponse.ok(
+                iconService.upload(actor(), includeUnpublished(), conch, bytes),
+                TraceIds.current(request));
+    }
+
+    @DeleteMapping("/conches/{conch}/icon")
+    public ApiResponse<ConchIconService.IconDeleteResponse> deleteIcon(
+            @PathVariable("conch") String conch,
+            HttpServletRequest request) {
+        return ApiResponse.ok(
+                iconService.delete(actor(), includeUnpublished(), conch),
+                TraceIds.current(request));
     }
 
     @GetMapping("/conches/{conch}/versions")

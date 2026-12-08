@@ -32,7 +32,8 @@ public record ConchCatalog(boolean configured, Instant syncedAt, List<Entry> con
             boolean ruleDisabled,
             String driver,
             String authUse,
-            boolean otherReefConflict
+            boolean otherReefConflict,
+            String iconSha256
     ) {
         public Entry(
                 String conch,
@@ -57,7 +58,34 @@ public record ConchCatalog(boolean configured, Instant syncedAt, List<Entry> con
         ) {
             this(conch, version, title, description, capabilityCount, subscribed, installed, installedVersion,
                     disabled, localConflict, updateAvailable, latestVersion, newRequiredCredentials,
-                    repairRequired, repairReason, message, ruleDisabled, driver, authUse, false);
+                    repairRequired, repairReason, message, ruleDisabled, driver, authUse, false, null);
+        }
+
+        public Entry(
+                String conch,
+                String version,
+                String title,
+                String description,
+                int capabilityCount,
+                boolean subscribed,
+                boolean installed,
+                String installedVersion,
+                boolean disabled,
+                boolean localConflict,
+                boolean updateAvailable,
+                String latestVersion,
+                List<String> newRequiredCredentials,
+                boolean repairRequired,
+                String repairReason,
+                String message,
+                boolean ruleDisabled,
+                String driver,
+                String authUse,
+                boolean otherReefConflict
+        ) {
+            this(conch, version, title, description, capabilityCount, subscribed, installed, installedVersion,
+                    disabled, localConflict, updateAvailable, latestVersion, newRequiredCredentials,
+                    repairRequired, repairReason, message, ruleDisabled, driver, authUse, otherReefConflict, null);
         }
 
         public Entry {

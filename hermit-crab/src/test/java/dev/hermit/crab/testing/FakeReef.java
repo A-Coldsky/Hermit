@@ -46,7 +46,9 @@ public final class FakeReef implements AutoCloseable {
     private final List<Entry> entries = new ArrayList<>();
     private final List<String> paths = new CopyOnWriteArrayList<>();
     private final List<String> reportBodies = new CopyOnWriteArrayList<>();
+    private final List<String> submissionBodies = new CopyOnWriteArrayList<>();
     private final Map<String, Integer> downloadStatuses = new LinkedHashMap<>();
+    private final Map<String, IconPayload> icons = new LinkedHashMap<>();
     private int etagSalt;
     private int manifestStatus = 200;
     private int reportStatus = 200;
@@ -166,10 +168,45 @@ public final class FakeReef implements AutoCloseable {
         return List.copyOf(reportBodies);
     }
 
+    public List<String> submissionBodies() {
+        return List.copyOf(submissionBodies);
+    }
+
+    public int iconFetches(String conch) {
+        String target = "/agent/conches/" + conch + "/icon";
+        int count = 0;
+        for (String path : paths) {
+            if (target.equals(path)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    public void setIcon(String conch, String contentType, byte[] body) {
+        synchronized (lock) {
+            icons.put(conch, new IconPayload(sha256(body), contentType, body.clone()));
+        }
+    }
+
+    public void setTamperedIcon(String conch, String declaredSha256, String contentType, byte[] body) {
+        synchronized (lock) {
+            icons.put(conch, new IconPayload(declaredSha256, contentType, body.clone()));
+        }
+    }
+
+    public void removeIcon(String conch) {
+        synchronized (lock) {
+            icons.remove(conch);
+        }
+    }
+
     public int downloads() {
         int count = 0;
         for (String path : paths) {
-            if (path.startsWith("/agent/conches/") && !"/agent/conches/manifest".equals(path)) {
+            if (path.startsWith("/agent/conches/")
+                    && !"/agent/conches/manifest".equals(path)
+                    && !path.endsWith("/icon")) {
                 count++;
             }
         }
@@ -268,6 +305,14 @@ public final class FakeReef implements AutoCloseable {
                 reports(exchange);
                 return;
             }
+            if ("POST".equals(method) && "/agent/submissions".equals(path)) {
+                submission(exchange);
+                return;
+            }
+            if ("GET".equals(method) && path.startsWith("/agent/conches/") && path.endsWith("/icon")) {
+                icon(exchange, path);
+                return;
+            }
             if ("GET".equals(method) && path.startsWith("/agent/conches/")) {
                 download(exchange, path);
                 return;
@@ -334,6 +379,32 @@ public final class FakeReef implements AutoCloseable {
         send(exchange, reportStatus, new byte[0], null, null);
     }
 
+    private void submission(HttpExchange exchange) throws IOException {
+        String raw = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        submissionBodies.add(raw);
+        ObjectNode data = JSON.createObjectNode();
+        data.put("id", submissionBodies.size());
+        data.put("conch", "submitted");
+        data.put("version", "1.0.0");
+        data.put("status", "PENDING");
+        data.put("submittedBy", "alice");
+        data.putArray("warnings");
+        send(exchange, 200, envelope(data).toString().getBytes(StandardCharsets.UTF_8), "application/json", null);
+    }
+
+    private void icon(HttpExchange exchange, String path) throws IOException {
+        String rest = path.substring("/agent/conches/".length(), path.length() - "/icon".length());
+        IconPayload payload;
+        synchronized (lock) {
+            payload = icons.get(rest);
+        }
+        if (payload == null) {
+            send(exchange, 404, new byte[0], null, null);
+            return;
+        }
+        send(exchange, 200, payload.body, payload.contentType, "\"" + payload.manifestSha256 + "\"");
+    }
+
     private void download(HttpExchange exchange, String path) throws IOException {
         String rest = path.substring("/agent/conches/".length());
         int slash = rest.indexOf('/');
@@ -372,6 +443,10 @@ public final class FakeReef implements AutoCloseable {
             node.put("sha256", entry.sha256);
             node.put("minCrabVersion", entry.minCrabVersion);
             node.put("title", entry.title);
+            IconPayload icon = icons.get(entry.conch);
+            if (icon != null && icon.manifestSha256 != null) {
+                node.put("iconSha256", icon.manifestSha256);
+            }
             ArrayNode credentials = node.putArray("requiredCredentials");
             for (String name : entry.requiredCredentials) {
                 credentials.add(name);
@@ -384,9 +459,13 @@ public final class FakeReef implements AutoCloseable {
         StringBuilder payload = new StringBuilder();
         entries.stream()
                 .sorted(Comparator.comparing(entry -> entry.conch))
-                .forEach(entry -> payload.append(entry.conch).append('|').append(entry.version).append('|')
-                        .append(entry.sha256).append('|').append(String.join(",", entry.requiredCredentials))
-                        .append('|').append(etagSalt).append('\n'));
+                .forEach(entry -> {
+                    IconPayload icon = icons.get(entry.conch);
+                    payload.append(entry.conch).append('|').append(entry.version).append('|')
+                            .append(entry.sha256).append('|').append(String.join(",", entry.requiredCredentials))
+                            .append('|').append(icon == null ? "" : icon.manifestSha256)
+                            .append('|').append(etagSalt).append('\n');
+                });
         return "\"" + sha256(payload.toString().getBytes(StandardCharsets.UTF_8)) + "\"";
     }
 
@@ -487,5 +566,8 @@ public final class FakeReef implements AutoCloseable {
             String title,
             List<String> requiredCredentials,
             byte[] body) {
+    }
+
+    private record IconPayload(String manifestSha256, String contentType, byte[] body) {
     }
 }

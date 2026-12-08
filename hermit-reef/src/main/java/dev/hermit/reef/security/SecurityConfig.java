@@ -48,6 +48,9 @@ public class SecurityConfig {
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .logout(AbstractHttpConfigurer::disable)
+                .headers(headers -> headers
+                        .cacheControl(cache -> cache.disable())
+                        .addHeaderWriter(cacheControlIfAbsent()))
                 .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
                 .addFilterBefore(new AgentAccessFilter(writer, tokens, presence), AuthorizationFilter.class)
                 .build();
@@ -65,6 +68,9 @@ public class SecurityConfig {
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .logout(AbstractHttpConfigurer::disable)
+                .headers(headers -> headers
+                        .cacheControl(cache -> cache.disable())
+                        .addHeaderWriter(cacheControlIfAbsent()))
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(entryPoint).accessDeniedHandler(denied))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.GET, "/api/admin/meta").permitAll()
@@ -75,6 +81,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/admin/signing-key").hasAnyRole("ADMIN", "USER")
                         .requestMatchers(HttpMethod.GET, "/api/admin/conches").hasAnyRole("ADMIN", "USER")
                         .requestMatchers(HttpMethod.GET, "/api/admin/conches/*").hasAnyRole("ADMIN", "USER")
+                        .requestMatchers(HttpMethod.GET, "/api/admin/conches/*/icon").hasAnyRole("ADMIN", "USER")
+                        .requestMatchers(HttpMethod.PUT, "/api/admin/conches/*/icon").hasAnyRole("ADMIN", "USER")
+                        .requestMatchers(HttpMethod.DELETE, "/api/admin/conches/*/icon").hasAnyRole("ADMIN", "USER")
                         .requestMatchers(HttpMethod.GET, "/api/admin/conches/*/versions").hasAnyRole("ADMIN", "USER")
                         .requestMatchers(HttpMethod.GET, "/api/admin/conches/*/versions/*/yaml")
                         .hasAnyRole("ADMIN", "USER")
@@ -94,6 +103,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/admin/submissions/pending-count").hasAnyRole("ADMIN", "USER")
                         .requestMatchers(HttpMethod.GET, "/api/admin/submissions/*").hasAnyRole("ADMIN", "USER")
                         .requestMatchers(HttpMethod.GET, "/api/admin/submissions/*/yaml").hasAnyRole("ADMIN", "USER")
+                        .requestMatchers(HttpMethod.GET, "/api/admin/submissions/*/icon").hasAnyRole("ADMIN", "USER")
                         .requestMatchers(HttpMethod.POST, "/api/admin/submissions").hasAnyRole("ADMIN", "USER")
                         .requestMatchers(HttpMethod.POST, "/api/admin/submissions/*/withdraw").hasAnyRole("ADMIN", "USER")
                         .requestMatchers(HttpMethod.GET, "/api/admin/issue-reports").hasAnyRole("ADMIN", "USER")

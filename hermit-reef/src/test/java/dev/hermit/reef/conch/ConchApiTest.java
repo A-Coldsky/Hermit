@@ -101,6 +101,7 @@ class ConchApiTest {
     @BeforeEach
     void reset() throws Exception {
         privatePem = Files.readString(DATA.resolve("keys/signing.key"));
+        jdbc.update("DELETE FROM hermit_conch_icons");
         jdbc.update("DELETE FROM hermit_conch_versions");
         jdbc.update("DELETE FROM hermit_conch_availability");
         jdbc.update("DELETE FROM hermit_audit_log");

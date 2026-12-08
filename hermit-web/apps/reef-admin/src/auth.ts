@@ -31,6 +31,12 @@ export function signIn(token: string, expiresAt: string, user: string): void {
   sessionStorage.setItem(USER_KEY, user)
 }
 
+const signOutListeners: (() => void)[] = []
+
+export function onSignOut(listener: () => void): void {
+  signOutListeners.push(listener)
+}
+
 export function signOut(): void {
   session.token = null
   session.expiresAt = null
@@ -40,6 +46,9 @@ export function signOut(): void {
   sessionStorage.removeItem(TOKEN_KEY)
   sessionStorage.removeItem(EXPIRES_KEY)
   sessionStorage.removeItem(USER_KEY)
+  for (const listener of signOutListeners) {
+    listener()
+  }
 }
 
 /**

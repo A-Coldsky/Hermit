@@ -35,6 +35,8 @@ public class ConchCatalogService {
     private final ConchRepository repository;
     private final ConchAvailabilityRepository availability;
     private final IssueReportRepository issueReports;
+    private final ConchIconRepository iconRepository;
+    private final ConchIconService iconService;
     private final ConchStorage storage;
     private final ObjectMapper objectMapper;
     private final Clock clock;
@@ -43,12 +45,16 @@ public class ConchCatalogService {
             ConchRepository repository,
             ConchAvailabilityRepository availability,
             IssueReportRepository issueReports,
+            ConchIconRepository iconRepository,
+            ConchIconService iconService,
             ConchStorage storage,
             ObjectMapper objectMapper,
             Clock clock) {
         this.repository = repository;
         this.availability = availability;
         this.issueReports = issueReports;
+        this.iconRepository = iconRepository;
+        this.iconService = iconService;
         this.storage = storage;
         this.objectMapper = objectMapper;
         this.clock = clock;
@@ -59,6 +65,7 @@ public class ConchCatalogService {
         Map<String, AvailabilityRow> flags = availability.all();
         Map<String, Long> pullInstances = repository.pullInstanceCounts();
         Map<String, Long> openIssues = issueReports.openCountsByConch();
+        Map<String, String> icons = iconRepository.allHashes();
         Map<String, ConchRepository.CallStats7d> callStats = repository.callStatsSince(clock.instant().minus(METRICS_WINDOW));
         List<ConchSummary> summaries = new ArrayList<>();
         for (List<VersionRow> rows : grouped.values()) {
@@ -95,18 +102,25 @@ public class ConchCatalogService {
                     mcp.upstream(),
                     mcp.snapshot(),
                     mcp.tools(),
-                    AuthDependencies.authUse(doc)));
+                    AuthDependencies.authUse(doc),
+                    icons.get(doc.conch())));
         }
         summaries.sort(Comparator.comparing(ConchSummary::conch));
         return summaries;
     }
 
     public ConchDetail detail(String conch, boolean includeUnpublished) {
+        return detail(conch, null, includeUnpublished);
+    }
+
+    public ConchDetail detail(String conch, String actor, boolean includeUnpublished) {
         List<VersionRow> rows = visibleRows(conch, includeUnpublished);
         VersionRow current = singleCurrent(rows);
         VersionRow source = current != null ? current : highest(rows);
         ConchRepository.CallStats7d stats = repository.callStatsSince(
                 source.conch(), clock.instant().minus(METRICS_WINDOW));
+        String iconSha256 = iconRepository.find(source.conch()).map(ConchIconRow::sha256).orElse(null);
+        boolean canEditIcon = iconService.canEditIcon(source.conch(), actor, includeUnpublished);
         return ConchDetail.from(
                 readDoc(source),
                 availability.find(source.conch()),
@@ -115,7 +129,9 @@ public class ConchCatalogService {
                 issueReports.countOpen(source.conch()),
                 stats.calls(),
                 stats.failures(),
-                current != null);
+                current != null,
+                iconSha256,
+                canEditIcon);
     }
 
     public List<ConchVersionItem> versions(String conch, boolean includeUnpublished) {

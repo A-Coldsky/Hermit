@@ -4,14 +4,15 @@ import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 import 'element-plus/es/components/message/style/css'
 import 'element-plus/es/components/message-box/style/css'
-import { createApp, h } from 'vue'
+import { createApp, h, type App } from 'vue'
 import type { Router } from 'vue-router'
 import { RouterView } from 'vue-router'
 import './theme.css'
 import './color-mode'
 
-export function boot(router: Router): void {
+export function boot(router: Router, setup?: (app: App) => void): void {
   const app = createApp({ render: () => h(RouterView) })
   provideGlobalConfig({ locale: zhCn }, app, true)
+  setup?.(app)
   app.use(router).mount('#app')
 }

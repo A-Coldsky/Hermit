@@ -21,14 +21,16 @@ public class ConchDiscardService {
     private final ConchVersionLock locks;
     private final ConchRepository repository;
     private final ConchStorage storage;
+    private final ConchIconService iconService;
     private final AuditService auditService;
     private final TransactionTemplate transactions;
 
     public ConchDiscardService(ConchVersionLock locks, ConchRepository repository, ConchStorage storage,
-            AuditService auditService, PlatformTransactionManager transactionManager) {
+            ConchIconService iconService, AuditService auditService, PlatformTransactionManager transactionManager) {
         this.locks = locks;
         this.repository = repository;
         this.storage = storage;
+        this.iconService = iconService;
         this.auditService = auditService;
         this.transactions = new TransactionTemplate(transactionManager);
     }
@@ -53,12 +55,22 @@ public class ConchDiscardService {
     }
 
     private DiscardResponse discardLocked(String actor, String conch, String version) {
-        VersionRow target = requireUploaded(conch, version);
+        java.util.List<VersionRow> rows = repository.lockConch(conch);
+        VersionRow target = rows.stream()
+                .filter(row -> row.version().equals(version))
+                .findFirst()
+                .orElseThrow(ConchDiscardService::notFound);
+        if (!"UPLOADED".equals(target.status())) {
+            throw conflict(NOT_UPLOADED);
+        }
         if (repository.deleteUploaded(target.conch(), target.version()) != 1) {
             throw notFound();
         }
         String storedConch = target.conch();
         String storedVersion = target.version();
+        if (rows.size() == 1 && iconService != null) {
+            iconService.deleteForDiscardedConchInActiveTx(storedConch);
+        }
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
@@ -67,17 +79,6 @@ public class ConchDiscardService {
         });
         auditService.record(actor, AuditAction.DISCARD, storedConch, storedVersion, null);
         return new DiscardResponse(storedConch, storedVersion);
-    }
-
-    private VersionRow requireUploaded(String conch, String version) {
-        VersionRow target = repository.lockConch(conch).stream()
-                .filter(row -> row.version().equals(version))
-                .findFirst()
-                .orElseThrow(ConchDiscardService::notFound);
-        if (!"UPLOADED".equals(target.status())) {
-            throw conflict(NOT_UPLOADED);
-        }
-        return target;
     }
 
     private static String canonical(String conch, String version) {

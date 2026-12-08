@@ -59,7 +59,7 @@ class ConchDiscardServiceTest {
                 return List.of();
             }
         };
-        return new ConchDiscardService(locks, repository, null, null, new RunImmediately());
+        return new ConchDiscardService(locks, repository, null, null, null, new RunImmediately());
     }
 
     private static void assertNotFound(ThrowingCallable call) {

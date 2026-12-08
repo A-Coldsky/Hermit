@@ -3,16 +3,25 @@ import {
   Check,
   Close,
   CopyDocument,
+  Delete,
   Document,
+  Picture,
   Refresh,
   Upload,
   UploadFilled,
   View,
 } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, type UploadFile } from 'element-plus'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import ConchAvatar from '@shared/components/ConchAvatar.vue'
 import PageHeader from '@shared/components/PageHeader.vue'
 import TimeText from '@shared/components/TimeText.vue'
+import {
+  ICON_ACCEPT,
+  reefConchIconPath as conchIconPath,
+  reefSubmissionIconPath as submissionIconPath,
+  validateIconFileClient,
+} from '@shared/conch-icon'
 import { copyText, errorText, notifyError, relativeTime } from '@shared/format'
 import { ApiError } from '@shared/http'
 import {
@@ -39,6 +48,10 @@ const submitOpen = ref(false)
 const submitting = ref(false)
 const selectedFile = ref<File | null>(null)
 const selectedFileName = ref('')
+const selectedIconFile = ref<File | null>(null)
+const selectedIconName = ref('')
+const selectedIconPreview = ref<string | null>(null)
+const iconPickerRef = ref<HTMLInputElement | null>(null)
 const submitNote = ref('')
 const submitFailure = ref<{ message: string; errors: ValidationIssue[]; warnings: ValidationIssue[] } | null>(null)
 
@@ -86,6 +99,25 @@ function parseIssue(data: unknown): ValidationIssue[] {
   return []
 }
 
+function clearSelectedIcon() {
+  if (selectedIconPreview.value && typeof URL.revokeObjectURL === 'function') {
+    URL.revokeObjectURL(selectedIconPreview.value)
+  }
+  selectedIconFile.value = null
+  selectedIconName.value = ''
+  selectedIconPreview.value = null
+}
+
+watch(submitOpen, (open) => {
+  if (!open) {
+    clearSelectedIcon()
+  }
+})
+
+onBeforeUnmount(() => {
+  clearSelectedIcon()
+})
+
 async function load() {
   loading.value = true
   try {
@@ -103,6 +135,7 @@ async function load() {
 function openSubmitDialog() {
   selectedFile.value = null
   selectedFileName.value = ''
+  clearSelectedIcon()
   submitNote.value = ''
   submitFailure.value = null
   submitOpen.value = true
@@ -112,6 +145,29 @@ function onFileChange(file: UploadFile) {
   if (!file.raw) return
   selectedFile.value = file.raw
   selectedFileName.value = file.name
+  submitFailure.value = null
+}
+
+function triggerSubmitIconPicker() {
+  iconPickerRef.value?.click()
+}
+
+function onSubmitIconSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  const problem = validateIconFileClient(file)
+  if (problem) {
+    ElMessage.warning(problem)
+    return
+  }
+  clearSelectedIcon()
+  selectedIconFile.value = file
+  selectedIconName.value = file.name
+  if (typeof URL.createObjectURL === 'function') {
+    selectedIconPreview.value = URL.createObjectURL(file)
+  }
   submitFailure.value = null
 }
 
@@ -127,7 +183,7 @@ async function doSubmit() {
   submitting.value = true
   submitFailure.value = null
   try {
-    const created = await api.submitConch(selectedFile.value, submitNote.value)
+    const created = await api.submitConch(selectedFile.value, submitNote.value, selectedIconFile.value)
     ElMessage.success(`已提交 ${created.conch} v${created.version}，等待管理员审批`)
     submitOpen.value = false
     await load()
@@ -328,14 +384,26 @@ onMounted(load)
           }}
         </template>
         <el-table-column prop="id" label="#" width="68" />
-        <el-table-column label="规则包" min-width="200">
+        <el-table-column label="规则包" min-width="220">
           <template #default="{ row }">
-            <div class="conch-cell">
-              <span class="mono">{{ row.conch }}</span>
-              <el-tag size="small" effect="plain" class="mono">v{{ row.version }}</el-tag>
-              <DriverBadge :driver="row.driver" />
+            <div class="sub-conch-row">
+              <ConchAvatar
+                :name="row.conch"
+                :title="row.title"
+                :size="32"
+                :icon-path="row.iconSha256 ? submissionIconPath(row.id) : conchIconPath(row.conch)"
+                :icon-hash="row.iconSha256"
+              />
+              <div>
+                <div class="conch-cell">
+                  <span class="mono">{{ row.conch }}</span>
+                  <el-tag size="small" effect="plain" class="mono">v{{ row.version }}</el-tag>
+                  <DriverBadge :driver="row.driver" />
+                  <el-tag v-if="row.iconSha256" size="small" type="info" effect="plain" data-test="submission-has-icon-tag">含图标</el-tag>
+                </div>
+                <div class="hm-muted small">{{ row.title }}</div>
+              </div>
             </div>
-            <div class="hm-muted small">{{ row.title }}</div>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="118">
@@ -407,6 +475,43 @@ onMounted(load)
           </div>
         </template>
       </el-upload>
+
+      <div class="icon-picker-box">
+        <ConchAvatar
+          :name="selectedFileName.replace(/\.(yaml|yml|zip)$/i, '') || 'conch'"
+          :size="44"
+          :src="selectedIconPreview"
+        />
+        <div class="icon-picker-body">
+          <div class="icon-picker-title">规则包图标（可选）</div>
+          <div class="hm-muted small">
+            <span v-if="selectedIconName" class="mono">已选择：{{ selectedIconName }}</span>
+            <span v-else>支持 PNG / WebP / JPEG，不超过 64 KiB、256×256；留空则沿用现有图标或默认字母</span>
+          </div>
+        </div>
+        <input
+          ref="iconPickerRef"
+          type="file"
+          :accept="ICON_ACCEPT"
+          style="display: none"
+          data-test="submit-icon-input"
+          @change="onSubmitIconSelected"
+        />
+        <el-button size="small" :icon="Picture" :disabled="submitting" data-test="submit-icon-btn" @click="triggerSubmitIconPicker">
+          {{ selectedIconFile ? '更换图标' : '选择图标' }}
+        </el-button>
+        <el-button
+          v-if="selectedIconFile"
+          size="small"
+          plain
+          :icon="Delete"
+          :disabled="submitting"
+          data-test="submit-icon-clear"
+          @click="clearSelectedIcon"
+        >
+          清除
+        </el-button>
+      </div>
 
       <el-form label-position="top" class="note-form">
         <el-form-item label="提交说明（可选，帮助管理员了解本次变更）">
@@ -482,6 +587,51 @@ onMounted(load)
             class="gap"
             :title="`版本冲突：正式目录已有同版本或更高版本（当前已发布 ${detail.currentPublishedVersion ? 'v' + detail.currentPublishedVersion : '无'}），需先处理已有版本或驳回此提交`"
           />
+
+          <div class="icon-review-card gap" data-test="submission-icon-preview">
+            <template v-if="detail.iconSha256">
+              <div class="icon-compare">
+                <div class="icon-slot">
+                  <ConchAvatar
+                    :name="detail.conch"
+                    :title="detail.title"
+                    :size="44"
+                    :icon-path="conchIconPath(detail.conch)"
+                    :icon-hash="detail.currentIconSha256"
+                  />
+                  <span class="hm-muted small">当前正式图标</span>
+                </div>
+                <span class="hm-muted icon-arrow">→</span>
+                <div class="icon-slot">
+                  <ConchAvatar
+                    :name="detail.conch"
+                    :title="detail.title"
+                    :size="44"
+                    :icon-path="submissionIconPath(detail.id)"
+                    :icon-hash="detail.iconSha256"
+                  />
+                  <span class="small">本次提交图标</span>
+                </div>
+              </div>
+              <span class="hm-muted small icon-review-hint">
+                {{
+                  detail.status === 'APPROVED'
+                    ? '已随本次审批同步更新为正式包图标'
+                    : '批准发布后将同步更新正式包图标'
+                }}
+              </span>
+            </template>
+            <template v-else>
+              <ConchAvatar
+                :name="detail.conch"
+                :title="detail.title"
+                :size="40"
+                :icon-path="conchIconPath(detail.conch)"
+                :icon-hash="detail.currentIconSha256"
+              />
+              <span class="hm-muted small">本次提交未附带自定义图标，批准后保持现有图标不变</span>
+            </template>
+          </div>
 
           <el-descriptions :column="2" border class="gap">
             <el-descriptions-item label="规则标题" :span="2">{{ detail.title }}</el-descriptions-item>
@@ -611,11 +761,70 @@ onMounted(load)
   flex: 1;
 }
 
+.sub-conch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .conch-cell {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.icon-picker-box {
+  margin-top: 14px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--hm-border);
+  background: var(--hm-subtle);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.icon-picker-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.icon-picker-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+.icon-review-card {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--hm-border);
+  background: var(--hm-subtle);
+}
+
+.icon-compare {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.icon-slot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.icon-arrow {
+  font-size: 16px;
+}
+
+.icon-review-hint {
+  margin-left: auto;
 }
 
 .small {

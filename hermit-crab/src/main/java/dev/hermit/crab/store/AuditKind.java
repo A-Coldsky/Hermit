@@ -95,5 +95,9 @@ public enum AuditKind {
     /** 控制台或 CLI 修改了控制台口令。detail 不含口令。 */
     CONSOLE_PASSWORD_CHANGED,
     /** 控制台取消了控制台口令保护。detail 不含口令。 */
-    CONSOLE_PASSWORD_CLEARED
+    CONSOLE_PASSWORD_CLEARED,
+    /** 控制台为本地规则包上传或更换了图标。 */
+    LOCAL_CONCH_ICON_UPDATED,
+    /** 控制台删除了本地规则包的自定义图标（恢复默认首字母头像）。 */
+    LOCAL_CONCH_ICON_DELETED
 }

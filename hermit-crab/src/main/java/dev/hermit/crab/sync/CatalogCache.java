@@ -35,6 +35,9 @@ final class CatalogCache {
                 if (entry.authUse() != null) {
                     node.put("authUse", entry.authUse());
                 }
+                if (entry.iconSha256() != null) {
+                    node.put("iconSha256", entry.iconSha256());
+                }
                 if (entry.requiredCredentialsKnown()) {
                     ArrayNode names = node.putArray("requiredCredentials");
                     for (String name : entry.requiredCredentials()) {
@@ -77,7 +80,8 @@ final class CatalogCache {
                         known ? credentialNames(credentials) : List.of(),
                         known,
                         textOrNull(node, "driver"),
-                        textOrNull(node, "authUse")));
+                        textOrNull(node, "authUse"),
+                        textOrNull(node, "iconSha256")));
             }
             return Optional.of(List.copyOf(entries));
         } catch (Exception ex) {

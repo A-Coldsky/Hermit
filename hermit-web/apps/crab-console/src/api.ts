@@ -1,4 +1,5 @@
 import { type ApiError, createClient, seg } from '@shared/http'
+import { createConchIconLoader } from '@shared/conch-icon'
 import type { GroupDef } from '@shared/groups'
 
 export type { GroupDef }
@@ -12,9 +13,38 @@ export function onUnauthorized(handler: (error: ApiError) => void): void {
 
 const http = createClient({
   headers: () => ({ 'X-Hermit-Console': '1' }),
-  onUnauthorized: (error) => unauthorized(error),
+  onUnauthorized: (error) => {
+    conchIconLoader.clear()
+    unauthorized(error)
+  },
 })
 const base = '/console/api'
+
+export const conchIconLoader = createConchIconLoader((url) => http.blob(url, undefined, 'force-cache'))
+
+export function conchIconPath(conch: string, source?: 'LOCAL' | 'REEF' | 'OFFICIAL' | string | null): string {
+  const path = `${base}/conches/${seg(conch)}/icon`
+  if (source === 'LOCAL') {
+    return `${path}?source=LOCAL`
+  }
+  if (source === 'REEF' || source === 'OFFICIAL') {
+    return `${path}?source=REEF`
+  }
+  return path
+}
+
+export function catalogIconPath(conch: string): string {
+  return `${base}/catalog/${seg(conch)}/icon`
+}
+
+export interface ConchIconInfo {
+  conch: string
+  iconSha256: string
+  contentType: string
+  sizeBytes: number
+  width: number
+  height: number
+}
 
 /** 未设置口令时 `required` 为 false，`authenticated` 恒为 true。 */
 export interface ConsoleSession {
@@ -120,6 +150,8 @@ export interface ConchSummary {
   officialOffline?: boolean
   /** 离线正式包原来源 Reef 的可读标签（不含令牌明文）。 */
   sourceReefLabel?: string | null
+  /** 当前生效来源的图标内容 SHA-256；未设置或未缓存时为 null。 */
+  iconSha256?: string | null
 }
 
 export interface CredentialField {
@@ -275,6 +307,8 @@ export interface ConchDetail {
   officialOffline?: boolean
   /** 离线正式包原来源 Reef 的可读标签（不含令牌明文）。 */
   sourceReefLabel?: string | null
+  /** 当前生效来源的图标内容 SHA-256；未设置或未缓存时为 null。 */
+  iconSha256?: string | null
 }
 
 /** 身份里的一个成员：某个规则包（某个来源那一份）的一个账号。 */
@@ -384,6 +418,7 @@ export interface AuthenticatorView {
   previousPresent?: boolean
   previousUpdatedAt?: string | null
   updatedAt?: string | null
+  iconSha256?: string | null
   updateAvailable: boolean
   latestVersion: string | null
   newRequiredCredentials: string[]
@@ -1039,6 +1074,8 @@ export interface LocalConchEntry {
   ruleDisabled?: boolean
   /** 校验载不进时为「改规则后，到「规则包与账号」点「导入本地规则包」重新导入」。 */
   fixHint?: string | null
+  /** 本地规则包图标内容 SHA-256；未设置时为 null。 */
+  iconSha256?: string | null
 }
 
 /** 同名本地包已存在、未带 `confirm=true` 时 409 `CONFLICT` 的 data。 */
@@ -1097,6 +1134,8 @@ export interface CatalogConch {
   previousPresent?: boolean
   /** 本机已安装其他 Reef（签名公钥不同）的同名正式包，不能静默覆盖，需先取消订阅旧包。 */
   otherReefConflict?: boolean
+  /** 商店目录中该规则包的图标 SHA-256；未设置时为 null。 */
+  iconSha256?: string | null
 }
 
 export interface Catalog {
@@ -1501,6 +1540,15 @@ export const api = {
       `${base}/local-conches/${seg(conch)}/submit`,
       note && note.trim() ? { note: note.trim() } : {},
     ),
+  /** 上传或更换本地规则包图标（PNG / WebP / JPEG，不超过 64 KiB、256×256）。 */
+  uploadLocalConchIcon: (conch: string, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return http.putForm<ConchIconInfo>(`${base}/local-conches/${seg(conch)}/icon`, form)
+  },
+  /** 删除本地规则包图标并恢复默认字母头像。 */
+  deleteLocalConchIcon: (conch: string) =>
+    http.del<{ conch: string; deleted: boolean }>(`${base}/local-conches/${seg(conch)}/icon`),
   /**
    * 本地 HTTP 或 MCP 包试跑。正式包为 409 `CONFLICT`。开关关掉为 409 `NOT_CONFIGURED`。
    * 成功时 data 是能力输出。MCP 成功时优先 structuredContent，否则 `{content}`。追踪在调用详情的 `devTrace`。

@@ -68,11 +68,17 @@ public class ConchSubmissionController {
         return ConchIconService.toResponseEntity(payload, immutable);
     }
 
+    @GetMapping("/{id}/readme")
+    public ApiResponse<SubmissionReadmeView> readme(@PathVariable("id") long id, HttpServletRequest request) {
+        return ApiResponse.ok(submissions.readme(id, actor(), isAdmin()), TraceIds.current(request));
+    }
+
     @PostMapping
     public ApiResponse<SubmissionDetail> submit(
             @RequestParam("file") MultipartFile file,
             @RequestParam(name = "note", required = false) String note,
             @RequestParam(name = "icon", required = false) MultipartFile icon,
+            @RequestParam(name = "readme", required = false) String readme,
             HttpServletRequest request) {
         if (file.getSize() > ConchPaths.MAX_UPLOAD_BYTES) {
             throw ConchRequestException.invalid(null);
@@ -90,7 +96,7 @@ public class ConchSubmissionController {
         } catch (IOException ex) {
             throw new ApiException(500, ReefErrorCode.INTERNAL, ReefErrorCode.INTERNAL.message());
         }
-        return ApiResponse.ok(submissions.submit(actor(), body, note, iconBytes), TraceIds.current(request));
+        return ApiResponse.ok(submissions.submit(actor(), body, note, iconBytes, readme), TraceIds.current(request));
     }
 
     @PostMapping("/{id}/withdraw")

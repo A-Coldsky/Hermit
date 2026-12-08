@@ -32,20 +32,26 @@ public class ConchSubmissionService {
     }
 
     public SubmissionDetail submit(String actor, byte[] body, String rawNote) {
-        return submit(actor, body, rawNote, null);
+        return submit(actor, body, rawNote, null, null);
     }
 
     public SubmissionDetail submit(String actor, byte[] body, String rawNote, byte[] rawIcon) {
+        return submit(actor, body, rawNote, rawIcon, null);
+    }
+
+    public SubmissionDetail submit(String actor, byte[] body, String rawNote, byte[] rawIcon, String rawReadme) {
         requireActor(actor);
         String note = validateOptionalText(rawNote, MAX_NOTE_LENGTH, "提交说明");
         dev.hermit.common.pkg.ConchIcon.Validated validatedIcon = (rawIcon == null || rawIcon.length == 0)
                 ? null
                 : ConchIconService.validateBytes(rawIcon);
+        dev.hermit.common.pkg.ConchReadme.Validated validatedReadme = ConchReadmeService.parseOptional(rawReadme)
+                .orElse(null);
         ConchUploadService.PreparedUpload prepared = ConchUploadService.prepare(body);
         List<ValidationIssue> sameSite = uploadTransaction.sameSiteWarnings(prepared.doc());
         synchronized (locks.monitor("actor:" + actor)) {
             synchronized (locks.monitor(prepared.doc().conch())) {
-                return transaction.create(actor, prepared, sameSite, note, validatedIcon);
+                return transaction.create(actor, prepared, sameSite, note, validatedIcon, validatedReadme);
             }
         }
     }
@@ -74,6 +80,11 @@ public class ConchSubmissionService {
     public ConchIconService.IconPayload icon(long id, String actor, boolean admin, String ifNoneMatch) {
         requireActor(actor);
         return transaction.icon(id, actor, admin, ifNoneMatch);
+    }
+
+    public SubmissionReadmeView readme(long id, String actor, boolean admin) {
+        requireActor(actor);
+        return transaction.readme(id, actor, admin);
     }
 
     public SubmissionDetail withdraw(long id, String actor) {

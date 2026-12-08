@@ -34,11 +34,14 @@ public class ConchAdminController {
     private final ConchAvailabilityService availability;
     private final ConchCatalogService catalog;
     private final ConchIconService iconService;
+    private final ConchOwnerService ownerService;
+    private final ConchReadmeService readmeService;
 
     public ConchAdminController(SigningKeyStore signingKeys, ConchUploadService uploads,
             ConchPublishService publishService, ConchDiscardService discardService,
             ConchAvailabilityService availability, ConchCatalogService catalog,
-            ConchIconService iconService) {
+            ConchIconService iconService, ConchOwnerService ownerService,
+            ConchReadmeService readmeService) {
         this.signingKeys = signingKeys;
         this.uploads = uploads;
         this.publishService = publishService;
@@ -46,6 +49,8 @@ public class ConchAdminController {
         this.availability = availability;
         this.catalog = catalog;
         this.iconService = iconService;
+        this.ownerService = ownerService;
+        this.readmeService = readmeService;
     }
 
     @GetMapping("/signing-key")
@@ -75,6 +80,33 @@ public class ConchAdminController {
     @GetMapping("/conches/{conch}")
     public ApiResponse<ConchDetail> detail(@PathVariable("conch") String conch, HttpServletRequest request) {
         return ApiResponse.ok(catalog.detail(conch, actor(), includeUnpublished()), TraceIds.current(request));
+    }
+
+    @org.springframework.web.bind.annotation.PutMapping("/conches/{conch}/owner")
+    public ApiResponse<ConchOwnerService.TransferResponse> transferOwner(
+            @PathVariable("conch") String conch,
+            @RequestBody(required = false) OwnerTransferRequest body,
+            HttpServletRequest request) {
+        String target = body == null ? null : body.owner();
+        return ApiResponse.ok(ownerService.transfer(actor(), conch, target), TraceIds.current(request));
+    }
+
+    @GetMapping("/conches/{conch}/readme")
+    public ApiResponse<ConchReadmeService.ReadmeView> readme(
+            @PathVariable("conch") String conch,
+            HttpServletRequest request) {
+        return ApiResponse.ok(readmeService.readForAdmin(conch, includeUnpublished()), TraceIds.current(request));
+    }
+
+    @org.springframework.web.bind.annotation.PutMapping("/conches/{conch}/readme")
+    public ApiResponse<ConchReadmeService.ReadmeView> saveReadme(
+            @PathVariable("conch") String conch,
+            @RequestBody(required = false) ReadmeSaveRequest body,
+            HttpServletRequest request) {
+        String markdown = body == null ? null : body.markdown();
+        return ApiResponse.ok(
+                readmeService.save(actor(), includeUnpublished(), conch, markdown),
+                TraceIds.current(request));
     }
 
     @GetMapping("/conches/{conch}/icon")
@@ -114,6 +146,12 @@ public class ConchAdminController {
         return ApiResponse.ok(
                 iconService.delete(actor(), includeUnpublished(), conch),
                 TraceIds.current(request));
+    }
+
+    public record OwnerTransferRequest(String owner) {
+    }
+
+    public record ReadmeSaveRequest(String markdown) {
     }
 
     @GetMapping("/conches/{conch}/versions")

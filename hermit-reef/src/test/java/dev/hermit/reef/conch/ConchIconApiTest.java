@@ -81,6 +81,8 @@ class ConchIconApiTest {
 
     @BeforeEach
     void reset() throws Exception {
+        jdbc.update("DELETE FROM hermit_conch_owners");
+        jdbc.update("DELETE FROM hermit_conch_readmes");
         jdbc.update("DELETE FROM hermit_conch_icons");
         jdbc.update("DELETE FROM hermit_conch_submissions");
         jdbc.update("DELETE FROM hermit_conch_versions");

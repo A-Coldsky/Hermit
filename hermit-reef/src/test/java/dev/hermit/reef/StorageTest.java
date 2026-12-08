@@ -69,6 +69,8 @@ class StorageTest {
         jdbc.update("DELETE FROM hermit_admin_login_failures");
         jdbc.update("DELETE FROM hermit_rollback_events");
         jdbc.update("DELETE FROM hermit_hourly_counts");
+        jdbc.update("DELETE FROM hermit_conch_owners");
+        jdbc.update("DELETE FROM hermit_conch_readmes");
         jdbc.update("DELETE FROM hermit_conch_icons");
         jdbc.update("DELETE FROM hermit_conch_versions");
     }
@@ -79,6 +81,8 @@ class StorageTest {
                 "HERMIT_ADMIN_USERS",
                 "HERMIT_ADMIN_LOGIN_FAILURES",
                 "HERMIT_CONCH_VERSIONS",
+                "HERMIT_CONCH_OWNERS",
+                "HERMIT_CONCH_READMES",
                 "HERMIT_AUDIT_LOG",
                 "HERMIT_FAILURE_REPORTS",
                 "HERMIT_HOURLY_COUNTS",

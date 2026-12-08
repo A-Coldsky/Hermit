@@ -14,6 +14,7 @@ import {
 import { ElMessage, ElMessageBox, type UploadFile } from 'element-plus'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ConchAvatar from '@shared/components/ConchAvatar.vue'
+import MarkdownView from '@shared/components/MarkdownView.vue'
 import PageHeader from '@shared/components/PageHeader.vue'
 import TimeText from '@shared/components/TimeText.vue'
 import {
@@ -53,12 +54,16 @@ const selectedIconName = ref('')
 const selectedIconPreview = ref<string | null>(null)
 const iconPickerRef = ref<HTMLInputElement | null>(null)
 const submitNote = ref('')
+const submitReadme = ref('')
+const submitReadmeMode = ref<'write' | 'preview'>('write')
 const submitFailure = ref<{ message: string; errors: ValidationIssue[]; warnings: ValidationIssue[] } | null>(null)
 
 // 详情抽屉状态
 const drawerOpen = ref(false)
 const detailLoading = ref(false)
 const detail = ref<SubmissionDetail | null>(null)
+const submissionReadmeLoading = ref(false)
+const submissionReadmeText = ref('')
 const yamlVisible = ref(false)
 const yamlLoading = ref(false)
 const yamlContent = ref('')
@@ -137,6 +142,8 @@ function openSubmitDialog() {
   selectedFileName.value = ''
   clearSelectedIcon()
   submitNote.value = ''
+  submitReadme.value = ''
+  submitReadmeMode.value = 'write'
   submitFailure.value = null
   submitOpen.value = true
 }
@@ -183,7 +190,9 @@ async function doSubmit() {
   submitting.value = true
   submitFailure.value = null
   try {
-    const created = await api.submitConch(selectedFile.value, submitNote.value, selectedIconFile.value)
+    const created = submitReadme.value.trim()
+      ? await api.submitConch(selectedFile.value, submitNote.value, selectedIconFile.value, submitReadme.value)
+      : await api.submitConch(selectedFile.value, submitNote.value, selectedIconFile.value)
     ElMessage.success(`已提交 ${created.conch} v${created.version}，等待管理员审批`)
     submitOpen.value = false
     await load()
@@ -205,6 +214,26 @@ async function doSubmit() {
   }
 }
 
+async function loadSubmissionReadme(sub: SubmissionDetail) {
+  submissionReadmeText.value = ''
+  if (!sub.readmeSha256) return
+  submissionReadmeLoading.value = true
+  try {
+    const res = await api.submissionReadme(sub.id)
+    if (detail.value?.id === sub.id) {
+      submissionReadmeText.value = res.markdown ?? ''
+    }
+  } catch {
+    if (detail.value?.id === sub.id) {
+      submissionReadmeText.value = ''
+    }
+  } finally {
+    if (detail.value?.id === sub.id) {
+      submissionReadmeLoading.value = false
+    }
+  }
+}
+
 function openDetailFromValue(value: SubmissionDetail) {
   detail.value = value
   yamlVisible.value = false
@@ -212,18 +241,22 @@ function openDetailFromValue(value: SubmissionDetail) {
   reviewComment.value = ''
   reviewError.value = ''
   drawerOpen.value = true
+  void loadSubmissionReadme(value)
 }
 
 async function openDetail(id: number) {
   drawerOpen.value = true
   detailLoading.value = true
   detail.value = null
+  submissionReadmeText.value = ''
   yamlVisible.value = false
   yamlContent.value = ''
   reviewComment.value = ''
   reviewError.value = ''
   try {
-    detail.value = await api.submission(id)
+    const loaded = await api.submission(id)
+    detail.value = loaded
+    void loadSubmissionReadme(loaded)
   } catch (error) {
     notifyError(error)
     drawerOpen.value = false
@@ -400,6 +433,7 @@ onMounted(load)
                   <el-tag size="small" effect="plain" class="mono">v{{ row.version }}</el-tag>
                   <DriverBadge :driver="row.driver" />
                   <el-tag v-if="row.iconSha256" size="small" type="info" effect="plain" data-test="submission-has-icon-tag">含图标</el-tag>
+                  <el-tag v-if="row.readmeSha256" size="small" type="info" effect="plain" data-test="submission-has-readme-tag">含说明</el-tag>
                 </div>
                 <div class="hm-muted small">{{ row.title }}</div>
               </div>
@@ -453,7 +487,7 @@ onMounted(load)
     </div>
 
     <!-- 提交规则包弹窗 -->
-    <el-dialog v-model="submitOpen" title="提交规则包审批" width="min(620px, 94vw)" destroy-on-close>
+    <el-dialog v-model="submitOpen" title="提交规则包审批" width="min(680px, 94vw)" destroy-on-close>
       <p class="hm-muted dialog-hint">
         支持上传在 Crab 控制台调试并导出的 <code class="mono">.yaml</code> / <code class="mono">.yml</code> 或
         <code class="mono">.zip</code> 文件（不超过 1 MB）。Reef 会执行完整语法与安全校验，校验通过后进入管理员审批队列。
@@ -518,12 +552,33 @@ onMounted(load)
           <el-input
             v-model="submitNote"
             type="textarea"
-            :rows="3"
+            :rows="2"
             maxlength="500"
             show-word-limit
             placeholder="例如：新增采购审批查询能力，已在本机 Crab 开发者模式验证通过"
             data-test="submit-note-input"
           />
+        </el-form-item>
+        <el-form-item label="使用说明（可选，Markdown，面向订阅者展示，绝不注入 MCP；留空则保持线上原说明不变）">
+          <div class="submit-readme-bar">
+            <el-radio-group v-model="submitReadmeMode" size="small">
+              <el-radio-button value="write">编写</el-radio-button>
+              <el-radio-button value="preview">预览</el-radio-button>
+            </el-radio-group>
+          </div>
+          <el-input
+            v-if="submitReadmeMode === 'write'"
+            v-model="submitReadme"
+            type="textarea"
+            :rows="5"
+            maxlength="32000"
+            show-word-limit
+            placeholder="例如：&#10;## 使用前准备&#10;- 先连接公司内网 VPN&#10;- 凭证使用工号登录"
+            data-test="submit-readme-input"
+          />
+          <div v-else class="submit-readme-preview">
+            <MarkdownView :markdown="submitReadme" empty-text="暂未填写使用说明（留空则沿用线上已有说明）" />
+          </div>
         </el-form-item>
       </el-form>
 
@@ -578,6 +633,15 @@ onMounted(load)
             :closable="false"
             class="gap"
             title="该规则包当前处于停用状态，启用前无法批准发布"
+          />
+          <el-alert
+            v-if="detail.status === 'PENDING' && detail.ownerConflict"
+            type="error"
+            show-icon
+            :closable="false"
+            class="gap"
+            data-test="submission-owner-conflict"
+            :title="`作者冲突：该规则包当前负责人为 ${detail.currentOwner}，与提交人 ${detail.submittedBy} 不一致，无法批准发布；如需改由其维护，请先在规则包详情页转让负责人或驳回此提交`"
           />
           <el-alert
             v-if="detail.status === 'PENDING' && detail.versionConflict"
@@ -637,6 +701,9 @@ onMounted(load)
             <el-descriptions-item label="规则标题" :span="2">{{ detail.title }}</el-descriptions-item>
             <el-descriptions-item label="提交人">{{ detail.submittedBy }}</el-descriptions-item>
             <el-descriptions-item label="提交时间"><TimeText :value="detail.submittedAt" /></el-descriptions-item>
+            <el-descriptions-item v-if="detail.currentOwner" label="当前负责人" :span="2">
+              <span data-test="submission-current-owner">{{ detail.currentOwner }}</span>
+            </el-descriptions-item>
             <el-descriptions-item v-if="detail.authUse" label="依赖授权器" :span="2">
               <code class="mono small">{{ detail.authUse }}</code>
               <span v-if="detail.authMinVersion" class="hm-muted">（最低版本 v{{ detail.authMinVersion }}）</span>
@@ -663,6 +730,19 @@ onMounted(load)
               <code class="mono small">{{ detail.sha256 }}</code>
             </el-descriptions-item>
           </el-descriptions>
+
+          <div v-if="detail.readmeSha256" v-loading="submissionReadmeLoading" class="readme-review-card gap" data-test="submission-readme-preview">
+            <div class="readme-review-head">
+              <strong>附带使用说明（Markdown，不注入 MCP）</strong>
+              <span class="hm-muted small">
+                {{ detail.status === 'APPROVED' ? '已随审批同步更新为正式包说明' : '批准发布后将同步更新正式包说明' }}
+              </span>
+            </div>
+            <MarkdownView :markdown="submissionReadmeText" empty-text="说明加载中…" />
+          </div>
+          <p v-else-if="detail.currentReadmeSha256" class="hm-muted small gap">
+            本次提交未附带新的使用说明，批准后保留线上现有使用说明不变。
+          </p>
 
           <template v-if="detail.warnings.length">
             <h4>校验与安全警告（{{ detail.warnings.length }}）</h4>
@@ -723,7 +803,7 @@ onMounted(load)
                   type="primary"
                   :icon="Check"
                   :loading="actionBusy"
-                  :disabled="detail.conchDisabled || detail.versionConflict"
+                  :disabled="detail.conchDisabled || detail.versionConflict || detail.ownerConflict"
                   data-test="approve-btn"
                   @click="approve"
                 >
@@ -753,6 +833,38 @@ onMounted(load)
 </template>
 
 <style scoped>
+.submit-readme-bar {
+  margin-bottom: 8px;
+}
+
+.submit-readme-preview {
+  width: 100%;
+  min-height: 112px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--hm-border);
+  background: var(--hm-subtle);
+  box-sizing: border-box;
+}
+
+.readme-review-card {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--hm-border);
+  background: var(--hm-subtle);
+}
+
+.readme-review-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--hm-border);
+}
+
 .gap {
   margin-bottom: 14px;
 }

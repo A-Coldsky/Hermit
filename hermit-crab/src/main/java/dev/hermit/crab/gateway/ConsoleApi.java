@@ -76,6 +76,7 @@ import dev.hermit.crab.store.Origin;
 import dev.hermit.crab.upstream.McpOAuth;
 import dev.hermit.crab.upstream.McpOAuthToken;
 import dev.hermit.crab.sync.ConchCatalog;
+import dev.hermit.crab.sync.ConchReadmes;
 import dev.hermit.crab.sync.CrabRelease;
 import dev.hermit.crab.sync.LocalConchException;
 import dev.hermit.crab.sync.LocalConches;
@@ -114,6 +115,7 @@ final class ConsoleApi {
         get(app, "/console/api/conches", ctx -> conches(runtime, ctx));
         get(app, "/console/api/conches/{conch}", ctx -> conch(runtime, ctx));
         get(app, "/console/api/conches/{conch}/icon", ctx -> conchIcon(runtime, ctx));
+        get(app, "/console/api/conches/{conch}/readme", ctx -> conchReadme(runtime, ctx));
         get(app, "/console/api/conches/{conch}/accounts", ctx -> accounts(runtime, ctx));
         post(app, "/console/api/conches/{conch}/accounts", ctx -> createAccount(runtime, ctx));
         delete(app, "/console/api/conches/{conch}/accounts/{account}", ctx -> deleteAccount(runtime, ctx));
@@ -166,6 +168,7 @@ final class ConsoleApi {
         get(app, "/console/api/sync", ctx -> syncStatus(runtime, ctx));
         get(app, "/console/api/catalog", ctx -> catalog(runtime, ctx));
         get(app, "/console/api/catalog/{conch}/icon", ctx -> catalogIcon(runtime, ctx));
+        get(app, "/console/api/catalog/{conch}/readme", ctx -> catalogReadme(runtime, ctx));
         post(app, "/console/api/conches/{conch}/subscription", ctx -> subscribe(runtime, ctx));
         post(app, "/console/api/conches/{conch}/update", ctx -> update(runtime, ctx));
         post(app, "/console/api/conches/{conch}/rollback", ctx -> rollback(runtime, ctx));
@@ -249,6 +252,8 @@ final class ConsoleApi {
             putPrevious(runtime, doc.conch(), row);
             row.put("updatedAt", conchUpdatedAt(runtime, source, doc.conch(), doc.version().toString()));
             row.put("iconSha256", runtime.iconSha256(source, doc.conch()));
+            row.put("owner", runtime.conchOwner(source, doc, doc.conch()));
+            row.put("readmeSha256", runtime.readmeSha256(source, doc.conch()));
             rows.add(row);
         }
         appendDisabled(runtime, rows);
@@ -335,6 +340,8 @@ final class ConsoleApi {
         putPrevious(runtime, doc.conch(), body);
         body.put("updatedAt", conchUpdatedAt(runtime, source, doc.conch(), doc.version().toString()));
         body.put("iconSha256", runtime.iconSha256(source, doc.conch()));
+        body.put("owner", runtime.conchOwner(source, doc, doc.conch()));
+        body.put("readmeSha256", runtime.readmeSha256(source, doc.conch()));
         body.put("isAuthenticator", AuthenticatorChecks.isAuthenticator(doc));
         if (AuthenticatorChecks.uses(doc)) {
             LinkedHashMap<String, Object> use = new LinkedHashMap<>();
@@ -388,6 +395,8 @@ final class ConsoleApi {
         body.put("previousUpdatedAt", null);
         body.put("updatedAt", null);
         body.put("iconSha256", runtime.iconSha256(Origin.OFFICIAL, damaged.conch()));
+        body.put("owner", runtime.conchOwner(Origin.OFFICIAL, null, damaged.conch()));
+        body.put("readmeSha256", runtime.readmeSha256(Origin.OFFICIAL, damaged.conch()));
         return body;
     }
 
@@ -430,6 +439,8 @@ final class ConsoleApi {
                 : null);
         body.put("updatedAt", conchUpdatedAt(runtime, Origin.OFFICIAL, disabled.conch(), disabled.version()));
         body.put("iconSha256", runtime.iconSha256(Origin.OFFICIAL, disabled.conch()));
+        body.put("owner", runtime.conchOwner(Origin.OFFICIAL, readable, disabled.conch()));
+        body.put("readmeSha256", runtime.readmeSha256(Origin.OFFICIAL, disabled.conch()));
         body.put("fixHint", disabled.fixHint());
         ConchCatalog.Entry row = catalogByName(runtime).get(disabled.conch());
         body.put("updateAvailable", row != null && row.updateAvailable());
@@ -504,6 +515,8 @@ final class ConsoleApi {
                 : null);
         row.put("updatedAt", conchUpdatedAt(runtime, Origin.OFFICIAL, disabled.conch(), disabled.version()));
         row.put("iconSha256", runtime.iconSha256(Origin.OFFICIAL, disabled.conch()));
+        row.put("owner", runtime.conchOwner(Origin.OFFICIAL, readable, disabled.conch()));
+        row.put("readmeSha256", runtime.readmeSha256(Origin.OFFICIAL, disabled.conch()));
         row.put("fixHint", disabled.fixHint());
         return row;
     }
@@ -559,6 +572,8 @@ final class ConsoleApi {
         body.put("previousUpdatedAt", null);
         body.put("updatedAt", localFileUpdatedAt(runtime, pkg.file()));
         body.put("iconSha256", runtime.iconSha256(Origin.LOCAL, pkg.conch()));
+        body.put("owner", runtime.conchOwner(Origin.LOCAL, readable, pkg.conch()));
+        body.put("readmeSha256", null);
         body.put("fixHint", RuleDisabled.fixHint(true, false));
         body.put("updateAvailable", false);
         body.put("latestVersion", null);
@@ -969,6 +984,8 @@ final class ConsoleApi {
             }
             row.put("updatedAt", conchUpdatedAt(runtime, source, doc.conch(), doc.version().toString()));
             row.put("iconSha256", runtime.iconSha256(source, doc.conch()));
+            row.put("owner", runtime.conchOwner(source, doc, doc.conch()));
+            row.put("readmeSha256", runtime.readmeSha256(source, doc.conch()));
             ArrayList<Map<String, Object>> accounts = new ArrayList<>();
             for (Account account : accountList) {
                 LinkedHashMap<String, Object> entry = new LinkedHashMap<>();
@@ -1060,6 +1077,8 @@ final class ConsoleApi {
                 : null);
         row.put("updatedAt", conchUpdatedAt(runtime, Origin.OFFICIAL, disabled.conch(), disabled.version()));
         row.put("iconSha256", runtime.iconSha256(Origin.OFFICIAL, disabled.conch()));
+        row.put("owner", runtime.conchOwner(Origin.OFFICIAL, readable, disabled.conch()));
+        row.put("readmeSha256", runtime.readmeSha256(Origin.OFFICIAL, disabled.conch()));
         row.put("accounts", List.of());
         return row;
     }
@@ -2142,6 +2161,8 @@ final class ConsoleApi {
             row.put("authUse", entry.authUse());
             row.put("otherReefConflict", entry.otherReefConflict());
             row.put("iconSha256", entry.iconSha256());
+            row.put("owner", entry.owner());
+            row.put("readmeSha256", entry.readmeSha256());
             if (entry.ruleDisabled()) {
                 putRuleHint(runtime, entry.conch(), row);
             }
@@ -2791,6 +2812,7 @@ final class ConsoleApi {
         }
         String conch = ctx.pathParam("conch");
         String note = null;
+        String readme = null;
         byte[] rawBody = RequestBodies.read(ctx.req());
         if (rawBody != null && rawBody.length > 0) {
             JsonNode body = ApiJson.tree(rawBody);
@@ -2798,7 +2820,7 @@ final class ConsoleApi {
                 if (!body.isObject()) {
                     throw new IllegalArgumentException("请求体必须是 JSON 对象");
                 }
-                rejectUnknownFields(body, Set.of("note"));
+                rejectUnknownFields(body, Set.of("note", "readme"));
                 JsonNode noteNode = body.get("note");
                 if (noteNode != null && !noteNode.isNull()) {
                     if (!noteNode.isTextual()) {
@@ -2809,10 +2831,19 @@ final class ConsoleApi {
                         note = trimmed;
                     }
                 }
+                JsonNode readmeNode = body.get("readme");
+                if (readmeNode != null && !readmeNode.isNull()) {
+                    if (!readmeNode.isTextual()) {
+                        throw new IllegalArgumentException("readme 必须是字符串");
+                    }
+                    if (!readmeNode.asText().isBlank()) {
+                        readme = readmeNode.asText();
+                    }
+                }
             }
         }
         try {
-            ConchSync.SubmittedConch submitted = runtime.submitLocalConchToReef(conch, note, Actors.CONSOLE);
+            ConchSync.SubmittedConch submitted = runtime.submitLocalConchToReef(conch, note, readme, Actors.CONSOLE);
             LinkedHashMap<String, Object> out = new LinkedHashMap<>();
             out.put("id", submitted.id());
             out.put("conch", submitted.conch());
@@ -2838,33 +2869,28 @@ final class ConsoleApi {
 
     private static void conchIcon(CrabRuntime runtime, Context ctx) {
         String conch = ctx.pathParam("conch");
-        Origin origin;
-        String sourceParam = ctx.queryParam("source");
-        if (sourceParam != null && !sourceParam.isBlank()) {
-            String upper = sourceParam.trim().toUpperCase(Locale.ROOT);
-            if ("LOCAL".equals(upper)) {
-                origin = Origin.LOCAL;
-            } else if ("OFFICIAL".equals(upper) || "REEF".equals(upper)) {
-                origin = Origin.OFFICIAL;
-            } else {
-                throw new IllegalArgumentException("source must be LOCAL or REEF");
-            }
-        } else {
-            ConchRegistry.Active active = runtime.registry().installed(conch).orElse(null);
-            if (active != null) {
-                origin = active.origin();
-            } else if (localPackage(runtime, conch) != null) {
-                origin = Origin.LOCAL;
-            } else {
-                origin = Origin.OFFICIAL;
-            }
-        }
+        Origin origin = resolveConchSource(runtime, ctx, conch);
         Optional<ConchIcons.StoredIcon> icon = runtime.readConchIcon(origin, conch);
         if (icon.isEmpty()) {
             GatewayResponses.writeError(ctx, 404, ErrorCode.NOT_FOUND, "icon not found");
             return;
         }
         writeIconResponse(ctx, icon.get());
+    }
+
+    private static void conchReadme(CrabRuntime runtime, Context ctx) {
+        String conch = ctx.pathParam("conch");
+        Origin origin = resolveConchSource(runtime, ctx, conch);
+        Optional<ConchReadmes.StoredReadme> readme = runtime.readConchReadme(origin, conch);
+        if (readme.isEmpty()) {
+            GatewayResponses.writeError(ctx, 404, ErrorCode.NOT_FOUND, "readme not found");
+            return;
+        }
+        LinkedHashMap<String, Object> out = new LinkedHashMap<>();
+        out.put("conch", conch);
+        out.put("sha256", readme.get().sha256());
+        out.put("markdown", readme.get().markdown());
+        GatewayResponses.writeData(ctx, out);
     }
 
     private static void catalogIcon(CrabRuntime runtime, Context ctx) {
@@ -2874,6 +2900,42 @@ final class ConsoleApi {
             return;
         }
         writeIconResponse(ctx, icon.get());
+    }
+
+    private static void catalogReadme(CrabRuntime runtime, Context ctx) {
+        String conch = ctx.pathParam("conch");
+        Optional<ConchReadmes.StoredReadme> readme = runtime.readCatalogReadme(conch);
+        if (readme.isEmpty()) {
+            GatewayResponses.writeError(ctx, 404, ErrorCode.NOT_FOUND, "readme not found");
+            return;
+        }
+        LinkedHashMap<String, Object> out = new LinkedHashMap<>();
+        out.put("conch", conch);
+        out.put("sha256", readme.get().sha256());
+        out.put("markdown", readme.get().markdown());
+        GatewayResponses.writeData(ctx, out);
+    }
+
+    private static Origin resolveConchSource(CrabRuntime runtime, Context ctx, String conch) {
+        String sourceParam = ctx.queryParam("source");
+        if (sourceParam != null && !sourceParam.isBlank()) {
+            String upper = sourceParam.trim().toUpperCase(Locale.ROOT);
+            if ("LOCAL".equals(upper)) {
+                return Origin.LOCAL;
+            }
+            if ("OFFICIAL".equals(upper) || "REEF".equals(upper)) {
+                return Origin.OFFICIAL;
+            }
+            throw new IllegalArgumentException("source must be LOCAL or REEF");
+        }
+        ConchRegistry.Active active = runtime.registry().installed(conch).orElse(null);
+        if (active != null) {
+            return active.origin();
+        }
+        if (localPackage(runtime, conch) != null) {
+            return Origin.LOCAL;
+        }
+        return Origin.OFFICIAL;
     }
 
     private static void uploadLocalIcon(CrabRuntime runtime, Context ctx) throws Exception {

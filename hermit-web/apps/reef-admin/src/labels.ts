@@ -32,6 +32,11 @@ export const auditActionLabels: Record<string, string> = {
   CRAB_JAR_RESET: '恢复内置 Crab',
   SITE_SETTINGS_UPDATED: '更新站点设置',
   ISSUE_REPORT_STATUS_UPDATED: '更新故障反馈状态',
+  CONCH_ICON_UPDATED: '更新规则包图标',
+  CONCH_ICON_DELETED: '移除规则包图标',
+  CONCH_OWNER_TRANSFERRED: '变更规则包负责人',
+  CONCH_README_UPDATED: '更新规则包说明',
+  CONCH_README_DELETED: '清空规则包说明',
 }
 
 export const announcementLevelLabels: Record<string, string> = {

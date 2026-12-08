@@ -20,6 +20,7 @@ class SubmissionStorage {
     private static final String SUBMISSIONS_DIR = "submissions";
     private static final String YAML_FILE = "conch.yaml";
     private static final String ICON_FILE = "icon.bin";
+    private static final String README_FILE = "readme.md";
 
     private final Path dataDir;
 
@@ -36,6 +37,10 @@ class SubmissionStorage {
         writeAtomic(submissionDir(id, true), ICON_FILE, icon);
     }
 
+    void writeReadme(long id, byte[] readme) {
+        writeAtomic(submissionDir(id, true), README_FILE, readme);
+    }
+
     byte[] readYaml(long id) {
         return readFile(id, YAML_FILE);
     }
@@ -44,11 +49,16 @@ class SubmissionStorage {
         return readFile(id, ICON_FILE);
     }
 
+    byte[] readReadme(long id) {
+        return readFile(id, README_FILE);
+    }
+
     void deleteYaml(long id) {
         try {
             Path dir = submissionDir(id, false);
             deleteRegular(dir.resolve(YAML_FILE));
             deleteRegular(dir.resolve(ICON_FILE));
+            deleteRegular(dir.resolve(README_FILE));
             Files.deleteIfExists(dir);
         } catch (ConchPathException ex) {
             return;

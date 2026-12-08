@@ -88,11 +88,55 @@ class ConchStorage {
         }
     }
 
+    void writeReadme(String conch, String sha256, byte[] bytes) {
+        String fileName = readmeFileName(sha256);
+        Path dir = conchDir(conch, true);
+        writeFile(dir, fileName, bytes);
+    }
+
+    byte[] readReadme(String conch, String sha256) {
+        String fileName = readmeFileName(sha256);
+        Path file = conchDir(conch, false).resolve(fileName);
+        try {
+            if (!Files.isRegularFile(file) || Files.isSymbolicLink(file)) {
+                throw new ConchPathException();
+            }
+            return Files.readAllBytes(file);
+        } catch (IOException ex) {
+            throw internal();
+        }
+    }
+
+    void deleteReadme(String conch, String sha256) {
+        if (!dev.hermit.common.pkg.ConchReadme.isValidSha256(sha256)) {
+            return;
+        }
+        try {
+            Path dir = ConchPaths.conchDirectory(dataDir, conch, false);
+            Path file = dir.resolve("readme-" + sha256 + ".md");
+            if (Files.isSymbolicLink(file)) {
+                throw new ConchPathException();
+            }
+            Files.deleteIfExists(file);
+        } catch (ConchPathException ex) {
+            return;
+        } catch (IOException ignored) {
+            // 事务提交后清理旧说明失败不阻塞主流程。
+        }
+    }
+
     private static String iconFileName(String sha256) {
         if (!dev.hermit.common.pkg.ConchIcon.isValidSha256(sha256)) {
             throw new ConchPathException();
         }
         return "icon-" + sha256 + ".bin";
+    }
+
+    private static String readmeFileName(String sha256) {
+        if (!dev.hermit.common.pkg.ConchReadme.isValidSha256(sha256)) {
+            throw new ConchPathException();
+        }
+        return "readme-" + sha256 + ".md";
     }
 
     private Path conchDir(String conch, boolean create) {

@@ -22,15 +22,20 @@ public class ConchDiscardService {
     private final ConchRepository repository;
     private final ConchStorage storage;
     private final ConchIconService iconService;
+    private final ConchOwnerService ownerService;
+    private final ConchReadmeService readmeService;
     private final AuditService auditService;
     private final TransactionTemplate transactions;
 
     public ConchDiscardService(ConchVersionLock locks, ConchRepository repository, ConchStorage storage,
-            ConchIconService iconService, AuditService auditService, PlatformTransactionManager transactionManager) {
+            ConchIconService iconService, ConchOwnerService ownerService, ConchReadmeService readmeService,
+            AuditService auditService, PlatformTransactionManager transactionManager) {
         this.locks = locks;
         this.repository = repository;
         this.storage = storage;
         this.iconService = iconService;
+        this.ownerService = ownerService;
+        this.readmeService = readmeService;
         this.auditService = auditService;
         this.transactions = new TransactionTemplate(transactionManager);
     }
@@ -68,8 +73,16 @@ public class ConchDiscardService {
         }
         String storedConch = target.conch();
         String storedVersion = target.version();
-        if (rows.size() == 1 && iconService != null) {
-            iconService.deleteForDiscardedConchInActiveTx(storedConch);
+        if (rows.size() == 1) {
+            if (iconService != null) {
+                iconService.deleteForDiscardedConchInActiveTx(storedConch);
+            }
+            if (ownerService != null) {
+                ownerService.deleteForDiscardedConchInActiveTx(storedConch);
+            }
+            if (readmeService != null) {
+                readmeService.deleteForDiscardedConchInActiveTx(storedConch);
+            }
         }
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override

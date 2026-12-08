@@ -47,6 +47,7 @@ record ConchSummary(
         String title,
         String description,
         String owner,
+        boolean ownerClaimed,
         List<String> tags,
         int capabilityCount,
         Instant publishedAt,
@@ -64,7 +65,8 @@ record ConchSummary(
         SnapshotView snapshot,
         List<ToolView> tools,
         String authUse,
-        String iconSha256) {
+        String iconSha256,
+        String readmeSha256) {
 }
 
 record ConchVersionItem(
@@ -177,6 +179,7 @@ record ConchDetail(
         String title,
         String description,
         String owner,
+        boolean ownerClaimed,
         List<String> tags,
         String changelog,
         Map<String, CredentialDeclaration> credentials,
@@ -199,7 +202,9 @@ record ConchDetail(
         List<String> authExports,
         List<String> authAllowHosts,
         String iconSha256,
-        boolean canEditIcon) {
+        boolean canEditIcon,
+        String readmeSha256,
+        boolean canEditReadme) {
 
     static ConchDetail from(
             ConchDoc doc,
@@ -210,8 +215,12 @@ record ConchDetail(
             long calls7d,
             long failures7d,
             boolean published,
+            String effectiveOwner,
+            boolean ownerClaimed,
             String iconSha256,
-            boolean canEditIcon) {
+            boolean canEditIcon,
+            String readmeSha256,
+            boolean canEditReadme) {
         Map<String, CredentialDeclaration> credentials = new java.util.LinkedHashMap<>();
         if (doc.credentials() != null) {
             doc.credentials().forEach((name, field) -> credentials.put(name, CredentialDeclaration.from(field)));
@@ -235,7 +244,8 @@ record ConchDetail(
                 doc.auth() == null ? List.of() : doc.auth().origins(),
                 doc.title(),
                 doc.description(),
-                doc.owner(),
+                effectiveOwner,
+                ownerClaimed,
                 doc.tags(),
                 doc.changelog(),
                 credentials,
@@ -258,7 +268,9 @@ record ConchDetail(
                 doc.auth() == null ? List.of() : List.copyOf(doc.auth().exports().keySet()),
                 doc.auth() == null ? List.of() : doc.auth().allowHosts(),
                 iconSha256,
-                canEditIcon);
+                canEditIcon,
+                readmeSha256,
+                canEditReadme);
     }
 }
 
@@ -318,7 +330,11 @@ record ManifestEntry(
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
         String authUse,
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-        String iconSha256) {
+        String iconSha256,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        String owner,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        String readmeSha256) {
     ManifestEntry {
         requiredCredentials = requiredCredentials == null ? List.of() : List.copyOf(requiredCredentials);
         if (driver == null || driver.isBlank()) {
@@ -330,21 +346,31 @@ record ManifestEntry(
             String description, int capabilityCount, List<String> requiredCredentials, String driver,
             String upstreamHost) {
         this(conch, version, sha256, minCrabVersion, title, description, capabilityCount, requiredCredentials,
-                driver, upstreamHost, null, null);
+                driver, upstreamHost, null, null, null, null);
     }
 
     ManifestEntry(String conch, String version, String sha256, String minCrabVersion, String title,
             String description, int capabilityCount, List<String> requiredCredentials, String driver,
             String upstreamHost, String authUse) {
         this(conch, version, sha256, minCrabVersion, title, description, capabilityCount, requiredCredentials,
-                driver, upstreamHost, authUse, null);
+                driver, upstreamHost, authUse, null, null, null);
     }
 
-    ManifestEntry withIconSha256(String liveIconSha256) {
-        if (java.util.Objects.equals(this.iconSha256, liveIconSha256)) {
+    ManifestEntry(String conch, String version, String sha256, String minCrabVersion, String title,
+            String description, int capabilityCount, List<String> requiredCredentials, String driver,
+            String upstreamHost, String authUse, String yamlOwner) {
+        this(conch, version, sha256, minCrabVersion, title, description, capabilityCount, requiredCredentials,
+                driver, upstreamHost, authUse, null, yamlOwner, null);
+    }
+
+    ManifestEntry withLiveMetadata(String liveIconSha256, String registeredOwner, String liveReadmeSha256) {
+        String effectiveOwner = ConchOwnerService.effectiveOwner(registeredOwner, this.owner);
+        if (java.util.Objects.equals(this.iconSha256, liveIconSha256)
+                && java.util.Objects.equals(this.owner, effectiveOwner)
+                && java.util.Objects.equals(this.readmeSha256, liveReadmeSha256)) {
             return this;
         }
         return new ManifestEntry(conch, version, sha256, minCrabVersion, title, description, capabilityCount,
-                requiredCredentials, driver, upstreamHost, authUse, liveIconSha256);
+                requiredCredentials, driver, upstreamHost, authUse, liveIconSha256, effectiveOwner, liveReadmeSha256);
     }
 }

@@ -36,6 +36,8 @@ class ConchUploadTransaction {
 
     private final ConchRepository repository;
     private final ConchAvailabilityRepository availability;
+    private final ConchOwnerRepository ownerRepository;
+    private final ConchOwnerService ownerService;
     private final ConchStorage storage;
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
@@ -43,10 +45,13 @@ class ConchUploadTransaction {
     private final AuthDependencies authDependencies;
 
     ConchUploadTransaction(ConchRepository repository, ConchAvailabilityRepository availability,
+            ConchOwnerRepository ownerRepository, ConchOwnerService ownerService,
             ConchStorage storage, AuditService auditService, ObjectMapper objectMapper, Clock clock,
             AuthDependencies authDependencies) {
         this.repository = repository;
         this.availability = availability;
+        this.ownerRepository = ownerRepository;
+        this.ownerService = ownerService;
         this.storage = storage;
         this.auditService = auditService;
         this.objectMapper = objectMapper;
@@ -67,6 +72,7 @@ class ConchUploadTransaction {
         String conch = doc.conch();
         String version = doc.version().toString();
         List<VersionRow> existing = repository.lockConch(conch);
+        ownerService.assertUploadAuthorOrClaimInActiveTx(conch, actor);
         if (existing.stream().anyMatch(row -> row.version().equals(version))) {
             throw conflict(ConchUploadService.VERSION_EXISTS);
         }
@@ -210,6 +216,7 @@ class ConchUploadTransaction {
         int siteHits = 0;
         int authHits = 0;
         Set<String> disabled = availability.disabledNames();
+        Map<String, String> registeredOwners = ownerRepository.allOwners();
         List<VersionRow> published = new ArrayList<>(repository.listCurrent());
         published.sort(Comparator.comparing(VersionRow::conch));
         for (VersionRow row : published) {
@@ -223,13 +230,14 @@ class ConchUploadTransaction {
             } catch (RuntimeException ex) {
                 continue;
             }
+            String effectiveOwner = ConchOwnerService.effectiveOwner(registeredOwners.get(row.conch()), other.owner());
             Set<String> otherSites = SiteAddress.declared(other);
             String site = firstShared(otherSites, sites);
             if (site != null) {
                 // 警告随版本存进一列 TEXT，条数要有上限。
                 if (++siteHits <= SAME_SITE_LISTED) {
                     all.add(new ValidationIssue(
-                            ValidationCodes.SAME_SITE, "base_url", sameSiteMessage(other, site), null));
+                            ValidationCodes.SAME_SITE, "base_url", sameSiteMessage(other, site, effectiveOwner), null));
                 }
                 continue;
             }
@@ -247,7 +255,7 @@ class ConchUploadTransaction {
             }
             if (shared != null && ++authHits <= SAME_SITE_LISTED) {
                 all.add(new ValidationIssue(
-                        ValidationCodes.SAME_AUTH, "auth.origins", sameAuthMessage(other, shared), null));
+                        ValidationCodes.SAME_AUTH, "auth.origins", sameAuthMessage(other, shared, effectiveOwner), null));
             }
         }
         if (siteHits > SAME_SITE_LISTED) {
@@ -299,30 +307,38 @@ class ConchUploadTransaction {
     static final int SAME_SITE_TEXT = 60;
 
     static String sameSiteMessage(ConchDoc other, String site) {
-        return named(other).append("也访问 ").append(site)
+        return sameSiteMessage(other, site, other.owner());
+    }
+
+    static String sameSiteMessage(ConchDoc other, String site, String owner) {
+        return named(other, owner).append("也访问 ").append(site)
                 .append("。同一台 Crab 同时启用这两个包时各自登录；网站只允许一个会话时会互相顶掉。")
                 .append("可以考虑把能力加进已有的包。")
                 .toString();
     }
 
     static String sameAuthMessage(ConchDoc other, String origin) {
-        return named(other).append("也经 ").append(origin)
+        return sameAuthMessage(other, origin, other.owner());
+    }
+
+    static String sameAuthMessage(ConchDoc other, String origin, String owner) {
+        return named(other, owner).append("也经 ").append(origin)
                 .append(" 登录。同一台 Crab 同时启用这两个包时各自在那里登录；它只允许一个会话时会互相顶掉。")
                 .append("登录步骤先访问应用、出现登录页才提交账号密码，可以少登录几次。")
                 .toString();
     }
 
-    private static StringBuilder named(ConchDoc other) {
+    private static StringBuilder named(ConchDoc other, String owner) {
         StringBuilder text = new StringBuilder("已发布的规则包 ").append(other.conch());
         boolean titled = other.title() != null && !other.title().isBlank();
-        boolean owned = other.owner() != null && !other.owner().isBlank();
+        boolean owned = owner != null && !owner.isBlank();
         if (titled || owned) {
             text.append("（");
             if (titled) {
                 text.append(clip(other.title()));
             }
             if (owned) {
-                text.append(titled ? "，" : "").append("维护者 ").append(clip(other.owner()));
+                text.append(titled ? "，" : "").append("维护者 ").append(clip(owner));
             }
             text.append("）");
         } else {

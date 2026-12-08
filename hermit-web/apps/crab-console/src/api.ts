@@ -152,6 +152,16 @@ export interface ConchSummary {
   sourceReefLabel?: string | null
   /** 当前生效来源的图标内容 SHA-256；未设置或未缓存时为 null。 */
   iconSha256?: string | null
+  /** 规则包负责人（正式包优先显示 Reef 权威负责人）。 */
+  owner?: string | null
+  /** 正式规则包 Markdown 人工说明 SHA-256；未设置或本地包为 null。 */
+  readmeSha256?: string | null
+}
+
+export interface ConchReadmeContent {
+  conch: string
+  sha256: string
+  markdown: string
 }
 
 export interface CredentialField {
@@ -309,6 +319,10 @@ export interface ConchDetail {
   sourceReefLabel?: string | null
   /** 当前生效来源的图标内容 SHA-256；未设置或未缓存时为 null。 */
   iconSha256?: string | null
+  /** 规则包负责人（正式包优先显示 Reef 权威负责人）。 */
+  owner?: string | null
+  /** 正式规则包 Markdown 人工说明 SHA-256；未设置或本地包为 null。 */
+  readmeSha256?: string | null
 }
 
 /** 身份里的一个成员：某个规则包（某个来源那一份）的一个账号。 */
@@ -419,6 +433,8 @@ export interface AuthenticatorView {
   previousUpdatedAt?: string | null
   updatedAt?: string | null
   iconSha256?: string | null
+  owner?: string | null
+  readmeSha256?: string | null
   updateAvailable: boolean
   latestVersion: string | null
   newRequiredCredentials: string[]
@@ -1136,6 +1152,10 @@ export interface CatalogConch {
   otherReefConflict?: boolean
   /** 商店目录中该规则包的图标 SHA-256；未设置时为 null。 */
   iconSha256?: string | null
+  /** 商店目录中该规则包的负责人；未登记时为 null。 */
+  owner?: string | null
+  /** 商店目录中该规则包的 Markdown 人工说明 SHA-256；未编写时为 null。 */
+  readmeSha256?: string | null
 }
 
 export interface Catalog {
@@ -1534,12 +1554,24 @@ export const api = {
     http.del<{ conch: string; deleted: boolean }>(`${base}/local-conches/${seg(conch)}`),
   /** 响应体是原始 YAML 文本，与磁盘文件一致。 */
   exportLocalConch: (conch: string) => http.text(`${base}/local-conches/${seg(conch)}/export`),
+  /** 读取正式规则包的 Markdown 人工说明（仅展示，不注入 MCP）。 */
+  conchReadme: (conch: string, source?: 'LOCAL' | 'REEF' | 'OFFICIAL' | string | null) => {
+    const query = source === 'LOCAL' ? '?source=LOCAL' : source === 'REEF' || source === 'OFFICIAL' ? '?source=REEF' : ''
+    return http.get<ConchReadmeContent>(`${base}/conches/${seg(conch)}/readme${query}`)
+  },
+  /** 读取商店目录条目的 Markdown 人工说明（按需拉取并缓存）。 */
+  catalogReadme: (conch: string) => http.get<ConchReadmeContent>(`${base}/catalog/${seg(conch)}/readme`),
   /** 仅限控制台会话：将本地规则包手动提交至已连接的 Reef 待审批队列。 */
-  submitLocalConch: (conch: string, note?: string) =>
-    http.post<SubmittedLocalConch>(
-      `${base}/local-conches/${seg(conch)}/submit`,
-      note && note.trim() ? { note: note.trim() } : {},
-    ),
+  submitLocalConch: (conch: string, note?: string, readme?: string) => {
+    const payload: Record<string, string> = {}
+    if (note && note.trim()) {
+      payload.note = note.trim()
+    }
+    if (readme && readme.trim()) {
+      payload.readme = readme
+    }
+    return http.post<SubmittedLocalConch>(`${base}/local-conches/${seg(conch)}/submit`, payload)
+  },
   /** 上传或更换本地规则包图标（PNG / WebP / JPEG，不超过 64 KiB、256×256）。 */
   uploadLocalConchIcon: (conch: string, file: File) => {
     const form = new FormData()

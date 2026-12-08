@@ -33,7 +33,9 @@ public record ConchCatalog(boolean configured, Instant syncedAt, List<Entry> con
             String driver,
             String authUse,
             boolean otherReefConflict,
-            String iconSha256
+            String iconSha256,
+            String owner,
+            String readmeSha256
     ) {
         public Entry(
                 String conch,
@@ -58,7 +60,7 @@ public record ConchCatalog(boolean configured, Instant syncedAt, List<Entry> con
         ) {
             this(conch, version, title, description, capabilityCount, subscribed, installed, installedVersion,
                     disabled, localConflict, updateAvailable, latestVersion, newRequiredCredentials,
-                    repairRequired, repairReason, message, ruleDisabled, driver, authUse, false, null);
+                    repairRequired, repairReason, message, ruleDisabled, driver, authUse, false, null, null, null);
         }
 
         public Entry(
@@ -85,7 +87,37 @@ public record ConchCatalog(boolean configured, Instant syncedAt, List<Entry> con
         ) {
             this(conch, version, title, description, capabilityCount, subscribed, installed, installedVersion,
                     disabled, localConflict, updateAvailable, latestVersion, newRequiredCredentials,
-                    repairRequired, repairReason, message, ruleDisabled, driver, authUse, otherReefConflict, null);
+                    repairRequired, repairReason, message, ruleDisabled, driver, authUse, otherReefConflict,
+                    null, null, null);
+        }
+
+        public Entry(
+                String conch,
+                String version,
+                String title,
+                String description,
+                int capabilityCount,
+                boolean subscribed,
+                boolean installed,
+                String installedVersion,
+                boolean disabled,
+                boolean localConflict,
+                boolean updateAvailable,
+                String latestVersion,
+                List<String> newRequiredCredentials,
+                boolean repairRequired,
+                String repairReason,
+                String message,
+                boolean ruleDisabled,
+                String driver,
+                String authUse,
+                boolean otherReefConflict,
+                String iconSha256
+        ) {
+            this(conch, version, title, description, capabilityCount, subscribed, installed, installedVersion,
+                    disabled, localConflict, updateAvailable, latestVersion, newRequiredCredentials,
+                    repairRequired, repairReason, message, ruleDisabled, driver, authUse, otherReefConflict,
+                    iconSha256, null, null);
         }
 
         public Entry {

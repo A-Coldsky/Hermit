@@ -21,10 +21,15 @@ public class AgentConchController {
 
     private final ConchDistributionService distribution;
     private final ConchIconService iconService;
+    private final ConchReadmeService readmeService;
 
-    public AgentConchController(ConchDistributionService distribution, ConchIconService iconService) {
+    public AgentConchController(
+            ConchDistributionService distribution,
+            ConchIconService iconService,
+            ConchReadmeService readmeService) {
         this.distribution = distribution;
         this.iconService = iconService;
+        this.readmeService = readmeService;
     }
 
     @GetMapping("/manifest")
@@ -48,6 +53,14 @@ public class AgentConchController {
             @RequestHeader(name = HttpHeaders.IF_NONE_MATCH, required = false) String ifNoneMatch) {
         ConchIconService.IconPayload payload = iconService.readForAgent(conch, ifNoneMatch);
         return ConchIconService.toResponseEntity(payload, false);
+    }
+
+    @GetMapping("/{conch}/readme")
+    public ResponseEntity<byte[]> readme(
+            @PathVariable("conch") String conch,
+            @RequestHeader(name = HttpHeaders.IF_NONE_MATCH, required = false) String ifNoneMatch) {
+        ConchReadmeService.AgentReadmePayload payload = readmeService.readForAgent(conch, ifNoneMatch);
+        return ConchReadmeService.toAgentResponseEntity(payload);
     }
 
     @GetMapping("/{conch}/{version:.+}")

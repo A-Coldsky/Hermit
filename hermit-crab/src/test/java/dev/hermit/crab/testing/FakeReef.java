@@ -49,6 +49,8 @@ public final class FakeReef implements AutoCloseable {
     private final List<String> submissionBodies = new CopyOnWriteArrayList<>();
     private final Map<String, Integer> downloadStatuses = new LinkedHashMap<>();
     private final Map<String, IconPayload> icons = new LinkedHashMap<>();
+    private final Map<String, String> owners = new LinkedHashMap<>();
+    private final Map<String, ReadmePayload> readmes = new LinkedHashMap<>();
     private int etagSalt;
     private int manifestStatus = 200;
     private int reportStatus = 200;
@@ -201,12 +203,53 @@ public final class FakeReef implements AutoCloseable {
         }
     }
 
+    public int readmeFetches(String conch) {
+        String target = "/agent/conches/" + conch + "/readme";
+        int count = 0;
+        for (String path : paths) {
+            if (target.equals(path)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    public void setOwner(String conch, String owner) {
+        synchronized (lock) {
+            if (owner == null || owner.isBlank()) {
+                owners.remove(conch);
+            } else {
+                owners.put(conch, owner);
+            }
+        }
+    }
+
+    public void setReadme(String conch, String markdown) {
+        synchronized (lock) {
+            byte[] bytes = markdown.getBytes(StandardCharsets.UTF_8);
+            readmes.put(conch, new ReadmePayload(sha256(bytes), bytes));
+        }
+    }
+
+    public void setTamperedReadme(String conch, String declaredSha256, String markdown) {
+        synchronized (lock) {
+            readmes.put(conch, new ReadmePayload(declaredSha256, markdown.getBytes(StandardCharsets.UTF_8)));
+        }
+    }
+
+    public void removeReadme(String conch) {
+        synchronized (lock) {
+            readmes.remove(conch);
+        }
+    }
+
     public int downloads() {
         int count = 0;
         for (String path : paths) {
             if (path.startsWith("/agent/conches/")
                     && !"/agent/conches/manifest".equals(path)
-                    && !path.endsWith("/icon")) {
+                    && !path.endsWith("/icon")
+                    && !path.endsWith("/readme")) {
                 count++;
             }
         }
@@ -313,6 +356,10 @@ public final class FakeReef implements AutoCloseable {
                 icon(exchange, path);
                 return;
             }
+            if ("GET".equals(method) && path.startsWith("/agent/conches/") && path.endsWith("/readme")) {
+                readme(exchange, path);
+                return;
+            }
             if ("GET".equals(method) && path.startsWith("/agent/conches/")) {
                 download(exchange, path);
                 return;
@@ -405,6 +452,19 @@ public final class FakeReef implements AutoCloseable {
         send(exchange, 200, payload.body, payload.contentType, "\"" + payload.manifestSha256 + "\"");
     }
 
+    private void readme(HttpExchange exchange, String path) throws IOException {
+        String rest = path.substring("/agent/conches/".length(), path.length() - "/readme".length());
+        ReadmePayload payload;
+        synchronized (lock) {
+            payload = readmes.get(rest);
+        }
+        if (payload == null) {
+            send(exchange, 404, new byte[0], null, null);
+            return;
+        }
+        send(exchange, 200, payload.body, "text/markdown; charset=utf-8", "\"" + payload.manifestSha256 + "\"");
+    }
+
     private void download(HttpExchange exchange, String path) throws IOException {
         String rest = path.substring("/agent/conches/".length());
         int slash = rest.indexOf('/');
@@ -447,6 +507,14 @@ public final class FakeReef implements AutoCloseable {
             if (icon != null && icon.manifestSha256 != null) {
                 node.put("iconSha256", icon.manifestSha256);
             }
+            String owner = owners.get(entry.conch);
+            if (owner != null && !owner.isBlank()) {
+                node.put("owner", owner);
+            }
+            ReadmePayload readme = readmes.get(entry.conch);
+            if (readme != null && readme.manifestSha256 != null) {
+                node.put("readmeSha256", readme.manifestSha256);
+            }
             ArrayNode credentials = node.putArray("requiredCredentials");
             for (String name : entry.requiredCredentials) {
                 credentials.add(name);
@@ -461,9 +529,13 @@ public final class FakeReef implements AutoCloseable {
                 .sorted(Comparator.comparing(entry -> entry.conch))
                 .forEach(entry -> {
                     IconPayload icon = icons.get(entry.conch);
+                    String owner = owners.get(entry.conch);
+                    ReadmePayload readme = readmes.get(entry.conch);
                     payload.append(entry.conch).append('|').append(entry.version).append('|')
                             .append(entry.sha256).append('|').append(String.join(",", entry.requiredCredentials))
                             .append('|').append(icon == null ? "" : icon.manifestSha256)
+                            .append('|').append(owner == null ? "" : owner)
+                            .append('|').append(readme == null ? "" : readme.manifestSha256)
                             .append('|').append(etagSalt).append('\n');
                 });
         return "\"" + sha256(payload.toString().getBytes(StandardCharsets.UTF_8)) + "\"";
@@ -569,5 +641,8 @@ public final class FakeReef implements AutoCloseable {
     }
 
     private record IconPayload(String manifestSha256, String contentType, byte[] body) {
+    }
+
+    private record ReadmePayload(String manifestSha256, byte[] body) {
     }
 }

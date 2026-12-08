@@ -120,11 +120,35 @@ final class ReefClient {
         }
     }
 
+    Optional<byte[]> fetchReadme(String conch) {
+        if (conch == null || conch.isBlank()) {
+            return Optional.empty();
+        }
+        HttpResponse<InputStream> response = send(get(endpoint("agent/conches/" + conch + "/readme")));
+        try (InputStream body = response.body()) {
+            int status = response.statusCode();
+            if (status != 200) {
+                return Optional.empty();
+            }
+            byte[] bytes = readLimited(body, dev.hermit.common.pkg.ConchReadme.MAX_BYTES);
+            if (bytes == null || bytes.length == 0) {
+                return Optional.empty();
+            }
+            return Optional.of(bytes);
+        } catch (IOException ex) {
+            return Optional.empty();
+        }
+    }
+
     SubmittedConch submitSubmission(byte[] yaml, String note) {
-        return submitSubmission(yaml, note, null);
+        return submitSubmission(yaml, note, null, null);
     }
 
     SubmittedConch submitSubmission(byte[] yaml, String note, byte[] iconBytes) {
+        return submitSubmission(yaml, note, iconBytes, null);
+    }
+
+    SubmittedConch submitSubmission(byte[] yaml, String note, byte[] iconBytes, String readme) {
         byte[] payload;
         try {
             java.util.LinkedHashMap<String, Object> body = new java.util.LinkedHashMap<>();
@@ -134,6 +158,9 @@ final class ReefClient {
             }
             if (iconBytes != null && iconBytes.length > 0) {
                 body.put("icon", java.util.Base64.getEncoder().encodeToString(iconBytes));
+            }
+            if (readme != null && !readme.isBlank()) {
+                body.put("readme", readme);
             }
             payload = JSON.writeValueAsBytes(body);
         } catch (IOException ex) {
@@ -344,7 +371,9 @@ final class ReefClient {
                     known,
                     textOrNull(node, "driver"),
                     textOrNull(node, "authUse"),
-                    textOrNull(node, "iconSha256")));
+                    textOrNull(node, "iconSha256"),
+                    textOrNull(node, "owner"),
+                    textOrNull(node, "readmeSha256")));
         }
         return entries;
     }
@@ -412,7 +441,9 @@ final class ReefClient {
             boolean requiredCredentialsKnown,
             String driver,
             String authUse,
-            String iconSha256
+            String iconSha256,
+            String owner,
+            String readmeSha256
     ) {
         CatalogEntry(
                 String conch,
@@ -428,7 +459,25 @@ final class ReefClient {
                 String authUse
         ) {
             this(conch, version, sha256, minCrabVersion, title, description, capabilityCount,
-                    requiredCredentials, requiredCredentialsKnown, driver, authUse, null);
+                    requiredCredentials, requiredCredentialsKnown, driver, authUse, null, null, null);
+        }
+
+        CatalogEntry(
+                String conch,
+                String version,
+                String sha256,
+                String minCrabVersion,
+                String title,
+                String description,
+                int capabilityCount,
+                List<String> requiredCredentials,
+                boolean requiredCredentialsKnown,
+                String driver,
+                String authUse,
+                String iconSha256
+        ) {
+            this(conch, version, sha256, minCrabVersion, title, description, capabilityCount,
+                    requiredCredentials, requiredCredentialsKnown, driver, authUse, iconSha256, null, null);
         }
 
         CatalogEntry {
@@ -440,6 +489,15 @@ final class ReefClient {
             }
             if (iconSha256 != null && !dev.hermit.common.pkg.ConchIcon.isValidSha256(iconSha256)) {
                 iconSha256 = null;
+            }
+            if (owner != null) {
+                owner = owner.trim();
+                if (owner.isEmpty()) {
+                    owner = null;
+                }
+            }
+            if (readmeSha256 != null && !dev.hermit.common.pkg.ConchReadme.isValidSha256(readmeSha256)) {
+                readmeSha256 = null;
             }
             if (title == null || title.isBlank()) {
                 title = conch == null ? "" : conch;

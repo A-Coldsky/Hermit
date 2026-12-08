@@ -179,6 +179,10 @@ export interface ConchSummary {
   tools: McpToolRow[] | null
   /** 规则包自定义图标内容 SHA-256；未设置时为 null。 */
   iconSha256?: string | null
+  /** 是否已在 hermit_conch_owners 中登记权威负责人（历史包未更新认领前为 false）。 */
+  ownerClaimed?: boolean
+  /** 规则包 Markdown 人工说明内容 SHA-256；未编写时为 null。 */
+  readmeSha256?: string | null
 }
 
 export interface ConchIconInfo {
@@ -188,6 +192,29 @@ export interface ConchIconInfo {
   sizeBytes: number
   width: number
   height: number
+}
+
+export interface ConchOwnerTransferResult {
+  conch: string
+  owner: string
+  previousOwner: string | null
+  assignedBy: string
+  assignedAt: string
+}
+
+export interface ConchReadmeView {
+  conch: string
+  sha256: string | null
+  markdown: string
+  updatedBy: string | null
+  updatedAt: string | null
+}
+
+export interface SubmissionReadmeView {
+  id: number
+  conch: string
+  sha256: string | null
+  markdown: string
 }
 
 export interface FieldDeclaration {
@@ -237,6 +264,8 @@ export interface ConchDetail {
   title: string
   description: string
   owner: string | null
+  /** 是否已在服务端登记权威负责人。 */
+  ownerClaimed?: boolean
   tags: string[]
   changelog: string | null
   credentials: Record<string, FieldDeclaration>
@@ -260,8 +289,12 @@ export interface ConchDetail {
   tools: McpToolRow[] | null
   /** 规则包自定义图标内容 SHA-256；未设置时为 null。 */
   iconSha256?: string | null
-  /** 当前登录用户是否有权修改/删除该包图标（管理员或经审批成为该包维护者）。 */
+  /** 当前登录用户是否有权修改/删除该包图标（管理员或该包负责人）。 */
   canEditIcon?: boolean
+  /** 规则包 Markdown 人工说明内容 SHA-256；未编写时为 null。 */
+  readmeSha256?: string | null
+  /** 当前登录用户是否有权在线编辑/清空该包人工说明（管理员或该包负责人）。 */
+  canEditReadme?: boolean
 }
 
 export interface ConchVersion {
@@ -518,6 +551,7 @@ export interface SubmissionSummary {
   reviewComment: string | null
   warningCount: number
   iconSha256?: string | null
+  readmeSha256?: string | null
 }
 
 export interface SubmissionDetail {
@@ -546,6 +580,10 @@ export interface SubmissionDetail {
   versionConflict: boolean
   iconSha256?: string | null
   currentIconSha256?: string | null
+  readmeSha256?: string | null
+  currentReadmeSha256?: string | null
+  currentOwner?: string | null
+  ownerConflict?: boolean
 }
 
 function browserZone(): string | undefined {
@@ -583,6 +621,11 @@ export const api = {
 
   conches: () => http.get<ConchSummary[]>('/api/admin/conches'),
   conch: (conch: string) => http.get<ConchDetail>(`/api/admin/conches/${seg(conch)}`),
+  transferConchOwner: (conch: string, owner: string) =>
+    http.put<ConchOwnerTransferResult>(`/api/admin/conches/${seg(conch)}/owner`, { owner }),
+  conchReadme: (conch: string) => http.get<ConchReadmeView>(`/api/admin/conches/${seg(conch)}/readme`),
+  saveConchReadme: (conch: string, markdown: string) =>
+    http.put<ConchReadmeView>(`/api/admin/conches/${seg(conch)}/readme`, { markdown }),
   uploadConchIcon: (conch: string, file: File) => {
     const form = new FormData()
     form.append('file', file)
@@ -630,7 +673,8 @@ export const api = {
   pendingSubmissionsCount: () => http.get<{ count: number }>('/api/admin/submissions/pending-count'),
   submission: (id: number) => http.get<SubmissionDetail>(`/api/admin/submissions/${id}`),
   submissionYaml: (id: number) => http.text(`/api/admin/submissions/${id}/yaml`),
-  submitConch: (file: File, note?: string, iconFile?: File | null) => {
+  submissionReadme: (id: number) => http.get<SubmissionReadmeView>(`/api/admin/submissions/${id}/readme`),
+  submitConch: (file: File, note?: string, iconFile?: File | null, readme?: string) => {
     const form = new FormData()
     form.append('file', file)
     if (note && note.trim()) {
@@ -638,6 +682,9 @@ export const api = {
     }
     if (iconFile) {
       form.append('icon', iconFile)
+    }
+    if (readme && readme.trim()) {
+      form.append('readme', readme)
     }
     return http.upload<SubmissionDetail>('/api/admin/submissions', form)
   },

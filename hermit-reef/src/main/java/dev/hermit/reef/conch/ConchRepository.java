@@ -262,12 +262,21 @@ class ConchRepository {
     }
 
     /**
-     * 判断该用户是否曾上传/发布过此规则包任一版本，或提交过该规则包并已批准上线。
+     * 判断该用户是否是规则包维护者：
+     * 已登记权威负责人（{@code hermit_conch_owners}）时严格以该负责人为准（转让后旧作者立即失去维护权限）；
+     * 历史尚未认领的包回退为曾上传/发布过任一版本或有已批准审批单者。
      * 按 Java 原文比较，避免 MySQL 大小写不敏感排序规则差异。
      */
     boolean isConchMaintainer(String conch, String username) {
         if (conch == null || conch.isBlank() || username == null || username.isBlank()) {
             return false;
+        }
+        List<String> registeredOwners = jdbc.query(
+                "SELECT owner_username FROM hermit_conch_owners WHERE conch = ?",
+                (rs, rowNum) -> rs.getString("owner_username"),
+                conch);
+        if (!registeredOwners.isEmpty()) {
+            return username.equals(registeredOwners.get(0));
         }
         for (VersionRow row : listByConch(conch)) {
             if (username.equals(row.uploadedBy()) || username.equals(row.publishedBy())) {

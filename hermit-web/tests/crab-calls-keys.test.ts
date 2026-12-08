@@ -267,12 +267,21 @@ describe('Crab API Keys', () => {
     await wrapper.findAll('button').find((b) => b.text().includes('创建 API Key'))!.trigger('click')
     await flushPromises()
     const dialog = () => document.body.querySelector('.el-dialog') as HTMLElement
+    // 开发者工具权限区块必须位于表单最底部，防止普通使用者误点
+    const formItems = [...dialog().querySelectorAll('.el-form > .el-form-item')] as HTMLElement[]
+    const devSection = dialog().querySelector('[data-test="dev-tools-section"]') as HTMLElement
+    expect(formItems[formItems.length - 1]).toBe(devSection)
+    expect(dialog().querySelector('[data-test="dev-tools-audience-tag"]')?.textContent).toContain('高级 · 仅限规则包开发者')
+
     const input = dialog().querySelector('input[placeholder^="用途说明"]') as HTMLInputElement
     input.value = 'ops'
     input.dispatchEvent(new Event('input'))
     const radios = [...dialog().querySelectorAll('.el-radio')] as HTMLElement[]
     radios.find((r) => r.textContent?.includes('全部权限'))!.click()
     await flushPromises()
+    const risk = dialog().querySelector('[data-test="scope-all-risk"]') as HTMLElement
+    expect(Boolean(risk.compareDocumentPosition(devSection) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+
     const dev = dialog().querySelector('[data-test="scope-dev-tools"]') as HTMLElement
     expect(dev.classList.contains('is-checked')).toBe(false)
     dev.click()

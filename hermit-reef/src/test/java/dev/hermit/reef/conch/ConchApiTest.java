@@ -101,6 +101,8 @@ class ConchApiTest {
     @BeforeEach
     void reset() throws Exception {
         privatePem = Files.readString(DATA.resolve("keys/signing.key"));
+        jdbc.update("DELETE FROM hermit_conch_owners");
+        jdbc.update("DELETE FROM hermit_conch_readmes");
         jdbc.update("DELETE FROM hermit_conch_icons");
         jdbc.update("DELETE FROM hermit_conch_versions");
         jdbc.update("DELETE FROM hermit_conch_availability");
@@ -607,7 +609,8 @@ class ConchApiTest {
                 .andExpect(jsonPath("$.data[0].version").value(nullValue()))
                 .andExpect(jsonPath("$.data[0].published").value(false))
                 .andExpect(jsonPath("$.data[0].title").value("协同办公 OA"))
-                .andExpect(jsonPath("$.data[0].owner").value("平台组"))
+                .andExpect(jsonPath("$.data[0].owner").value(TestSecrets.USERNAME))
+                .andExpect(jsonPath("$.data[0].ownerClaimed").value(true))
                 .andExpect(jsonPath("$.data[0].capabilityCount").value(1))
                 .andExpect(jsonPath("$.data[0].pullCount").value(0))
                 .andExpect(jsonPath("$.data[0].publishedAt").value(nullValue()))

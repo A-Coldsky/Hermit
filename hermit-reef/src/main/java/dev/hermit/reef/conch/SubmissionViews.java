@@ -27,7 +27,9 @@ record SubmissionRow(
         String iconContentType,
         Integer iconSizeBytes,
         Integer iconWidth,
-        Integer iconHeight) {
+        Integer iconHeight,
+        String readmeSha256,
+        Integer readmeSizeBytes) {
 }
 
 record SubmissionSummary(
@@ -46,7 +48,8 @@ record SubmissionSummary(
         Instant reviewedAt,
         String reviewComment,
         int warningCount,
-        String iconSha256) {
+        String iconSha256,
+        String readmeSha256) {
 }
 
 record SubmissionDetail(
@@ -74,7 +77,14 @@ record SubmissionDetail(
         List<String> authExports,
         List<String> authAllowHosts,
         String iconSha256,
-        String currentIconSha256) {
+        String currentIconSha256,
+        String readmeSha256,
+        String currentReadmeSha256,
+        String currentOwner,
+        boolean ownerConflict) {
+}
+
+record SubmissionReadmeView(long id, String sha256, String markdown) {
 }
 
 record PendingCountResponse(long count) {

@@ -36,6 +36,7 @@ import dev.hermit.common.model.CredentialField;
 import dev.hermit.crab.upstream.McpOAuthToken;
 import dev.hermit.common.model.ConchDoc;
 import dev.hermit.common.pkg.ConchIcon;
+import dev.hermit.common.pkg.ConchReadme;
 import dev.hermit.common.pkg.PackageReason;
 import dev.hermit.common.pkg.PackageVerificationException;
 import dev.hermit.common.pkg.ConchManifest;
@@ -87,6 +88,7 @@ public final class ConchSync {
     private volatile Consumer<SyncReport> reportListener;
     private volatile OfficialSourceTracker sourceTracker = OfficialSourceTracker.SINGLE_REEF;
     private volatile ConchIcons icons;
+    private volatile ConchReadmes readmes;
     private int credentialDeleteFailures;
 
     /**
@@ -193,6 +195,7 @@ public final class ConchSync {
                 .build();
         this.reef = new ReefClient(this.settings, client);
         this.icons = new ConchIcons(paths);
+        this.readmes = new ConchReadmes(paths);
     }
 
     public void bindSourceTracker(OfficialSourceTracker tracker) {
@@ -205,6 +208,14 @@ public final class ConchSync {
 
     public ConchIcons icons() {
         return icons;
+    }
+
+    public void bindReadmes(ConchReadmes readmes) {
+        this.readmes = readmes == null ? new ConchReadmes(paths) : readmes;
+    }
+
+    public ConchReadmes readmes() {
+        return readmes;
     }
 
     public static void clearSyncCache(DataSource dataSource) {
@@ -391,6 +402,10 @@ public final class ConchSync {
         ConchIcons iconStore = this.icons;
         if (iconStore != null) {
             iconStore.clearOfficialRef(keyId, conch);
+        }
+        ConchReadmes readmeStore = this.readmes;
+        if (readmeStore != null) {
+            readmeStore.clearOfficial(keyId, conch);
         }
     }
 
@@ -828,6 +843,7 @@ public final class ConchSync {
         List<CredentialDeclarationChange> changes = new ArrayList<>();
         Set<String> present = new LinkedHashSet<>();
         Set<String> catalogIconShas = new LinkedHashSet<>();
+        Set<String> catalogReadmeShas = new LinkedHashSet<>();
         for (ReefClient.CatalogEntry entry : manifest.entries()) {
             try {
                 if (!ConchValidator.isConchName(entry.conch())) {
@@ -838,9 +854,13 @@ public final class ConchSync {
                 if (ConchIcon.isValidSha256(entry.iconSha256())) {
                     catalogIconShas.add(entry.iconSha256());
                 }
+                if (ConchReadme.isValidSha256(entry.readmeSha256())) {
+                    catalogReadmeShas.add(entry.readmeSha256());
+                }
                 if (isLocal(entry.conch())) {
                     if (subscriptions.contains(entry.conch()) && !sourceTracker.isFromOtherReef(entry.conch())) {
                         syncOfficialIcon(entry);
+                        syncOfficialReadmeAndOwner(entry);
                     }
                     conches.add(outcome(entry, OutcomeKind.SKIPPED_LOCAL, SyncReasons.LOCAL_KEPT));
                     continue;
@@ -866,6 +886,7 @@ public final class ConchSync {
                 conches.add(result.outcome());
                 result.change().ifPresent(changes::add);
                 syncOfficialIcon(entry);
+                syncOfficialReadmeAndOwner(entry);
             } catch (RuntimeException ex) {
                 conches.add(new ConchOutcome(entry.conch(), entry.version(), OutcomeKind.REJECTED, safeReason(ex)));
             }
@@ -898,6 +919,10 @@ public final class ConchSync {
         if (iconStore != null) {
             iconStore.pruneUnreferencedBlobs(catalogIconShas);
         }
+        ConchReadmes readmeStore = this.readmes;
+        if (readmeStore != null) {
+            readmeStore.pruneUnreferencedBlobs(catalogReadmeShas);
+        }
         if (conches.stream().anyMatch(SyncFailures::retryable)) {
             store.clearEtagAndSnapshot();
         } else if (manifest.etag() != null) {
@@ -916,6 +941,20 @@ public final class ConchSync {
                 entry.conch(),
                 entry.iconSha256(),
                 () -> reef.fetchIcon(entry.conch()));
+    }
+
+    private void syncOfficialReadmeAndOwner(ReefClient.CatalogEntry entry) {
+        ConchReadmes readmeStore = this.readmes;
+        if (readmeStore == null || entry == null || !ConchValidator.isConchName(entry.conch())) {
+            return;
+        }
+        String keyId = activeKeyId();
+        readmeStore.syncOfficialOwner(keyId, entry.conch(), entry.owner());
+        readmeStore.syncOfficialReadme(
+                keyId,
+                entry.conch(),
+                entry.readmeSha256(),
+                () -> reef.fetchReadme(entry.conch()));
     }
 
     private String activeKeyId() {
@@ -957,6 +996,33 @@ public final class ConchSync {
                 && subscriptions.contains(conch)
                 && !sourceTracker.isFromOtherReef(conch)) {
             iconStore.setOfficialRef(activeKeyId(), conch, expectedSha);
+        }
+        return fetched;
+    }
+
+    /**
+     * 按需拉取并缓存商店目录条目的人工说明（Markdown）：命中本地哈希缓存时零网络请求，并发请求同一哈希时去重。
+     * 若条目为当前 Reef 已订阅正式包，同时回填官方说明引用以便离线展示。
+     */
+    public Optional<ConchReadmes.StoredReadme> fetchCatalogReadme(String conch) {
+        ConchReadmes readmeStore = this.readmes;
+        if (readmeStore == null || !ConchValidator.isConchName(conch)) {
+            return Optional.empty();
+        }
+        Optional<ReefClient.CatalogEntry> found = forDisplay(() -> cached(conch));
+        if (found.isEmpty()) {
+            return Optional.empty();
+        }
+        String expectedSha = found.get().readmeSha256();
+        if (!ConchReadme.isValidSha256(expectedSha)) {
+            return Optional.empty();
+        }
+        Optional<ConchReadmes.StoredReadme> fetched =
+                readmeStore.fetchAndCache(expectedSha, () -> reef.fetchReadme(conch));
+        if (fetched.isPresent()
+                && subscriptions.contains(conch)
+                && !sourceTracker.isFromOtherReef(conch)) {
+            readmeStore.setOfficialRef(activeKeyId(), conch, expectedSha);
         }
         return fetched;
     }
@@ -1037,7 +1103,14 @@ public final class ConchSync {
         String title = doc != null && doc.title() != null && !doc.title().isBlank() ? doc.title() : name;
         int count = doc == null || doc.actions() == null ? 0 : doc.actions().size();
         ConchIcons iconStore = this.icons;
-        String iconSha256 = iconStore == null ? null : iconStore.officialSha256(officialKeyId(name), name).orElse(null);
+        String keyId = officialKeyId(name);
+        String iconSha256 = iconStore == null ? null : iconStore.officialSha256(keyId, name).orElse(null);
+        ConchReadmes readmeStore = this.readmes;
+        String owner = readmeStore == null ? null : readmeStore.officialOwner(keyId, name).orElse(null);
+        if ((owner == null || owner.isBlank()) && doc != null && doc.owner() != null && !doc.owner().isBlank()) {
+            owner = doc.owner().trim();
+        }
+        String readmeSha256 = readmeStore == null ? null : readmeStore.officialSha256(keyId, name).orElse(null);
         return new ConchCatalog.Entry(
                 name,
                 null,
@@ -1059,7 +1132,9 @@ public final class ConchSync {
                 doc == null ? "http" : driverOf(doc),
                 doc != null && AuthenticatorChecks.uses(doc) ? doc.auth().use() : null,
                 false,
-                iconSha256);
+                iconSha256,
+                owner,
+                readmeSha256);
     }
 
     private static String driverOf(ConchDoc doc) {
@@ -1112,7 +1187,9 @@ public final class ConchSync {
                 entry.driver(),
                 entry.authUse(),
                 otherReef,
-                entry.iconSha256());
+                entry.iconSha256(),
+                entry.owner(),
+                entry.readmeSha256());
     }
 
     /**
@@ -2215,11 +2292,15 @@ public final class ConchSync {
     }
 
     public SubmittedConch submitSubmission(byte[] yaml, String note) {
-        return submitSubmission(yaml, note, null);
+        return submitSubmission(yaml, note, null, null);
     }
 
     public SubmittedConch submitSubmission(byte[] yaml, String note, byte[] iconBytes) {
-        ReefClient.SubmittedConch done = reef.submitSubmission(yaml, note, iconBytes);
+        return submitSubmission(yaml, note, iconBytes, null);
+    }
+
+    public SubmittedConch submitSubmission(byte[] yaml, String note, byte[] iconBytes, String readme) {
+        ReefClient.SubmittedConch done = reef.submitSubmission(yaml, note, iconBytes, readme);
         return new SubmittedConch(
                 done.id(),
                 done.conch(),

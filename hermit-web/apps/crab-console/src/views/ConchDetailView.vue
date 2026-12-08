@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { Clock, Delete, Download, Picture, Refresh, Upload } from '@element-plus/icons-vue'
+import { Clock, Delete, Document, Download, Picture, Refresh, Upload, User } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '@shared/components/PageHeader.vue'
 import ConchAvatar from '@shared/components/ConchAvatar.vue'
 import KindBadge from '@shared/components/KindBadge.vue'
+import MarkdownView from '@shared/components/MarkdownView.vue'
 import TimeText from '@shared/components/TimeText.vue'
 import { ICON_ACCEPT, crabConchIconPath as conchIconPath, validateIconFileClient } from '@shared/conch-icon'
 import { ApiError } from '@shared/http'
@@ -54,6 +55,7 @@ const historyError = ref<string | null>(null)
 const restoringId = ref<string | null>(null)
 const iconInputRef = ref<HTMLInputElement | null>(null)
 const iconBusy = ref(false)
+const readmeState = reactive({ loading: false, expanded: true, markdown: '' })
 
 const missingConfig = computed(() => Object.entries(config.value).filter(([, f]) => f.missing).map(([name]) => name))
 const incompleteAccounts = computed(() =>
@@ -325,6 +327,27 @@ async function reloadDetailAndParts() {
   }
 }
 
+async function loadConchReadme(target: string, source: 'LOCAL' | 'REEF', sha: string | null | undefined, seq: number) {
+  if (!sha || source === 'LOCAL') {
+    readmeState.markdown = ''
+    readmeState.loading = false
+    return
+  }
+  readmeState.loading = true
+  try {
+    const res = await api.conchReadme(target, source)
+    if (unmounted || seq !== loadSeq) return
+    readmeState.markdown = res.markdown ?? ''
+  } catch {
+    if (unmounted || seq !== loadSeq) return
+    readmeState.markdown = ''
+  } finally {
+    if (!unmounted && seq === loadSeq) {
+      readmeState.loading = false
+    }
+  }
+}
+
 async function load() {
   const seq = ++loadSeq
   const target = props.conch
@@ -336,6 +359,7 @@ async function load() {
   } catch (error) {
     if (unmounted || seq !== loadSeq) return
     detail.value = null
+    readmeState.markdown = ''
     localHistory.value = []
     historyError.value = null
     if (error instanceof ApiError && error.status === 404) {
@@ -354,6 +378,7 @@ async function load() {
     localHistory.value = []
     historyError.value = null
     detail.value = next
+    void loadConchReadme(target, next.source, next.readmeSha256, seq)
     loading.value = false
     return
   }
@@ -372,6 +397,7 @@ async function load() {
   detail.value = next
   settleTabs()
   loading.value = false
+  void loadConchReadme(target, next.source, next.readmeSha256, seq)
   if (next.source === 'LOCAL') {
     void loadLocalHistory(target, seq)
   } else {
@@ -494,7 +520,13 @@ const twoSources = computed(() => !!detail.value?.localVersion && !!detail.value
 /** 切到正式包/本地包的确认框。复制会覆盖目标来源已有的值，所以默认不勾选。 */
 const toReef = reactive({ open: false, copy: false })
 const toLocal = reactive({ open: false, copy: false })
-const submitDialog = reactive({ open: false, note: '', submitting: false })
+const submitDialog = reactive({
+  open: false,
+  note: '',
+  readme: '',
+  readmeMode: 'write' as 'write' | 'preview',
+  submitting: false,
+})
 
 function switchSource(target: 'LOCAL' | 'REEF') {
   if (target === 'REEF') {
@@ -538,13 +570,15 @@ async function applySource(target: 'LOCAL' | 'REEF', copy: boolean) {
 }
 
 function openSubmitToReef() {
-  Object.assign(submitDialog, { open: true, note: '', submitting: false })
+  Object.assign(submitDialog, { open: true, note: '', readme: '', readmeMode: 'write', submitting: false })
 }
 
 async function confirmSubmitToReef() {
   submitDialog.submitting = true
   try {
-    const res = await api.submitLocalConch(props.conch, submitDialog.note)
+    const res = submitDialog.readme.trim()
+      ? await api.submitLocalConch(props.conch, submitDialog.note, submitDialog.readme)
+      : await api.submitLocalConch(props.conch, submitDialog.note)
     submitDialog.open = false
     const warn = res.warnings?.length ? `（提示：${res.warnings.join('；')}）` : ''
     ElMessage.success(`已提交 ${res.conch} v${res.version} 到 Reef 待审批队列${warn}`)
@@ -738,6 +772,10 @@ watch(reefConnectedSeq, () => {
         <span v-if="detail?.updatedAt && !detail.repairRequired" class="hm-muted header-updated" data-test="detail-updated-at">
           <el-icon><Clock /></el-icon>
           <span>更新于 <TimeText :value="detail.updatedAt" /></span>
+        </span>
+        <span v-if="detail?.owner" class="hm-muted header-updated" data-test="detail-owner">
+          <el-icon><User /></el-icon>
+          <span>负责人 {{ detail.owner }}</span>
         </span>
         <el-tag v-if="local" type="info" effect="plain" round>本地</el-tag>
         <el-tag v-if="detail?.officialOffline" type="info" effect="plain" round data-test="official-offline-tag">已离线（不上报）</el-tag>
@@ -1059,6 +1097,27 @@ watch(reefConnectedSeq, () => {
         </template>
       </el-alert>
 
+      <div
+        v-if="!local && detail.readmeSha256"
+        v-loading="readmeState.loading"
+        class="hm-card conch-readme-card"
+        data-test="conch-readme-card"
+      >
+        <div class="conch-readme-head">
+          <div class="conch-readme-title">
+            <el-icon><Document /></el-icon>
+            <strong>使用说明</strong>
+            <span class="hm-muted small">仅面向使用人员展示，不注入 MCP</span>
+          </div>
+          <el-button link type="primary" size="small" data-test="toggle-conch-readme" @click="readmeState.expanded = !readmeState.expanded">
+            {{ readmeState.expanded ? '收起' : '展开' }}
+          </el-button>
+        </div>
+        <div v-if="readmeState.expanded" class="conch-readme-body">
+          <MarkdownView :markdown="readmeState.markdown" empty-text="说明加载中…" />
+        </div>
+      </div>
+
       <div class="tab-block">
         <el-tabs v-model="tab" class="tabs" :class="{ 'resident-open': tab === 'accounts' }" data-test="detail-tabs">
           <el-tab-pane v-if="!detail.isAuthenticator" :label="capabilityLabel" name="capabilities">
@@ -1151,7 +1210,7 @@ watch(reefConnectedSeq, () => {
         <el-button type="primary" data-test="to-local-confirm" @click="confirmToLocal">{{ toLocal.copy ? '复制并切换' : '切换' }}</el-button>
       </template>
     </el-dialog>
-    <el-dialog v-model="submitDialog.open" :title="`提交到 Reef 审批：${props.conch}`" width="min(520px, 94vw)" data-test="submit-reef-dialog">
+    <el-dialog v-model="submitDialog.open" :title="`提交到 Reef 审批：${props.conch}`" width="min(640px, 94vw)" data-test="submit-reef-dialog">
       <p class="to-reef-text">
         将当前本地规则包（<span class="mono">v{{ detail?.version }}</span>）上传至已连接的 Reef 待审批队列。管理员审核通过后才会签名并发布给订阅方。
       </p>
@@ -1165,15 +1224,36 @@ watch(reefConnectedSeq, () => {
         />
         <span class="hm-muted">将一并附带当前本地自定义图标，管理员审批时可同步预览</span>
       </div>
+      <div class="submit-field-label">变更说明（可选）</div>
       <el-input
         v-model="submitDialog.note"
         type="textarea"
-        :rows="3"
+        :rows="2"
         maxlength="500"
         show-word-limit
         placeholder="可选：填写本次变更说明或测试备注"
         data-test="submit-reef-note"
       />
+      <div class="submit-readme-head">
+        <span class="submit-field-label">使用说明（可选，Markdown，面向订阅者展示，不注入 MCP）</span>
+        <el-radio-group v-model="submitDialog.readmeMode" size="small">
+          <el-radio-button value="write">编写</el-radio-button>
+          <el-radio-button value="preview">预览</el-radio-button>
+        </el-radio-group>
+      </div>
+      <el-input
+        v-if="submitDialog.readmeMode === 'write'"
+        v-model="submitDialog.readme"
+        type="textarea"
+        :rows="5"
+        maxlength="32000"
+        show-word-limit
+        placeholder="留空则保持线上原有说明不变。可写前置条件、账号申请方式、注意事项等…"
+        data-test="submit-reef-readme"
+      />
+      <div v-else class="submit-readme-preview">
+        <MarkdownView :markdown="submitDialog.readme" empty-text="暂未填写使用说明（留空则保持线上已有说明不变）" />
+      </div>
       <template #footer>
         <el-button data-test="submit-reef-cancel" :disabled="submitDialog.submitting" @click="submitDialog.open = false">取消</el-button>
         <el-button type="primary" :loading="submitDialog.submitting" data-test="submit-reef-confirm" @click="confirmSubmitToReef">提交审批</el-button>
@@ -1183,6 +1263,61 @@ watch(reefConnectedSeq, () => {
 </template>
 
 <style scoped>
+.conch-readme-card {
+  margin-bottom: 14px;
+}
+
+.conch-readme-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.conch-readme-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.conch-readme-body {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hm-border);
+}
+
+.submit-field-label {
+  font-size: 13px;
+  font-weight: 500;
+  margin-bottom: 6px;
+}
+
+.submit-readme-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 6px;
+}
+
+.submit-readme-head .submit-field-label {
+  margin-bottom: 0;
+}
+
+.submit-readme-preview {
+  min-height: 112px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--hm-border);
+  background: var(--hm-subtle);
+}
+
+.small {
+  font-size: 12px;
+}
+
 .to-reef-text {
   margin: 0 0 14px;
   line-height: 1.6;

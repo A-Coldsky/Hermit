@@ -108,6 +108,7 @@ import dev.hermit.crab.store.ConchConfigStore;
 import dev.hermit.crab.store.ConsolePassword;
 import dev.hermit.crab.sync.ConchCatalog;
 import dev.hermit.crab.sync.ConchIcons;
+import dev.hermit.crab.sync.ConchReadmes;
 import dev.hermit.crab.sync.ConchOutcome;
 import dev.hermit.crab.sync.CredentialDeclarationChange;
 import dev.hermit.crab.sync.DisabledConches;
@@ -169,6 +170,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
     private final DisabledConches disabledConches;
     private final Subscriptions subscriptions;
     private final ConchIcons icons;
+    private final ConchReadmes readmes;
     private final Invoker invoker;
     private final ConchAdmin admin;
     private final LocalConches localConches;
@@ -312,6 +314,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         this.disabledConches.onDisabled(name -> sessions.pending().discardConch(name));
         this.subscriptions = new Subscriptions(database.dataSource());
         this.icons = new ConchIcons(paths);
+        this.readmes = new ConchReadmes(paths);
         this.invoker = new Invoker(
                 registry, accounts, vault, conchConfig, engine, callLogs, idempotency, this, disabledConches);
         this.invoker.bindKnownSecrets(knownSecrets);
@@ -2032,6 +2035,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
                     conch, actor, clock);
         }
         icons.clearOfficialRef(keyId, conch);
+        readmes.clearOfficial(keyId, conch);
         // 正式包不在了：它的账号离开身份，授权器绑定留着等重新订阅。同名的本地包不受影响。
         identities.packageUnsubscribed(conch, actor);
         pruneOrphanReefKeys();
@@ -2402,10 +2406,20 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
     }
 
     public ConchSync.SubmittedConch submitLocalConchToReef(String conch, String note, String actor) {
+        return submitLocalConchToReef(conch, note, null, actor);
+    }
+
+    public ConchSync.SubmittedConch submitLocalConchToReef(String conch, String note, String readme, String actor) {
         prepare();
         ConchSync sync = conchSync;
         if (sync == null) {
             throw new dev.hermit.crab.sync.SyncException("尚未连接 Reef 服务，请先在「系统设置 → 连接 Reef」配置连接后再提交审批");
+        }
+        String normalizedReadme = null;
+        if (readme != null && !readme.isBlank()) {
+            normalizedReadme = dev.hermit.common.pkg.ConchReadme.parseOptional(readme)
+                    .map(dev.hermit.common.pkg.ConchReadme.Validated::markdown)
+                    .orElse(null);
         }
         LocalConches.Export exported = localConches.export(conch);
         LocalConches.CheckResult checked = localConches.check(exported.bytes());
@@ -2418,11 +2432,68 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
                     conch);
         }
         byte[] iconBytes = icons.readLocal(conch).map(ConchIcons.StoredIcon::bytes).orElse(null);
-        return sync.submitSubmission(exported.bytes(), note, iconBytes);
+        return sync.submitSubmission(exported.bytes(), note, iconBytes, normalizedReadme);
     }
 
     public ConchIcons icons() {
         return icons;
+    }
+
+    public ConchReadmes readmes() {
+        return readmes;
+    }
+
+    /** 返回规则包展示用负责人（正式包优先读取 Reef 权威负责人缓存，未缓存时回退 YAML owner）。 */
+    public String conchOwner(Origin origin, ConchDoc doc, String conch) {
+        if (origin == Origin.OFFICIAL && conch != null && !conch.isBlank()) {
+            String cached = readmes.officialOwner(officialIconKeyId(conch), conch).orElse(null);
+            if (cached != null && !cached.isBlank()) {
+                return cached;
+            }
+        }
+        if (doc != null && doc.owner() != null && !doc.owner().isBlank()) {
+            return doc.owner().trim();
+        }
+        return null;
+    }
+
+    /** 返回本机当前已缓存的正式规则包 Markdown 说明 SHA-256（无说明或本地包返回 null）。 */
+    public String readmeSha256(Origin origin, String conch) {
+        if (origin != Origin.OFFICIAL || conch == null || conch.isBlank()) {
+            return null;
+        }
+        return readmes.officialSha256(officialIconKeyId(conch), conch).orElse(null);
+    }
+
+    /** 读取正式规则包的人工说明（Markdown）；若在线已订阅且本地缺失则尝试按需补拉一次。 */
+    public Optional<ConchReadmes.StoredReadme> readConchReadme(Origin origin, String conch) {
+        if (origin != Origin.OFFICIAL || conch == null || conch.isBlank()) {
+            return Optional.empty();
+        }
+        Optional<ConchReadmes.StoredReadme> localCached = readmes.readOfficial(officialIconKeyId(conch), conch);
+        if (localCached.isPresent()) {
+            return localCached;
+        }
+        ConchSync sync = conchSync;
+        if (sync != null && subscriptions.contains(conch) && !isOfficialOffline(conch)) {
+            return sync.fetchCatalogReadme(conch);
+        }
+        return Optional.empty();
+    }
+
+    /** 读取商店目录条目的 Markdown 人工说明（优先命中本地内容寻址缓存，未命中时向当前 Reef 按需拉取并落盘）。 */
+    public Optional<ConchReadmes.StoredReadme> readCatalogReadme(String conch) {
+        if (conch == null || conch.isBlank()) {
+            return Optional.empty();
+        }
+        ConchSync sync = conchSync;
+        if (sync != null) {
+            Optional<ConchReadmes.StoredReadme> fetched = sync.fetchCatalogReadme(conch);
+            if (fetched.isPresent()) {
+                return fetched;
+            }
+        }
+        return readmes.readOfficial(officialIconKeyId(conch), conch);
     }
 
     /** 返回本机当前已缓存的规则包图标 SHA-256（无图标或尚未缓存时返回 null）。 */
@@ -3030,6 +3101,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         sync.onReport(this::rememberCompletedSync);
         sync.bindSourceTracker(officialSourceTracker());
         sync.bindIcons(icons);
+        sync.bindReadmes(readmes);
         this.conchSync = sync;
         admin.bindStagedDeclarations(sync::stagedDeclaration);
         ReportSettings reportSettings = new ReportSettings(

@@ -58,6 +58,8 @@ class ConchGroupsApiTest {
     @BeforeEach
     void reset() throws Exception {
         jdbc.update("DELETE FROM hermit_conch_versions");
+        jdbc.update("DELETE FROM hermit_conch_owners");
+        jdbc.update("DELETE FROM hermit_conch_readmes");
         jdbc.update("DELETE FROM hermit_conch_availability");
         jdbc.update("DELETE FROM hermit_audit_log");
         jdbc.update("DELETE FROM hermit_admin_login_failures");

@@ -71,6 +71,8 @@ class ConchSelfCheckFailureTest {
     void reset() throws Exception {
         privatePem = Files.readString(DATA.resolve("keys/signing.key"));
         jdbc.update("DELETE FROM hermit_conch_versions");
+        jdbc.update("DELETE FROM hermit_conch_owners");
+        jdbc.update("DELETE FROM hermit_conch_readmes");
         jdbc.update("DELETE FROM hermit_audit_log");
         jdbc.update("DELETE FROM hermit_admin_users");
         jdbc.update(

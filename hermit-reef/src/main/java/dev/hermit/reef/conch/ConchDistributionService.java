@@ -28,6 +28,8 @@ public class ConchDistributionService {
     private final ConchRepository repository;
     private final ConchAvailabilityRepository availability;
     private final ConchIconRepository iconRepository;
+    private final ConchOwnerRepository ownerRepository;
+    private final ConchReadmeRepository readmeRepository;
     private final ConchStorage storage;
     private final SigningKeyStore keys;
     private final PackageVerifier verifier;
@@ -36,16 +38,19 @@ public class ConchDistributionService {
     /**
      * 已验签包的清单基础条目，键是 zip 字节的 SHA-256。每次轮询仍然读文件、算摘要，
      * 磁盘上的包被改动后摘要对不上，会重新验签并失败；签名公钥在进程内不变。
-     * 图标哈希独立于签名 ZIP，每次构造清单时实时叠加后再计算 ETag。
+     * 图标哈希、归属负责人与说明文档哈希独立于签名 ZIP，每次构造清单时实时叠加后再计算 ETag。
      */
     private final ConcurrentHashMap<String, ManifestEntry> verifiedEntries = new ConcurrentHashMap<>();
 
     public ConchDistributionService(ConchRepository repository, ConchAvailabilityRepository availability,
-            ConchIconRepository iconRepository, ConchStorage storage, SigningKeyStore keys, PackageVerifier verifier,
-            ObjectMapper objectMapper, Clock clock) {
+            ConchIconRepository iconRepository, ConchOwnerRepository ownerRepository,
+            ConchReadmeRepository readmeRepository, ConchStorage storage, SigningKeyStore keys,
+            PackageVerifier verifier, ObjectMapper objectMapper, Clock clock) {
         this.repository = repository;
         this.availability = availability;
         this.iconRepository = iconRepository;
+        this.ownerRepository = ownerRepository;
+        this.readmeRepository = readmeRepository;
         this.storage = storage;
         this.keys = keys;
         this.verifier = verifier;
@@ -55,6 +60,8 @@ public class ConchDistributionService {
 
     public ManifestNegotiation manifest(String ifNoneMatch) {
         java.util.Map<String, String> liveIcons = iconRepository.allHashes();
+        java.util.Map<String, String> liveOwners = ownerRepository.allOwners();
+        java.util.Map<String, String> liveReadmes = readmeRepository.allHashes();
         List<ManifestEntry> entries = new ArrayList<>();
         HashMap<String, ManifestEntry> seen = new HashMap<>();
         for (VersionRow row : currentRows()) {
@@ -65,7 +72,10 @@ public class ConchDistributionService {
                 base = entry(verified(zip));
             }
             seen.put(digest, base);
-            entries.add(base.withIconSha256(liveIcons.get(base.conch())));
+            entries.add(base.withLiveMetadata(
+                    liveIcons.get(base.conch()),
+                    liveOwners.get(base.conch()),
+                    liveReadmes.get(base.conch())));
         }
         // 只留当前清单用到的条目：换版本、停用后旧条目随之丢弃。
         verifiedEntries.keySet().retainAll(seen.keySet());
@@ -77,7 +87,7 @@ public class ConchDistributionService {
         } catch (JsonProcessingException ex) {
             throw new ApiException(500, ReefErrorCode.INTERNAL, ReefErrorCode.INTERNAL.message());
         }
-        // ETag 覆盖清单数组，含 driver、upstreamHost、authUse 与 iconSha256。信封里的 traceId 每次都会变，不能拿去算标签。
+        // ETag 覆盖清单数组，含 driver、upstreamHost、authUse、iconSha256、owner 与 readmeSha256。信封里的 traceId 每次都会变，不能拿去算标签。
         String etag = "\"" + ConchHashes.sha256(canonical) + "\"";
         if (noneMatch(ifNoneMatch, etag)) {
             return new ManifestNegotiation(true, List.of(), etag);
@@ -188,7 +198,8 @@ public class ConchDistributionService {
                 requiredCredentialNames(verified.conchDoc()),
                 mcp.driver(),
                 mcp.upstreamHost(),
-                AuthDependencies.authUse(verified.conchDoc()));
+                AuthDependencies.authUse(verified.conchDoc()),
+                verified.conchDoc().owner());
     }
 
     private static ApiException notFound() {

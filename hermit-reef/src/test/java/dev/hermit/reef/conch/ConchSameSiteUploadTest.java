@@ -64,6 +64,8 @@ class ConchSameSiteUploadTest {
     @BeforeEach
     void reset() throws Exception {
         jdbc.update("DELETE FROM hermit_conch_versions");
+        jdbc.update("DELETE FROM hermit_conch_owners");
+        jdbc.update("DELETE FROM hermit_conch_readmes");
         jdbc.update("DELETE FROM hermit_conch_availability");
         jdbc.update("DELETE FROM hermit_audit_log");
         jdbc.update("DELETE FROM hermit_admin_login_failures");
@@ -102,7 +104,7 @@ class ConchSameSiteUploadTest {
         assertThat(hits.get(0).path("path").asText()).isEqualTo("base_url");
         assertThat(hits.get(0).path("message").asText())
                 .contains("oa_base")
-                .contains("维护者 平台组")
+                .contains("维护者 " + TestSecrets.USERNAME)
                 .contains("https://oa.corp.com:443")
                 .doesNotContain("erp_base")
                 .doesNotContain("oa_draft");

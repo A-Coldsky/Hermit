@@ -91,6 +91,8 @@ class AlertEvaluationTest {
         jdbc.update("DELETE FROM hermit_rollback_events");
         jdbc.update("DELETE FROM hermit_audit_log");
         jdbc.update("DELETE FROM hermit_conch_versions");
+        jdbc.update("DELETE FROM hermit_conch_owners");
+        jdbc.update("DELETE FROM hermit_conch_readmes");
         jdbc.update("DELETE FROM hermit_admin_users");
         jdbc.update(
                 "INSERT INTO hermit_admin_users (username, password_hash, created_at, disabled) VALUES (?, ?, ?, FALSE)",

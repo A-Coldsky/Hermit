@@ -21,7 +21,8 @@ class SubmissionRepository {
             "SELECT id, conch, version, sha256, min_crab_version, driver, title, yaml_path, "
                     + "validation_json, diff_json, submit_note, status, submitted_by, submitted_at, "
                     + "reviewed_by, reviewed_at, review_comment, "
-                    + "icon_sha256, icon_content_type, icon_size_bytes, icon_width, icon_height "
+                    + "icon_sha256, icon_content_type, icon_size_bytes, icon_width, icon_height, "
+                    + "readme_sha256, readme_size_bytes "
                     + "FROM hermit_conch_submissions ";
 
     private static final RowMapper<SubmissionRow> ROWS = (rs, rowNum) -> new SubmissionRow(
@@ -46,7 +47,9 @@ class SubmissionRepository {
             rs.getString("icon_content_type"),
             nullableInt(rs, "icon_size_bytes"),
             nullableInt(rs, "icon_width"),
-            nullableInt(rs, "icon_height"));
+            nullableInt(rs, "icon_height"),
+            rs.getString("readme_sha256"),
+            nullableInt(rs, "readme_size_bytes"));
 
     private final JdbcTemplate jdbc;
 
@@ -61,8 +64,9 @@ class SubmissionRepository {
                     "INSERT INTO hermit_conch_submissions "
                             + "(conch, version, sha256, min_crab_version, driver, title, yaml_path, "
                             + "validation_json, diff_json, submit_note, status, submitted_by, submitted_at, "
-                            + "icon_sha256, icon_content_type, icon_size_bytes, icon_width, icon_height) "
-                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?, ?, ?)",
+                            + "icon_sha256, icon_content_type, icon_size_bytes, icon_width, icon_height, "
+                            + "readme_sha256, readme_size_bytes) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, row.conch());
             ps.setString(2, row.version());
@@ -81,6 +85,8 @@ class SubmissionRepository {
             setNullableInt(ps, 15, row.iconSizeBytes());
             setNullableInt(ps, 16, row.iconWidth());
             setNullableInt(ps, 17, row.iconHeight());
+            ps.setString(18, row.readmeSha256());
+            setNullableInt(ps, 19, row.readmeSizeBytes());
             return ps;
         }, keyHolder);
         Number key = keyHolder.getKey();

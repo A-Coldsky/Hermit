@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { isAdmin } from '../auth'
-import { CircleClose, Delete, Picture, Refresh, VideoPlay } from '@element-plus/icons-vue'
+import { CircleClose, Delete, EditPen, Picture, Refresh, User, VideoPlay } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '@shared/components/PageHeader.vue'
 import ConchAvatar from '@shared/components/ConchAvatar.vue'
+import MarkdownView from '@shared/components/MarkdownView.vue'
 import { ICON_ACCEPT, reefConchIconPath as conchIconPath, validateIconFileClient } from '@shared/conch-icon'
 import { ApiError } from '@shared/http'
 import { formatTime, notifyError } from '@shared/format'
-import { api, type ConchDetail, type ConchVersion } from '../api'
+import { api, type AdminUser, type ConchDetail, type ConchVersion } from '../api'
 import FieldTable from '../components/FieldTable.vue'
 import CapabilityList from '../components/CapabilityList.vue'
 import VersionPanel from '../components/VersionPanel.vue'
@@ -32,6 +33,28 @@ const tab = ref(typeof route.query.tab === 'string' && route.query.tab ? route.q
 const iconInputRef = ref<HTMLInputElement | null>(null)
 const iconBusy = ref(false)
 let loadSeq = 0
+
+const readmeState = reactive({
+  loading: false,
+  saving: false,
+  editing: false,
+  mode: 'write' as 'write' | 'preview',
+  sha256: null as string | null,
+  markdown: '',
+  draft: '',
+  updatedBy: null as string | null,
+  updatedAt: null as string | null,
+})
+
+const ownerTransfer = reactive({
+  open: false,
+  loadingUsers: false,
+  saving: false,
+  users: [] as AdminUser[],
+  target: '',
+})
+
+const activeUsers = computed(() => ownerTransfer.users.filter((u) => !u.disabled))
 
 const credentialCount = computed(() => Object.keys(detail.value?.credentials ?? {}).length)
 const configCount = computed(() => Object.keys(detail.value?.config ?? {}).length)
@@ -80,11 +103,111 @@ watch(tab, (value) => {
   }
 })
 
+async function loadReadme(seq: number) {
+  readmeState.loading = true
+  try {
+    const res = await api.conchReadme(props.conch)
+    if (seq !== loadSeq) return
+    readmeState.sha256 = res.sha256
+    readmeState.markdown = res.markdown ?? ''
+    readmeState.updatedBy = res.updatedBy
+    readmeState.updatedAt = res.updatedAt
+  } catch {
+    if (seq !== loadSeq) return
+    readmeState.sha256 = null
+    readmeState.markdown = ''
+    readmeState.updatedBy = null
+    readmeState.updatedAt = null
+  } finally {
+    if (seq === loadSeq) {
+      readmeState.loading = false
+    }
+  }
+}
+
+function startEditReadme() {
+  readmeState.draft = readmeState.markdown
+  readmeState.mode = 'write'
+  readmeState.editing = true
+}
+
+function cancelEditReadme() {
+  readmeState.editing = false
+  readmeState.draft = ''
+}
+
+async function saveReadme(nextMarkdown = readmeState.draft) {
+  readmeState.saving = true
+  try {
+    const saved = await api.saveConchReadme(props.conch, nextMarkdown)
+    readmeState.sha256 = saved.sha256
+    readmeState.markdown = saved.markdown ?? ''
+    readmeState.updatedBy = saved.updatedBy
+    readmeState.updatedAt = saved.updatedAt
+    readmeState.editing = false
+    if (detail.value) {
+      detail.value = { ...detail.value, readmeSha256: saved.sha256 }
+    }
+    ElMessage.success(saved.sha256 ? '使用说明已保存，各 Crab 下次同步时将获取最新说明' : '已清空使用说明')
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    readmeState.saving = false
+  }
+}
+
+async function clearReadme() {
+  try {
+    await ElMessageBox.confirm('确认清空该规则包的人工使用说明？', '清空使用说明', {
+      confirmButtonText: '清空',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  await saveReadme('')
+}
+
+async function openOwnerTransfer() {
+  ownerTransfer.target = detail.value?.ownerClaimed ? (detail.value.owner ?? '') : ''
+  ownerTransfer.open = true
+  ownerTransfer.loadingUsers = true
+  try {
+    ownerTransfer.users = await api.users()
+  } catch (error) {
+    notifyError(error)
+    ownerTransfer.users = []
+  } finally {
+    ownerTransfer.loadingUsers = false
+  }
+}
+
+async function confirmOwnerTransfer() {
+  const target = ownerTransfer.target.trim()
+  if (!target) {
+    ElMessage.warning('请选择目标负责人')
+    return
+  }
+  ownerTransfer.saving = true
+  try {
+    const res = await api.transferConchOwner(props.conch, target)
+    ownerTransfer.open = false
+    ElMessage.success(`已将 ${res.conch} 的负责人变更为 ${res.owner}`)
+    await load()
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    ownerTransfer.saving = false
+  }
+}
+
 async function load() {
   const seq = ++loadSeq
   loading.value = true
   missing.value = false
   loadFailed.value = false
+  readmeState.editing = false
   try {
     const list = await api.versions(props.conch)
     if (seq !== loadSeq) return
@@ -106,6 +229,7 @@ async function load() {
     const d = await api.conch(props.conch)
     if (seq !== loadSeq) return
     detail.value = d
+    void loadReadme(seq)
   } catch (error) {
     if (seq !== loadSeq) return
     if (error instanceof ApiError && error.status === 404) {
@@ -388,7 +512,21 @@ watch(
                   </template>
                 </template>
                 <dt>负责人</dt>
-                <dd>{{ detail.owner ?? '—' }}</dd>
+                <dd class="owner-cell" data-test="conch-owner">
+                  <span>{{ detail.owner ?? '—' }}</span>
+                  <span v-if="!detail.ownerClaimed" class="hm-muted small">（未认领，首位更新者自动成为负责人）</span>
+                  <el-button
+                    v-if="isAdmin"
+                    link
+                    type="primary"
+                    size="small"
+                    :icon="User"
+                    data-test="transfer-owner-btn"
+                    @click="openOwnerTransfer"
+                  >
+                    {{ detail.ownerClaimed ? '转让负责人' : '指定负责人' }}
+                  </el-button>
+                </dd>
                 <dt>标签</dt>
                 <dd>
                   <el-tag v-for="tag in detail.tags" :key="tag" size="small" class="tag">{{ tag }}</el-tag>
@@ -466,6 +604,83 @@ watch(
               </div>
             </div>
           </div>
+
+          <div v-if="detail" v-loading="readmeState.loading" class="hm-card readme-card" data-test="conch-readme-card">
+            <div class="hm-card-title">
+              <div>
+                <span>使用说明（Markdown）</span>
+                <span class="hm-muted small readme-sub">面向订阅者展示，绝不注入 MCP 或 Agent 上下文</span>
+              </div>
+              <el-button
+                v-if="detail.canEditReadme && !readmeState.editing"
+                size="small"
+                plain
+                :icon="EditPen"
+                data-test="edit-readme-btn"
+                @click="startEditReadme"
+              >
+                {{ readmeState.markdown ? '编辑说明' : '编写说明' }}
+              </el-button>
+            </div>
+
+            <template v-if="readmeState.editing">
+              <div class="readme-editor-bar">
+                <el-radio-group v-model="readmeState.mode" size="small" data-test="readme-mode-switch">
+                  <el-radio-button value="write">编写</el-radio-button>
+                  <el-radio-button value="preview">预览</el-radio-button>
+                </el-radio-group>
+                <span class="hm-muted small">支持标题、列表、代码块、表格与链接（上限 32,000 字符 / 64 KiB）</span>
+              </div>
+              <el-input
+                v-if="readmeState.mode === 'write'"
+                v-model="readmeState.draft"
+                type="textarea"
+                :rows="10"
+                maxlength="32000"
+                show-word-limit
+                placeholder="例如：&#10;## 使用前准备&#10;- 需要先连接公司 VPN&#10;- 登录凭证填统一认证工号，不是邮箱"
+                data-test="readme-editor-input"
+              />
+              <div v-else class="readme-preview-box" data-test="readme-preview-box">
+                <MarkdownView :markdown="readmeState.draft" empty-text="当前预览为空；保存空内容将清空使用说明" />
+              </div>
+              <div class="readme-editor-actions">
+                <el-button
+                  v-if="readmeState.markdown"
+                  type="danger"
+                  plain
+                  size="small"
+                  :loading="readmeState.saving"
+                  data-test="clear-readme-btn"
+                  @click="clearReadme"
+                >
+                  清空说明
+                </el-button>
+                <span class="spacer" />
+                <el-button size="small" :disabled="readmeState.saving" @click="cancelEditReadme">取消</el-button>
+                <el-button
+                  type="primary"
+                  size="small"
+                  :loading="readmeState.saving"
+                  data-test="save-readme-btn"
+                  @click="saveReadme()"
+                >
+                  保存说明
+                </el-button>
+              </div>
+            </template>
+
+            <template v-else>
+              <MarkdownView
+                :markdown="readmeState.markdown"
+                empty-text="负责人暂未编写使用说明。补充前置条件、账号申请方式或注意事项后，订阅者在 Crab 商店与规则详情页即可查看。"
+              />
+              <div v-if="readmeState.updatedAt" class="hm-muted small readme-meta">
+                最近更新：{{ readmeState.updatedBy ?? '—' }} · {{ formatTime(readmeState.updatedAt) }}
+              </div>
+            </template>
+          </div>
+
           <div v-if="detail" class="hm-card">
             <div class="hm-card-title">
               <span>凭证字段</span>
@@ -509,6 +724,34 @@ watch(
       </el-tabs>
     </template>
 
+    <el-dialog v-model="ownerTransfer.open" :title="`${detail?.ownerClaimed ? '转让' : '指定'}规则包负责人：${conch}`" width="460px" data-test="transfer-owner-dialog">
+      <p class="hm-muted owner-dialog-hint">
+        归属变更后，仅新负责人可提交或覆盖更新该规则包（包括管理员直接上传），并同时拥有该包图标、使用说明与故障反馈的管理权限。原负责人将不再具备修改权。
+      </p>
+      <div class="required-label">新负责人 <span class="star">*</span></div>
+      <el-select
+        v-model="ownerTransfer.target"
+        filterable
+        :loading="ownerTransfer.loadingUsers"
+        placeholder="选择启用中的 Reef 账号"
+        style="width: 100%"
+        data-test="transfer-owner-select"
+      >
+        <el-option
+          v-for="u in activeUsers"
+          :key="u.username"
+          :label="`${u.username}（${u.role === 'ADMIN' ? '管理员' : '普通成员'}）`"
+          :value="u.username"
+        />
+      </el-select>
+      <template #footer>
+        <el-button @click="ownerTransfer.open = false">取消</el-button>
+        <el-button type="primary" :loading="ownerTransfer.saving" data-test="transfer-owner-confirm" @click="confirmOwnerTransfer">
+          确认变更
+        </el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="availability.open" :title="detail?.disabled ? `启用 ${conch}` : `停用 ${conch}`" width="480px">
       <p v-if="detail?.disabled" class="hm-muted">启用后，各 Crab 下次同步时取消停用标记。本机版本低于当前发布版本 v{{ detail.version }} 时，Crab 上显示「有新版本」，由使用者手动更新。</p>
       <p v-else class="hm-muted">
@@ -534,6 +777,61 @@ watch(
 </template>
 
 <style scoped>
+.owner-cell {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.owner-dialog-hint {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.readme-card {
+  margin-top: 16px;
+}
+
+.readme-sub {
+  margin-left: 8px;
+}
+
+.readme-editor-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.readme-preview-box {
+  min-height: 180px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--hm-border);
+  background: var(--hm-subtle);
+}
+
+.readme-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.readme-meta {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--hm-border);
+}
+
 .reason {
   margin-top: 4px;
   color: var(--hm-text);

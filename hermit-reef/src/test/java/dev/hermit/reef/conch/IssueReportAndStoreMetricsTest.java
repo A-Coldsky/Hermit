@@ -82,6 +82,8 @@ class IssueReportAndStoreMetricsTest {
         jdbc.update("DELETE FROM hermit_issue_reports");
         jdbc.update("DELETE FROM hermit_conch_pull_instances");
         jdbc.update("DELETE FROM hermit_hourly_counts");
+        jdbc.update("DELETE FROM hermit_conch_owners");
+        jdbc.update("DELETE FROM hermit_conch_readmes");
         jdbc.update("DELETE FROM hermit_conch_icons");
         jdbc.update("DELETE FROM hermit_conch_submissions");
         jdbc.update("DELETE FROM hermit_conch_versions");

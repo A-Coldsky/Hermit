@@ -46,6 +46,8 @@ class MigrationHistoryTest {
                 "1200d2150402ed1c75da0d5719725370fda587839325a27c6db3c5afd6a0b285");
         MERGED.put("V13__conch_icons.sql",
                 "b5d2f9899f38acf81db29b242fc60ba18eeeefac4d58e1b00b9672a555471c42");
+        MERGED.put("V14__conch_owners_and_readmes.sql",
+                "d08bb28df140d5ee44073a16f6224f0b290b5396c8c1af5d27b6fc290825cffd");
     }
 
     @Test
@@ -64,7 +66,8 @@ class MigrationHistoryTest {
      * V10 给规则包版本加的 auth_use 在已有的版本行上是 NULL（不引用授权器）；
      * V11 新增的站点设置表从空开始，不影响存量数据，未写入记录时回退到启动配置；
      * V12 新增的独立拉取实例表与故障报告表从空开始，不影响已有拉取次数与 Tide 上报数据；
-     * V13 新增的规则包图标表从空开始、审批表图标列为可空 NULL，不影响存量数据。
+     * V13 新增的规则包图标表从空开始、审批表图标列为可空 NULL，不影响存量数据；
+     * V14 新增的规则包负责人表与人工说明表从空开始（存量包暂不回填负责人）、审批表说明列为可空 NULL，不影响存量数据。
      */
     @Test
     void productionDatabaseWithRowsUpgrades() throws Exception {
@@ -108,10 +111,11 @@ class MigrationHistoryTest {
                 assertThat(notices.getInt(1)).isZero();
             }
             try (ResultSet submissions = statement.executeQuery(
-                    "SELECT COUNT(*), COUNT(icon_sha256) FROM hermit_conch_submissions")) {
+                    "SELECT COUNT(*), COUNT(icon_sha256), COUNT(readme_sha256) FROM hermit_conch_submissions")) {
                 submissions.next();
                 assertThat(submissions.getInt(1)).isZero();
                 assertThat(submissions.getInt(2)).isZero();
+                assertThat(submissions.getInt(3)).isZero();
             }
             try (ResultSet siteSettings = statement.executeQuery("SELECT COUNT(*) FROM hermit_site_settings")) {
                 siteSettings.next();
@@ -128,6 +132,14 @@ class MigrationHistoryTest {
             try (ResultSet conchIcons = statement.executeQuery("SELECT COUNT(*) FROM hermit_conch_icons")) {
                 conchIcons.next();
                 assertThat(conchIcons.getInt(1)).isZero();
+            }
+            try (ResultSet conchOwners = statement.executeQuery("SELECT COUNT(*) FROM hermit_conch_owners")) {
+                conchOwners.next();
+                assertThat(conchOwners.getInt(1)).isZero();
+            }
+            try (ResultSet conchReadmes = statement.executeQuery("SELECT COUNT(*) FROM hermit_conch_readmes")) {
+                conchReadmes.next();
+                assertThat(conchReadmes.getInt(1)).isZero();
             }
         }
         assertThat(flyway(url, null).validateWithResult().validationSuccessful).isTrue();

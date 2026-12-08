@@ -37,6 +37,9 @@ public class ConchCatalogService {
     private final IssueReportRepository issueReports;
     private final ConchIconRepository iconRepository;
     private final ConchIconService iconService;
+    private final ConchOwnerRepository ownerRepository;
+    private final ConchReadmeRepository readmeRepository;
+    private final ConchReadmeService readmeService;
     private final ConchStorage storage;
     private final ObjectMapper objectMapper;
     private final Clock clock;
@@ -47,6 +50,9 @@ public class ConchCatalogService {
             IssueReportRepository issueReports,
             ConchIconRepository iconRepository,
             ConchIconService iconService,
+            ConchOwnerRepository ownerRepository,
+            ConchReadmeRepository readmeRepository,
+            ConchReadmeService readmeService,
             ConchStorage storage,
             ObjectMapper objectMapper,
             Clock clock) {
@@ -55,6 +61,9 @@ public class ConchCatalogService {
         this.issueReports = issueReports;
         this.iconRepository = iconRepository;
         this.iconService = iconService;
+        this.ownerRepository = ownerRepository;
+        this.readmeRepository = readmeRepository;
+        this.readmeService = readmeService;
         this.storage = storage;
         this.objectMapper = objectMapper;
         this.clock = clock;
@@ -66,6 +75,8 @@ public class ConchCatalogService {
         Map<String, Long> pullInstances = repository.pullInstanceCounts();
         Map<String, Long> openIssues = issueReports.openCountsByConch();
         Map<String, String> icons = iconRepository.allHashes();
+        Map<String, String> owners = ownerRepository.allOwners();
+        Map<String, String> readmes = readmeRepository.allHashes();
         Map<String, ConchRepository.CallStats7d> callStats = repository.callStatsSince(clock.instant().minus(METRICS_WINDOW));
         List<ConchSummary> summaries = new ArrayList<>();
         for (List<VersionRow> rows : grouped.values()) {
@@ -79,13 +90,15 @@ public class ConchCatalogService {
             boolean disabled = flag != null && flag.disabled();
             McpPackageView.Projection mcp = McpPackageView.of(doc);
             ConchRepository.CallStats7d stats = callStats.getOrDefault(doc.conch(), ConchRepository.CallStats7d.ZERO);
+            String registeredOwner = owners.get(doc.conch());
             summaries.add(new ConchSummary(
                     doc.conch(),
                     current == null ? null : current.version(),
                     current != null,
                     doc.title(),
                     doc.description(),
-                    doc.owner(),
+                    ConchOwnerService.effectiveOwner(registeredOwner, doc.owner()),
+                    registeredOwner != null && !registeredOwner.isBlank(),
                     doc.tags(),
                     doc.actions().size(),
                     latestPublishedAt(rows),
@@ -103,7 +116,8 @@ public class ConchCatalogService {
                     mcp.snapshot(),
                     mcp.tools(),
                     AuthDependencies.authUse(doc),
-                    icons.get(doc.conch())));
+                    icons.get(doc.conch()),
+                    readmes.get(doc.conch())));
         }
         summaries.sort(Comparator.comparing(ConchSummary::conch));
         return summaries;
@@ -117,12 +131,16 @@ public class ConchCatalogService {
         List<VersionRow> rows = visibleRows(conch, includeUnpublished);
         VersionRow current = singleCurrent(rows);
         VersionRow source = current != null ? current : highest(rows);
+        ConchDoc doc = readDoc(source);
         ConchRepository.CallStats7d stats = repository.callStatsSince(
                 source.conch(), clock.instant().minus(METRICS_WINDOW));
         String iconSha256 = iconRepository.find(source.conch()).map(ConchIconRow::sha256).orElse(null);
         boolean canEditIcon = iconService.canEditIcon(source.conch(), actor, includeUnpublished);
+        String registeredOwner = ownerRepository.find(source.conch()).map(ConchOwnerRow::ownerUsername).orElse(null);
+        String readmeSha256 = readmeRepository.find(source.conch()).map(ConchReadmeRow::sha256).orElse(null);
+        boolean canEditReadme = readmeService.canEditReadme(source.conch(), actor, includeUnpublished);
         return ConchDetail.from(
-                readDoc(source),
+                doc,
                 availability.find(source.conch()),
                 pullTotal(rows),
                 repository.pullInstanceCount(source.conch()),
@@ -130,8 +148,12 @@ public class ConchCatalogService {
                 stats.calls(),
                 stats.failures(),
                 current != null,
+                ConchOwnerService.effectiveOwner(registeredOwner, doc.owner()),
+                registeredOwner != null && !registeredOwner.isBlank(),
                 iconSha256,
-                canEditIcon);
+                canEditIcon,
+                readmeSha256,
+                canEditReadme);
     }
 
     public List<ConchVersionItem> versions(String conch, boolean includeUnpublished) {

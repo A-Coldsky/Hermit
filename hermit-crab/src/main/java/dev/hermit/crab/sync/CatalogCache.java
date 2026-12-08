@@ -38,6 +38,12 @@ final class CatalogCache {
                 if (entry.iconSha256() != null) {
                     node.put("iconSha256", entry.iconSha256());
                 }
+                if (entry.owner() != null) {
+                    node.put("owner", entry.owner());
+                }
+                if (entry.readmeSha256() != null) {
+                    node.put("readmeSha256", entry.readmeSha256());
+                }
                 if (entry.requiredCredentialsKnown()) {
                     ArrayNode names = node.putArray("requiredCredentials");
                     for (String name : entry.requiredCredentials()) {
@@ -81,7 +87,9 @@ final class CatalogCache {
                         known,
                         textOrNull(node, "driver"),
                         textOrNull(node, "authUse"),
-                        textOrNull(node, "iconSha256")));
+                        textOrNull(node, "iconSha256"),
+                        textOrNull(node, "owner"),
+                        textOrNull(node, "readmeSha256")));
             }
             return Optional.of(List.copyOf(entries));
         } catch (Exception ex) {

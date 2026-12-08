@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { Refresh } from '@element-plus/icons-vue'
+import { Document, Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import PageHeader from '@shared/components/PageHeader.vue'
 import ConchAvatar from '@shared/components/ConchAvatar.vue'
 import HermitDuet from '@shared/components/HermitDuet.vue'
 import KindBadge from '@shared/components/KindBadge.vue'
+import MarkdownView from '@shared/components/MarkdownView.vue'
 import TimeText from '@shared/components/TimeText.vue'
 import { crabCatalogIconPath as catalogIconPath } from '@shared/conch-icon'
 import { notifyError } from '@shared/format'
@@ -32,6 +33,47 @@ const installing = ref<string | null>(null)
 const catalog = ref<Catalog | null>(null)
 /** 同步标为需要修复、但目录还没有 repairRequired 的包（例如指针丢失）。 */
 const repairs = ref(new Map<string, string | null>())
+
+const readmeDrawer = reactive({
+  open: false,
+  loading: false,
+  failed: false,
+  row: null as CatalogConch | null,
+  markdown: '',
+})
+let readmeSeq = 0
+
+async function openReadme(row: CatalogConch) {
+  const seq = ++readmeSeq
+  readmeDrawer.row = row
+  readmeDrawer.markdown = ''
+  readmeDrawer.failed = false
+  readmeDrawer.loading = true
+  readmeDrawer.open = true
+  try {
+    const res = await api.catalogReadme(row.conch)
+    if (seq !== readmeSeq) return
+    readmeDrawer.markdown = res.markdown ?? ''
+  } catch (error) {
+    if (seq !== readmeSeq) return
+    readmeDrawer.failed = true
+    notifyError(error)
+  } finally {
+    if (seq === readmeSeq) {
+      readmeDrawer.loading = false
+    }
+  }
+}
+
+async function subscribeFromDrawer() {
+  const target = readmeDrawer.row
+  if (!target) return
+  await subscribe(target)
+  const latest = all.value.find((r) => r.conch === target.conch)
+  if (latest) {
+    readmeDrawer.row = latest
+  }
+}
 
 function needsRepair(row: CatalogConch): boolean {
   if (row.ruleDisabled) return false
@@ -307,7 +349,10 @@ watch(reefConnectedSeq, () => {
               />
               <div class="text">
                 <strong>{{ row.title || row.conch }} <KindBadge :kind="row.driver" /></strong>
-                <span class="mono hm-muted">{{ row.conch }}</span>
+                <div class="conch-subline">
+                  <span class="mono hm-muted">{{ row.conch }}</span>
+                  <span v-if="row.owner" class="hm-muted owner-badge" data-test="catalog-owner">· 负责人 {{ row.owner }}</span>
+                </div>
                 <span v-if="row.description" class="desc hm-muted">{{ row.description }}</span>
                 <span v-if="row.authUse" class="desc" data-test="needs-authenticator">
                   需要授权器
@@ -359,8 +404,16 @@ watch(reefConnectedSeq, () => {
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="200" align="right" :fixed="narrow ? false : 'right'">
+        <el-table-column label="操作" width="236" align="right" :fixed="narrow ? false : 'right'">
           <template #default="{ row }">
+            <el-button
+              v-if="row.readmeSha256"
+              link
+              type="info"
+              :icon="Document"
+              data-test="catalog-readme-btn"
+              @click="openReadme(row)"
+            >使用说明</el-button>
             <el-button v-if="row.installed && !needsRepair(row)" link type="primary" @click="open(row)">管理</el-button>
             <el-button v-if="needsRepair(row)" link type="warning" :loading="busy === row.conch" data-test="repair" @click="repair(row)">修复</el-button>
             <el-button v-else-if="row.updateAvailable" link type="primary" :loading="busy === row.conch" @click="update(row)">更新</el-button>
@@ -370,10 +423,118 @@ watch(reefConnectedSeq, () => {
         </el-table-column>
       </el-table>
     </div>
+
+    <el-drawer
+      v-model="readmeDrawer.open"
+      :title="readmeDrawer.row ? `${readmeDrawer.row.title || readmeDrawer.row.conch} · 使用说明` : '使用说明'"
+      size="min(640px, 94vw)"
+      destroy-on-close
+      data-test="catalog-readme-drawer"
+    >
+      <div v-if="readmeDrawer.row" v-loading="readmeDrawer.loading" class="readme-drawer-body">
+        <div class="readme-drawer-header">
+          <ConchAvatar
+            :name="readmeDrawer.row.conch"
+            :title="readmeDrawer.row.title"
+            :size="40"
+            :icon-path="catalogIconPath(readmeDrawer.row.conch)"
+            :icon-hash="readmeDrawer.row.iconSha256"
+          />
+          <div class="readme-drawer-meta">
+            <div class="readme-drawer-title">
+              <strong>{{ readmeDrawer.row.title || readmeDrawer.row.conch }}</strong>
+              <KindBadge :kind="readmeDrawer.row.driver" />
+            </div>
+            <div class="hm-muted small">
+              <span class="mono">{{ readmeDrawer.row.conch }}</span>
+              <span v-if="readmeDrawer.row.version" class="mono"> · v{{ readmeDrawer.row.version }}</span>
+              <span v-if="readmeDrawer.row.owner"> · 负责人 {{ readmeDrawer.row.owner }}</span>
+            </div>
+          </div>
+          <el-button
+            v-if="readmeDrawer.row.subscribed && readmeDrawer.row.installed && !needsRepair(readmeDrawer.row)"
+            size="small"
+            plain
+            type="primary"
+            @click="open(readmeDrawer.row)"
+          >去管理</el-button>
+          <el-button
+            v-else-if="!readmeDrawer.row.subscribed"
+            size="small"
+            type="primary"
+            :disabled="Boolean(readmeDrawer.row.otherReefConflict)"
+            :loading="busy === readmeDrawer.row.conch"
+            data-test="catalog-readme-subscribe"
+            @click="subscribeFromDrawer"
+          >订阅</el-button>
+        </div>
+
+        <el-alert
+          type="info"
+          :closable="false"
+          show-icon
+          class="readme-drawer-note"
+          title="以下说明由规则负责人面向订阅者编写，仅用于人工阅读参考，不会注入 MCP 或 Agent 上下文。"
+        />
+
+        <el-alert
+          v-if="readmeDrawer.failed"
+          type="error"
+          :closable="false"
+          show-icon
+          title="读取使用说明失败，请稍后重试"
+        />
+        <MarkdownView v-else :markdown="readmeDrawer.markdown" empty-text="暂无使用说明" />
+      </div>
+    </el-drawer>
   </div>
 </template>
 
 <style scoped>
+.conch-subline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.owner-badge {
+  font-size: 12px;
+}
+
+.readme-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.readme-drawer-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--hm-border);
+}
+
+.readme-drawer-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.readme-drawer-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.readme-drawer-note {
+  margin-bottom: 2px;
+}
+
+.small {
+  font-size: 12px;
+}
+
 .load-failed {
   margin-bottom: 12px;
 }

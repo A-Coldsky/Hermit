@@ -66,12 +66,18 @@ public class AgentSubmissionController {
         if (body.icon() != null && !body.icon().isBlank()) {
             iconBytes = ConchIconService.decodeBase64(body.icon()).bytes();
         }
-        return ApiResponse.ok(submissions.submit(owner, yamlBytes, body.note(), iconBytes), TraceIds.current(request));
+        return ApiResponse.ok(
+                submissions.submit(owner, yamlBytes, body.note(), iconBytes, body.readme()),
+                TraceIds.current(request));
     }
 
-    public record SubmitRequest(String yaml, String note, String icon) {
+    public record SubmitRequest(String yaml, String note, String icon, String readme) {
         public SubmitRequest(String yaml, String note) {
-            this(yaml, note, null);
+            this(yaml, note, null, null);
+        }
+
+        public SubmitRequest(String yaml, String note, String icon) {
+            this(yaml, note, icon, null);
         }
     }
 }

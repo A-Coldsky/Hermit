@@ -43,7 +43,11 @@ public final class InputPreparer {
             }
             Object current = values.get(entry.getKey());
             if (current instanceof String text) {
-                values.put(entry.getKey(), coerce(entry.getKey(), entry.getValue().type(), text));
+                try {
+                    values.put(entry.getKey(), coerce(entry.getKey(), entry.getValue().type(), text));
+                } catch (InvalidInput ex) {
+                    throw new InvalidInput(ex.getMessage() + "。" + accepted(action.inputJsonSchema()));
+                }
             }
         }
         for (Map.Entry<String, ParamSpec> entry : action.input().entrySet()) {

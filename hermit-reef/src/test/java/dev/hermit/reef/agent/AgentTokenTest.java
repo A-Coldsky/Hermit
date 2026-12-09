@@ -9,6 +9,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.hermit.common.pkg.CrabLease;
+import dev.hermit.reef.conch.SigningKeyStore;
 import dev.hermit.reef.config.ReefProperties;
 import dev.hermit.reef.security.AgentAccessFilter;
 import dev.hermit.reef.testsupport.ReefTestConfig;
@@ -47,6 +51,12 @@ class AgentTokenTest {
 
     @Autowired
     ReefProperties properties;
+
+    @Autowired
+    SigningKeyStore signingKeys;
+
+    @Autowired
+    ObjectMapper objectMapper;
 
     @Test
     void missingOrInvalidInstanceIs400BeforeTheTokenIsConsidered() throws Exception {
@@ -98,7 +108,7 @@ class AgentTokenTest {
 
     @Test
     void matchingTokenReturnsTheConfiguredVersion() throws Exception {
-        mockMvc.perform(get("/agent/version")
+        MvcResult result = mockMvc.perform(get("/agent/version")
                         .header(AgentAccessFilter.INSTANCE_HEADER, INSTANCE.toUpperCase(Locale.ROOT))
                         .header(AgentAccessFilter.TOKEN_HEADER, TOKEN)
                         .header("X-Trace-Id", "trace-agent-ok"))
@@ -107,7 +117,21 @@ class AgentTokenTest {
                 .andExpect(jsonPath("$.error").value(nullValue()))
                 .andExpect(jsonPath("$.traceId").value("trace-agent-ok"))
                 .andExpect(jsonPath("$.data.latestVersion").value("1.2.3"))
-                .andExpect(jsonPath("$.data.downloadUrl").value("https://example.invalid/crab.jar"));
+                .andExpect(jsonPath("$.data.downloadUrl").value("https://example.invalid/crab.jar"))
+                .andExpect(jsonPath("$.data.minRequiredVersion").value(nullValue()))
+                .andExpect(jsonPath("$.data.offlineGraceHours").value(8))
+                .andExpect(jsonPath("$.data.serverTime").isString())
+                .andExpect(jsonPath("$.data.leaseSignature").isString())
+                .andReturn();
+
+        JsonNode data = objectMapper.readTree(result.getResponse().getContentAsString()).get("data");
+        CrabLease lease = CrabLease.fromJson(data.get("lease"));
+        assertThat(lease.instanceId()).isEqualTo(INSTANCE);
+        assertThat(lease.offlineGraceHours()).isEqualTo(8);
+        assertThat(lease.latestCrabVersion()).isEqualTo("1.2.3");
+        assertThat(lease.minCrabVersion()).isNull();
+        assertThat(lease.expiresAt()).isEqualTo(lease.issuedAt().plusSeconds(8L * 3600L));
+        assertThat(lease.verifyBase64(data.get("leaseSignature").asText(), signingKeys.publicKey())).isTrue();
     }
 
     @Test

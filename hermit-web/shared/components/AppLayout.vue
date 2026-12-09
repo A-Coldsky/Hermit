@@ -136,6 +136,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           <el-icon :size="17"><Sunny v-if="colorMode === 'dark'" /><Moon v-else /></el-icon>
         </button>
       </header>
+      <div class="banner-slot"><slot name="banner" /></div>
       <main class="content">
         <RouterView v-slot="{ Component: view, route: current }">
           <Transition name="hm-page" mode="out-in">
@@ -347,6 +348,16 @@ nav {
 
 .spacer {
   flex: 1;
+}
+
+.banner-slot {
+  padding: 12px 28px 0;
+  max-width: 1480px;
+  width: 100%;
+}
+
+.banner-slot:empty {
+  display: none;
 }
 
 .content {

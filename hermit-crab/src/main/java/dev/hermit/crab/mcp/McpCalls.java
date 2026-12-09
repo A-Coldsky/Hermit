@@ -176,6 +176,11 @@ final class McpCalls {
         if (name.isBlank()) {
             return fail(attempt, "INVALID_INPUT", "name is required");
         }
+        try {
+            runtime.requireUnlocked();
+        } catch (dev.hermit.crab.runtime.ClientLockedException ex) {
+            return fail(attempt, McpErrors.CLIENT_LOCKED, ex.getMessage());
+        }
         Map<String, Object> arguments = request.arguments() == null ? Map.of() : request.arguments();
         if (attempt.directory()) {
             return directory(principal, session, headerAccount, name, arguments, localCaller, attempt);

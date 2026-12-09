@@ -51,6 +51,7 @@ public final class ConchAdmin {
     private volatile Function<String, Optional<ConchDoc>> stagedDeclarations = name -> Optional.empty();
     private volatile Function<String, Origin> originFallback = name -> null;
     private volatile java.util.function.Predicate<String> authenticatorCheck = name -> false;
+    private volatile Runnable clientLockCheck = () -> {};
 
     public ConchAdmin(
             DataSource dataSource,
@@ -88,6 +89,10 @@ public final class ConchAdmin {
         this.registry = registry;
         this.disabledConches = disabledConches == null ? DisabledConches.none() : disabledConches;
         this.clock = clock == null ? Clock.systemUTC() : clock;
+    }
+
+    public void bindLockCheck(Runnable check) {
+        this.clientLockCheck = check == null ? () -> {} : check;
     }
 
     /**
@@ -318,6 +323,7 @@ public final class ConchAdmin {
     public static final String MCP_NO_TEST_LOGIN = "MCP 规则包没有登录步骤，请通过「连接上游」或「刷新工具列表」验证。";
 
     public ExecutionResult testLogin(Origin source, ConchDoc doc, String account, String traceId, String actor) {
+        clientLockCheck.run();
         if ("mcp".equals(doc.driver())) {
             return failed(doc, traceId, MCP_NO_TEST_LOGIN);
         }
@@ -426,6 +432,7 @@ public final class ConchAdmin {
             String traceId,
             Function<ExecutionRequest, ExecutionResult> call
     ) {
+        clientLockCheck.run();
         Account resolved = requireAccount(source, doc.conch(), account);
         Map<String, String> stored = config.all(source, doc.conch());
         List<String> missingConfig = DeclaredSettings.missingConfig(doc, stored);

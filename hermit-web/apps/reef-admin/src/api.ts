@@ -39,6 +39,8 @@ export interface SiteMeta {
 export interface SiteSettings {
   author: string | null
   latestCrabVersion: string | null
+  minCrabVersion?: string | null
+  offlineGraceHours?: number | null
 }
 
 export interface ValidationIssue {

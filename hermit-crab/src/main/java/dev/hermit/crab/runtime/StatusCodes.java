@@ -15,6 +15,7 @@ public final class StatusCodes {
             case TIMEOUT -> 504;
             case UPSTREAM_ERROR -> 502;
             case AUTH_FAILED, SESSION_EXPIRED, RULE_MISMATCH -> 422;
+            case CLIENT_LOCKED -> 423;
             case INTERNAL -> 500;
         };
     }

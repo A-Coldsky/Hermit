@@ -214,6 +214,9 @@ public final class ReefProfileStore {
                 if (existsReference(connection, "SELECT 1 FROM official_conch_sources WHERE public_key_fp = ?", fp)) {
                     continue;
                 }
+                if (existsReference(connection, "SELECT 1 FROM client_lease WHERE reef_key_fp = ?", fp)) {
+                    continue;
+                }
                 try (PreparedStatement delete = connection.prepareStatement(
                         "DELETE FROM reef_keys WHERE fingerprint = ?")) {
                     delete.setString(1, fp);

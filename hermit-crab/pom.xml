@@ -141,6 +141,7 @@
                   <mainClass>dev.hermit.crab.CrabMain</mainClass>
                   <manifestEntries>
                     <Multi-Release>true</Multi-Release>
+                    <Hermit-Managed-Mode>${hermit.crab.managed}</Hermit-Managed-Mode>
                   </manifestEntries>
                 </transformer>
                 <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer" />

@@ -1,5 +1,6 @@
 package dev.hermit.reef.config;
 
+import dev.hermit.common.pkg.CrabLease;
 import dev.hermit.common.version.SemVer;
 import jakarta.annotation.PostConstruct;
 import java.nio.file.Path;
@@ -17,6 +18,8 @@ public class ReefProperties {
     private String agentToken = "";
     private Duration jwtTtl = Duration.ofHours(8);
     private String latestCrabVersion = "";
+    private String minCrabVersion = "";
+    private int offlineGraceHours = CrabLease.DEFAULT_OFFLINE_GRACE_HOURS;
     private String crabDownloadUrl = "";
     private String crabJarFile = "";
     private String author = "";
@@ -37,12 +40,29 @@ public class ReefProperties {
         if (retentionCron == null || retentionCron.isBlank() || !CronExpression.isValidExpression(retentionCron)) {
             throw new IllegalStateException("hermit.reef.retention-cron must be a valid cron expression");
         }
+        SemVer parsedLatest = null;
         if (latestCrabVersion != null && !latestCrabVersion.isBlank()) {
             try {
-                SemVer.parse(latestCrabVersion);
+                parsedLatest = SemVer.parse(latestCrabVersion);
             } catch (IllegalArgumentException ex) {
                 throw new IllegalStateException("hermit.reef.latest-crab-version must be a semver");
             }
+        }
+        SemVer parsedMin = null;
+        if (minCrabVersion != null && !minCrabVersion.isBlank()) {
+            try {
+                parsedMin = SemVer.parse(minCrabVersion);
+            } catch (IllegalArgumentException ex) {
+                throw new IllegalStateException("hermit.reef.min-crab-version must be a semver");
+            }
+        }
+        if (parsedMin != null && parsedLatest != null && parsedMin.compareTo(parsedLatest) > 0) {
+            throw new IllegalStateException("hermit.reef.min-crab-version must not exceed latest-crab-version");
+        }
+        if (offlineGraceHours < CrabLease.MIN_OFFLINE_GRACE_HOURS
+                || offlineGraceHours > CrabLease.MAX_OFFLINE_GRACE_HOURS) {
+            throw new IllegalStateException("hermit.reef.offline-grace-hours must be between "
+                    + CrabLease.MIN_OFFLINE_GRACE_HOURS + " and " + CrabLease.MAX_OFFLINE_GRACE_HOURS);
         }
         if (author != null && !author.isBlank()) {
             String trimmed = author.trim();
@@ -65,6 +85,10 @@ public class ReefProperties {
 
     public String latestCrabVersionOrNull() {
         return latestCrabVersion == null || latestCrabVersion.isBlank() ? null : latestCrabVersion.trim();
+    }
+
+    public String minCrabVersionOrNull() {
+        return minCrabVersion == null || minCrabVersion.isBlank() ? null : minCrabVersion.trim();
     }
 
     public String crabJarFileOrNull() {
@@ -117,6 +141,22 @@ public class ReefProperties {
 
     public void setLatestCrabVersion(String latestCrabVersion) {
         this.latestCrabVersion = latestCrabVersion;
+    }
+
+    public String getMinCrabVersion() {
+        return minCrabVersion;
+    }
+
+    public void setMinCrabVersion(String minCrabVersion) {
+        this.minCrabVersion = minCrabVersion;
+    }
+
+    public int getOfflineGraceHours() {
+        return offlineGraceHours;
+    }
+
+    public void setOfflineGraceHours(int offlineGraceHours) {
+        this.offlineGraceHours = offlineGraceHours;
     }
 
     public String getCrabDownloadUrl() {

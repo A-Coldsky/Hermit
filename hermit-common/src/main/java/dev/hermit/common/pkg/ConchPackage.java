@@ -148,25 +148,11 @@ public final class ConchPackage {
     }
 
     private static byte[] sign(byte[] manifest, PrivateKey key) {
-        try {
-            Signature signature = Signature.getInstance("Ed25519");
-            signature.initSign(key);
-            signature.update(manifest);
-            return signature.sign();
-        } catch (GeneralSecurityException ex) {
-            throw new IllegalArgumentException("无法用 Ed25519 私钥签名", ex);
-        }
+        return Ed25519Keys.sign(manifest, key);
     }
 
     private static boolean verify(byte[] manifest, byte[] signature, PublicKey key) {
-        try {
-            Signature verifier = Signature.getInstance("Ed25519");
-            verifier.initVerify(key);
-            verifier.update(manifest);
-            return verifier.verify(signature);
-        } catch (GeneralSecurityException ex) {
-            return false;
-        }
+        return Ed25519Keys.verify(manifest, signature, key);
     }
 
     private static byte[] zip(Map<String, byte[]> entries) {

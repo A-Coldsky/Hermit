@@ -119,6 +119,8 @@ public final class LocalConches {
     };
     private volatile java.util.function.BiConsumer<String, String> onDeleted = (name, actor) -> {
     };
+    private volatile Runnable clientLockCheck = () -> {
+    };
     private volatile Predicate<String> boundToIdentity = conch -> false;
     private volatile Predicate<String> boundToOfficialAuth = conch -> false;
     private volatile Predicate<String> boundToAnyAuth = conch -> false;
@@ -227,6 +229,11 @@ public final class LocalConches {
                 || authUnbindCheck.wouldUnbind(conch, before, after);
     }
 
+    public void bindLockCheck(Runnable check) {
+        this.clientLockCheck = check == null ? () -> {
+        } : check;
+    }
+
     /** 测试用：第一次清会话返回之后、写文件之前。 */
     void widenedGap(Runnable hook) {
         this.widenedGap = hook == null ? () -> {
@@ -251,6 +258,7 @@ public final class LocalConches {
      * 空字符串表示当时没有文件。
      */
     public ImportResult importBytes(byte[] raw, String actor, boolean replace, ReplaceOptions options) {
+        clientLockCheck.run();
         String checked = actor(actor);
         requireRaw(raw);
         ReplaceOptions opts = options == null ? ReplaceOptions.none() : options;
@@ -270,6 +278,7 @@ public final class LocalConches {
             ReplaceOptions options,
             boolean remember
     ) {
+        clientLockCheck.run();
         String checked = actor(actor);
         requireRaw(raw);
         ReplaceOptions opts = options == null ? ReplaceOptions.none() : options;
@@ -398,6 +407,7 @@ public final class LocalConches {
      * 判断、写入和记授权都在同一把锁里。
      */
     public ImportResult confirmPending(String conch, String sha256, String actor, boolean remember) {
+        clientLockCheck.run();
         String checked = actor(actor);
         if (remember && !Actors.CONSOLE.equals(checked)) {
             throw LocalConchException.forbidden(LocalConchException.GRANT_CONSOLE_ONLY);
@@ -553,6 +563,7 @@ public final class LocalConches {
      * 用一份历史替换当前文件。当前文件会先备份。包已经不在时，这是一次带回退审计的导入。
      */
     public ImportResult restore(String conch, String id, String actor) {
+        clientLockCheck.run();
         String checked = actor(actor);
         synchronized (lock) {
             byte[] raw = readHistory(conch, id);
@@ -567,6 +578,7 @@ public final class LocalConches {
     }
 
     public List<FileResult> reload(String actor) {
+        clientLockCheck.run();
         String checked = actor(actor);
         ArrayList<String> deleted = new ArrayList<>();
         List<FileResult> results;

@@ -2,6 +2,7 @@ package dev.hermit.reef.admin;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.hermit.common.pkg.CrabLease;
 import dev.hermit.common.version.SemVer;
 import dev.hermit.reef.audit.AuditAction;
 import dev.hermit.reef.audit.AuditService;
@@ -20,7 +21,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Reef 站点与升级提示设置。数据库记录优先于启动配置（{@code hermit.reef.author}、
- * {@code hermit.reef.latest-crab-version}）：未写入记录时回退到启动配置；管理员在页面保存空白值会写入空串，显式关闭该项展示或提示。
+ * {@code hermit.reef.latest-crab-version}、{@code hermit.reef.min-crab-version}、
+ * {@code hermit.reef.offline-grace-hours}）：未写入记录时回退到启动配置；管理员在页面保存空白值会写入空串，显式关闭该项展示或提示。
  * 保存时只写改过的那一项，没改的继续跟随启动配置。
  */
 @Service
@@ -28,6 +30,8 @@ public class SiteSettingsService {
 
     static final String KEY_AUTHOR = "author";
     static final String KEY_LATEST_CRAB_VERSION = "latest_crab_version";
+    static final String KEY_MIN_CRAB_VERSION = "min_crab_version";
+    static final String KEY_OFFLINE_GRACE_HOURS = "offline_grace_hours";
     static final int MAX_VERSION_LENGTH = 64;
 
     private final JdbcTemplate jdbc;
@@ -57,34 +61,100 @@ public class SiteSettingsService {
         return readOrFallback(KEY_LATEST_CRAB_VERSION, properties.latestCrabVersionOrNull());
     }
 
+    public String currentMinCrabVersion() {
+        return readOrFallback(KEY_MIN_CRAB_VERSION, properties.minCrabVersionOrNull());
+    }
+
+    public int currentOfflineGraceHours() {
+        String stored = readOrFallback(KEY_OFFLINE_GRACE_HOURS, null);
+        if (stored != null) {
+            try {
+                int parsed = Integer.parseInt(stored);
+                if (parsed >= CrabLease.MIN_OFFLINE_GRACE_HOURS && parsed <= CrabLease.MAX_OFFLINE_GRACE_HOURS) {
+                    return parsed;
+                }
+            } catch (NumberFormatException ignored) {
+                // 回退启动配置
+            }
+        }
+        return properties.getOfflineGraceHours();
+    }
+
     public SiteSettingsResponse currentSettings() {
-        return new SiteSettingsResponse(currentAuthor(), currentLatestCrabVersion());
+        return new SiteSettingsResponse(
+                currentAuthor(),
+                currentLatestCrabVersion(),
+                currentMinCrabVersion(),
+                currentOfflineGraceHours());
     }
 
     @Transactional
     public SiteSettingsResponse updateSettings(SiteSettingsRequest request, String actor) {
+        return updateSettings(request, true, request != null && request.offlineGraceHours() != null, actor);
+    }
+
+    @Transactional
+    public SiteSettingsResponse updateSettings(
+            SiteSettingsRequest request,
+            boolean minCrabVersionPresent,
+            boolean offlineGraceHoursPresent,
+            String actor) {
         if (request == null) {
             throw new ApiException(400, ReefErrorCode.INVALID_INPUT, "输入无效");
         }
         String normalizedAuthor = normalizeAuthor(request.author());
-        String normalizedVersion = normalizeLatestCrabVersion(request.latestCrabVersion());
+        String normalizedLatest = normalizeCrabVersion(request.latestCrabVersion());
+        String currentMin = currentMinCrabVersion();
+        String normalizedMin = minCrabVersionPresent
+                ? normalizeCrabVersion(request.minCrabVersion())
+                : orEmpty(currentMin);
+        int currentGrace = currentOfflineGraceHours();
+        int effectiveGrace;
+        boolean resetGraceToConfigDefault = false;
+        if (!offlineGraceHoursPresent) {
+            effectiveGrace = currentGrace;
+        } else if (request.offlineGraceHours() == null) {
+            resetGraceToConfigDefault = true;
+            effectiveGrace = properties.getOfflineGraceHours();
+        } else {
+            effectiveGrace = validateOfflineGraceHours(request.offlineGraceHours());
+        }
+
+        if (!normalizedMin.isEmpty() && !normalizedLatest.isEmpty()
+                && SemVer.parse(normalizedMin).compareTo(SemVer.parse(normalizedLatest)) > 0) {
+            throw new ApiException(
+                    400,
+                    ReefErrorCode.INVALID_INPUT,
+                    "最低要求 Crab 版本不能高于推荐版本");
+        }
 
         Timestamp now = Timestamp.from(clock.instant());
-        // 两项各存各的：提交的值和现在生效的值一样就不写库，没改的那一项继续跟随启动配置。
+        // 各项各存各的：提交的值和现在生效的值一样就不写库，没改的那一项继续跟随启动配置。
         if (!normalizedAuthor.equals(orEmpty(currentAuthor()))) {
             upsert(KEY_AUTHOR, normalizedAuthor, actor, now);
         }
-        if (!normalizedVersion.equals(orEmpty(currentLatestCrabVersion()))) {
-            upsert(KEY_LATEST_CRAB_VERSION, normalizedVersion, actor, now);
+        if (!normalizedLatest.equals(orEmpty(currentLatestCrabVersion()))) {
+            upsert(KEY_LATEST_CRAB_VERSION, normalizedLatest, actor, now);
+        }
+        if (minCrabVersionPresent && !normalizedMin.equals(orEmpty(currentMin))) {
+            upsert(KEY_MIN_CRAB_VERSION, normalizedMin, actor, now);
+        }
+        if (resetGraceToConfigDefault) {
+            jdbc.update("DELETE FROM hermit_site_settings WHERE setting_key = ?", KEY_OFFLINE_GRACE_HOURS);
+        } else if (offlineGraceHoursPresent && effectiveGrace != currentGrace) {
+            upsert(KEY_OFFLINE_GRACE_HOURS, Integer.toString(effectiveGrace), actor, now);
         }
 
         String effectiveAuthor = normalizedAuthor.isEmpty() ? null : normalizedAuthor;
-        String effectiveVersion = normalizedVersion.isEmpty() ? null : normalizedVersion;
+        String effectiveLatest = normalizedLatest.isEmpty() ? null : normalizedLatest;
+        String effectiveMin = normalizedMin.isEmpty() ? null : normalizedMin;
         Map<String, Object> detail = new LinkedHashMap<>();
         detail.put("author", effectiveAuthor);
-        detail.put("latestCrabVersion", effectiveVersion);
+        detail.put("latestCrabVersion", effectiveLatest);
+        detail.put("minCrabVersion", effectiveMin);
+        detail.put("offlineGraceHours", effectiveGrace);
         audit.record(actor, AuditAction.SITE_SETTINGS_UPDATED, null, null, writeJson(detail));
-        return new SiteSettingsResponse(effectiveAuthor, effectiveVersion);
+        return new SiteSettingsResponse(effectiveAuthor, effectiveLatest, effectiveMin, effectiveGrace);
     }
 
     private static String orEmpty(String value) {
@@ -120,7 +190,7 @@ public class SiteSettingsService {
         return trimmed;
     }
 
-    private static String normalizeLatestCrabVersion(String rawVersion) {
+    private static String normalizeCrabVersion(String rawVersion) {
         if (rawVersion == null || rawVersion.isBlank()) {
             return "";
         }
@@ -134,6 +204,17 @@ public class SiteSettingsService {
             throw invalidVersion();
         }
         return trimmed;
+    }
+
+    private static int validateOfflineGraceHours(int hours) {
+        if (hours < CrabLease.MIN_OFFLINE_GRACE_HOURS || hours > CrabLease.MAX_OFFLINE_GRACE_HOURS) {
+            throw new ApiException(
+                    400,
+                    ReefErrorCode.INVALID_INPUT,
+                    "离线宽限时间必须是 " + CrabLease.MIN_OFFLINE_GRACE_HOURS
+                            + " 到 " + CrabLease.MAX_OFFLINE_GRACE_HOURS + " 之间的整数（小时）");
+        }
+        return hours;
     }
 
     private static ApiException invalidVersion() {

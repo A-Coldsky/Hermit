@@ -4,11 +4,13 @@ import {
   Box,
   Check,
   Document,
+  Download,
   FolderOpened,
   House,
   Key,
   List,
   Lock,
+  Refresh,
   Setting,
   Shop,
   SwitchButton,
@@ -17,7 +19,7 @@ import {
   VideoCamera,
 } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppLayout, { type NavItem } from '@shared/components/AppLayout.vue'
 import { notifyError } from '@shared/format'
@@ -26,12 +28,14 @@ import { api } from './api'
 import PasswordDialog from './components/PasswordDialog.vue'
 import ReefGuideDialog from './components/ReefGuideDialog.vue'
 import { reefImportErrorText } from './labels'
+import { clientLeaseState, isSafeHttpLink, leaseChecking, recheckLease, refreshLease } from './lease'
 import {
   isReefGuideDismissed,
   isReefGuideSnoozed,
   notifyReefChanged,
   notifyReefConnected,
   reefActiveLabel,
+  reefConnectedSeq,
   reefConnectionCount,
   reefStatusState,
   updateReefStatus,
@@ -59,6 +63,46 @@ const reefGuideOpen = ref(false)
 const switchingReef = ref(false)
 const loggingOut = ref(false)
 let mounted = true
+let leaseTimer: ReturnType<typeof setInterval> | null = null
+
+const leaseLockedTitle = computed(() => {
+  const s = clientLeaseState.value
+  if (!s?.locked) return ''
+  switch (s.reason) {
+    case 'VERSION_TOO_LOW':
+      return `当前 Crab 版本过低（本机 v${s.currentVersion}，最低要求 v${s.minRequiredVersion ?? ''}），业务功能已停用`
+    case 'TOKEN_REVOKED':
+      return 'Reef 客户端令牌已失效，业务与开发功能已停用'
+    case 'LEASE_EXPIRED':
+      return `已超过 ${s.offlineGraceHours} 小时未连上 Reef 续期租约，业务与开发功能已停用`
+    case 'CLOCK_TAMPERED':
+      return '检测到本机系统时间异常回退，客户端已锁定'
+    default:
+      return '受控模式尚未连接 Reef 激活，业务与开发功能已停用'
+  }
+})
+
+const leaseDownloadUrl = computed(() => {
+  const url = clientLeaseState.value?.downloadUrl
+  return isSafeHttpLink(url) ? url : null
+})
+
+async function handleRecheckLease() {
+  if (leaseChecking.value) return
+  try {
+    const next = await recheckLease()
+    if (!next) return
+    if (!next.locked) {
+      ElMessage.success('客户端租约验证通过，功能已恢复')
+    } else if (next.lastCheckError) {
+      ElMessage.warning(next.lastCheckError)
+    } else if (next.message) {
+      ElMessage.warning(next.message)
+    }
+  } catch (error) {
+    notifyError(error)
+  }
+}
 
 const totalReefConnections = computed(() => reefConnectionCount(reefStatusState.value))
 /** 仅当配置了多个 Reef 连接时顶栏才开放点击切换；单 Reef 或未连接时只做静态展示。 */
@@ -145,6 +189,7 @@ async function handleTopbarReefCommand(command: string) {
       updateReefStatus(next)
       notifyReefChanged()
       void refreshPending()
+      void refreshLease()
       ElMessage.success('已断开 Reef 连接，已安装的正式规则包仍可离线调用')
     } catch (error) {
       notifyError(error)
@@ -161,6 +206,7 @@ async function handleTopbarReefCommand(command: string) {
       updateReefStatus(next)
       notifyReefConnected()
       void refreshPending()
+      void refreshLease()
       ElMessage.success('已切换到配置文件（config.yml）')
     } catch (error) {
       const friendly = error instanceof ApiError ? reefImportErrorText(error.message) : null
@@ -181,6 +227,7 @@ async function handleTopbarReefCommand(command: string) {
       updateReefStatus(next)
       notifyReefConnected()
       void refreshPending()
+      void refreshLease()
       ElMessage.success(`已切换到 ${next.activeProfileName || target.name}`)
     } catch (error) {
       const friendly = error instanceof ApiError ? reefImportErrorText(error.message) : null
@@ -192,18 +239,108 @@ async function handleTopbarReefCommand(command: string) {
   }
 }
 
+watch(reefConnectedSeq, () => {
+  void refreshLease()
+})
+
 onMounted(() => {
   void refreshPending()
   void checkReefStatus()
+  void refreshLease()
+  leaseTimer = setInterval(() => {
+    if (mounted) void refreshLease()
+  }, 60_000)
 })
 
 onUnmounted(() => {
   mounted = false
+  if (leaseTimer !== null) {
+    clearInterval(leaseTimer)
+    leaseTimer = null
+  }
 })
 </script>
 
 <template>
   <AppLayout product="Crab" mark="crab" subtitle="Hermit 本地控制台" :items="items">
+    <template #banner>
+      <el-alert
+        v-if="clientLeaseState?.locked"
+        type="error"
+        show-icon
+        :closable="false"
+        :title="leaseLockedTitle"
+        class="lease-banner"
+        data-test="lease-locked-banner"
+      >
+        <div class="lease-banner-body">
+          <div class="lease-banner-msg">{{ clientLeaseState.message }}</div>
+          <div class="lease-banner-actions">
+            <a
+              v-if="leaseDownloadUrl && clientLeaseState.reason === 'VERSION_TOO_LOW'"
+              :href="leaseDownloadUrl"
+              target="_blank"
+              rel="noopener"
+              class="lease-download-link"
+              data-test="lease-download-link"
+            >
+              <el-button type="danger" size="small" :icon="Download">前往 Reef 下载新版</el-button>
+            </a>
+            <el-button
+              size="small"
+              :icon="Refresh"
+              :loading="leaseChecking"
+              data-test="lease-recheck-btn"
+              @click="handleRecheckLease"
+            >
+              重新检查
+            </el-button>
+            <el-button
+              v-if="clientLeaseState.reason !== 'VERSION_TOO_LOW'"
+              type="primary"
+              plain
+              size="small"
+              data-test="lease-connect-reef-btn"
+              @click="router.push('/settings/reef')"
+            >
+              前往连接 Reef
+            </el-button>
+          </div>
+        </div>
+      </el-alert>
+      <el-alert
+        v-else-if="clientLeaseState?.offlineWarning"
+        type="warning"
+        show-icon
+        :closable="false"
+        title="受控模式离线宽限期提醒"
+        class="lease-banner"
+        data-test="lease-warning-banner"
+      >
+        <div class="lease-banner-body">
+          <div class="lease-banner-msg">{{ clientLeaseState.message }}</div>
+          <div class="lease-banner-actions">
+            <el-button
+              size="small"
+              :icon="Refresh"
+              :loading="leaseChecking"
+              data-test="lease-recheck-btn"
+              @click="handleRecheckLease"
+            >
+              重新检查
+            </el-button>
+            <el-button
+              size="small"
+              plain
+              data-test="lease-connect-reef-btn"
+              @click="router.push('/settings/reef')"
+            >
+              管理 Reef 连接
+            </el-button>
+          </div>
+        </div>
+      </el-alert>
+    </template>
     <template #topbar>
       <el-dropdown
         v-if="reefStatusState && showTopbarSwitcher"
@@ -331,6 +468,36 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.lease-banner {
+  border-radius: 10px;
+}
+
+.lease-banner-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.lease-banner-msg {
+  font-size: 13px;
+  line-height: 1.5;
+  flex: 1 1 320px;
+}
+
+.lease-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.lease-download-link {
+  text-decoration: none;
+}
+
 .topbar-reef {
   display: inline-flex;
   align-items: center;

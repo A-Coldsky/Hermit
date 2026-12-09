@@ -16,15 +16,27 @@ const settingsLoading = ref(false)
 const settingsLoaded = ref(false)
 const settingsLoadFailed = ref(false)
 const savingSettings = ref(false)
-const savedSettings = reactive({ author: siteMeta.author ?? '', latestCrabVersion: '' })
-const form = reactive({ author: siteMeta.author ?? '', latestCrabVersion: '' })
+const savedSettings = reactive({
+  author: siteMeta.author ?? '',
+  latestCrabVersion: '',
+  minCrabVersion: '',
+  offlineGraceHours: 8,
+})
+const form = reactive({
+  author: siteMeta.author ?? '',
+  latestCrabVersion: '',
+  minCrabVersion: '',
+  offlineGraceHours: 8,
+})
 
 const settingsDirty = computed(
   () =>
     settingsLoaded.value &&
     !settingsLoadFailed.value &&
     (form.author.trim() !== savedSettings.author ||
-      form.latestCrabVersion.trim() !== savedSettings.latestCrabVersion),
+      form.latestCrabVersion.trim() !== savedSettings.latestCrabVersion ||
+      form.minCrabVersion.trim() !== savedSettings.minCrabVersion ||
+      form.offlineGraceHours !== savedSettings.offlineGraceHours),
 )
 
 async function loadSettings() {
@@ -34,8 +46,12 @@ async function loadSettings() {
     const data = await api.siteSettings()
     savedSettings.author = data.author ?? ''
     savedSettings.latestCrabVersion = data.latestCrabVersion ?? ''
+    savedSettings.minCrabVersion = data.minCrabVersion ?? ''
+    savedSettings.offlineGraceHours = typeof data.offlineGraceHours === 'number' ? data.offlineGraceHours : 8
     form.author = savedSettings.author
     form.latestCrabVersion = savedSettings.latestCrabVersion
+    form.minCrabVersion = savedSettings.minCrabVersion
+    form.offlineGraceHours = savedSettings.offlineGraceHours
     setSiteMetaAuthor(data.author)
     settingsLoaded.value = true
     settingsLoadFailed.value = false
@@ -66,8 +82,14 @@ async function saveSettings() {
   if (!settingsLoaded.value || settingsLoadFailed.value || savingSettings.value || !settingsDirty.value) return
   const trimmedAuthor = form.author.trim()
   const trimmedVersion = form.latestCrabVersion.trim()
+  const trimmedMinVersion = form.minCrabVersion.trim()
+  const graceHours = Math.trunc(Number(form.offlineGraceHours))
   if (trimmedAuthor.length > 64) {
     ElMessage.warning('作者署名最多 64 个字符')
+    return
+  }
+  if (!Number.isInteger(graceHours) || graceHours < 1 || graceHours > 720) {
+    ElMessage.warning('离线最大宽限时间必须是 1 到 720 之间的整数（小时）')
     return
   }
   savingSettings.value = true
@@ -75,11 +97,17 @@ async function saveSettings() {
     const saved = await api.updateSiteSettings({
       author: trimmedAuthor || null,
       latestCrabVersion: trimmedVersion || null,
+      minCrabVersion: trimmedMinVersion || null,
+      offlineGraceHours: graceHours,
     })
     savedSettings.author = saved.author ?? ''
     savedSettings.latestCrabVersion = saved.latestCrabVersion ?? ''
+    savedSettings.minCrabVersion = saved.minCrabVersion ?? ''
+    savedSettings.offlineGraceHours = typeof saved.offlineGraceHours === 'number' ? saved.offlineGraceHours : graceHours
     form.author = savedSettings.author
     form.latestCrabVersion = savedSettings.latestCrabVersion
+    form.minCrabVersion = savedSettings.minCrabVersion
+    form.offlineGraceHours = savedSettings.offlineGraceHours
     setSiteMetaAuthor(saved.author)
     ElMessage.success('设置已保存')
   } catch (error) {
@@ -113,7 +141,7 @@ onMounted(load)
       :title="isAdmin ? '系统设置' : '签名公钥'"
       :description="
         isAdmin
-          ? '管理站点署名与客户端升级提示，查看用于规则包验签的 Ed25519 公钥'
+          ? '管理站点署名、客户端升级策略与受控租约宽限期，查看用于规则包验签的 Ed25519 公钥'
           : 'Reef 用 Ed25519 私钥为每个发布的规则包签名，Crab 用这把公钥验签'
       "
     >
@@ -122,7 +150,7 @@ onMounted(load)
 
     <div v-if="isAdmin" v-loading="settingsLoading" class="hm-card" data-test="site-settings-card">
       <div class="hm-card-title">
-        <span>站点与升级设置</span>
+        <span>站点与客户端管控设置</span>
       </div>
       <el-alert
         v-if="settingsLoadFailed"
@@ -167,7 +195,35 @@ onMounted(load)
             data-test="latest-version-input"
           />
           <div class="field-hint">
-            填写语义化版本号（如 <code class="mono">1.18.0</code> 或 <code class="mono">1.18.0-alpha.1</code>），客户端同步时会收到升级提醒，「下载 Crab」页也会显示推荐版本；留空并保存即关闭提示。
+            填写语义化版本号（如 <code class="mono">1.18.0</code> 或 <code class="mono">1.18.0-alpha.1</code>），高于本机版本时在 Crab 控制台提示升级，「下载 Crab」页也会显示推荐版本；留空并保存即关闭提示。
+          </div>
+        </el-form-item>
+
+        <el-form-item label="最低要求 Crab 版本（强制更新门禁）">
+          <el-input
+            v-model="form.minCrabVersion"
+            maxlength="64"
+            clearable
+            placeholder="例如：1.18.0，留空表示不强制限制"
+            class="setting-input mono"
+            data-test="min-version-input"
+          />
+          <div class="field-hint">
+            受控模式下的 Crab 若低于此版本，将自动停用业务调用与本地开发能力，并引导前往「下载 Crab」页面更新替换；若同时填写了上方最新版本，不能高于推荐版本。
+          </div>
+        </el-form-item>
+
+        <el-form-item label="离线最大宽限时间（小时）">
+          <el-input-number
+            v-model="form.offlineGraceHours"
+            :min="1"
+            :max="720"
+            :step="1"
+            :precision="0"
+            data-test="offline-grace-input"
+          />
+          <div class="field-hint">
+            受控模式下的 Crab 若超过该时长无法连上 Reef 续期签名租约（默认 8 小时，范围 1–720 小时），将自动停用业务调用与本地开发能力，重新连上 Reef 后自动恢复。
           </div>
         </el-form-item>
 

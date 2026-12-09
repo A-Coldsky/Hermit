@@ -180,6 +180,8 @@ final class ConsoleApi {
         post(app, "/console/api/reef/profiles/{id}/activate", ctx -> activateReefProfile(runtime, ctx));
         put(app, "/console/api/reef/profiles/{id}", ctx -> renameReefProfile(runtime, ctx));
         delete(app, "/console/api/reef/profiles/{id}", ctx -> deleteReefProfile(runtime, ctx));
+        get(app, "/console/api/lease", ctx -> lease(runtime, ctx));
+        post(app, "/console/api/lease/check", ctx -> checkLease(runtime, ctx));
         get(app, "/console/api/files", ctx -> files(runtime, ctx));
         post(app, "/console/api/files", ctx -> uploadFile(runtime, ctx));
         put(app, "/console/api/files/settings", ctx -> updateFileSettings(runtime, ctx));
@@ -1383,6 +1385,7 @@ final class ConsoleApi {
     }
 
     private static void oauthStart(CrabRuntime runtime, Context ctx) {
+        runtime.requireUnlocked();
         ConchRegistry.Active active = requireActiveConch(runtime, ctx);
         McpOAuth.Start start = runtime.oauth().start(
                 active.origin(),
@@ -1415,8 +1418,14 @@ final class ConsoleApi {
 
     private static void oauthCallback(CrabRuntime runtime, Context ctx) {
         McpOAuth.Callback callback;
+        int status = 400;
         try {
+            runtime.requireUnlocked();
             callback = runtime.oauth().callback(ctx.queryParam("code"), ctx.queryParam("state"), ctx.queryParam("error"));
+            status = callback.connected() ? 200 : 400;
+        } catch (dev.hermit.crab.runtime.ClientLockedException ex) {
+            callback = McpOAuth.Callback.fail(ex.getMessage());
+            status = ex.status();
         } catch (RuntimeException ex) {
             callback = McpOAuth.Callback.fail(McpOAuth.CALLBACK_FAILED);
         }
@@ -1424,7 +1433,7 @@ final class ConsoleApi {
         ctx.header("X-Content-Type-Options", "nosniff");
         GatewayResponses.writeBytes(
                 ctx,
-                callback.connected() ? 200 : 400,
+                status,
                 "text/html; charset=utf-8",
                 "no-store",
                 McpOAuth.page(callback));
@@ -1884,6 +1893,7 @@ final class ConsoleApi {
     }
 
     private static void runLocal(CrabRuntime runtime, Context ctx) throws Exception {
+        runtime.requireUnlocked();
         JsonNode body = object(ctx);
         rejectUnknownFields(body, Set.of("account", "input"));
         Optional<String> account = optionalAccount(body.get("account"));
@@ -2110,7 +2120,11 @@ final class ConsoleApi {
         if (!body.has("enabled") || !body.get("enabled").isBoolean()) {
             throw new IllegalArgumentException("enabled is required");
         }
-        GatewayResponses.writeData(ctx, debug(runtime.debug().setEnabled(body.get("enabled").booleanValue(), Actors.CONSOLE)));
+        boolean enabled = body.get("enabled").booleanValue();
+        if (enabled) {
+            runtime.requireUnlocked();
+        }
+        GatewayResponses.writeData(ctx, debug(runtime.debug().setEnabled(enabled, Actors.CONSOLE)));
     }
 
     private static Map<String, ConchCatalog.Entry> catalogByName(CrabRuntime runtime) {
@@ -2329,6 +2343,14 @@ final class ConsoleApi {
         GatewayResponses.writeData(ctx, runtime.deleteReefProfile(ctx.pathParam("id"), Actors.CONSOLE));
     }
 
+    private static void lease(CrabRuntime runtime, Context ctx) {
+        GatewayResponses.writeData(ctx, runtime.leaseStatusView());
+    }
+
+    private static void checkLease(CrabRuntime runtime, Context ctx) {
+        GatewayResponses.writeData(ctx, runtime.checkLeaseNow());
+    }
+
     private static Map<String, Object> fileSettingsView(dev.hermit.crab.files.FileStageSettings settings) {
         LinkedHashMap<String, Object> view = new LinkedHashMap<>();
         view.put("ttlSeconds", settings.ttlSeconds());
@@ -2356,6 +2378,7 @@ final class ConsoleApi {
 
     /** 请求体就是文件内容。控制台上传的文件所有 API Key 都能在调用里使用。 */
     private static void uploadFile(CrabRuntime runtime, Context ctx) throws Exception {
+        runtime.requireUnlocked();
         try {
             dev.hermit.crab.files.StagedFile file = runtime.fileStage().store(
                     ctx.req().getInputStream(), ctx.queryParam("name"), ctx.header("Content-Type"), null);
@@ -2442,6 +2465,7 @@ final class ConsoleApi {
     }
 
     private static void reportSend(CrabRuntime runtime, Context ctx) {
+        runtime.requireUnlocked();
         if (!runtime.reportsConfigured()) {
             GatewayResponses.writeError(ctx, 409, ErrorCode.NOT_CONFIGURED, REPORTS_NOT_CONFIGURED);
             return;
@@ -2499,6 +2523,8 @@ final class ConsoleApi {
         LinkedHashMap<String, Object> body = new LinkedHashMap<>();
         body.put("latestVersion", release.latestVersion());
         body.put("downloadUrl", release.downloadUrl());
+        body.put("currentVersion", dev.hermit.crab.engine.CrabVersion.CURRENT.toString());
+        body.put("updateAvailable", dev.hermit.crab.runtime.ClientLeaseGuard.isNewerVersion(release.latestVersion()));
         return body;
     }
 
@@ -2563,6 +2589,8 @@ final class ConsoleApi {
         app.addHttpHandler(type, path, ctx -> {
             try {
                 handler.handle(ctx);
+            } catch (dev.hermit.crab.runtime.ClientLockedException ex) {
+                GatewayResponses.writeError(ctx, ex.status(), ex.code(), ex.getMessage());
             } catch (RequestBodies.BodyTooLargeException ex) {
                 GatewayResponses.writeError(ctx, 400, ErrorCode.INVALID_INPUT, "request body too large");
             } catch (TrialRejected ex) {
@@ -2615,6 +2643,7 @@ final class ConsoleApi {
     }
 
     private static void importLocal(CrabRuntime runtime, Context ctx) throws Exception {
+        runtime.requireUnlocked();
         LocalConches.ImportResult result = runtime.localConches().importBytes(
                 localBody(ctx), Actors.CONSOLE, confirm(ctx));
         writeImport(runtime, ctx, result);
@@ -2658,6 +2687,7 @@ final class ConsoleApi {
     }
 
     private static void confirmPending(CrabRuntime runtime, Context ctx) throws Exception {
+        runtime.requireUnlocked();
         JsonNode body = ApiJson.tree(RequestBodies.read(ctx.req()));
         if (body == null || !body.isObject()) {
             throw new IllegalArgumentException("需要 sha256。");
@@ -2807,6 +2837,7 @@ final class ConsoleApi {
     }
 
     private static void submitLocalConch(CrabRuntime runtime, Context ctx) throws Exception {
+        runtime.requireUnlocked();
         if (apiKeyPresented(ctx)) {
             throw LocalConchException.forbidden("API Key 不能向 Reef 提交规则包审批，请在 Crab 控制台操作。");
         }
@@ -2939,6 +2970,7 @@ final class ConsoleApi {
     }
 
     private static void uploadLocalIcon(CrabRuntime runtime, Context ctx) throws Exception {
+        runtime.requireUnlocked();
         if (apiKeyPresented(ctx)) {
             throw LocalConchException.forbidden("API Key 不能修改本地规则包图标，请在 Crab 控制台操作。");
         }

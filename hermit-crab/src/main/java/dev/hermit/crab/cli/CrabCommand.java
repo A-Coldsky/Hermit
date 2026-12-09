@@ -133,6 +133,9 @@ public final class CrabCommand {
         } catch (ReefBootstrapException ex) {
             err.println(ex.getMessage());
             return 1;
+        } catch (dev.hermit.crab.runtime.ClientLockedException ex) {
+            err.println(ex.getMessage());
+            return 1;
         } catch (LocalConchException ex) {
             err.println(ex.getMessage());
             for (ValidationIssue issue : ex.errors()) {
@@ -1101,7 +1104,10 @@ public final class CrabCommand {
                 return 1;
             }
             DebugStateStore.DebugSnapshot snapshot = switch (verb) {
-                case "on" -> runtime.debug().setEnabled(true, Actors.CLI);
+                case "on" -> {
+                    runtime.requireUnlocked();
+                    yield runtime.debug().setEnabled(true, Actors.CLI);
+                }
                 case "off" -> runtime.debug().setEnabled(false, Actors.CLI);
                 default -> runtime.debug().get();
             };

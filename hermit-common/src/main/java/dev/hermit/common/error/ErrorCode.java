@@ -37,5 +37,10 @@ public enum ErrorCode {
      * 不是规则失配，不触发回滚。同一幂等键不缓存这次响应。
      */
     LOGIN_INPUT_REQUIRED,
+    /**
+     * 受控模式下客户端被锁定（版本低于 Reef 最低要求、未连接 Reef 激活、令牌失效或离线超时）。
+     * HTTP 423 Locked（不返回 401，避免触发 MCP 客户端 OAuth 重定向或 mcp-stdio 退出）。
+     */
+    CLIENT_LOCKED,
     INTERNAL
 }

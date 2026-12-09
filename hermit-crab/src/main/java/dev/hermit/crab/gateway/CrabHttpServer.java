@@ -163,11 +163,27 @@ public final class CrabHttpServer implements AutoCloseable {
                 GatewayResponses.writeError(ctx, 500, ErrorCode.INTERNAL, "internal error");
             }
         });
+        http.exception(dev.hermit.crab.runtime.ClientLockedException.class, (exception, ctx) -> {
+            if (GatewayResponses.written(ctx)) {
+                return;
+            }
+            GatewayResponses.writeError(ctx, exception.status(), exception.code(), exception.getMessage());
+        });
         http.exception(Exception.class, (exception, ctx) -> {
             LOG.warning("request failed: " + exception.getClass().getName());
             GatewayResponses.writeError(ctx, 500, ErrorCode.INTERNAL, "internal error");
         });
         return http;
+    }
+
+    private boolean requireUnlocked(Context ctx) {
+        try {
+            runtime.requireUnlocked();
+            return true;
+        } catch (dev.hermit.crab.runtime.ClientLockedException ex) {
+            GatewayResponses.writeError(ctx, ex.status(), ex.code(), ex.getMessage());
+            return false;
+        }
     }
 
     /**
@@ -184,12 +200,18 @@ public final class CrabHttpServer implements AutoCloseable {
                 GatewayResponses.writeError(ctx, 401, ErrorCode.AUTH_FAILED, UserMessages.INVALID_KEY);
                 return;
             }
+            if (!requireUnlocked(ctx)) {
+                return;
+            }
             byte[] body = OpenApiDocument.bytes(runtime, listenPort, principal.get(), serverUrl);
             GatewayResponses.write(ctx, 200, body, GatewayResponses.trace(ctx), false);
             return;
         }
         if (!Loopback.address(ctx.req().getRemoteAddr()) || !ConsoleHosts.allowed(ctx.req())) {
             GatewayResponses.writeError(ctx, 401, ErrorCode.AUTH_FAILED, UserMessages.MISSING_KEY);
+            return;
+        }
+        if (!requireUnlocked(ctx)) {
             return;
         }
         byte[] body = OpenApiDocument.bytes(runtime, listenPort, null, serverUrl);
@@ -343,6 +365,9 @@ public final class CrabHttpServer implements AutoCloseable {
             GatewayResponses.writeError(ctx, 401, ErrorCode.AUTH_FAILED, UserMessages.INVALID_KEY);
             return;
         }
+        if (!requireUnlocked(ctx)) {
+            return;
+        }
         String denied = runtime.fileUploadDeniedReason(principal.get());
         if (denied != null) {
             GatewayResponses.writeError(ctx, 403, ErrorCode.FORBIDDEN, denied);
@@ -361,6 +386,9 @@ public final class CrabHttpServer implements AutoCloseable {
 
     /** 免登录控制台的极简一次性单文件上传页。 */
     private void uploadTicketPage(Context ctx) {
+        if (!requireUnlocked(ctx)) {
+            return;
+        }
         Optional<FileStage.UploadTicket> ticket = runtime.fileStage().inspectUploadTicket(ctx.pathParam("token"));
         if (ticket.isEmpty()) {
             UploadTicketPage.renderMissing(ctx);
@@ -378,6 +406,9 @@ public final class CrabHttpServer implements AutoCloseable {
     private static final int MULTIPART_MEMORY_BYTES = 64 * 1024;
 
     private void uploadByTicket(Context ctx) throws IOException {
+        if (!requireUnlocked(ctx)) {
+            return;
+        }
         String ticketToken = ctx.pathParam("token");
         String contentType = ctx.header("Content-Type");
         try {
@@ -453,6 +484,9 @@ public final class CrabHttpServer implements AutoCloseable {
 
     /** 不要 API Key：链接里的随机令牌就是凭据，有效期内可以反复下载。 */
     private void downloadFile(Context ctx) throws IOException {
+        if (!requireUnlocked(ctx)) {
+            return;
+        }
         Optional<StagedFile> found = runtime.fileStage().byToken(ctx.pathParam("token"));
         if (found.isEmpty()) {
             GatewayResponses.writeError(ctx, 404, ErrorCode.NOT_FOUND, "文件不存在或已过期");

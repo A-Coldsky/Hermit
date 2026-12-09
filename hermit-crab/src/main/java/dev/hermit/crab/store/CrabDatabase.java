@@ -105,6 +105,10 @@ import dev.hermit.common.validate.ConchValidator;
  * {@code tools/call} result of a {@code driver: mcp} capability, written only when the HTTP envelope
  * cannot rebuild it). Existing rows keep NULL and are replayed from the envelope as before until
  * they expire; nothing is backfilled. Later versions must not edit {@link #applyV26}.
+ * Version 27 adds {@code client_lease} (single row storing Reef-signed client lease metadata and
+ * monotonic local clock high-water mark for managed-mode version and offline-grace enforcement;
+ * stores no tokens or secrets). It runs when its own row is missing and starts empty with no
+ * backfill. Later versions must not edit {@link #applyV27}.
  * Version 2 is applied when its own row is missing, not when {@code MAX(version)} is below 2:
  * a database that already recorded version 3 still receives version 2. Version 2 does not read
  * or create later tables. Crab has been released with versions 1–15. Version 16 is
@@ -310,6 +314,11 @@ public final class CrabDatabase implements AutoCloseable {
             if (!applied(connection, 26)) {
                 applyV26(connection);
                 insertVersion(connection, 26);
+            }
+            // Do not gate version 27 on MAX(version), and do not rewrite applyV26. No backfill.
+            if (!applied(connection, 27)) {
+                applyV27(connection);
+                insertVersion(connection, 27);
             }
             return null;
         });
@@ -920,6 +929,30 @@ public final class CrabDatabase implements AutoCloseable {
      */
     private static void applyV26(Connection connection) throws SQLException {
         execute(connection, "ALTER TABLE idempotency ADD COLUMN IF NOT EXISTS mcp_payload BLOB");
+    }
+
+    /**
+     * 受控模式客户端租约与单调时钟高水位（单行 {@code id = 1}）。
+     * 不存令牌或任何秘密；迁移从空开始，不回填存量行。
+     */
+    private static void applyV27(Connection connection) throws SQLException {
+        execute(connection, """
+                CREATE TABLE IF NOT EXISTS client_lease (
+                    id                   INT PRIMARY KEY,
+                    reef_key_fp          VARCHAR(128),
+                    reef_url             VARCHAR(512),
+                    min_crab_version     VARCHAR(64),
+                    latest_crab_version  VARCHAR(64),
+                    download_url         VARCHAR(512),
+                    offline_grace_hours  INT NOT NULL,
+                    issued_at            TIMESTAMP WITH TIME ZONE,
+                    expires_at           TIMESTAMP WITH TIME ZONE,
+                    max_seen_local_at    TIMESTAMP WITH TIME ZONE NOT NULL,
+                    revoked_at           TIMESTAMP WITH TIME ZONE,
+                    verified_at          TIMESTAMP WITH TIME ZONE,
+                    updated_at           TIMESTAMP WITH TIME ZONE NOT NULL
+                )
+                """);
     }
 
     /**

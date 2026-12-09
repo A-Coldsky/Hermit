@@ -58,6 +58,10 @@ public class SigningKeyStore {
         return publicPem;
     }
 
+    public byte[] sign(byte[] payload) {
+        return Ed25519Keys.sign(payload, privateKey);
+    }
+
     PrivateKey privateKey() {
         return privateKey;
     }

@@ -930,8 +930,39 @@ export interface DebugState {
 }
 
 export interface CrabRelease {
-  latestVersion: string
+  latestVersion: string | null
   downloadUrl: string | null
+  currentVersion?: string | null
+  updateAvailable?: boolean
+}
+
+export type ClientLeaseReason =
+  | 'UNACTIVATED'
+  | 'TOKEN_REVOKED'
+  | 'LEASE_EXPIRED'
+  | 'VERSION_TOO_LOW'
+  | 'CLOCK_TAMPERED'
+
+export interface ClientLeaseStatus {
+  managed: boolean
+  locked: boolean
+  reason: ClientLeaseReason | null
+  message: string | null
+  currentVersion: string
+  minRequiredVersion: string | null
+  latestVersion: string | null
+  updateAvailable: boolean
+  downloadUrl: string | null
+  reefUrl: string | null
+  offlineGraceHours: number
+  reefConnected: boolean
+  offlineWarning: boolean
+  leaseExpiresAt: string | null
+  graceRemainingSeconds: number | null
+  lastVerifiedAt: string | null
+  lastCheckAt: string | null
+  lastCheckError: string | null
+  nextCheckAt: string | null
 }
 
 export interface SyncError {
@@ -1455,6 +1486,10 @@ export const api = {
   renameReefProfile: (id: string, name: string) => http.put<ReefConnection>(`${base}/reef/profiles/${seg(id)}`, { name }),
   /** 删除已保存的 Reef 连接；若为当前生效连接则同时断开。 */
   deleteReefProfile: (id: string) => http.del<ReefConnection>(`${base}/reef/profiles/${seg(id)}`),
+  /** 客户端受控租约与最低版本门禁状态（只读，不主动连 Reef）。 */
+  lease: () => http.get<ClientLeaseStatus>(`${base}/lease`),
+  /** 立即向当前活跃 Reef 重新检查版本与续期租约。 */
+  checkLease: () => http.post<ClientLeaseStatus>(`${base}/lease/check`),
 
   authenticators: () => http.get<{ authenticators: AuthenticatorView[] }>(`${base}/authenticators`),
   checkAuthBinding: (conch: string, account: string, authAccount: string) =>

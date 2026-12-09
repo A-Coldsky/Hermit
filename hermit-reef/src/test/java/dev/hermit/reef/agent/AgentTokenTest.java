@@ -111,6 +111,7 @@ class AgentTokenTest {
         MvcResult result = mockMvc.perform(get("/agent/version")
                         .header(AgentAccessFilter.INSTANCE_HEADER, INSTANCE.toUpperCase(Locale.ROOT))
                         .header(AgentAccessFilter.TOKEN_HEADER, TOKEN)
+                        .header(CrabLease.NONCE_HEADER, "nonce_ABCDEFGH-12345678")
                         .header("X-Trace-Id", "trace-agent-ok"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
@@ -130,8 +131,27 @@ class AgentTokenTest {
         assertThat(lease.offlineGraceHours()).isEqualTo(8);
         assertThat(lease.latestCrabVersion()).isEqualTo("1.2.3");
         assertThat(lease.minCrabVersion()).isNull();
+        assertThat(lease.nonce()).isEqualTo("nonce_ABCDEFGH-12345678");
         assertThat(lease.expiresAt()).isEqualTo(lease.issuedAt().plusSeconds(8L * 3600L));
         assertThat(lease.verifyBase64(data.get("leaseSignature").asText(), signingKeys.publicKey())).isTrue();
+    }
+
+    @Test
+    void missingOrMalformedLeaseNonceIsSignedAsNull() throws Exception {
+        for (String nonce : new String[] {null, "short", "has space and \"quotes\" 0123456789"}) {
+            var request = get("/agent/version")
+                    .header(AgentAccessFilter.INSTANCE_HEADER, INSTANCE)
+                    .header(AgentAccessFilter.TOKEN_HEADER, TOKEN);
+            if (nonce != null) {
+                request.header(CrabLease.NONCE_HEADER, nonce);
+            }
+            MvcResult result = mockMvc.perform(request).andExpect(status().isOk()).andReturn();
+            JsonNode data = objectMapper.readTree(result.getResponse().getContentAsString()).get("data");
+            assertThat(data.get("lease").get("nonce").isNull()).isTrue();
+            CrabLease lease = CrabLease.fromJson(data.get("lease"));
+            assertThat(lease.nonce()).isNull();
+            assertThat(lease.verifyBase64(data.get("leaseSignature").asText(), signingKeys.publicKey())).isTrue();
+        }
     }
 
     @Test

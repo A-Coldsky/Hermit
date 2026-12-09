@@ -266,6 +266,41 @@ class ClientLeaseGateTest {
         }
     }
 
+    @Test
+    void replayedLeaseResponseDoesNotRenewTheLease() throws Exception {
+        MutableClock crabClock = new MutableClock(T0);
+        // Reef 端时钟冻结 + 同一个随机数：等同中间人把抓到的那份已签名响应原样送回
+        MutableClock frozen = new MutableClock(T0);
+        try (FakeReef reef = new FakeReef().leaseClock(frozen).offlineGraceHours(8)) {
+            reef.expectToken("good-token");
+            CrabConfig cfg = reefConfig(reef.base().toString(), Ed25519Keys.writePublicPem(reef.keys().getPublic()), "good-token");
+            try (CrabRuntime runtime = CrabRuntime.open(new CrabPaths(temp.resolve("replay")), cfg, name -> null, crabClock, true)) {
+                runtime.prepare();
+                assertThat(runtime.leaseGuard().checkNow().locked()).isFalse();
+                Instant firstExpiry = runtime.leaseGuard().status().leaseExpiresAt();
+
+                reef.replayLease();
+                // 第一份带着当次随机数，正常续期；之后每次都是它的重放
+                crabClock.advance(Duration.ofHours(1));
+                ClientLeaseGuard.Status renewed = runtime.leaseGuard().checkNow();
+                assertThat(renewed.locked()).isFalse();
+                Instant renewedExpiry = renewed.leaseExpiresAt();
+                assertThat(renewedExpiry).isAfter(firstExpiry);
+
+                crabClock.advance(Duration.ofHours(7));
+                ClientLeaseGuard.Status replayed = runtime.leaseGuard().checkNow();
+                assertThat(replayed.lastCheckError()).contains("随机数不匹配");
+                assertThat(replayed.leaseExpiresAt()).isEqualTo(renewedExpiry);
+                assertThat(replayed.locked()).isFalse();
+
+                crabClock.advance(Duration.ofHours(1));
+                ClientLeaseGuard.Status expired = runtime.leaseGuard().checkNow();
+                assertThat(expired.locked()).isTrue();
+                assertThat(expired.reason()).isEqualTo(ClientLeaseGuard.LockReason.LEASE_EXPIRED);
+            }
+        }
+    }
+
     private static String sampleLocalConch(String name, String version) {
         return """
                 conch: %s

@@ -34,6 +34,12 @@ public class AgentVersionController {
         this.clock = clock;
     }
 
+    // 不带或格式不对的随机数按没带处理：老 Crab 只读版本号，受控模式的 Crab 会因为随机数对不上而拒收。
+    private static String leaseNonce(HttpServletRequest request) {
+        String nonce = request.getHeader(CrabLease.NONCE_HEADER);
+        return CrabLease.isValidNonce(nonce) ? nonce : null;
+    }
+
     @GetMapping("/agent/version")
     public ApiResponse<VersionResponse> version(HttpServletRequest request) {
         String instanceId = request.getHeader(AgentAccessFilter.INSTANCE_HEADER);
@@ -41,7 +47,7 @@ public class AgentVersionController {
         String latest = siteSettings.currentLatestCrabVersion();
         String minRequired = siteSettings.currentMinCrabVersion();
         int graceHours = siteSettings.currentOfflineGraceHours();
-        CrabLease lease = CrabLease.issue(instanceId, now, graceHours, minRequired, latest);
+        CrabLease lease = CrabLease.issue(instanceId, now, graceHours, minRequired, latest, leaseNonce(request));
         String signature = Base64.getEncoder().encodeToString(signingKeys.sign(lease.canonicalBytes()));
         return ApiResponse.ok(
                 new VersionResponse(

@@ -20,6 +20,8 @@ import dev.hermit.crab.tls.TransportFailure;
 
 final class ReefClient {
 
+    private static final java.security.SecureRandom LEASE_NONCES = new java.security.SecureRandom();
+
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
 
@@ -84,9 +86,13 @@ final class ReefClient {
     }
 
     VersionLeaseResult fetchVersionLease() {
+        byte[] random = new byte[24];
+        LEASE_NONCES.nextBytes(random);
+        String nonce = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(random);
         HttpResponse<InputStream> response;
         try {
-            response = send(get(endpoint("agent/version")));
+            response = send(get(endpoint("agent/version"))
+                    .header(dev.hermit.common.pkg.CrabLease.NONCE_HEADER, nonce));
         } catch (SyncException ex) {
             return new VersionLeaseResult.TransportError(ex.getMessage());
         }
@@ -114,7 +120,7 @@ final class ReefClient {
             if (leaseNode != null && leaseNode.isObject() && leaseSignature != null && !leaseSignature.isBlank()) {
                 try {
                     dev.hermit.common.pkg.CrabLease lease = dev.hermit.common.pkg.CrabLease.fromJson(leaseNode);
-                    return new VersionLeaseResult.Signed(lease, leaseSignature.trim(), downloadUrl, serverTime);
+                    return new VersionLeaseResult.Signed(lease, nonce, leaseSignature.trim(), downloadUrl, serverTime);
                 } catch (IllegalArgumentException ex) {
                     return new VersionLeaseResult.TransportError("invalid lease payload");
                 }

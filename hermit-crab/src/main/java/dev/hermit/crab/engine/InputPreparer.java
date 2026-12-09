@@ -204,7 +204,7 @@ public final class InputPreparer {
                     && !schema.containsKey("patternProperties");
             return schema.isEmpty() || closed
                     ? "这个能力不接受参数。"
-                    : "参数定义用 describe_capability 查看。";
+                    : "参数以这个能力的入参定义为准。";
         }
         Object required = schema.get("required");
         StringBuilder text = new StringBuilder("这个能力的参数：");
@@ -222,7 +222,8 @@ public final class InputPreparer {
                 text.append("（必填）");
             }
         }
-        return text.append("。类型和取值用 describe_capability 查看。").toString();
+        // /api 和 MCP 直接模式也走这里，不点名目录模式才有的工具。
+        return text.append("。类型和取值以这个能力的入参定义为准。").toString();
     }
 
     private static String fieldPath(ValidationMessage message) {

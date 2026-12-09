@@ -130,7 +130,14 @@ class EngineUnitTest {
         assertThat(assertInvalid(preparer, action, Map.of("page", 1, "pageSize", 1000, "label", "a")).getMessage())
                 .contains("pageSize（超出允许的范围）");
         assertThat(assertInvalid(preparer, action, Map.of("page", "no", "pageSize", 20, "label", "a")).getMessage())
-                .contains("page").doesNotContain("no");
+                .contains("page").doesNotContain("no")
+                .contains("这个能力的参数：page（必填）、pageSize、label（必填）。")
+                .doesNotContain("describe_capability");
+        assertThat(InputPreparer.accepted(Map.of("type", "object", "additionalProperties", false,
+                "patternProperties", Map.of("^x-", Map.of("type", "string")))))
+                .doesNotContain("不接受参数");
+        assertThat(InputPreparer.accepted(Map.of("type", "object", "additionalProperties", false)))
+                .isEqualTo("这个能力不接受参数。");
         assertThat(preparer.prepare(action, Map.of("page", 1, "pageSize", 50, "label", "a")))
                 .containsEntry("page", 1)
                 .containsEntry("pageSize", 50)

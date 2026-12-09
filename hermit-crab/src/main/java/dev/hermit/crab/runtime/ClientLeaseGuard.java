@@ -465,6 +465,10 @@ public final class ClientLeaseGuard {
         if (!lease.verifyBase64(signed.leaseSignature(), active.publicKey())) {
             return "Reef 返回的租约签名校验失败。";
         }
+        // 防重放：租约必须签着这次请求发出的一次性随机数，旧响应原样送回来对不上
+        if (signed.requestNonce() == null || !signed.requestNonce().equals(lease.nonce())) {
+            return "Reef 返回的租约不是对本次请求签发的（随机数不匹配），已拒绝。请确认 Reef 已升级到支持租约随机数的版本。";
+        }
         // 同公钥防重放：拒绝签发时间早于已接受租约的旧响应
         if (stored != null
                 && active.publicKeyFp() != null

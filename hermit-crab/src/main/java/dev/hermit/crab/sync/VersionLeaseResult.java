@@ -9,9 +9,10 @@ import dev.hermit.common.pkg.CrabLease;
  */
 public sealed interface VersionLeaseResult {
 
-    /** 新版 Reef 返回了带 Ed25519 签名的租约。 */
+    /** 新版 Reef 返回了带 Ed25519 签名的租约。{@code requestNonce} 是这次请求发出的一次性随机数。 */
     record Signed(
             CrabLease lease,
+            String requestNonce,
             String leaseSignature,
             String downloadUrl,
             Instant serverTime

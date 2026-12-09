@@ -21,7 +21,8 @@ import dev.hermit.common.version.SemVer;
  * Reef 使用 Ed25519 私钥签发的 Crab 客户端离线租约与版本策略。
  *
  * <p>绑定客户端实例编号、服务端签发/到期时间、离线宽限小时数以及最低/推荐 Crab 版本，
- * 避免内网中间人或本机篡改响应延后到期或压低版本门槛。
+ * 避免内网中间人或本机篡改响应延后到期或压低版本门槛。{@code nonce} 是 Crab 这次请求带来的一次性随机数，
+ * Reef 原样签进租约，Crab 只接受和自己这次请求相同的值，旧响应不能重放。
  */
 public record CrabLease(
         int schemaVersion,
@@ -30,12 +31,16 @@ public record CrabLease(
         Instant expiresAt,
         int offlineGraceHours,
         String minCrabVersion,
-        String latestCrabVersion
+        String latestCrabVersion,
+        String nonce
 ) {
     public static final int SCHEMA_VERSION = 1;
     public static final int DEFAULT_OFFLINE_GRACE_HOURS = 8;
     public static final int MIN_OFFLINE_GRACE_HOURS = 1;
     public static final int MAX_OFFLINE_GRACE_HOURS = 720;
+
+    public static final String NONCE_HEADER = "X-Hermit-Lease-Nonce";
+    private static final java.util.regex.Pattern NONCE = java.util.regex.Pattern.compile("^[A-Za-z0-9_-]{16,64}$");
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -58,6 +63,13 @@ public record CrabLease(
         }
         minCrabVersion = normalizeSemVer(minCrabVersion, "minCrabVersion");
         latestCrabVersion = normalizeSemVer(latestCrabVersion, "latestCrabVersion");
+        if (nonce != null && !isValidNonce(nonce)) {
+            throw new IllegalArgumentException("nonce must be 16-64 base64url characters");
+        }
+    }
+
+    public static boolean isValidNonce(String value) {
+        return value != null && NONCE.matcher(value).matches();
     }
 
     public static CrabLease issue(
@@ -65,7 +77,8 @@ public record CrabLease(
             Instant now,
             int offlineGraceHours,
             String minCrabVersion,
-            String latestCrabVersion
+            String latestCrabVersion,
+            String nonce
     ) {
         Objects.requireNonNull(now, "now");
         Instant issued = now.truncatedTo(ChronoUnit.SECONDS);
@@ -77,7 +90,8 @@ public record CrabLease(
                 expires,
                 offlineGraceHours,
                 minCrabVersion,
-                latestCrabVersion);
+                latestCrabVersion,
+                nonce);
     }
 
     /** 确定性规范 JSON 字节，供 Reef 签名与 Crab 验签共用。 */
@@ -98,6 +112,7 @@ public record CrabLease(
         map.put("offlineGraceHours", offlineGraceHours);
         map.put("minCrabVersion", minCrabVersion);
         map.put("latestCrabVersion", latestCrabVersion);
+        map.put("nonce", nonce);
         return map;
     }
 
@@ -142,7 +157,8 @@ public record CrabLease(
                 expiresAt,
                 graceNode.intValue(),
                 minVersion,
-                latestVersion);
+                latestVersion,
+                optionalText(node, "nonce"));
     }
 
     private static String normalizeSemVer(String raw, String field) {

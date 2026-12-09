@@ -64,6 +64,8 @@ public final class FakeReef implements AutoCloseable {
     private int offlineGraceHours = dev.hermit.common.pkg.CrabLease.DEFAULT_OFFLINE_GRACE_HOURS;
     private int versionStatus = 200;
     private boolean signLease = true;
+    private volatile boolean replayNextLease;
+    private volatile String replayNonce;
     private java.time.Clock leaseClock = java.time.Clock.systemUTC();
     private final java.util.concurrent.atomic.AtomicInteger versionCalls = new java.util.concurrent.atomic.AtomicInteger();
 
@@ -455,6 +457,12 @@ public final class FakeReef implements AutoCloseable {
         return this;
     }
 
+    /** 从下一次起原样重放同一份租约（同一个随机数），模拟中间人回放旧响应。 */
+    public FakeReef replayLease() {
+        this.replayNextLease = true;
+        return this;
+    }
+
     public int versionCalls() {
         return versionCalls.get();
     }
@@ -487,7 +495,12 @@ public final class FakeReef implements AutoCloseable {
         data.put("serverTime", now.toString());
         if (signLease && instanceId != null && !instanceId.isBlank()) {
             dev.hermit.common.pkg.CrabLease lease = dev.hermit.common.pkg.CrabLease.issue(
-                    instanceId, now, offlineGraceHours, minRequiredVersion, latestVersion);
+                    instanceId, now, offlineGraceHours, minRequiredVersion, latestVersion,
+                    replayNonce != null ? replayNonce
+                            : exchange.getRequestHeaders().getFirst(dev.hermit.common.pkg.CrabLease.NONCE_HEADER));
+            if (replayNextLease && replayNonce == null) {
+                replayNonce = lease.nonce();
+            }
             data.set("lease", JSON.valueToTree(lease.toCanonicalMap()));
             data.put("leaseSignature", lease.signBase64(keys.getPrivate()));
         }

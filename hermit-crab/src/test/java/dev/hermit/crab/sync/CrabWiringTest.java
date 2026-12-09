@@ -115,6 +115,8 @@ class CrabWiringTest {
                 assertThat(JSON.readTree(preview.body()).path("error").path("message").asText())
                         .isEqualTo("上报未开启，或尚未连接 Reef。");
 
+                // 启动时的那次同步是异步的；等它记完再手动同步，否则它可能晚于手动同步覆盖「上次同步」
+                awaitSyncReport(http, server.port());
                 HttpResponse<String> sync = send(http, server.port(), "POST", "/console/api/sync", "{}");
                 assertThat(sync.statusCode()).as(sync.body()).isEqualTo(200);
                 JsonNode data = JSON.readTree(sync.body()).path("data");

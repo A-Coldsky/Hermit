@@ -449,6 +449,24 @@ class McpHttpTest {
             assertThat(found.json().path("result").path("structuredContent").path("matches").get(0).path("summary").asText())
                     .contains("写入一条测试记录");
 
+            // 搜索结果带参数名，猜错参数名时报错说明原因并列出这个能力的参数。
+            JsonNode foundRow = found.json().path("result").path("structuredContent").path("matches").get(0);
+            assertThat(foundRow.path("params")).hasSize(1);
+            assertThat(foundRow.path("params").get(0).asText()).isEqualTo("text");
+            assertThat(foundRow.has("required")).isFalse();
+            assertThat(tool(modernList, "search_capabilities").path("outputSchema").path("properties").path("matches")
+                    .path("items").path("properties").has("params")).isTrue();
+            assertThat(tool(modernList, "call_capability").path("inputSchema").path("properties").path("arguments")
+                    .path("description").asText()).contains("describe_capability").contains("不要猜");
+            Reply guessed = call(server, scoped.plaintext(), session, "call_sensitive_capability",
+                    Map.of("name", "bulk_conch__act_w", "arguments", Map.of("content", "hi")));
+            assertThat(toolError(guessed).path("code").asText()).isEqualTo("INVALID_INPUT");
+            assertThat(toolError(guessed).path("field").asText()).isEqualTo("content");
+            assertThat(toolError(guessed).path("message").asText())
+                    .contains("content（没有这个参数）")
+                    .contains("这个能力的参数：text。")
+                    .doesNotContain("hi");
+
             // 可选 kind 筛选 + 非法值校验。
             Reply bySensitive = call(server, scoped.plaintext(), session, "search_capabilities",
                     Map.of("conch", "bulk_conch", "kind", "sensitive"));

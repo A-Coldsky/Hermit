@@ -393,6 +393,14 @@ final class McpErrors {
         String invalidPrefix = "输入无效: ";
         if (message.startsWith(invalidPrefix)) {
             String rest = message.substring(invalidPrefix.length()).trim();
+            // 「字段（原因）。这个能力的参数：…」只取第一句里的字段名。
+            int sentence = rest.indexOf('。');
+            if (sentence >= 0) {
+                rest = rest.substring(0, sentence);
+            }
+            if (rest.indexOf(',') < 0 && rest.indexOf('（') > 0) {
+                rest = rest.substring(0, rest.indexOf('（'));
+            }
             if (rest.isEmpty() || "输入".equals(rest) || rest.indexOf(',') >= 0 || rest.indexOf(' ') >= 0) {
                 return null;
             }

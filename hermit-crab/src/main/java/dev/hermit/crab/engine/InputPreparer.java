@@ -19,6 +19,7 @@ import dev.hermit.common.model.ParamSpec;
 
 public final class InputPreparer {
 
+    private static final int MAX_LISTED_PARAMS = 40;
     private static final ObjectMapper JSON = new ObjectMapper();
     private final JsonSchemaFactory schemas = JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V7);
     private final JsonSchemaFactory draft2020 = JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012);
@@ -42,7 +43,11 @@ public final class InputPreparer {
             }
             Object current = values.get(entry.getKey());
             if (current instanceof String text) {
-                values.put(entry.getKey(), coerce(entry.getKey(), entry.getValue().type(), text));
+                try {
+                    values.put(entry.getKey(), coerce(entry.getKey(), entry.getValue().type(), text));
+                } catch (InvalidInput ex) {
+                    throw new InvalidInput(ex.getMessage() + "。" + accepted(action.inputJsonSchema()));
+                }
             }
         }
         for (Map.Entry<String, ParamSpec> entry : action.input().entrySet()) {
@@ -55,7 +60,7 @@ public final class InputPreparer {
         JsonNode inputNode = JSON.valueToTree(values);
         Set<ValidationMessage> messages = schema.validate(inputNode);
         if (!messages.isEmpty()) {
-            throw new InvalidInput("输入无效: " + paths(messages));
+            throw new InvalidInput("输入无效: " + paths(messages) + "。" + accepted(action.inputJsonSchema()));
         }
         return values;
     }
@@ -84,7 +89,7 @@ public final class InputPreparer {
         JsonSchema compiled = (draft202012 ? draft2020 : schemas).getSchema(schemaNode, config);
         Set<ValidationMessage> messages = compiled.validate(JSON.valueToTree(values));
         if (!messages.isEmpty()) {
-            throw new InvalidInput("输入无效: " + paths(messages));
+            throw new InvalidInput("输入无效: " + paths(messages) + "。" + accepted(action.inputJsonSchema()));
         }
         return values;
     }
@@ -168,9 +173,57 @@ public final class InputPreparer {
             if (joined.length() > 0) {
                 joined.append(", ");
             }
-            joined.append(path);
+            joined.append(path).append(reason(message));
         }
         return joined.length() == 0 ? "输入" : joined.toString();
+    }
+
+    /** 只说哪条规则没过，不带入参的值。 */
+    private static String reason(ValidationMessage message) {
+        String type = message.getType();
+        if (type == null) {
+            return "";
+        }
+        return switch (type) {
+            case "additionalProperties", "unevaluatedProperties" -> "（没有这个参数）";
+            case "required" -> "（缺少必填参数）";
+            case "type" -> "（类型不对）";
+            case "enum", "const" -> "（不在可选值里）";
+            case "minLength", "maxLength", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
+                    "minItems", "maxItems" -> "（超出允许的范围）";
+            case "pattern", "format" -> "（格式不对）";
+            default -> "";
+        };
+    }
+
+    /** 这个能力接受哪些参数，让调用方一次改对。 */
+    static String accepted(Map<String, Object> schema) {
+        if (!(schema.get("properties") instanceof Map<?, ?> properties) || properties.isEmpty()) {
+            // 没有 properties 的上游 MCP schema 不一定是「不接受参数」。
+            boolean closed = Boolean.FALSE.equals(schema.get("additionalProperties"))
+                    && !schema.containsKey("patternProperties");
+            return schema.isEmpty() || closed
+                    ? "这个能力不接受参数。"
+                    : "参数以这个能力的入参定义为准。";
+        }
+        Object required = schema.get("required");
+        StringBuilder text = new StringBuilder("这个能力的参数：");
+        int count = 0;
+        for (Object key : properties.keySet()) {
+            if (count == MAX_LISTED_PARAMS) {
+                text.append(" 等 ").append(properties.size()).append(" 个");
+                break;
+            }
+            if (count++ > 0) {
+                text.append("、");
+            }
+            text.append(key);
+            if (required instanceof java.util.Collection<?> names && names.contains(key)) {
+                text.append("（必填）");
+            }
+        }
+        // /api 和 MCP 直接模式也走这里，不点名目录模式才有的工具。
+        return text.append("。类型和取值以这个能力的入参定义为准。").toString();
     }
 
     private static String fieldPath(ValidationMessage message) {

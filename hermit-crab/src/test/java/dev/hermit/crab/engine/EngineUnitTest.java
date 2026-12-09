@@ -121,7 +121,14 @@ class EngineUnitTest {
         assertThat(assertInvalid(preparer, action, Map.of("page", 1, "pageSize", 1000, "label", "a")).getMessage())
                 .contains("pageSize");
         assertThat(assertInvalid(preparer, action, Map.of("page", 1, "pageSize", 20)).getMessage())
-                .contains("label");
+                .contains("label（缺少必填参数）")
+                .contains("这个能力的参数：page（必填）、pageSize、label（必填）。");
+        assertThat(assertInvalid(preparer, action, Map.of("page", 1, "size", 20, "label", "a")).getMessage())
+                .startsWith("输入无效: size（没有这个参数）。");
+        assertThat(assertInvalid(preparer, action, Map.of("page", true, "label", "a")).getMessage())
+                .contains("page（类型不对）");
+        assertThat(assertInvalid(preparer, action, Map.of("page", 1, "pageSize", 1000, "label", "a")).getMessage())
+                .contains("pageSize（超出允许的范围）");
         assertThat(assertInvalid(preparer, action, Map.of("page", "no", "pageSize", 20, "label", "a")).getMessage())
                 .contains("page").doesNotContain("no");
         assertThat(preparer.prepare(action, Map.of("page", 1, "pageSize", 50, "label", "a")))

@@ -873,9 +873,11 @@ final class McpCatalog {
         return found;
     }
 
-    static final String CALL_ARGS = "参数：name 是能力名（形如 conch__action，不带客户端服务前缀），arguments 是能力参数，account 可选。";
+    static final String ARGUMENTS_DESCRIPTION =
+            "能力参数，不包含凭证。字段名以 describe_capability 返回的 inputSchema 为准（search_capabilities 结果里的 params 是参数名、required 是必填项），不要猜；没有参数时省略或传 {}。";
+    static final String CALL_ARGS = "参数：name 是能力名（形如 conch__action，不带客户端服务前缀），arguments 是能力参数（字段以 describe_capability 为准，不要猜），account 可选。";
     static final String WRITE_CALL_ARGS =
-            "参数：name 是能力名（形如 conch__action，不带客户端服务前缀），arguments 是能力参数，account 可选；idempotencyKey 可选，只有 supportsIdempotencyKey 为 true 的能力能传。";
+            "参数：name 是能力名（形如 conch__action，不带客户端服务前缀），arguments 是能力参数（字段以 describe_capability 为准，不要猜），account 可选；idempotencyKey 可选，只有 supportsIdempotencyKey 为 true 的能力能传。";
 
     private static List<McpSchema.Tool> directoryTools(boolean outputSchema, boolean writable) {
         ArrayList<McpSchema.Tool> tools = new ArrayList<>(List.of(
@@ -884,6 +886,7 @@ final class McpCatalog {
                         + "当前 Key 勾选了开发者工具时，内置写规则工具包 hermit_dev 也会出现在这里（调用前需在控制台开启开发者模式）。", objectSchema(Map.of()),
                         outputSchema ? systemsOutputSchema() : null, true, true),
                 tool(SEARCH, "按关键词、分组或类别查找/浏览能力，最多返回 20 条（命中超过 20 条时附带 truncated、narrowBy 分布和收窄提示）。"
+                        + "每条带 params（参数名）和 required（必填的参数名）；参数的类型、取值和说明用 describe_capability 看。"
                         + "query 支持中英文短词、驼峰/下划线标识和中文短语（多个关键词用空格分开更精准）；"
                         + "也可省略 query，按 conch、group、ungrouped=true 或 kind 浏览（如 conch=\"hermit_dev\" 查看内置开发工具）。", searchSchema(),
                         outputSchema ? searchOutputSchema() : null, true, true),
@@ -1579,6 +1582,9 @@ final class McpCatalog {
         item.put("summary", Map.of("type", "string"));
         item.put("readOnly", Map.of("type", "boolean"));
         putKindSchema(item);
+        item.put("params", arraySchema(Map.of("type", "string")));
+        item.put("required", arraySchema(Map.of("type", "string")));
+        item.put("paramsTruncated", Map.of("type", "boolean"));
         item.put("group", Map.of("type", "string"));
         item.put("groupTitle", Map.of("type", "string"));
 
@@ -1874,7 +1880,7 @@ final class McpCatalog {
     private static Map<String, Object> callSchema() {
         LinkedHashMap<String, Object> properties = new LinkedHashMap<>();
         properties.put("name", Map.of("type", "string", "description", "能力名，形如 conch__action"));
-        properties.put("arguments", Map.of("type", "object", "description", "能力参数。不包含凭证。"));
+        properties.put("arguments", Map.of("type", "object", "description", ARGUMENTS_DESCRIPTION));
         properties.put("account", accountSchema("可选。选择命名账号，覆盖请求头 X-Hermit-Account。账号选择只写在这里，不放进 arguments。"));
         LinkedHashMap<String, Object> schema = objectSchema(properties);
         schema.put("required", List.of("name"));
@@ -1885,7 +1891,7 @@ final class McpCatalog {
     private static Map<String, Object> writeCallSchema() {
         LinkedHashMap<String, Object> properties = new LinkedHashMap<>();
         properties.put("name", Map.of("type", "string", "description", "能力名，形如 conch__action"));
-        properties.put("arguments", Map.of("type", "object", "description", "能力参数。不包含凭证。"));
+        properties.put("arguments", Map.of("type", "object", "description", ARGUMENTS_DESCRIPTION));
         properties.put("account", accountSchema("可选。选择命名账号，覆盖请求头 X-Hermit-Account。账号选择只写在这里，不放进 arguments。"));
         properties.put("idempotencyKey", idempotencyKeySchema());
         LinkedHashMap<String, Object> schema = objectSchema(properties);

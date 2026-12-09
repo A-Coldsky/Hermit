@@ -1,5 +1,7 @@
 package dev.hermit.crab.mcp;
 
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -49,6 +51,9 @@ final class SearchDocument {
         }
     }
 
+    /** 搜索结果里每条最多列多少个参数名。 */
+    static final int MAX_PARAMS = 30;
+
     private final String toolName;
     private final String actionName;
     private final String upstreamName;
@@ -62,6 +67,9 @@ final class SearchDocument {
     private final String groupTitle;
     private final String parentGroup;
     private final String parentGroupTitle;
+    private final List<String> params;
+    private final List<String> requiredParams;
+    private final boolean paramsTruncated;
     private final String normalizedToolName;
     private final String normalizedActionName;
     private final String normalizedUpstreamName;
@@ -83,6 +91,8 @@ final class SearchDocument {
             String groupTitle,
             String parentGroup,
             String parentGroupTitle,
+            Object inputProperties,
+            Object inputRequired,
             EnumMap<Field, String> rawFields
     ) {
         this.toolName = toolName;
@@ -98,6 +108,29 @@ final class SearchDocument {
         this.groupTitle = groupTitle;
         this.parentGroup = parentGroup;
         this.parentGroupTitle = parentGroupTitle;
+        ArrayList<String> names = new ArrayList<>();
+        boolean more = false;
+        if (inputProperties instanceof Map<?, ?> properties) {
+            for (Object key : properties.keySet()) {
+                if (names.size() == MAX_PARAMS) {
+                    more = true;
+                    break;
+                }
+                names.add(String.valueOf(key));
+            }
+        }
+        ArrayList<String> required = new ArrayList<>();
+        if (inputRequired instanceof Collection<?> list) {
+            for (Object name : list) {
+                // 只列已经出现在 params 里的，两处对得上。
+                if (names.contains(String.valueOf(name))) {
+                    required.add(String.valueOf(name));
+                }
+            }
+        }
+        this.params = List.copyOf(names);
+        this.requiredParams = List.copyOf(required);
+        this.paramsTruncated = more;
         this.normalizedToolName = SearchTokenizer.normalize(toolName);
         this.normalizedActionName = SearchTokenizer.normalize(actionName);
         this.normalizedUpstreamName = upstreamName == null ? null : SearchTokenizer.normalize(upstreamName);
@@ -199,6 +232,8 @@ final class SearchDocument {
                 groupTitle,
                 parentGroup,
                 parentGroupTitle,
+                action.inputJsonSchema().get("properties"),
+                action.inputJsonSchema().get("required"),
                 fields);
     }
 
@@ -235,6 +270,8 @@ final class SearchDocument {
                 null,
                 null,
                 null,
+                tool.inputSchema() == null ? null : tool.inputSchema().get("properties"),
+                tool.inputSchema() == null ? null : tool.inputSchema().get("required"),
                 fields);
     }
 
@@ -345,6 +382,13 @@ final class SearchDocument {
         row.put("readOnly", readOnly);
         row.put("kind", kind.wire());
         row.put("callWith", McpCatalog.callWith(kind));
+        row.put("params", params);
+        if (!requiredParams.isEmpty()) {
+            row.put("required", requiredParams);
+        }
+        if (paramsTruncated) {
+            row.put("paramsTruncated", true);
+        }
         if (group != null) {
             row.put("group", group);
             row.put("groupTitle", groupTitle);

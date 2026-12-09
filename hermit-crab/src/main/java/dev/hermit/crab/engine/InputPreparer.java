@@ -200,7 +200,9 @@ public final class InputPreparer {
     static String accepted(Map<String, Object> schema) {
         if (!(schema.get("properties") instanceof Map<?, ?> properties) || properties.isEmpty()) {
             // 没有 properties 的上游 MCP schema 不一定是「不接受参数」。
-            return schema.isEmpty() || Boolean.FALSE.equals(schema.get("additionalProperties"))
+            boolean closed = Boolean.FALSE.equals(schema.get("additionalProperties"))
+                    && !schema.containsKey("patternProperties");
+            return schema.isEmpty() || closed
                     ? "这个能力不接受参数。"
                     : "参数定义用 describe_capability 查看。";
         }

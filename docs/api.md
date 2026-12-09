@@ -40,7 +40,7 @@ Reef 的 4xx 与 5xx 会在服务端日志写一条含同一 `traceId` 的 `requ
 | 方法 | 路径 | 输入/用途 |
 | --- | --- | --- |
 | GET | `/meta` | 公开只读，无需认证。返回 `{author}`（优先读取管理端页面保存在 `hermit_site_settings` 的值，未配置过时回退到 `hermit.reef.author` / `HERMIT_REEF_AUTHOR`；留空或未设置时为 `null`），仅用于公开页署名展示，不暴露客户端版本等内部信息 |
-| GET / PUT | `/settings` | 仅 `ADMIN`（未登录 401，`USER` 403）。读写站点与升级设置 `{author, latestCrabVersion}`（均优先读取库内 `hermit_site_settings`，未写入时分别回退 `hermit.reef.author` 与 `hermit.reef.latest-crab-version`）。`PUT` 只把和当前生效值不同的那一项写库，没改的一项继续跟随启动配置。`PUT` 校验 `author`（去掉首尾空白后 ≤ 64 字符、无控制字符）与 `latestCrabVersion`（留空或合法 semver，如 `1.15.0` / `1.15.0-alpha.1`），非法返回 400 `INVALID_INPUT`；保存空白或 `null` 显式关闭对应展示/升级提示，立即生效无需重启。写审计 `SITE_SETTINGS_UPDATED` |
+| GET / PUT | `/settings` | 仅 `ADMIN`（未登录 401，`USER` 403）。读写站点与客户端策略设置 `{author, latestCrabVersion, minCrabVersion, offlineGraceHours}`（均优先读取库内 `hermit_site_settings`，未写入时分别回退 `hermit.reef.author`、`hermit.reef.latest-crab-version`、`hermit.reef.min-crab-version` 与 `hermit.reef.offline-grace-hours`（默认 8））。`PUT` 只把和当前生效值不同的那一项写库，没改的一项继续跟随启动配置。`PUT` 校验 `author`（去掉首尾空白后 ≤ 64 字符、无控制字符）、`latestCrabVersion` / `minCrabVersion`（留空或合法 semver，且两者均非空时 `minCrabVersion <= latestCrabVersion`）与 `offlineGraceHours`（整数 `1–720`，传 `null` 恢复配置默认值），非法返回 400 `INVALID_INPUT`；保存空白或 `null` 显式关闭对应展示/升级/最低版本门禁，立即生效无需重启。写审计 `SITE_SETTINGS_UPDATED` |
 | POST | `/login` | `{username,password}`；`Cache-Control: no-store`。失败锁定窗口 15 分钟，阈值 10 次。前 4 次失败返回 `authentication failed`（`data` 为 null）；第 5–9 次失败提醒最后 5 次剩余机会（`data: {remainingAttempts: 5..1, locked: false}`）；满 10 次进入锁定并返回 `data: {remainingAttempts: 0, locked: true}`，锁定期间不再追加失败行。同一失败次数下，未知用户、密码错误与已禁用用户响应一致。登录成功后清除该用户历史失败记录。同一用户名的尝试在本进程内排队执行，并发的错误口令也只记到第 10 次 |
 | GET | `/me` | `{username, role}`。`role` 为 `ADMIN` 或 `USER` |
 | POST | `/me/password` | `{oldPassword, newPassword}`。旧口令不对是 400，message 为 `当前密码不正确`。`Cache-Control: no-store`。成功后该用户的 `token_version` 加一并清除其登录失败记录，之前签出的 JWT（包括这次请求用的）全部 401；管理端随即退出并回到登录页，提示用新密码重新登录 |
@@ -106,7 +106,7 @@ Agent 路由：
 
 | 方法 | 路径 | 返回 |
 | --- | --- | --- |
-| GET | `/agent/version` | Crab 最新版本与下载地址提示。版本优先读取管理端「系统设置」保存在 `hermit_site_settings` 的值，未配置过时回退 `hermit.reef.latest-crab-version`；为空则版本字段为 null，表示不提示升级；非空值必须是 semver |
+| GET | `/agent/version` | Crab 版本策略、下载地址提示与 Ed25519 签名客户端租约。返回 `{latestVersion, downloadUrl, minRequiredVersion, offlineGraceHours, serverTime, lease, leaseSignature}`。`latestVersion`、`minRequiredVersion` 与 `offlineGraceHours`（1–720，默认 8）均优先读取 `hermit_site_settings`，未配置时回退启动配置；`latestVersion`/`minRequiredVersion` 为空时返回 null。`lease` 包含规范字段 `{schema, instanceId, issuedAt, expiresAt, offlineGraceHours, minCrabVersion, latestCrabVersion}`，`leaseSignature` 为 Reef 规则签名私钥对 `lease` 规范 JSON 的 Ed25519 Base64 签名（`CrabLease`），供受控模式 Crab 用预配公钥验签并控制离线宽限期与最低版本门禁 |
 | GET | `/agent/conches/manifest` | 当前可分发规则清单与 ETag，支持 If-None-Match/304。已停用的 Conch 不在清单里。每项含 `conch`、`version`、`sha256`、`minCrabVersion`、`title`，以及当前发布版本的 `description`（string 或 null）、`capabilityCount`（int，能力个数，与管理端 `capabilityCount` 一样按 actions 计数）和 `requiredCredentials`（字符串数组，当前发布版本里 `required: true` 的凭证名，按字典序）。每项另含 `driver`、`upstreamHost`、`iconSha256`（当前包级自定义图标 SHA-256 或 null）、`owner`（权威负责人用户名，历史未认领包回退 YAML `owner`，未设置时省略或为 null）与 `readmeSha256`（当前包级人工 Markdown 使用说明 SHA-256 或 null，未设置时省略或为 null）。`upstreamHost` 是当前发布版本 `upstream.url` 的主机，小写、不含端口；HTTP 包，或地址解析不了时，为 null。ETag 覆盖上述全部字段（含 `driver`、`upstreamHost`、`iconSha256`、`owner` 与 `readmeSha256`），图标、负责人或说明变更后旧 ETag 不再 304。清单请求和 304 不增加拉取次数。Reef 不为此连接上游。旧 Crab 按字段名读取，忽略不认识的字段（含 `driver`、`upstreamHost`、`authUse`、`iconSha256`、`owner`、`readmeSha256` 和嵌套对象），不会因此拒绝清单；当前 Crab 解析清单与写入本机目录缓存时保存 `driver`、`authUse`、`iconSha256`、`owner` 与 `readmeSha256`，仅忽略 `upstreamHost`。业务包的项另带 `authUse`（引用的授权器名），其它包没有这个字段。 |
 | GET | `/agent/conches/{conch}/icon` | 已发布且未停用规则包的自定义位图图标。Conch 未发布、已停用或未设置自定义图标时返回 404。支持 `If-None-Match` / `ETag` 与 304，响应头带 `Cache-Control: private, no-cache`、`X-Content-Type-Options: nosniff` 与 `Content-Security-Policy: default-src 'none'; sandbox`。不增加拉取次数 |
 | GET | `/agent/conches/{conch}/readme` | 已发布且未停用规则包的人工 Markdown 使用说明（`Content-Type: text/markdown; charset=utf-8`，纯人工展示，绝不注入 MCP 或 OpenAPI）。Conch 未发布、已停用或未设置说明时返回 404。支持 `If-None-Match` / `ETag` 与 304，响应头带 `Cache-Control: private, no-cache` 与 `X-Content-Type-Options: nosniff`。不增加拉取次数 |
@@ -140,6 +140,7 @@ POST 可带 `Idempotency-Key`。缓存键为 origin/conch/account/action/api_key
 | NOT_FOUND / ACCOUNT_NOT_FOUND / CAPABILITY_DISABLED | 404 |
 | NOT_CONFIGURED / CONCH_DISABLED / IDEMPOTENCY_CONFLICT / CONFLICT / LOGIN_INPUT_REQUIRED | 409 |
 | SESSION_EXPIRED / RULE_MISMATCH | 422 |
+| CLIENT_LOCKED | 423 |
 | UPSTREAM_ERROR | 502 |
 | TIMEOUT | 504 |
 | INTERNAL | 500 |
@@ -238,6 +239,8 @@ curl -X POST "http://127.0.0.1:7777/api/-/files?name=a.pdf" \
 | POST | `/reef/profiles/{id}/activate` | 仅限控制台。切换到指定已保存的 Reef 连接：先解密令牌并探活目标 Reef（不可解密返回 400 `INVALID_INPUT`，探活失败返回 400/502 且当前活跃连接完全不受影响），通过后切换活跃配置、按公钥是否变化清空上报与同步缓存并立即同步。返回 `GET /reef` 视图；记审计 `REEF_SWITCHED` |
 | PUT | `/reef/profiles/{id}` | 仅限控制台。正文 `{"name": "..."}`（1–64 字符，未知字段 400），重命名已保存的 Reef 连接。返回 `GET /reef` 视图；记审计 `REEF_PROFILE_RENAMED` |
 | DELETE | `/reef/profiles/{id}` | 仅限控制台。删除已保存的 Reef 连接并回收无引用孤儿公钥；若删的是当前活跃连接则同步断开为 `DISCONNECTED` 并清空未发送上报与同步缓存，已安装正式规则包仍保持离线可调用。返回 `GET /reef` 视图；记审计 `REEF_PROFILE_DELETED` |
+| GET | `/lease` | 读取本机受控模式与 Reef 客户端租约状态（始终开放，即使处于锁定态也返回 200）。返回 `{managed, locked, reason, message, currentVersion, minRequiredVersion, latestVersion, updateAvailable, downloadUrl, reefUrl, offlineGraceHours, reefConnected, offlineWarning, leaseExpiresAt, graceRemainingSeconds, lastVerifiedAt, lastCheckAt, lastCheckError, nextCheckAt}`；锁定原因 `reason` 为 `UNACTIVATED` / `VERSION_TOO_LOW` / `TOKEN_REVOKED` / `LEASE_EXPIRED` / `CLOCK_TAMPERED` 或 `null`，`downloadUrl` 在 Reef 未配置外部地址时自动推导为 `<reefUrl>/crab`。处于锁定态时，所有业务能力调用、OpenAPI、文件暂存区、本地包导入/重载/试跑/提交、开发者模式开启、浏览器录制、官方同步/更新/回退与登录/OAuth 统一返回 `423 CLIENT_LOCKED`（MCP 工具调用返回 HTTP 200 `isError: true`，`resources/read` 返回 JSON-RPC `-32004`，绝不返回 HTTP 401） |
+| POST | `/lease/check` | 立即向当前活跃 Reef 发起一次 `GET /agent/version` 租约与最低版本检查（始终开放），验签并更新本地 `client_lease`（schema 27）后返回最新租约状态视图（与 `GET /lease` 相同） |
 | GET / PUT | `/reports/settings` | `{enabled, intervalSeconds}`。没有 schema 13 的行时读 config.yml。两者都缺省时 `enabled` 为 true，`intervalSeconds` 为 1800。PUT 两个字段都必填，`intervalSeconds` 为不小于 60 的整数，未知字段 400 `INVALID_INPUT`。写入覆盖 config.yml，并立刻作用于本进程。已写入的间隔保持原值。关闭上报不清空未发送队列；再次开启后仍按原保留策略发送 |
 | GET | `/reports/preview` | 待发送批次和丢弃数。上报关闭或尚未连接 Reef 时 409 `NOT_CONFIGURED`，`message` 为「上报未开启，或尚未连接 Reef。」 |
 | POST | `/reports/send` | 手动发送，返回 attempted/accepted/status。上报关闭或尚未连接 Reef 时 409 `NOT_CONFIGURED`，`message` 与预览相同。批次为空时不发 HTTP |

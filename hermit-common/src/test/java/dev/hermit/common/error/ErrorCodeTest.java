@@ -24,6 +24,7 @@ class ErrorCodeTest {
                 ErrorCode.IDEMPOTENCY_CONFLICT,
                 ErrorCode.CONFLICT,
                 ErrorCode.LOGIN_INPUT_REQUIRED,
+                ErrorCode.CLIENT_LOCKED,
                 ErrorCode.INTERNAL);
     }
 }

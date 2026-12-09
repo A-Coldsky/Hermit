@@ -119,7 +119,7 @@ Java 结果位于各模块 `target/surefire-reports/`，前端测试由 Vitest �
 ## 维护方式
 
 - 使用 `@TempDir`、`LegacyOaFixture`、`FakeReef`、`MutableClock`，不要对真实数据执行验收。
-- Reef 表、索引、唯一约束和检查约束使用 `hermit_` 前缀，Flyway 历史表是 `hermit_flyway_schema_history`。发布前 V1–V4 已就地改写，没有数据迁移；投产前的开发库要重建，见配置文档。Reef 生产执行过 V1–V7，之后只新增迁移（当前至 V12），改了已合入的迁移 `MigrationHistoryTest` 会失败。Crab 的 `CrabDatabase` 保持原表名，升级步骤只追加（当前至 schema 26）；`CrabSchemaHistoryTest` 从冻结的 `schema/crab-v15.sql` 升级并与全新安装比对。
+- Reef 表、索引、唯一约束和检查约束使用 `hermit_` 前缀，Flyway 历史表是 `hermit_flyway_schema_history`。发布前 V1–V4 已就地改写，没有数据迁移；投产前的开发库要重建，见配置文档。Reef 生产执行过 V1–V7，之后只新增迁移（当前至 V14），改了已合入的迁移 `MigrationHistoryTest` 会失败。Crab 的 `CrabDatabase` 保持原表名，升级步骤只追加（当前至 schema 27）；`CrabSchemaHistoryTest` 从冻结的 `schema/crab-v15.sql` 升级并与全新安装比对。
 - 缺陷修复添加行为回归测试，特别关注权限、失败与并发交错。
 - DTO/Schema 修改检查双方；HTTP 响应修改同步两套前端 `api.ts`。
 - 涉及包格式/同步/发布/网关的改动，定点测试后再跑完整 verify。

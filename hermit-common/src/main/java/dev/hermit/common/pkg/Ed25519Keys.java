@@ -7,6 +7,7 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.PrivateKey;
 import java.security.PublicKey;
+import java.security.Signature;
 import java.security.interfaces.EdECKey;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
@@ -54,6 +55,33 @@ public final class Ed25519Keys {
             return key;
         } catch (GeneralSecurityException | IllegalArgumentException ex) {
             throw new IllegalArgumentException("不是 Ed25519 公钥");
+        }
+    }
+
+    public static byte[] sign(byte[] data, PrivateKey key) {
+        requireEd25519(key);
+        try {
+            Signature signature = Signature.getInstance("Ed25519");
+            signature.initSign(key);
+            signature.update(data);
+            return signature.sign();
+        } catch (GeneralSecurityException ex) {
+            throw new IllegalArgumentException("无法用 Ed25519 私钥签名", ex);
+        }
+    }
+
+    public static boolean verify(byte[] data, byte[] signature, PublicKey key) {
+        if (data == null || signature == null || key == null) {
+            return false;
+        }
+        try {
+            requireEd25519(key);
+            Signature verifier = Signature.getInstance("Ed25519");
+            verifier.initVerify(key);
+            verifier.update(data);
+            return verifier.verify(signature);
+        } catch (GeneralSecurityException | IllegalArgumentException ex) {
+            return false;
         }
     }
 

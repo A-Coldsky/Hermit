@@ -36,6 +36,7 @@
     <mysql.version>9.7.0</mysql.version>
     <hermit.web.skip>false</hermit.web.skip>
     <hermit.crab.bundle.skip>false</hermit.crab.bundle.skip>
+    <hermit.crab.managed>true</hermit.crab.managed>
     <frontend-maven-plugin.version>1.15.1</frontend-maven-plugin.version>
   </properties>
 

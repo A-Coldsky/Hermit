@@ -236,6 +236,91 @@ class SiteMetaApiTest {
         assertThat(actions).hasSize(2);
     }
 
+    @Test
+    void minCrabVersionAndOfflineGraceHoursValidatePartialSaveAndFlowToAgentVersion() throws Exception {
+        // 默认未设置最低版本，宽限期默认 8 小时
+        mockMvc.perform(get("/api/admin/settings")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.minCrabVersion").value(nullValue()))
+                .andExpect(jsonPath("$.data.offlineGraceHours").value(8));
+
+        // 仅修改 minCrabVersion 与 offlineGraceHours，不把 author / latest_crab_version 写死到库
+        mockMvc.perform(put("/api/admin/settings")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new SiteSettingsRequest("Hermit Creator", "1.14.0", "1.13.0", 24))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.minCrabVersion").value("1.13.0"))
+                .andExpect(jsonPath("$.data.offlineGraceHours").value(24));
+        assertThat(jdbc.queryForList("SELECT setting_key FROM hermit_site_settings", String.class))
+                .containsExactlyInAnyOrder("min_crab_version", "offline_grace_hours");
+
+        mockMvc.perform(get("/agent/version")
+                        .header(AgentAccessFilter.INSTANCE_HEADER, INSTANCE)
+                        .header(AgentAccessFilter.TOKEN_HEADER, AGENT_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.minRequiredVersion").value("1.13.0"))
+                .andExpect(jsonPath("$.data.offlineGraceHours").value(24))
+                .andExpect(jsonPath("$.data.lease.minCrabVersion").value("1.13.0"))
+                .andExpect(jsonPath("$.data.lease.offlineGraceHours").value(24))
+                .andExpect(jsonPath("$.data.leaseSignature").isString());
+
+        // 最低版本高于推荐版本 -> 400
+        mockMvc.perform(put("/api/admin/settings")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new SiteSettingsRequest("Hermit Creator", "1.14.0", "1.15.0", 24))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_INPUT"));
+
+        // 宽限期越界 -> 400
+        for (int badGrace : new int[] {0, -1, 721}) {
+            mockMvc.perform(put("/api/admin/settings")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(
+                                    new SiteSettingsRequest("Hermit Creator", "1.14.0", "1.13.0", badGrace))))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error.code").value("INVALID_INPUT"));
+        }
+
+        // 旧版双字段 PUT（省略 minCrabVersion 与 offlineGraceHours）保留已配置的最低版本与宽限期
+        mockMvc.perform(put("/api/admin/settings")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"author\":\"Hermit Creator\",\"latestCrabVersion\":\"1.14.0\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.minCrabVersion").value("1.13.0"))
+                .andExpect(jsonPath("$.data.offlineGraceHours").value(24));
+
+        // 显式传 null 清空最低版本并恢复宽限期为启动默认值 8（与前端 SettingsView.vue 提交格式一致）
+        mockMvc.perform(put("/api/admin/settings")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"author\":\"Hermit Creator\",\"latestCrabVersion\":\"1.14.0\",\"minCrabVersion\":null,\"offlineGraceHours\":null}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.minCrabVersion").value(nullValue()))
+                .andExpect(jsonPath("$.data.offlineGraceHours").value(8));
+        mockMvc.perform(get("/api/admin/settings")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.minCrabVersion").value(nullValue()))
+                .andExpect(jsonPath("$.data.offlineGraceHours").value(8));
+
+        // 也可传空白字符串清空最低版本并设置自定义宽限期
+        mockMvc.perform(put("/api/admin/settings")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new SiteSettingsRequest("Hermit Creator", "1.14.0", "  ", 12))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.minCrabVersion").value(nullValue()))
+                .andExpect(jsonPath("$.data.offlineGraceHours").value(12));
+    }
+
     private String login(String username) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/admin/login")
                         .contentType(MediaType.APPLICATION_JSON)

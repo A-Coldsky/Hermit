@@ -1,5 +1,6 @@
 package dev.hermit.reef.admin;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import dev.hermit.reef.web.ApiException;
 import dev.hermit.reef.web.ApiResponse;
 import dev.hermit.reef.web.ReefErrorCode;
@@ -45,9 +46,43 @@ public class AdminAuthController {
 
     @PutMapping("/settings")
     public ApiResponse<SiteSettingsResponse> updateSettings(
-            @RequestBody SiteSettingsRequest body, Authentication authentication, HttpServletRequest request) {
-        SiteSettingsResponse saved = siteSettings.updateSettings(body, authentication.getName());
+            @RequestBody JsonNode body, Authentication authentication, HttpServletRequest request) {
+        if (body == null || !body.isObject()) {
+            throw new ApiException(400, ReefErrorCode.INVALID_INPUT, "输入无效");
+        }
+        String author = optionalText(body, "author");
+        String latestCrabVersion = optionalText(body, "latestCrabVersion");
+        boolean minPresent = body.has("minCrabVersion");
+        String minCrabVersion = minPresent ? optionalText(body, "minCrabVersion") : null;
+        boolean gracePresent = body.has("offlineGraceHours");
+        Integer offlineGraceHours = gracePresent ? optionalInt(body, "offlineGraceHours") : null;
+        SiteSettingsRequest parsed = new SiteSettingsRequest(
+                author, latestCrabVersion, minCrabVersion, offlineGraceHours);
+        SiteSettingsResponse saved = siteSettings.updateSettings(
+                parsed, minPresent, gracePresent, authentication.getName());
         return ApiResponse.ok(saved, TraceIds.current(request));
+    }
+
+    private static String optionalText(JsonNode body, String field) {
+        JsonNode node = body.get(field);
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (!node.isTextual()) {
+            throw new ApiException(400, ReefErrorCode.INVALID_INPUT, "输入无效");
+        }
+        return node.asText();
+    }
+
+    private static Integer optionalInt(JsonNode body, String field) {
+        JsonNode node = body.get(field);
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (!node.isIntegralNumber() || !node.canConvertToInt()) {
+            throw new ApiException(400, ReefErrorCode.INVALID_INPUT, "离线宽限时间必须是整数（小时）");
+        }
+        return node.intValue();
     }
 
     @PostMapping("/login")

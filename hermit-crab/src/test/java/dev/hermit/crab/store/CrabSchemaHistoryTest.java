@@ -101,6 +101,11 @@ class CrabSchemaHistoryTest {
                     assertThat(rows.next()).isTrue();
                     assertThat(rows.getBytes(1)).isNull();
                 }
+                // 27：客户端租约表从空开始、不回填。
+                try (ResultSet rows = statement.executeQuery("SELECT COUNT(*) FROM client_lease")) {
+                    assertThat(rows.next()).isTrue();
+                    assertThat(rows.getInt(1)).isZero();
+                }
                 assertThat(statement.executeUpdate("INSERT INTO idempotency "
                         + "(origin, conch, account, action, api_key_id, \"key\", created_at, response_json, body_sha256) "
                         + "VALUES ('OFFICIAL', 'oa', 'alice', 'save_note', 'key-a', 'shared-k', CURRENT_TIMESTAMP, X'01', 'aaa')"))
@@ -123,7 +128,7 @@ class CrabSchemaHistoryTest {
 
         assertThat(upgraded).contains(
                 "version 16", "version 17", "version 18", "version 19", "version 20", "version 21",
-                "version 22", "version 23", "version 24", "version 25", "version 26");
+                "version 22", "version 23", "version 24", "version 25", "version 26", "version 27");
         assertThat(upgraded)
                 .as("已发布的库升级后和全新安装的结构不一致：已发布的升级步骤不能就地改，结构变化请新增版本")
                 .containsExactlyElementsOf(fresh);

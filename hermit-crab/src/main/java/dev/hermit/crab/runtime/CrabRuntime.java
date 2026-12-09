@@ -200,8 +200,10 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
     private volatile SyncReport lastSync;
     private final FileStage fileStage;
     private final dev.hermit.crab.recorder.RecorderManager recorder;
+    private final ClientLeaseGuard leaseGuard;
     private ScheduledExecutorService scheduler;
     private ScheduledExecutorService syncScheduler;
+    private ScheduledExecutorService leaseScheduler;
     private ScheduledExecutorService reportScheduler;
     private ScheduledExecutorService memoryScheduler;
     private ScheduledFuture<?> reportSendTask;
@@ -216,7 +218,8 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
             Function<String, String> environment,
             Clock clock,
             OutboundTls outboundTls,
-            OutboundTls previousTls
+            OutboundTls previousTls,
+            Boolean managedOverride
     ) {
         this.outboundTls = outboundTls;
         this.previousTls = previousTls;
@@ -357,6 +360,17 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         // 包换了版本、切了来源：和身份里其它成员不再有相同地址的账号离开身份。
         this.registry.addListener(() -> identities.revalidate(Actors.SYNC));
         this.instanceId = InstanceIds.loadOrCreate(paths);
+        boolean managed = managedOverride != null ? managedOverride : ManagedMode.detect(environment);
+        this.leaseGuard = new ClientLeaseGuard(
+                managed,
+                this.instanceId,
+                new dev.hermit.crab.store.ClientLeaseStore(database.dataSource()),
+                clock,
+                this::activeReefForLease,
+                recorder::clearAll);
+        this.invoker.bindClientLeaseCheck(this.leaseGuard::requireUnlocked);
+        this.admin.bindLockCheck(this.leaseGuard::requireUnlocked);
+        this.localConches.bindLockCheck(this.leaseGuard::requireUnlocked);
         Path caDir = this.config.tlsCaDir() == null
                 ? paths.trustCa()
                 : this.config.tlsCaDirectory(paths.root());
@@ -375,12 +389,47 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
             this.consolePassword.applyInitial(initialPassword);
             this.outboundTls.setPins(tlsHosts);
         } catch (RuntimeException ex) {
+            this.leaseGuard.close();
             this.recorder.close();
             tlsTrust.close();
             this.mcpForwarder.close();
             this.database.close();
             throw ex;
         }
+    }
+
+    public ClientLeaseGuard leaseGuard() {
+        return leaseGuard;
+    }
+
+    public void requireUnlocked() {
+        leaseGuard.requireUnlocked();
+    }
+
+    public Map<String, Object> leaseStatusView() {
+        prepare();
+        return leaseGuard.statusView();
+    }
+
+    public Map<String, Object> checkLeaseNow() {
+        prepare();
+        leaseGuard.checkNow();
+        return leaseGuard.statusView();
+    }
+
+    private ClientLeaseGuard.ActiveReef activeReefForLease() {
+        ConchSync sync = conchSync;
+        PublicKey key = reefKey;
+        String fp = activeReefFingerprint;
+        if (sync == null || key == null || fp == null || sync.currentSettings() == null
+                || sync.currentSettings().reefUrl() == null) {
+            return null;
+        }
+        return new ClientLeaseGuard.ActiveReef(
+                sync.currentSettings().reefUrl().toString(),
+                fp,
+                key,
+                sync::fetchVersionLease);
     }
 
     public dev.hermit.crab.recorder.RecorderManager recorder() {
@@ -432,6 +481,10 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
             }
         }
         addProbeTarget(targets, config.reefUrl());
+        addProbeTarget(targets, leaseGuard.storedReefUrl());
+        for (dev.hermit.crab.store.ReefProfileStore.Profile profile : reefProfiles.listProfiles()) {
+            addProbeTarget(targets, profile.url());
+        }
         ConchSync sync = conchSync;
         if (sync != null && sync.currentSettings() != null && sync.currentSettings().reefUrl() != null) {
             addProbeTarget(targets, sync.currentSettings().reefUrl().toString());
@@ -521,19 +574,29 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
     }
 
     public static CrabRuntime open(CrabPaths paths, CrabConfig config) {
-        return open(paths, config, System::getenv, Clock.systemDefaultZone());
+        return open(paths, config, System::getenv, Clock.systemDefaultZone(), null);
     }
 
     public static CrabRuntime open(CrabPaths paths, CrabConfig config, Function<String, String> environment) {
-        return open(paths, config, environment, Clock.systemDefaultZone());
+        return open(paths, config, environment, Clock.systemDefaultZone(), null);
     }
 
     public static CrabRuntime open(CrabPaths paths, CrabConfig config, Function<String, String> environment, Clock clock) {
+        return open(paths, config, environment, clock, null);
+    }
+
+    public static CrabRuntime open(
+            CrabPaths paths,
+            CrabConfig config,
+            Function<String, String> environment,
+            Clock clock,
+            Boolean managedOverride
+    ) {
         Path caDir = config.tlsCaDir() == null ? paths.trustCa() : config.tlsCaDirectory(paths.root());
         OutboundTls tls = OutboundTls.open(caDir, config.tlsSystemTrust());
         OutboundTls previous = OutboundTls.install(tls);
         try {
-            return new CrabRuntime(paths, config, environment, clock, tls, previous);
+            return new CrabRuntime(paths, config, environment, clock, tls, previous, managedOverride);
         } catch (RuntimeException ex) {
             OutboundTls.restore(previous);
             throw ex;
@@ -697,6 +760,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
             ApiKeyPrincipal principal,
             boolean confirmed
     ) {
+        leaseGuard.requireUnlocked();
         String id = traceId == null || traceId.isBlank() ? UUID.randomUUID().toString() : traceId;
         ConchDoc doc = requireLocalDebug(conch);
         if (expectedSnapshot != null && !Invoker.sameSnapshot(doc, expectedSnapshot)) {
@@ -792,6 +856,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
             String actor,
             String traceId
     ) {
+        leaseGuard.requireUnlocked();
         String id = traceId == null || traceId.isBlank() ? UUID.randomUUID().toString() : traceId;
         ConchDoc doc = requireLocalDebug(conch);
         if (!"mcp".equals(doc.driver())) {
@@ -1564,6 +1629,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
             AuditLog.record(
                     database.dataSource(), now, actor, AuditKind.REEF_BOOTSTRAPPED, "reef", ApiJson.write(detail));
         }
+        leaseGuard.checkNow();
         try {
             syncOnce(null);
         } catch (RuntimeException ex) {
@@ -1589,6 +1655,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
             disconnectActiveLocked(now);
             AuditLog.record(database.dataSource(), now, actor, AuditKind.REEF_DISCONNECTED, "reef", "{}");
         }
+        leaseGuard.onReefConnectionChanged();
         return reefStatus();
     }
 
@@ -1644,6 +1711,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
             }
             AuditLog.record(database.dataSource(), now, actor, AuditKind.REEF_SWITCHED, "reef", ApiJson.write(detail));
         }
+        leaseGuard.checkNow();
         try {
             syncOnce(null);
         } catch (RuntimeException ex) {
@@ -1715,6 +1783,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
             detail.put("url", rawConfig.reefUrl());
             AuditLog.record(database.dataSource(), now, actor, AuditKind.REEF_SWITCHED, "reef", ApiJson.write(detail));
         }
+        leaseGuard.checkNow();
         try {
             syncOnce(null);
         } catch (RuntimeException ex) {
@@ -1759,12 +1828,13 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
             throw new IllegalArgumentException("actor must be cli or console");
         }
         prepare();
+        boolean wasActive;
         synchronized (reefLock) {
             Instant now = clock.instant();
             dev.hermit.crab.store.ReefProfileStore.Profile existing = reefProfiles.findProfile(profileId)
                     .orElseThrow(() -> new ReefBootstrapException(404, ErrorCode.NOT_FOUND, "没有这个 Reef 连接"));
             dev.hermit.crab.store.ReefProfileStore.ConnectionState state = reefProfiles.readState().orElse(null);
-            boolean wasActive = state != null
+            wasActive = state != null
                     && state.mode() == dev.hermit.crab.store.ReefProfileStore.Mode.PROFILE
                     && profileId.equals(state.activeProfileId());
             if (wasActive) {
@@ -1777,6 +1847,9 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
             detail.put("name", existing.name());
             detail.put("url", existing.url());
             AuditLog.record(database.dataSource(), now, actor, AuditKind.REEF_PROFILE_DELETED, "reef", ApiJson.write(detail));
+        }
+        if (wasActive) {
+            leaseGuard.onReefConnectionChanged();
         }
         return reefStatus();
     }
@@ -1962,6 +2035,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
      */
     public ConchOutcome subscribe(String conch, String actor) {
         prepare();
+        leaseGuard.requireUnlocked();
         if (conchSync == null) {
             throw new SubscriptionException(
                     409, ErrorCode.NOT_CONFIGURED, SubscriptionException.NOT_CONFIGURED);
@@ -1977,6 +2051,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
      */
     public ConchOutcome update(String conch, String actor) {
         prepare();
+        leaseGuard.requireUnlocked();
         if (conchSync == null) {
             throw new SubscriptionException(
                     409, ErrorCode.NOT_CONFIGURED, SubscriptionException.NOT_CONFIGURED);
@@ -2004,6 +2079,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
      */
     public ConchOutcome rollback(String conch, String actor) {
         prepare();
+        leaseGuard.requireUnlocked();
         if (conchSync == null) {
             throw new SubscriptionException(
                     409, ErrorCode.NOT_CONFIGURED, SubscriptionException.NOT_CONFIGURED);
@@ -2044,8 +2120,17 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
     public Optional<SyncReport> syncOnce(String requestedBy) {
         prepare();
         if (conchSync == null) {
+            if (requestedBy != null) {
+                leaseGuard.requireUnlocked();
+            }
             return Optional.empty();
         }
+        if (requestedBy != null) {
+            leaseGuard.checkNow();
+        } else {
+            leaseGuard.checkIfNeverChecked();
+        }
+        leaseGuard.requireUnlocked();
         SyncReport report = conchSync.syncOnce();
         if (report == null) {
             return Optional.empty();
@@ -2411,6 +2496,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
 
     public ConchSync.SubmittedConch submitLocalConchToReef(String conch, String note, String readme, String actor) {
         prepare();
+        leaseGuard.requireUnlocked();
         ConchSync sync = conchSync;
         if (sync == null) {
             throw new dev.hermit.crab.sync.SyncException("尚未连接 Reef 服务，请先在「系统设置 → 连接 Reef」配置连接后再提交审批");
@@ -2542,6 +2628,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
     }
 
     public ConchIcons.UploadResult saveLocalConchIcon(String conch, byte[] rawBytes, String actor) {
+        leaseGuard.requireUnlocked();
         if (!Actors.CLI.equals(actor) && !Actors.CONSOLE.equals(actor)) {
             throw new IllegalArgumentException("actor must be cli or console");
         }
@@ -2688,6 +2775,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
 
     public ConchSync.SubmittedIssueReport submitIssueReportToReef(String traceId, String userNote, String actor) {
         prepare();
+        leaseGuard.requireUnlocked();
         IssueReportPreview preview = previewIssueReport(traceId)
                 .orElseThrow(() -> new java.util.NoSuchElementException("没有这条调用记录"));
         if (!preview.canReport()) {
@@ -2915,6 +3003,13 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
                         LOG.warning("idle connection sweep failed: " + ex.getClass().getName());
                     }
                 }, 1, 1, TimeUnit.MINUTES);
+                scheduler.scheduleWithFixedDelay(() -> {
+                    try {
+                        leaseGuard.onLocalClockTick();
+                    } catch (RuntimeException ex) {
+                        LOG.warning("lease clock tick failed: " + ex.getClass().getName());
+                    }
+                }, 1, 1, TimeUnit.MINUTES);
             }
         }
     }
@@ -2940,6 +3035,10 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
                 return;
             }
             startBackground();
+            if (leaseScheduler == null) {
+                leaseScheduler = scheduler("hermit-crab-lease");
+            }
+            leaseGuard.start(leaseScheduler);
             ensureSyncLoop(true);
             ensureReportLoops();
         }
@@ -2949,6 +3048,9 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
     void abandonServing() {
         synchronized (lifecycle) {
             serving.set(false);
+            leaseGuard.stop();
+            stopScheduler(leaseScheduler);
+            leaseScheduler = null;
             ScheduledFuture<?> task = reportSendTask;
             if (task != null) {
                 task.cancel(false);
@@ -3024,6 +3126,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
             return;
         }
         try {
+            leaseGuard.close();
             recorder.close();
             fileStage.close();
             abandonServing();
@@ -3102,6 +3205,13 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         sync.bindSourceTracker(officialSourceTracker());
         sync.bindIcons(icons);
         sync.bindReadmes(readmes);
+        sync.bindReleaseSupplier(leaseGuard::cachedRelease);
+        sync.bindLockCheck(leaseGuard::requireUnlocked);
+        sync.bindAuthRejected(() -> {
+            if (leaseGuard.managed()) {
+                leaseGuard.checkNow();
+            }
+        });
         this.conchSync = sync;
         admin.bindStagedDeclarations(sync::stagedDeclaration);
         ReportSettings reportSettings = new ReportSettings(

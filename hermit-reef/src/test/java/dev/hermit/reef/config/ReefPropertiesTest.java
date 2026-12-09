@@ -235,6 +235,46 @@ class ReefPropertiesTest {
                 });
     }
 
+    @Test
+    void minCrabVersionAndOfflineGraceHoursValidateRangeAndRelationship() {
+        ReefProperties defaults = new ReefProperties();
+        defaults.validate();
+        assertThat(defaults.minCrabVersionOrNull()).isNull();
+        assertThat(defaults.getOfflineGraceHours()).isEqualTo(8);
+
+        ReefProperties valid = new ReefProperties();
+        valid.setLatestCrabVersion("1.18.0");
+        valid.setMinCrabVersion(" 1.15.0 ");
+        valid.setOfflineGraceHours(24);
+        valid.validate();
+        assertThat(valid.minCrabVersionOrNull()).isEqualTo("1.15.0");
+        assertThat(valid.getOfflineGraceHours()).isEqualTo(24);
+
+        assertThatThrownBy(() -> {
+            ReefProperties badSemver = new ReefProperties();
+            badSemver.setMinCrabVersion("v1.15.0");
+            badSemver.validate();
+        }).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("hermit.reef.min-crab-version");
+
+        assertThatThrownBy(() -> {
+            ReefProperties inverted = new ReefProperties();
+            inverted.setLatestCrabVersion("1.15.0");
+            inverted.setMinCrabVersion("1.16.0");
+            inverted.validate();
+        }).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("hermit.reef.min-crab-version");
+
+        for (int badHours : new int[] {0, -5, 721}) {
+            assertThatThrownBy(() -> {
+                ReefProperties badGrace = new ReefProperties();
+                badGrace.setOfflineGraceHours(badHours);
+                badGrace.validate();
+            }).isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("hermit.reef.offline-grace-hours");
+        }
+    }
+
     private static List<String> warningTexts(String token) {
         return capture(token).stream()
                 .filter(event -> event.getLevel() == Level.WARN)

@@ -89,6 +89,9 @@ public final class ConchSync {
     private volatile OfficialSourceTracker sourceTracker = OfficialSourceTracker.SINGLE_REEF;
     private volatile ConchIcons icons;
     private volatile ConchReadmes readmes;
+    private volatile Supplier<Optional<CrabRelease>> releaseSupplier;
+    private volatile Runnable lockCheck = () -> {};
+    private volatile Runnable onAuthRejected = () -> {};
     private int credentialDeleteFailures;
 
     /**
@@ -218,6 +221,23 @@ public final class ConchSync {
         return readmes;
     }
 
+    public void bindReleaseSupplier(Supplier<Optional<CrabRelease>> supplier) {
+        this.releaseSupplier = supplier;
+    }
+
+    public void bindLockCheck(Runnable check) {
+        this.lockCheck = check == null ? () -> {} : check;
+    }
+
+    public void bindAuthRejected(Runnable hook) {
+        this.onAuthRejected = hook == null ? () -> {} : hook;
+    }
+
+    /** 低频客户端租约与最低版本检查专用入口（不拿 syncLock，避免阻塞常规同步或只读展示）。 */
+    public VersionLeaseResult fetchVersionLease() {
+        return reef.fetchVersionLease();
+    }
+
     public static void clearSyncCache(DataSource dataSource) {
         new SyncStore(dataSource).clearForReefSwitch();
     }
@@ -282,6 +302,7 @@ public final class ConchSync {
     }
 
     private SyncReport syncOnceLocked() {
+        lockCheck.run();
         try {
             retryPendingCredentialDeletes();
             Optional<CrabRelease> latest = readLatest();
@@ -306,6 +327,13 @@ public final class ConchSync {
             // Record before leaving the sync lock so a later success cannot be overwritten
             // by this attempt, and this attempt cannot be overwritten by an older success.
             ex.clientError().filter(SyncErrors::replacesLastSuccess).ifPresent(error -> deliver(SyncReport.failed(error)));
+            if (ex.clientError().map(SyncError::code).orElse(null) == ErrorCode.AUTH_FAILED) {
+                try {
+                    onAuthRejected.run();
+                } catch (RuntimeException ignored) {
+                    // 不覆盖原始 SyncException
+                }
+            }
             throw ex;
         }
     }
@@ -1462,6 +1490,8 @@ public final class ConchSync {
     void runScheduled() {
         try {
             syncOnce();
+        } catch (dev.hermit.crab.runtime.ClientLockedException ex) {
+            LOG.log(Level.FINE, "conch sync skipped while client is locked");
         } catch (Exception ex) {
             String detail = ex instanceof SyncException sync
                     ? sync.clientError().map(SyncError::message).orElse(ex.getMessage())
@@ -1471,6 +1501,15 @@ public final class ConchSync {
     }
 
     private Optional<CrabRelease> readLatest() {
+        Supplier<Optional<CrabRelease>> supplier = releaseSupplier;
+        if (supplier != null) {
+            try {
+                Optional<CrabRelease> cached = supplier.get();
+                return cached == null ? Optional.empty() : cached;
+            } catch (RuntimeException ex) {
+                return Optional.empty();
+            }
+        }
         try {
             return reef.version();
         } catch (RuntimeException ex) {

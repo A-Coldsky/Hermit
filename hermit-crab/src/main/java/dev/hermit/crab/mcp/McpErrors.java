@@ -16,6 +16,8 @@ final class McpErrors {
     static final int TOO_MANY_STREAMS_RPC = -32002;
     /** Disallowed Origin. HTTP 403 plus this JSON-RPC code. */
     static final int ORIGIN_RPC = -32003;
+    /** Client locked under managed mode. Always HTTP 200 (never 401) plus this JSON-RPC code. */
+    static final int CLIENT_LOCKED_RPC = -32004;
 
     static final String AUTH_MISSING = "AUTH_MISSING";
     static final String AUTH_INVALID = "AUTH_INVALID";
@@ -31,6 +33,7 @@ final class McpErrors {
     static final String INTERNAL = "INTERNAL";
     static final String ORIGIN_REJECTED = "ORIGIN_REJECTED";
     static final String UNSUPPORTED_PROTOCOL = "UNSUPPORTED_PROTOCOL";
+    static final String CLIENT_LOCKED = "CLIENT_LOCKED";
     /** 工具名不存在，或当前 Key 的目录里看不到。 */
     static final String UNKNOWN_TOOL = "没有这个工具，或当前 API Key 看不到它。";
 
@@ -183,6 +186,15 @@ final class McpErrors {
                 UNSUPPORTED_PROTOCOL,
                 "protocolVersion 不是支持的协议版本。",
                 "改成 2024-11-05、2025-03-26、2025-06-18、2025-11-25 之一。");
+    }
+
+    static Failure clientLocked(String message) {
+        return new Failure(
+                200,
+                CLIENT_LOCKED_RPC,
+                CLIENT_LOCKED,
+                message == null || message.isBlank() ? "客户端当前已锁定，请打开 Crab 控制台查看原因。" : message,
+                "请将锁定原因与升级或重连指引转告用户，到 Crab 控制台处理（升级新版 Crab 或重新连接 Reef）后再重试。");
     }
 
     static Failure internalError() {
@@ -341,6 +353,7 @@ final class McpErrors {
             case "INTERNAL" -> "内部错误。请稍后重试。";
             case "IDEMPOTENCY_CONFLICT" -> "这个幂等键（idempotencyKey / _idempotency_key / Idempotency-Key）已经用于另一组参数或请求体。不同操作请换一个新键，重试同一笔操作请原样重发上次参数。";
             case "LOGIN_INPUT_REQUIRED" -> "请到 Crab 控制台「规则包与账号」打开对应规则包详情的「账号」页签，点「输入验证码」提交后再试。不要把验证码发给 AI。";
+            case "CLIENT_LOCKED" -> "请将锁定原因与升级或重连指引转告用户，到 Crab 控制台处理（升级新版 Crab 或重新连接 Reef）后再重试。";
             default -> "查看 error.code 后重试。";
         };
     }

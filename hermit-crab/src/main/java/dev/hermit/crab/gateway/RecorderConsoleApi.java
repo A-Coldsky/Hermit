@@ -56,6 +56,7 @@ final class RecorderConsoleApi {
     }
 
     private static void start(CrabRuntime runtime, Context ctx) throws Exception {
+        runtime.requireUnlocked();
         JsonNode body = ApiJson.objectNode(RequestBodies.read(ctx.req()));
         rejectUnknown(body, START_FIELDS);
         String mode = optionalText(body, "mode");
@@ -93,6 +94,7 @@ final class RecorderConsoleApi {
     }
 
     private static void importHar(CrabRuntime runtime, Context ctx) throws Exception {
+        runtime.requireUnlocked();
         String fileName = ctx.queryParam("name");
         byte[] bytes;
         String contentType = ctx.contentType();
@@ -128,6 +130,7 @@ final class RecorderConsoleApi {
     }
 
     private static void createSnapshot(CrabRuntime runtime, Context ctx) throws Exception {
+        runtime.requireUnlocked();
         JsonNode body = ApiJson.objectNode(RequestBodies.read(ctx.req()));
         rejectUnknown(body, SNAPSHOT_FIELDS);
         String title = optionalText(body, "title");
@@ -153,6 +156,7 @@ final class RecorderConsoleApi {
     }
 
     private static void exportHar(CrabRuntime runtime, Context ctx) {
+        runtime.requireUnlocked();
         String id = ctx.pathParam("id");
         byte[] bytes = runtime.recorder().exportHar(id);
         String safeId = id.replaceAll("[^A-Za-z0-9_-]", "");
@@ -347,6 +351,8 @@ final class RecorderConsoleApi {
         }
         try {
             action.run();
+        } catch (dev.hermit.crab.runtime.ClientLockedException ex) {
+            GatewayResponses.writeError(ctx, ex.status(), ex.code(), ex.getMessage());
         } catch (RecorderException ex) {
             GatewayResponses.writeError(ctx, ex.status(), ex.code(), ConsoleApi.clientMessage(ex));
         } catch (RequestBodies.BodyTooLargeException ex) {

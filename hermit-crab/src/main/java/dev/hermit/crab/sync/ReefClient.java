@@ -83,6 +83,71 @@ final class ReefClient {
         }
     }
 
+    VersionLeaseResult fetchVersionLease() {
+        HttpResponse<InputStream> response;
+        try {
+            response = send(get(endpoint("agent/version")));
+        } catch (SyncException ex) {
+            return new VersionLeaseResult.TransportError(ex.getMessage());
+        }
+        try (InputStream body = response.body()) {
+            int status = response.statusCode();
+            if (status == 401 || status == 403) {
+                return new VersionLeaseResult.Unauthorized(status);
+            }
+            if (status != 200) {
+                return new VersionLeaseResult.HttpFailure(status);
+            }
+            byte[] bytes = readLimited(body, ConchFiles.MAX_ZIP_BYTES);
+            if (bytes == null) {
+                return new VersionLeaseResult.TransportError("version response too large");
+            }
+            JsonNode root = JSON.readTree(bytes);
+            if (root == null || !root.path("success").asBoolean(false) || !root.path("data").isObject()) {
+                return new VersionLeaseResult.TransportError("invalid version envelope");
+            }
+            JsonNode data = root.get("data");
+            String downloadUrl = textOrNull(data, "downloadUrl");
+            java.time.Instant serverTime = parseInstantOrNull(textOrNull(data, "serverTime"));
+            JsonNode leaseNode = data.get("lease");
+            String leaseSignature = textOrNull(data, "leaseSignature");
+            if (leaseNode != null && leaseNode.isObject() && leaseSignature != null && !leaseSignature.isBlank()) {
+                try {
+                    dev.hermit.common.pkg.CrabLease lease = dev.hermit.common.pkg.CrabLease.fromJson(leaseNode);
+                    return new VersionLeaseResult.Signed(lease, leaseSignature.trim(), downloadUrl, serverTime);
+                } catch (IllegalArgumentException ex) {
+                    return new VersionLeaseResult.TransportError("invalid lease payload");
+                }
+            }
+            Integer grace = null;
+            JsonNode graceNode = data.get("offlineGraceHours");
+            if (graceNode != null && graceNode.isIntegralNumber() && graceNode.canConvertToInt()) {
+                grace = graceNode.intValue();
+            }
+            return new VersionLeaseResult.LegacyUnsigned(
+                    textOrNull(data, "latestVersion"),
+                    downloadUrl,
+                    textOrNull(data, "minRequiredVersion"),
+                    grace,
+                    serverTime);
+        } catch (IOException ex) {
+            return new VersionLeaseResult.TransportError("version response unreadable");
+        } catch (RuntimeException ex) {
+            return new VersionLeaseResult.TransportError(ex.getClass().getSimpleName());
+        }
+    }
+
+    private static java.time.Instant parseInstantOrNull(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return java.time.Instant.parse(raw.trim());
+        } catch (java.time.format.DateTimeParseException ex) {
+            return null;
+        }
+    }
+
     Download download(String conch, String version) {
         HttpResponse<InputStream> response = send(get(endpoint("agent/conches/" + conch + "/" + version)));
         try (InputStream body = response.body()) {

@@ -5,6 +5,8 @@ hermit:
     agent-token: ""
     jwt-ttl: 8h
     latest-crab-version: ""
+    min-crab-version: ""
+    offline-grace-hours: 8
     crab-download-url: ""
     crab-jar-file: ""
     author: ""

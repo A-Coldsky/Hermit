@@ -16,6 +16,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 hermit \
     && useradd --system --uid 10001 --gid 10001 --home-dir /home/hermit --create-home --shell /usr/sbin/nologin hermit
+ARG HERMIT_CRAB_MANAGED=true
+ENV HERMIT_CRAB_MANAGED=${HERMIT_CRAB_MANAGED}
 WORKDIR /app
 COPY --from=build /image/app/crab.jar /app/crab.jar
 COPY --from=build /image/app/lib /app/lib

@@ -120,47 +120,72 @@ describe('Reef 作者署名、客户端版本提示与介绍文案', () => {
     aboutOnly.unmount()
   })
 
-  it('管理员可在系统设置页修改与清空作者署名和客户端最新版本提示，普通用户不可见且不请求设置接口', async () => {
-    reef.siteSettings.mockResolvedValueOnce({ author: 'OldName', latestCrabVersion: '1.14.0' })
+  it('管理员可在系统设置页修改与清空作者署名、客户端版本门禁与离线宽限期，普通用户不可见且不请求设置接口', async () => {
+    reef.siteSettings.mockResolvedValueOnce({
+      author: 'OldName',
+      latestCrabVersion: '1.14.0',
+      minCrabVersion: null,
+      offlineGraceHours: 8,
+    })
     const settings = await mountPage(SettingsView)
     await flushPromises()
 
     expect(settings.find('[data-test="site-settings-card"]').exists()).toBe(true)
     const authorInput = settings.get('input[data-test="author-input"]')
     const versionInput = settings.get('input[data-test="latest-version-input"]')
+    const minVersionInput = settings.get('input[data-test="min-version-input"]')
     expect((authorInput.element as HTMLInputElement).value).toBe('OldName')
     expect((versionInput.element as HTMLInputElement).value).toBe('1.14.0')
+    expect((minVersionInput.element as HTMLInputElement).value).toBe('')
     expect(settings.get('[data-test="settings-save"]').attributes('disabled')).toBeDefined()
 
-    // 保存新署名与推荐版本，状态即时同步
-    reef.updateSiteSettings.mockResolvedValueOnce({ author: 'A-Coldsky', latestCrabVersion: '1.15.0' })
+    // 保存新署名、推荐版本与最低版本门禁，状态即时同步
+    reef.updateSiteSettings.mockResolvedValueOnce({
+      author: 'A-Coldsky',
+      latestCrabVersion: '1.15.0',
+      minCrabVersion: '1.14.0',
+      offlineGraceHours: 8,
+    })
     await authorInput.setValue('  A-Coldsky  ')
     await versionInput.setValue('  1.15.0  ')
+    await minVersionInput.setValue('  1.14.0  ')
     await settings.get('form.settings-form').trigger('submit')
     await flushPromises()
 
     expect(reef.updateSiteSettings).toHaveBeenCalledWith({
       author: 'A-Coldsky',
       latestCrabVersion: '1.15.0',
+      minCrabVersion: '1.14.0',
+      offlineGraceHours: 8,
     })
     expect(siteMeta.author).toBe('A-Coldsky')
     expect((authorInput.element as HTMLInputElement).value).toBe('A-Coldsky')
     expect((versionInput.element as HTMLInputElement).value).toBe('1.15.0')
+    expect((minVersionInput.element as HTMLInputElement).value).toBe('1.14.0')
 
-    // 留空并保存即隐藏署名并关闭升级提示
-    reef.updateSiteSettings.mockResolvedValueOnce({ author: null, latestCrabVersion: null })
+    // 留空并保存即隐藏署名并关闭升级提示与版本门禁
+    reef.updateSiteSettings.mockResolvedValueOnce({
+      author: null,
+      latestCrabVersion: null,
+      minCrabVersion: null,
+      offlineGraceHours: 8,
+    })
     await authorInput.setValue('   ')
     await versionInput.setValue('')
+    await minVersionInput.setValue('')
     await settings.get('form.settings-form').trigger('submit')
     await flushPromises()
 
     expect(reef.updateSiteSettings).toHaveBeenLastCalledWith({
       author: null,
       latestCrabVersion: null,
+      minCrabVersion: null,
+      offlineGraceHours: 8,
     })
     expect(siteMeta.author).toBeNull()
     expect((authorInput.element as HTMLInputElement).value).toBe('')
     expect((versionInput.element as HTMLInputElement).value).toBe('')
+    expect((minVersionInput.element as HTMLInputElement).value).toBe('')
     settings.unmount()
 
     // 普通用户进入 /settings 只看到签名公钥，看不到站点设置卡也不调用 /api/admin/settings

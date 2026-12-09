@@ -173,4 +173,5 @@ export const errorCodeLabels: Record<string, string> = {
   INTERNAL: '内部错误',
   CONFLICT: '状态冲突',
   IDEMPOTENCY_CONFLICT: '幂等键冲突',
+  CLIENT_LOCKED: '客户端已锁定',
 }

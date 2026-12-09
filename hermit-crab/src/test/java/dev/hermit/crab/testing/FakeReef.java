@@ -60,6 +60,12 @@ public final class FakeReef implements AutoCloseable {
     private boolean tokenMatched;
     private String latestVersion = "1.4.0";
     private String downloadUrl;
+    private String minRequiredVersion;
+    private int offlineGraceHours = dev.hermit.common.pkg.CrabLease.DEFAULT_OFFLINE_GRACE_HOURS;
+    private int versionStatus = 200;
+    private boolean signLease = true;
+    private java.time.Clock leaseClock = java.time.Clock.systemUTC();
+    private final java.util.concurrent.atomic.AtomicInteger versionCalls = new java.util.concurrent.atomic.AtomicInteger();
 
     public FakeReef() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -414,10 +420,77 @@ public final class FakeReef implements AutoCloseable {
         send(exchange, 200, body, "application/json", etag);
     }
 
+    public FakeReef minRequiredVersion(String version) {
+        this.minRequiredVersion = version;
+        return this;
+    }
+
+    public FakeReef latestVersion(String version) {
+        this.latestVersion = version;
+        return this;
+    }
+
+    public FakeReef downloadUrl(String url) {
+        this.downloadUrl = url;
+        return this;
+    }
+
+    public FakeReef offlineGraceHours(int hours) {
+        this.offlineGraceHours = hours;
+        return this;
+    }
+
+    public FakeReef versionStatus(int status) {
+        this.versionStatus = status;
+        return this;
+    }
+
+    public FakeReef signLease(boolean enabled) {
+        this.signLease = enabled;
+        return this;
+    }
+
+    public FakeReef leaseClock(java.time.Clock clock) {
+        this.leaseClock = clock;
+        return this;
+    }
+
+    public int versionCalls() {
+        return versionCalls.get();
+    }
+
     private void version(HttpExchange exchange) throws IOException {
+        versionCalls.incrementAndGet();
+        if (versionStatus != 200) {
+            send(exchange, versionStatus, new byte[0], null, null);
+            return;
+        }
+        String instanceId = exchange.getRequestHeaders().getFirst("X-Hermit-Instance");
+        java.time.Instant now = leaseClock.instant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
         ObjectNode data = JSON.createObjectNode();
-        data.put("latestVersion", latestVersion);
-        data.put("downloadUrl", downloadUrl);
+        if (latestVersion == null) {
+            data.putNull("latestVersion");
+        } else {
+            data.put("latestVersion", latestVersion);
+        }
+        if (downloadUrl == null) {
+            data.putNull("downloadUrl");
+        } else {
+            data.put("downloadUrl", downloadUrl);
+        }
+        if (minRequiredVersion == null) {
+            data.putNull("minRequiredVersion");
+        } else {
+            data.put("minRequiredVersion", minRequiredVersion);
+        }
+        data.put("offlineGraceHours", offlineGraceHours);
+        data.put("serverTime", now.toString());
+        if (signLease && instanceId != null && !instanceId.isBlank()) {
+            dev.hermit.common.pkg.CrabLease lease = dev.hermit.common.pkg.CrabLease.issue(
+                    instanceId, now, offlineGraceHours, minRequiredVersion, latestVersion);
+            data.set("lease", JSON.valueToTree(lease.toCanonicalMap()));
+            data.put("leaseSignature", lease.signBase64(keys.getPrivate()));
+        }
         send(exchange, 200, envelope(data).toString().getBytes(StandardCharsets.UTF_8), "application/json", null);
     }
 

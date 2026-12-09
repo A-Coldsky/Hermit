@@ -112,6 +112,7 @@ public final class Invoker {
     private volatile String fileBase;
     private volatile java.util.function.Predicate<String> switchedOff = name -> false;
     private volatile java.util.function.Function<String, java.util.List<String>> rivals = name -> java.util.List.of();
+    private volatile Runnable clientLeaseCheck = () -> {};
     public static final String RIVAL_HINT = "本机另有规则包访问同一网站或同一个认证中心，可能互相顶掉登录，请到控制台查看。";
 
     public Invoker(
@@ -294,6 +295,11 @@ public final class Invoker {
         this.mcpForwarder = forwarder;
     }
 
+    /** 受控模式客户端租约门禁：在任何能力查找、幂等回放与执行前拦截已锁定客户端。 */
+    public void bindClientLeaseCheck(Runnable check) {
+        this.clientLeaseCheck = check == null ? () -> {} : check;
+    }
+
     /** Successful official calls record the executed version so retention can keep it. */
     public void bindVersionSuccess(DataSource dataSource, Clock clock) {
         this.versionSuccess = dataSource == null ? null : new VersionSuccess(dataSource, clock);
@@ -340,6 +346,11 @@ public final class Invoker {
         Origin confirmedOrigin = request.confirmedOrigin();
         String confirmToken = request.confirmToken();
         String httpMethod = request.httpMethod();
+        try {
+            clientLeaseCheck.run();
+        } catch (ClientLockedException ex) {
+            return requestOnly(traceId, ErrorCode.CLIENT_LOCKED, ex.getMessage());
+        }
         if (principal == null || conch == null || action == null || conch.length() > NAME_LIMIT || action.length() > NAME_LIMIT) {
             return requestOnly(traceId, ErrorCode.NOT_FOUND, NOT_FOUND_MESSAGE);
         }

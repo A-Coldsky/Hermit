@@ -11,6 +11,7 @@ import { copyText, errorCodeLabels, formatTime, notifyError, percent, relativeTi
 import { api, type CallSummary, type CrabRelease, type DebugState, type ConchSummary, type SessionContention, type SyncReport } from '../api'
 import { connectPrompt } from '../connect'
 import { outcomeLabels, syncReasonLabels } from '../labels'
+import { clientLeaseState, refreshLease } from '../lease'
 import { reefConnectedSeq } from '../reef-guide'
 import { refreshPending } from '../status'
 import { repairConch } from '../update'
@@ -188,6 +189,7 @@ async function syncNow() {
     }
   } finally {
     syncing.value = false
+    void refreshLease()
   }
 }
 
@@ -249,6 +251,13 @@ async function repair(conch: string, reason: string | null) {
   }
 }
 
+const showUpgradeBanner = computed(
+  () =>
+    !clientLeaseState.value?.locked &&
+    Boolean(latestCrab.value?.latestVersion) &&
+    latestCrab.value?.updateAvailable !== false,
+)
+
 onMounted(load)
 watch(reefConnectedSeq, () => {
   void load()
@@ -263,12 +272,13 @@ watch(reefConnectedSeq, () => {
     </PageHeader>
 
     <el-alert
-      v-if="latestCrab?.latestVersion"
+      v-if="showUpgradeBanner && latestCrab"
       type="info"
       show-icon
       :closable="false"
-      :title="`Reef 上有 Crab ${latestCrab?.latestVersion} 可用`"
+      :title="`Reef 上有 Crab ${latestCrab.latestVersion} 可用`"
       class="notice"
+      data-test="upgrade-banner"
     >
       <template v-if="latestCrab.downloadUrl" #default>
         下载地址：<a v-if="isDownloadLink(latestCrab.downloadUrl)" :href="latestCrab.downloadUrl" target="_blank" rel="noopener">{{ latestCrab.downloadUrl }}</a><template v-else>{{ latestCrab.downloadUrl }}</template>

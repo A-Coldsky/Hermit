@@ -385,6 +385,16 @@ public final class CaptureRedactor {
                 raw.responseBodyTruncated() || respBody.truncated());
     }
 
+    private static final Redactor EMPTY_SECRET_REDACTOR = Redactor.of(Set.of());
+
+    public static String redactUrlPreview(String url) {
+        return redactUrl(url, EMPTY_SECRET_REDACTOR);
+    }
+
+    public static String redactPathPreview(String path) {
+        return redactPath(path, EMPTY_SECRET_REDACTOR);
+    }
+
     public static String redactUrl(String url, Redactor secretRedactor) {
         if (url == null || url.isEmpty()) {
             return url;

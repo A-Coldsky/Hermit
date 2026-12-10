@@ -32,6 +32,10 @@ public final class RecorderManager implements AutoCloseable {
     /** 一份快照里全部请求体和响应体的字符数合计上限。 */
     public static final long MAX_SNAPSHOT_TOTAL_CHARS = 16L * 1024 * 1024;
     public static final int MAX_SESSION_ENTRIES = CdpNetworkCollector.DEFAULT_MAX_ENTRIES;
+    public static final int MIN_SESSION_ENTRIES = CdpNetworkCollector.MIN_MAX_ENTRIES;
+    public static final int MAX_SESSION_ENTRIES_LIMIT = CdpNetworkCollector.MAX_ALLOWED_ENTRIES;
+    public static final int DEFAULT_PAGE_SIZE = 50;
+    public static final int MAX_PAGE_SIZE = 200;
     private static final String DEV_MODE_REQUIRED = "先打开开发者模式。";
 
     public enum SessionState {
@@ -46,7 +50,8 @@ public final class RecorderManager implements AutoCloseable {
             String browserPath,
             String debugEndpoint,
             boolean headless,
-            boolean ignoreCertErrors
+            boolean ignoreCertErrors,
+            Integer maxEntries
     ) {
         public StartRequest(
                 String mode,
@@ -55,7 +60,18 @@ public final class RecorderManager implements AutoCloseable {
                 String debugEndpoint,
                 boolean headless
         ) {
-            this(mode, startUrl, browserPath, debugEndpoint, headless, false);
+            this(mode, startUrl, browserPath, debugEndpoint, headless, false, null);
+        }
+
+        public StartRequest(
+                String mode,
+                String startUrl,
+                String browserPath,
+                String debugEndpoint,
+                boolean headless,
+                boolean ignoreCertErrors
+        ) {
+            this(mode, startUrl, browserPath, debugEndpoint, headless, ignoreCertErrors, null);
         }
     }
 
@@ -70,12 +86,54 @@ public final class RecorderManager implements AutoCloseable {
             Instant stoppedAt,
             int totalEntries,
             int businessEntries,
+            int maxEntries,
+            int droppedEntries,
             boolean browserConnected,
             String disconnectReason,
             List<BrowserDetector.DetectedBrowser> browsers,
             boolean defaultRemoteDebuggingDetected,
             List<CaptureSnapshot> snapshots
     ) {
+    }
+
+    public record OriginCount(String origin, int count) {
+    }
+
+    public record EntrySummary(
+            String id,
+            int index,
+            Instant startedAt,
+            long durationMs,
+            String method,
+            String url,
+            String origin,
+            String path,
+            String resourceType,
+            boolean staticAsset,
+            int status,
+            String statusText,
+            String mimeType,
+            String redirectTo,
+            boolean binary,
+            String contentDisposition,
+            long responseBytes,
+            String errorText,
+            boolean hasRequestBody,
+            boolean hasResponseBody
+    ) {
+    }
+
+    public record EntryPage(
+            List<EntrySummary> entries,
+            int total,
+            int page,
+            int pageSize,
+            int totalBeforeFilter,
+            List<OriginCount> origins
+    ) {
+    }
+
+    public record EntryIdList(List<String> ids, int total) {
     }
 
     private static final long BROWSER_CACHE_SECONDS = 30L;
@@ -95,6 +153,9 @@ public final class RecorderManager implements AutoCloseable {
     private String startUrl;
     private Instant startedAt;
     private Instant stoppedAt;
+    private int sessionMaxEntries = MAX_SESSION_ENTRIES;
+    private int stoppedBusinessCount;
+    private int stoppedDroppedEntries;
     private BrowserLauncher.LaunchedBrowser launchedBrowser;
     private CdpNetworkCollector collector;
     private List<RecordedEntry> stoppedEntries = List.of();
@@ -119,14 +180,39 @@ public final class RecorderManager implements AutoCloseable {
             clearAll();
         }
         List<BrowserDetector.DetectedBrowser> browsers = detectBrowsersCached();
-        List<Path> defaultPorts = BrowserDetector.findDefaultDevToolsActivePorts(
-                System.getProperty("os.name", ""),
-                environment,
-                System.getProperty("user.home", ""));
-        boolean defaultPort = BrowserLauncher.hasLiveDefaultDevToolsPort(defaultPorts);
+        boolean recordingNow;
         synchronized (lock) {
-            List<RecordedEntry> current = currentEntriesLocked();
-            int business = countBusiness(current);
+            recordingNow = state == SessionState.RECORDING;
+        }
+        boolean defaultPort = false;
+        if (!recordingNow) {
+            List<Path> defaultPorts = BrowserDetector.findDefaultDevToolsActivePorts(
+                    System.getProperty("os.name", ""),
+                    environment,
+                    System.getProperty("user.home", ""));
+            defaultPort = BrowserLauncher.hasLiveDefaultDevToolsPort(defaultPorts);
+        }
+        synchronized (lock) {
+            int total;
+            int business;
+            int maxCap;
+            int dropped;
+            if (state == SessionState.RECORDING && collector != null) {
+                total = collector.entryCount();
+                business = collector.businessEntryCount();
+                maxCap = collector.maxEntries();
+                dropped = collector.droppedEntries();
+            } else if (state == SessionState.STOPPED) {
+                total = stoppedEntries.size();
+                business = stoppedBusinessCount;
+                maxCap = sessionMaxEntries;
+                dropped = stoppedDroppedEntries;
+            } else {
+                total = 0;
+                business = 0;
+                maxCap = MAX_SESSION_ENTRIES;
+                dropped = 0;
+            }
             boolean connected = state == SessionState.RECORDING && collector != null && collector.isConnected();
             String reason = state == SessionState.RECORDING && collector != null ? collector.disconnectReason() : null;
             return new RecorderStatus(
@@ -138,8 +224,10 @@ public final class RecorderManager implements AutoCloseable {
                     startUrl,
                     startedAt,
                     stoppedAt,
-                    current.size(),
+                    total,
                     business,
+                    maxCap,
+                    dropped,
                     connected,
                     reason,
                     browsers,
@@ -176,6 +264,7 @@ public final class RecorderManager implements AutoCloseable {
         if (!"launch".equals(modeValue) && !"attach".equals(modeValue)) {
             throw new RecorderException(400, ErrorCode.INVALID_INPUT, "录制模式只支持 launch（启动独立浏览器）或 attach（连接本机调试浏览器）。");
         }
+        int effectiveMaxEntries = normalizeMaxEntries(request == null ? null : request.maxEntries());
 
         String id = "rec_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
         String normalizedUrl = request == null ? "about:blank" : BrowserLauncher.normalizeStartUrl(request.startUrl());
@@ -208,7 +297,7 @@ public final class RecorderManager implements AutoCloseable {
                 }
             }
             newCollector = CdpNetworkCollector.connect(
-                    wsUri, clock, MAX_SESSION_ENTRIES, navigateUrl, request != null && request.ignoreCertErrors());
+                    wsUri, clock, effectiveMaxEntries, navigateUrl, request != null && request.ignoreCertErrors());
         } catch (RuntimeException ex) {
             if (newCollector != null) {
                 newCollector.close();
@@ -241,6 +330,9 @@ public final class RecorderManager implements AutoCloseable {
             this.startUrl = normalizedUrl;
             this.startedAt = clock.instant();
             this.stoppedAt = null;
+            this.sessionMaxEntries = effectiveMaxEntries;
+            this.stoppedBusinessCount = 0;
+            this.stoppedDroppedEntries = 0;
             this.launchedBrowser = browser;
             this.collector = newCollector;
             this.stoppedEntries = List.of();
@@ -263,11 +355,15 @@ public final class RecorderManager implements AutoCloseable {
         }
 
         List<RecordedEntry> collected = List.of();
+        int dropped = 0;
+        int maxCap = MAX_SESSION_ENTRIES;
         boolean gracefulCloseRequested = false;
         try {
             if (activeCollector != null) {
                 gracefulCloseRequested = activeBrowser != null;
                 collected = activeCollector.finishAndCollect(gracefulCloseRequested);
+                dropped = activeCollector.droppedEntries();
+                maxCap = activeCollector.maxEntries();
             }
         } finally {
             if (activeBrowser != null) {
@@ -275,8 +371,12 @@ public final class RecorderManager implements AutoCloseable {
             }
         }
 
+        int businessCount = countBusiness(collected);
         synchronized (lock) {
             this.stoppedEntries = collected;
+            this.stoppedBusinessCount = businessCount;
+            this.sessionMaxEntries = maxCap;
+            this.stoppedDroppedEntries = dropped;
             this.state = SessionState.STOPPED;
             this.stoppedAt = clock.instant();
         }
@@ -284,14 +384,19 @@ public final class RecorderManager implements AutoCloseable {
     }
 
     public RecorderStatus importHar(byte[] bytes, String fileName) {
+        return importHar(bytes, fileName, null);
+    }
+
+    public RecorderStatus importHar(byte[] bytes, String fileName, Integer maxEntries) {
         requireDevMode();
+        int effectiveMaxEntries = normalizeMaxEntries(maxEntries);
         synchronized (lock) {
             if (state == SessionState.RECORDING) {
                 throw new RecorderException(409, ErrorCode.CONFLICT, "正在录制浏览器，请先停止录制再导入 HAR 文件。");
             }
         }
-        List<RecordedEntry> parsed = HarImporter.parse(bytes, MAX_SESSION_ENTRIES);
-        if (parsed.isEmpty()) {
+        HarImporter.ParseResult parsed = HarImporter.parseWithStats(bytes, effectiveMaxEntries);
+        if (parsed.entries().isEmpty()) {
             throw new RecorderException(400, ErrorCode.INVALID_INPUT, "HAR 文件中没有可解析的 HTTP(S) 请求记录。");
         }
         String id = "har_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
@@ -310,7 +415,10 @@ public final class RecorderManager implements AutoCloseable {
             this.startUrl = fileName == null || fileName.isBlank() ? "imported.har" : fileName.trim();
             this.startedAt = now;
             this.stoppedAt = now;
-            this.stoppedEntries = parsed;
+            this.sessionMaxEntries = effectiveMaxEntries;
+            this.stoppedEntries = parsed.entries();
+            this.stoppedBusinessCount = parsed.businessEntries();
+            this.stoppedDroppedEntries = parsed.droppedEntries();
         }
         return status();
     }
@@ -331,6 +439,152 @@ public final class RecorderManager implements AutoCloseable {
             out.add(CaptureRedactor.redactEntry(raw, index, Set.of(), CaptureRedactor.DEFAULT_PREVIEW_BODY_CHARS));
         }
         return List.copyOf(out);
+    }
+
+    /**
+     * 服务端分页与筛选查询：仅对列表展示需要的 URL/路径做轻量脱敏，不对请求体/响应体重复脱敏。
+     */
+    public EntryPage querySessionEntries(
+            boolean includeStatic,
+            String originFilter,
+            String keyword,
+            Integer pageParam,
+            Integer pageSizeParam
+    ) {
+        requireDevMode();
+        int page = pageParam == null ? 1 : pageParam;
+        int pageSize = pageSizeParam == null ? DEFAULT_PAGE_SIZE : pageSizeParam;
+        if (page < 1) {
+            throw new RecorderException(400, ErrorCode.INVALID_INPUT, "page 必须是大于等于 1 的整数。");
+        }
+        if (pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
+            throw new RecorderException(400, ErrorCode.INVALID_INPUT,
+                    "pageSize 必须在 1 到 " + MAX_PAGE_SIZE + " 之间。");
+        }
+        String originWanted = originFilter == null ? "" : originFilter.trim();
+        String q = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
+
+        List<RecordedEntry> current;
+        synchronized (lock) {
+            current = currentEntriesLocked();
+        }
+
+        LinkedHashMap<String, Integer> originCounts = new LinkedHashMap<>();
+        int totalBeforeFilter = 0;
+        int matchedCount = 0;
+        long offsetLong = (long) (page - 1) * pageSize;
+        long endLong = offsetLong + pageSize;
+        ArrayList<EntrySummary> pageItems = new ArrayList<>(Math.min(pageSize, current.size()));
+
+        for (RecordedEntry raw : current) {
+            if (!includeStatic && raw.staticAsset()) {
+                continue;
+            }
+            totalBeforeFilter++;
+            if (raw.origin() != null && !raw.origin().isEmpty()) {
+                originCounts.merge(raw.origin(), 1, Integer::sum);
+            }
+            if (!originWanted.isEmpty() && !originWanted.equals(raw.origin())) {
+                continue;
+            }
+            String redactedUrl = null;
+            if (!q.isEmpty()) {
+                boolean quickHit = containsIgnoreCase(raw.method(), q)
+                        || Integer.toString(raw.status()).contains(q)
+                        || containsIgnoreCase(raw.resourceType(), q);
+                if (!quickHit) {
+                    redactedUrl = CaptureRedactor.redactUrlPreview(raw.url());
+                    if (!containsIgnoreCase(redactedUrl, q)) {
+                        continue;
+                    }
+                }
+            }
+            if (matchedCount >= offsetLong && matchedCount < endLong) {
+                String url = redactedUrl != null ? redactedUrl : CaptureRedactor.redactUrlPreview(raw.url());
+                pageItems.add(toEntrySummary(raw, totalBeforeFilter, url));
+            }
+            matchedCount++;
+        }
+
+        ArrayList<OriginCount> origins = new ArrayList<>(originCounts.size());
+        for (Map.Entry<String, Integer> e : originCounts.entrySet()) {
+            origins.add(new OriginCount(e.getKey(), e.getValue()));
+        }
+        return new EntryPage(List.copyOf(pageItems), matchedCount, page, pageSize, totalBeforeFilter, List.copyOf(origins));
+    }
+
+    /** 仅返回当前筛选条件下的请求 ID 列表，供跨页全选与停止录制后自动勾选使用。 */
+    public EntryIdList listMatchingEntryIds(boolean includeStatic, String originFilter, String keyword) {
+        requireDevMode();
+        String originWanted = originFilter == null ? "" : originFilter.trim();
+        String q = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
+
+        List<RecordedEntry> current;
+        synchronized (lock) {
+            current = currentEntriesLocked();
+        }
+        ArrayList<String> ids = new ArrayList<>();
+        for (RecordedEntry raw : current) {
+            if (!includeStatic && raw.staticAsset()) {
+                continue;
+            }
+            if (!originWanted.isEmpty() && !originWanted.equals(raw.origin())) {
+                continue;
+            }
+            if (!q.isEmpty()) {
+                boolean quickHit = containsIgnoreCase(raw.method(), q)
+                        || Integer.toString(raw.status()).contains(q)
+                        || containsIgnoreCase(raw.resourceType(), q);
+                if (!quickHit && !containsIgnoreCase(CaptureRedactor.redactUrlPreview(raw.url()), q)) {
+                    continue;
+                }
+            }
+            ids.add(raw.id());
+        }
+        return new EntryIdList(List.copyOf(ids), ids.size());
+    }
+
+    private static EntrySummary toEntrySummary(RecordedEntry raw, int displayIndex, String redactedUrl) {
+        String redactedPath = CaptureRedactor.redactPathPreview(raw.path());
+        String redactedRedirect = raw.redirectTo() == null ? null : CaptureRedactor.redactUrlPreview(raw.redirectTo());
+        boolean hasReqBody = raw.requestBody() != null && !raw.requestBody().isEmpty();
+        boolean hasRespBody = !raw.binary() && raw.responseBody() != null && !raw.responseBody().isEmpty();
+        return new EntrySummary(
+                raw.id(),
+                displayIndex,
+                raw.startedAt(),
+                raw.durationMs(),
+                raw.method(),
+                redactedUrl,
+                raw.origin(),
+                redactedPath,
+                raw.resourceType(),
+                raw.staticAsset(),
+                raw.status(),
+                raw.statusText(),
+                raw.mimeType(),
+                redactedRedirect,
+                raw.binary(),
+                raw.contentDisposition(),
+                raw.responseBytes(),
+                raw.errorText(),
+                hasReqBody,
+                hasRespBody);
+    }
+
+    private static boolean containsIgnoreCase(String value, String lowerNeedle) {
+        return value != null && value.toLowerCase(Locale.ROOT).contains(lowerNeedle);
+    }
+
+    private static int normalizeMaxEntries(Integer raw) {
+        if (raw == null) {
+            return MAX_SESSION_ENTRIES;
+        }
+        if (raw < MIN_SESSION_ENTRIES || raw > MAX_SESSION_ENTRIES_LIMIT) {
+            throw new RecorderException(400, ErrorCode.INVALID_INPUT,
+                    "单次采集上限必须在 " + MIN_SESSION_ENTRIES + " 到 " + MAX_SESSION_ENTRIES_LIMIT + " 条之间。");
+        }
+        return raw;
     }
 
     public Optional<RecordedEntry> getSessionEntry(String entryId) {
@@ -367,6 +621,9 @@ public final class RecorderManager implements AutoCloseable {
             this.startUrl = null;
             this.startedAt = null;
             this.stoppedAt = null;
+            this.sessionMaxEntries = MAX_SESSION_ENTRIES;
+            this.stoppedBusinessCount = 0;
+            this.stoppedDroppedEntries = 0;
             this.stoppedEntries = List.of();
         }
         closeQuietly(activeCollector, activeBrowser);
@@ -542,6 +799,9 @@ public final class RecorderManager implements AutoCloseable {
             this.startUrl = null;
             this.startedAt = null;
             this.stoppedAt = null;
+            this.sessionMaxEntries = MAX_SESSION_ENTRIES;
+            this.stoppedBusinessCount = 0;
+            this.stoppedDroppedEntries = 0;
             this.stoppedEntries = List.of();
             this.snapshots.clear();
         }

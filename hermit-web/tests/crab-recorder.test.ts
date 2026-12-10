@@ -8,6 +8,7 @@ const crab = vi.hoisted(() => ({
   recorderStart: vi.fn(),
   recorderStop: vi.fn(),
   recorderEntries: vi.fn(),
+  recorderEntryIds: vi.fn(),
   recorderEntry: vi.fn(),
   recorderImportHar: vi.fn(),
   recorderClearSession: vi.fn(),
@@ -34,6 +35,8 @@ function statusBase(over: Record<string, unknown> = {}) {
     stoppedAt: null,
     totalEntries: 0,
     businessEntries: 0,
+    maxEntries: 1000,
+    droppedEntries: 0,
     browserConnected: false,
     disconnectReason: null,
     defaultRemoteDebuggingDetected: false,
@@ -59,7 +62,15 @@ beforeEach(() => {
   vi.clearAllMocks()
   document.body.innerHTML = ''
   crab.recorderStatus.mockResolvedValue(statusBase())
-  crab.recorderEntries.mockResolvedValue({ entries: [] })
+  crab.recorderEntries.mockResolvedValue({
+    entries: [],
+    total: 0,
+    page: 1,
+    pageSize: 50,
+    totalBeforeFilter: 0,
+    origins: [],
+  })
+  crab.recorderEntryIds.mockResolvedValue({ ids: [], total: 0 })
 })
 
 afterEach(() => {
@@ -145,7 +156,18 @@ describe('Crab 浏览器录制页面', () => {
         businessEntries: 2,
       }),
     )
-    crab.recorderEntries.mockResolvedValue({ entries: sampleEntries })
+    crab.recorderEntries.mockResolvedValue({
+      entries: sampleEntries,
+      total: 2,
+      page: 1,
+      pageSize: 50,
+      totalBeforeFilter: 2,
+      origins: [
+        { origin: 'https://sso.corp.local', count: 1 },
+        { origin: 'https://oa.corp.local', count: 1 },
+      ],
+    })
+    crab.recorderEntryIds.mockResolvedValue({ ids: ['e1', 'e2'], total: 2 })
 
     const createdSnap = {
       id: 'cap_a1b2c3d4',
@@ -422,6 +444,271 @@ describe('Crab 浏览器录制页面', () => {
     await firstLoad
     await flushPromises()
     expect(vm.entries.map((e) => e.id)).toEqual(['fresh-e2'])
+    wrapper.unmount()
+  })
+
+  it('录制中轮询只刷新状态计数、不自动拉取明细表，点击手动预览后才按分页加载', async () => {
+    vi.useFakeTimers()
+    try {
+      crab.recorderStatus
+        .mockResolvedValueOnce(statusBase({
+          state: 'RECORDING',
+          sessionId: 'rec_live',
+          businessEntries: 12,
+          totalEntries: 30,
+          maxEntries: 1000,
+          browserConnected: true,
+        }))
+        .mockResolvedValueOnce(statusBase({
+          state: 'RECORDING',
+          sessionId: 'rec_live',
+          businessEntries: 45,
+          totalEntries: 110,
+          maxEntries: 1000,
+          browserConnected: true,
+        }))
+
+      const wrapper = await mountPage(RecorderView)
+      await flushPromises()
+
+      expect(wrapper.get('[data-test="recording-live-placeholder"]').text()).toContain('12')
+      expect(wrapper.find('[data-test="entries-table"]').exists()).toBe(false)
+      expect(crab.recorderEntries).not.toHaveBeenCalled()
+
+      // 2 秒后台轮询只查 recorderStatus，绝不触发 recorderEntries。
+      await vi.advanceTimersByTimeAsync(2_100)
+      await flushPromises()
+      expect(crab.recorderStatus).toHaveBeenCalledTimes(2)
+      expect(crab.recorderEntries).not.toHaveBeenCalled()
+      expect(wrapper.get('[data-test="recording-live-placeholder"]').text()).toContain('45')
+
+      // 用户手动点预览才加载第一页。
+      crab.recorderEntries.mockResolvedValueOnce({
+        entries: [detailOf('live-1')],
+        total: 45,
+        page: 1,
+        pageSize: 50,
+        totalBeforeFilter: 45,
+        origins: [{ origin: 'https://oa.corp.local', count: 45 }],
+      })
+      await wrapper.get('[data-test="preview-recording-entries"]').trigger('click')
+      await flushPromises()
+      expect(crab.recorderEntries).toHaveBeenCalledWith({
+        includeStatic: false,
+        origin: undefined,
+        q: undefined,
+        page: 1,
+        pageSize: 50,
+      })
+      expect(wrapper.find('[data-test="entries-table"]').exists()).toBe(true)
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('支持自定义单次业务上限并透传到开始录制与 HAR 导入，超限时展示截断提醒', async () => {
+    localStorage.setItem('hermit.recorder.maxEntries', '2000')
+    crab.recorderStart.mockResolvedValue(statusBase({
+      state: 'RECORDING',
+      sessionId: 'rec_2000',
+      maxEntries: 2000,
+      businessEntries: 2000,
+      totalEntries: 2300,
+      droppedEntries: 35,
+      browserConnected: true,
+    }))
+
+    const wrapper = await mountPage(RecorderView)
+    await flushPromises()
+
+    await wrapper.get('[data-test="start-recording"]').trigger('click')
+    await flushPromises()
+    expect(crab.recorderStart).toHaveBeenCalledWith({
+      mode: 'launch',
+      startUrl: undefined,
+      browserPath: '/usr/bin/google-chrome',
+      debugEndpoint: undefined,
+      maxEntries: 2000,
+    })
+    const alert = wrapper.get('[data-test="dropped-entries-alert"]')
+    expect(alert.text()).toContain('2000 条')
+    expect(alert.text()).toContain('35 条业务请求未记录')
+
+    // 导入 HAR 时同样透传自定义上限。
+    const vm = wrapper.vm as unknown as {
+      pickedHar: (event: Event) => Promise<void>
+    }
+    crab.recorderImportHar.mockResolvedValueOnce(statusBase({
+      state: 'STOPPED',
+      sessionId: 'har_2000',
+      source: 'har_import',
+      maxEntries: 2000,
+      businessEntries: 2000,
+      totalEntries: 2050,
+      droppedEntries: 12,
+    }))
+    crab.recorderEntries.mockResolvedValueOnce({
+      entries: [detailOf('h1')],
+      total: 2000,
+      page: 1,
+      pageSize: 50,
+      totalBeforeFilter: 2000,
+      origins: [{ origin: 'https://oa.corp.local', count: 2000 }],
+    })
+    crab.recorderEntryIds.mockResolvedValueOnce({ ids: ['h1', 'h2'], total: 2000 })
+    const file = new File(['{}'], 'big.har', { type: 'application/json' })
+    await vm.pickedHar({ target: { files: [file], value: 'big.har' } } as unknown as Event)
+    await flushPromises()
+    expect(crab.recorderImportHar).toHaveBeenCalledWith(file, 2000)
+    expect(wrapper.get('[data-test="dropped-entries-alert"]').text()).toContain('12 条业务请求未记录')
+    wrapper.unmount()
+  })
+
+  it('服务端分页、按站点/关键字筛选与跨页全选当前筛选联动生成快照', async () => {
+    crab.recorderStatus.mockResolvedValue(statusBase({
+      state: 'STOPPED',
+      sessionId: 'rec_paged',
+      source: 'chrome_launch',
+      businessEntries: 120,
+      totalEntries: 180,
+      maxEntries: 1000,
+    }))
+    crab.recorderEntries
+      .mockResolvedValueOnce({
+        entries: [detailOf('p1-e1'), detailOf('p1-e2')],
+        total: 120,
+        page: 1,
+        pageSize: 50,
+        totalBeforeFilter: 120,
+        origins: [
+          { origin: 'https://oa.corp.local', count: 80 },
+          { origin: 'https://sso.corp.local', count: 40 },
+        ],
+      })
+      .mockResolvedValueOnce({
+        entries: [detailOf('p2-e51')],
+        total: 120,
+        page: 2,
+        pageSize: 50,
+        totalBeforeFilter: 120,
+        origins: [
+          { origin: 'https://oa.corp.local', count: 80 },
+          { origin: 'https://sso.corp.local', count: 40 },
+        ],
+      })
+      .mockResolvedValueOnce({
+        entries: [detailOf('oa-1')],
+        total: 80,
+        page: 1,
+        pageSize: 50,
+        totalBeforeFilter: 120,
+        origins: [
+          { origin: 'https://oa.corp.local', count: 80 },
+          { origin: 'https://sso.corp.local', count: 40 },
+        ],
+      })
+
+    const wrapper = await mountPage(RecorderView)
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="entries-pagination"]').exists()).toBe(true)
+    const vm = wrapper.vm as unknown as {
+      onPageChange: (page: number) => void
+      selectOrigin: (origin: string) => void
+      selectedIds: string[]
+    }
+
+    // 翻到第 2 页
+    vm.onPageChange(2)
+    await flushPromises()
+    expect(crab.recorderEntries).toHaveBeenNthCalledWith(2, {
+      includeStatic: false,
+      origin: undefined,
+      q: undefined,
+      page: 2,
+      pageSize: 50,
+    })
+
+    // 切换站点筛选回到第 1 页
+    vm.selectOrigin('https://oa.corp.local')
+    await flushPromises()
+    expect(crab.recorderEntries).toHaveBeenNthCalledWith(3, {
+      includeStatic: false,
+      origin: 'https://oa.corp.local',
+      q: undefined,
+      page: 1,
+      pageSize: 50,
+    })
+
+    // 跨页「全选当前筛选」走 /entries/ids 拿到所有页匹配的 ID
+    crab.recorderEntryIds.mockResolvedValueOnce({ ids: ['oa-1', 'oa-51', 'oa-80'], total: 80 })
+    await wrapper.get('[data-test="select-all-filtered"]').trigger('click')
+    await flushPromises()
+    expect(crab.recorderEntryIds).toHaveBeenCalledWith({
+      includeStatic: false,
+      origin: 'https://oa.corp.local',
+      q: undefined,
+    })
+    expect(vm.selectedIds).toEqual(['oa-1', 'oa-51', 'oa-80'])
+
+    crab.recorderCreateSnapshot.mockResolvedValueOnce({
+      id: 'cap_paged',
+      title: '分页快照',
+      createdAt: '2026-12-10T00:00:00Z',
+      source: 'chrome_launch',
+      origins: ['https://oa.corp.local'],
+      cookieNames: [],
+      hasRedirects: false,
+      hasDownloads: false,
+      entryCount: 3,
+      entries: [],
+    })
+    await wrapper.get('[data-test="create-snapshot"]').trigger('click')
+    await flushPromises()
+    expect(crab.recorderCreateSnapshot).toHaveBeenCalledWith(expect.objectContaining({
+      entryIds: ['oa-1', 'oa-51', 'oa-80'],
+    }))
+    wrapper.unmount()
+  })
+
+  it('录制浏览器在外部关闭时，轮询切入 STOPPED 后自动加载首屏并默认勾选业务请求', async () => {
+    crab.recorderStatus
+      .mockResolvedValueOnce(statusBase({
+        state: 'RECORDING',
+        sessionId: 'rec_ext',
+        businessEntries: 2,
+        totalEntries: 4,
+        browserConnected: true,
+      }))
+      .mockResolvedValueOnce(statusBase({
+        state: 'STOPPED',
+        sessionId: 'rec_ext',
+        businessEntries: 2,
+        totalEntries: 4,
+        browserConnected: false,
+      }))
+    crab.recorderEntries.mockResolvedValueOnce({
+      entries: [detailOf('ext-1'), detailOf('ext-2')],
+      total: 2,
+      page: 1,
+      pageSize: 50,
+      totalBeforeFilter: 2,
+      origins: [{ origin: 'https://oa.corp.local', count: 2 }],
+    })
+    crab.recorderEntryIds.mockResolvedValueOnce({ ids: ['ext-1', 'ext-2'], total: 2 })
+
+    const wrapper = await mountPage(RecorderView)
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      refreshQuietly: () => Promise<void>
+      selectedIds: string[]
+      entries: { id: string }[]
+    }
+    await vm.refreshQuietly()
+    await flushPromises()
+    expect(vm.entries.map((e) => e.id)).toEqual(['ext-1', 'ext-2'])
+    expect(vm.selectedIds).toEqual(['ext-1', 'ext-2'])
     wrapper.unmount()
   })
 })

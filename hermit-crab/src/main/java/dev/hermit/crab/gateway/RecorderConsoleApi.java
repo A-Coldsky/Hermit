@@ -29,7 +29,7 @@ import io.javalin.http.UploadedFile;
  */
 final class RecorderConsoleApi {
     private static final Set<String> START_FIELDS = Set.of(
-            "mode", "startUrl", "browserPath", "debugEndpoint", "headless", "ignoreCertErrors");
+            "mode", "startUrl", "browserPath", "debugEndpoint", "headless", "ignoreCertErrors", "maxEntries");
     private static final Set<String> SNAPSHOT_FIELDS = Set.of(
             "title", "entryIds", "extraSecrets", "maxBodyChars");
 
@@ -41,6 +41,7 @@ final class RecorderConsoleApi {
         app.post("/console/api/recorder/start", ctx -> run(ctx, () -> start(runtime, ctx)));
         app.post("/console/api/recorder/stop", ctx -> run(ctx, () -> stop(runtime, ctx)));
         app.get("/console/api/recorder/entries", ctx -> run(ctx, () -> entries(runtime, ctx)));
+        app.get("/console/api/recorder/entries/ids", ctx -> run(ctx, () -> entryIds(runtime, ctx)));
         app.get("/console/api/recorder/entries/{id}", ctx -> run(ctx, () -> entry(runtime, ctx)));
         app.post("/console/api/recorder/import-har", ctx -> run(ctx, () -> importHar(runtime, ctx)));
         app.delete("/console/api/recorder/session", ctx -> run(ctx, () -> clearSession(runtime, ctx)));
@@ -65,9 +66,10 @@ final class RecorderConsoleApi {
         String debugEndpoint = optionalText(body, "debugEndpoint");
         boolean headless = optionalBool(body, "headless", false);
         boolean ignoreCertErrors = optionalBool(body, "ignoreCertErrors", false);
+        Integer maxEntries = optionalInt(body, "maxEntries");
         RecorderManager.RecorderStatus result = runtime.recorder().start(
                 new RecorderManager.StartRequest(
-                        mode, startUrl, browserPath, debugEndpoint, headless, ignoreCertErrors));
+                        mode, startUrl, browserPath, debugEndpoint, headless, ignoreCertErrors, maxEntries));
         GatewayResponses.writeData(ctx, statusView(result));
     }
 
@@ -78,12 +80,43 @@ final class RecorderConsoleApi {
     private static void entries(CrabRuntime runtime, Context ctx) {
         boolean includeStatic = "true".equalsIgnoreCase(ctx.queryParam("includeStatic"))
                 || "1".equals(ctx.queryParam("includeStatic"));
-        List<RecordedEntry> list = runtime.recorder().listSessionEntries(includeStatic);
-        ArrayList<Map<String, Object>> rows = new ArrayList<>(list.size());
-        for (RecordedEntry entry : list) {
-            rows.add(entrySummaryView(entry));
+        String origin = ctx.queryParam("origin");
+        String q = ctx.queryParam("q");
+        Integer page = optionalQueryInt(ctx, "page");
+        Integer pageSize = optionalQueryInt(ctx, "pageSize");
+        RecorderManager.EntryPage result = runtime.recorder().querySessionEntries(
+                includeStatic, origin, q, page, pageSize);
+        ArrayList<Map<String, Object>> rows = new ArrayList<>(result.entries().size());
+        for (RecorderManager.EntrySummary summary : result.entries()) {
+            rows.add(entrySummaryView(summary));
         }
-        GatewayResponses.writeData(ctx, Map.of("entries", rows));
+        ArrayList<Map<String, Object>> origins = new ArrayList<>(result.origins().size());
+        for (RecorderManager.OriginCount item : result.origins()) {
+            LinkedHashMap<String, Object> o = new LinkedHashMap<>();
+            o.put("origin", item.origin());
+            o.put("count", item.count());
+            origins.add(o);
+        }
+        LinkedHashMap<String, Object> body = new LinkedHashMap<>();
+        body.put("entries", rows);
+        body.put("total", result.total());
+        body.put("page", result.page());
+        body.put("pageSize", result.pageSize());
+        body.put("totalBeforeFilter", result.totalBeforeFilter());
+        body.put("origins", origins);
+        GatewayResponses.writeData(ctx, body);
+    }
+
+    private static void entryIds(CrabRuntime runtime, Context ctx) {
+        boolean includeStatic = "true".equalsIgnoreCase(ctx.queryParam("includeStatic"))
+                || "1".equals(ctx.queryParam("includeStatic"));
+        String origin = ctx.queryParam("origin");
+        String q = ctx.queryParam("q");
+        RecorderManager.EntryIdList result = runtime.recorder().listMatchingEntryIds(includeStatic, origin, q);
+        LinkedHashMap<String, Object> body = new LinkedHashMap<>();
+        body.put("ids", result.ids());
+        body.put("total", result.total());
+        GatewayResponses.writeData(ctx, body);
     }
 
     private static void entry(CrabRuntime runtime, Context ctx) {
@@ -96,6 +129,7 @@ final class RecorderConsoleApi {
     private static void importHar(CrabRuntime runtime, Context ctx) throws Exception {
         runtime.requireUnlocked();
         String fileName = ctx.queryParam("name");
+        Integer maxEntries = optionalQueryInt(ctx, "maxEntries");
         byte[] bytes;
         String contentType = ctx.contentType();
         if (contentType != null && contentType.toLowerCase(Locale.ROOT).startsWith("multipart/")) {
@@ -112,7 +146,7 @@ final class RecorderConsoleApi {
         } else {
             bytes = readLimitedHar(ctx.req().getInputStream());
         }
-        RecorderManager.RecorderStatus result = runtime.recorder().importHar(bytes, fileName);
+        RecorderManager.RecorderStatus result = runtime.recorder().importHar(bytes, fileName, maxEntries);
         GatewayResponses.writeData(ctx, statusView(result));
     }
 
@@ -136,14 +170,7 @@ final class RecorderConsoleApi {
         String title = optionalText(body, "title");
         List<String> entryIds = stringList(body.get("entryIds"), true);
         List<String> extraSecrets = stringList(body.get("extraSecrets"), false);
-        Integer maxBodyChars = null;
-        JsonNode limit = body.get("maxBodyChars");
-        if (limit != null && !limit.isNull()) {
-            if (!limit.isInt()) {
-                throw new RecorderException(400, ErrorCode.INVALID_INPUT, "maxBodyChars 必须是整数。");
-            }
-            maxBodyChars = limit.intValue();
-        }
+        Integer maxBodyChars = optionalInt(body, "maxBodyChars");
         CaptureSnapshot created = runtime.recorder().createSnapshot(title, entryIds, extraSecrets, maxBodyChars);
         GatewayResponses.writeData(ctx, snapshotDetailView(created));
     }
@@ -188,6 +215,8 @@ final class RecorderConsoleApi {
         map.put("stoppedAt", status.stoppedAt());
         map.put("totalEntries", status.totalEntries());
         map.put("businessEntries", status.businessEntries());
+        map.put("maxEntries", status.maxEntries());
+        map.put("droppedEntries", status.droppedEntries());
         map.put("browserConnected", status.browserConnected());
         map.put("disconnectReason", status.disconnectReason());
         map.put("defaultRemoteDebuggingDetected", status.defaultRemoteDebuggingDetected());
@@ -231,6 +260,31 @@ final class RecorderConsoleApi {
             rows.add(entrySummaryView(entry));
         }
         map.put("entries", rows);
+        return map;
+    }
+
+    private static Map<String, Object> entrySummaryView(RecorderManager.EntrySummary entry) {
+        LinkedHashMap<String, Object> map = new LinkedHashMap<>();
+        map.put("id", entry.id());
+        map.put("index", entry.index());
+        map.put("startedAt", entry.startedAt());
+        map.put("durationMs", entry.durationMs());
+        map.put("method", entry.method());
+        map.put("url", entry.url());
+        map.put("origin", entry.origin());
+        map.put("path", entry.path());
+        map.put("resourceType", entry.resourceType());
+        map.put("staticAsset", entry.staticAsset());
+        map.put("status", entry.status());
+        map.put("statusText", entry.statusText());
+        map.put("mimeType", entry.mimeType());
+        map.put("redirectTo", entry.redirectTo());
+        map.put("binary", entry.binary());
+        map.put("contentDisposition", entry.contentDisposition());
+        map.put("responseBytes", entry.responseBytes());
+        map.put("errorText", entry.errorText());
+        map.put("hasRequestBody", entry.hasRequestBody());
+        map.put("hasResponseBody", entry.hasResponseBody());
         return map;
     }
 
@@ -309,6 +363,29 @@ final class RecorderConsoleApi {
             throw new RecorderException(400, ErrorCode.INVALID_INPUT, field + " 必须是布尔值。");
         }
         return node.booleanValue();
+    }
+
+    private static Integer optionalInt(JsonNode body, String field) {
+        JsonNode node = body.get(field);
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (!node.isInt()) {
+            throw new RecorderException(400, ErrorCode.INVALID_INPUT, field + " 必须是整数。");
+        }
+        return node.intValue();
+    }
+
+    private static Integer optionalQueryInt(Context ctx, String name) {
+        String raw = ctx.queryParam(name);
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return Integer.parseInt(raw.trim());
+        } catch (NumberFormatException ex) {
+            throw new RecorderException(400, ErrorCode.INVALID_INPUT, name + " 必须是整数。");
+        }
     }
 
     private static List<String> stringList(JsonNode node, boolean required) {

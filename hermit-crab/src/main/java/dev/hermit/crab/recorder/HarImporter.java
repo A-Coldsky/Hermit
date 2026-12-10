@@ -26,7 +26,14 @@ public final class HarImporter {
     private HarImporter() {
     }
 
+    public record ParseResult(List<RecordedEntry> entries, int businessEntries, int droppedEntries) {
+    }
+
     public static List<RecordedEntry> parse(byte[] bytes, int maxEntries) {
+        return parseWithStats(bytes, maxEntries).entries();
+    }
+
+    public static ParseResult parseWithStats(byte[] bytes, int maxBusinessEntries) {
         if (bytes == null || bytes.length == 0) {
             throw new RecorderException(400, ErrorCode.INVALID_INPUT, "HAR 文件为空。");
         }
@@ -46,13 +53,14 @@ public final class HarImporter {
         if (!entriesNode.isArray()) {
             throw new RecorderException(400, ErrorCode.INVALID_INPUT, "HAR 文件缺少 log.entries 数组。");
         }
-        int limit = Math.max(1, maxEntries);
+        int businessLimit = Math.max(1, maxBusinessEntries);
+        int staticLimit = CdpNetworkCollector.MAX_STATIC_ENTRIES;
         ArrayList<RecordedEntry> out = new ArrayList<>();
         int seq = 0;
+        int businessCount = 0;
+        int staticCount = 0;
+        int droppedBusiness = 0;
         for (JsonNode item : entriesNode) {
-            if (out.size() >= limit) {
-                break;
-            }
             if (!item.isObject()) {
                 continue;
             }
@@ -61,11 +69,36 @@ public final class HarImporter {
             if (url.isBlank() || (!url.startsWith("http://") && !url.startsWith("https://"))) {
                 continue;
             }
-            seq++;
             String method = req.path("method").asText("GET").toUpperCase(Locale.ROOT);
+            JsonNode resp = item.path("response");
+            int status = resp.path("status").asInt(0);
+            List<RecordedEntry.HeaderPair> respHeaders = parseHeaders(resp.path("headers"));
+            JsonNode content = resp.path("content");
+            String mimeType = content.path("mimeType").asText("");
+            if (mimeType.isBlank()) {
+                mimeType = firstHeader(respHeaders, "content-type");
+            }
+            String resourceType = item.path("_resourceType").asText("");
+            if (resourceType.isBlank()) {
+                resourceType = guessResourceType(method, mimeType, url);
+            }
+            boolean staticAsset = CaptureRedactor.isStaticAsset(method, status, resourceType, url, mimeType);
+            if (staticAsset) {
+                if (staticCount >= staticLimit) {
+                    continue;
+                }
+                staticCount++;
+            } else {
+                if (businessCount >= businessLimit) {
+                    droppedBusiness++;
+                    continue;
+                }
+                businessCount++;
+            }
+
+            seq++;
             Instant startedAt = parseInstant(item.path("startedDateTime").asText(""));
             long durationMs = Math.max(0L, Math.round(item.path("time").asDouble(0.0)));
-            String resourceType = item.path("_resourceType").asText("");
 
             List<RecordedEntry.HeaderPair> reqHeaders = parseHeaders(req.path("headers"));
             JsonNode postData = req.path("postData");
@@ -90,25 +123,14 @@ public final class HarImporter {
                 reqBody = form.toString();
             }
 
-            JsonNode resp = item.path("response");
-            int status = resp.path("status").asInt(0);
             String statusText = resp.path("statusText").asText("");
-            List<RecordedEntry.HeaderPair> respHeaders = parseHeaders(resp.path("headers"));
             String contentDisposition = firstHeader(respHeaders, "content-disposition");
-            JsonNode content = resp.path("content");
-            String mimeType = content.path("mimeType").asText("");
-            if (mimeType.isBlank()) {
-                mimeType = firstHeader(respHeaders, "content-type");
-            }
             String redirectTo = resp.path("redirectURL").asText("");
             if (redirectTo.isBlank()) {
                 redirectTo = firstHeader(respHeaders, "location");
             }
             if (redirectTo != null && redirectTo.isBlank()) {
                 redirectTo = null;
-            }
-            if (resourceType.isBlank()) {
-                resourceType = guessResourceType(method, mimeType, url);
             }
             boolean binary = CaptureRedactor.isBinaryContent(mimeType, contentDisposition);
             long responseBytes = Math.max(0L, content.path("size").asLong(0L));
@@ -141,7 +163,6 @@ public final class HarImporter {
                     ? resp.get("_error").asText()
                     : null;
 
-            boolean staticAsset = CaptureRedactor.isStaticAsset(method, status, resourceType, url, mimeType);
             out.add(new RecordedEntry(
                     "e" + seq,
                     seq,
@@ -168,7 +189,7 @@ public final class HarImporter {
                     respBody,
                     respTruncated));
         }
-        return List.copyOf(out);
+        return new ParseResult(List.copyOf(out), businessCount, droppedBusiness);
     }
 
     private static List<RecordedEntry.HeaderPair> parseHeaders(JsonNode node) {

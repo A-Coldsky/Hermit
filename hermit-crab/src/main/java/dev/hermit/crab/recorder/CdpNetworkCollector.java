@@ -38,7 +38,11 @@ import dev.hermit.crab.runtime.ApiJson;
  * while immediately scrubbing wire auth/cookie values.
  */
 public final class CdpNetworkCollector implements AutoCloseable {
-    public static final int DEFAULT_MAX_ENTRIES = 500;
+    public static final int DEFAULT_MAX_ENTRIES = 1000;
+    public static final int MIN_MAX_ENTRIES = 100;
+    public static final int MAX_ALLOWED_ENTRIES = 5000;
+    /** 静态资源独立配额，不挤占业务请求上限。 */
+    public static final int MAX_STATIC_ENTRIES = 500;
     public static final int MAX_RAW_BODY_CHARS = 512 * 1024;
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(6);
     private static final Duration COMMAND_TIMEOUT = Duration.ofSeconds(5);
@@ -73,6 +77,9 @@ public final class CdpNetworkCollector implements AutoCloseable {
     private final Map<String, List<RecordedEntry.HeaderPair>> earlyRespExtraHeaders = new LinkedHashMap<>();
     private final List<RecordedEntry> entries = new ArrayList<>();
     private final Map<String, Integer> entryIndexById = new LinkedHashMap<>();
+    private int businessEntriesCount;
+    private int staticEntriesCount;
+    private int droppedBusinessEntries;
 
     private final Object sendLock = new Object();
     private CompletableFuture<?> sendChain = CompletableFuture.completedFuture(null);
@@ -254,9 +261,25 @@ public final class CdpNetworkCollector implements AutoCloseable {
         return disconnectReason;
     }
 
+    public int maxEntries() {
+        return maxEntries;
+    }
+
     public int entryCount() {
         synchronized (stateLock) {
             return entries.size();
+        }
+    }
+
+    public int businessEntryCount() {
+        synchronized (stateLock) {
+            return businessEntriesCount;
+        }
+    }
+
+    public int droppedEntries() {
+        synchronized (stateLock) {
+            return droppedBusinessEntries;
         }
     }
 
@@ -701,11 +724,6 @@ public final class CdpNetworkCollector implements AutoCloseable {
     }
 
     private RecordedEntry finalizeHopLocked(MutableHop hop) {
-        if (entries.size() >= maxEntries) {
-            return null;
-        }
-        int seq = nextEntrySeq.incrementAndGet();
-        String id = "e" + seq;
         String contentDisposition = firstHeader(hop.responseHeaders, "content-disposition");
         String mimeType = hop.mimeType;
         if (mimeType == null || mimeType.isBlank()) {
@@ -716,6 +734,20 @@ public final class CdpNetworkCollector implements AutoCloseable {
             redirectTo = firstHeader(hop.responseHeaders, "location");
         }
         boolean staticAsset = CaptureRedactor.isStaticAsset(hop.method, hop.status, hop.resourceType, hop.url, mimeType);
+        if (staticAsset) {
+            if (staticEntriesCount >= MAX_STATIC_ENTRIES) {
+                return null;
+            }
+            staticEntriesCount++;
+        } else {
+            if (businessEntriesCount >= maxEntries) {
+                droppedBusinessEntries++;
+                return null;
+            }
+            businessEntriesCount++;
+        }
+        int seq = nextEntrySeq.incrementAndGet();
+        String id = "e" + seq;
         boolean binary = CaptureRedactor.isBinaryContent(mimeType, contentDisposition);
 
         RecordedEntry entry = new RecordedEntry(

@@ -1677,10 +1677,40 @@ export const api = {
   recorderStatus: () => http.get<RecorderStatus>(`${base}/recorder/status`),
   recorderStart: (body: RecorderStartRequest) => http.post<RecorderStatus>(`${base}/recorder/start`, body),
   recorderStop: () => http.post<RecorderStatus>(`${base}/recorder/stop`),
-  recorderEntries: (includeStatic = false) =>
-    http.get<{ entries: RecorderEntrySummary[] }>(`${base}/recorder/entries`, includeStatic ? { includeStatic: '1' } : undefined),
+  recorderEntries: (query: boolean | RecorderEntriesQuery = false) => {
+    const params: Record<string, string | number | undefined> = {}
+    if (typeof query === 'boolean') {
+      if (query) params.includeStatic = '1'
+    } else {
+      if (query.includeStatic) params.includeStatic = '1'
+      if (query.origin) params.origin = query.origin
+      if (query.q && query.q.trim()) params.q = query.q.trim()
+      if (query.page != null) params.page = query.page
+      if (query.pageSize != null) params.pageSize = query.pageSize
+    }
+    return http.get<RecorderEntriesPage>(
+      `${base}/recorder/entries`,
+      Object.keys(params).length > 0 ? params : undefined,
+    )
+  },
+  recorderEntryIds: (query: RecorderEntryIdsQuery = {}) => {
+    const params: Record<string, string | undefined> = {}
+    if (query.includeStatic) params.includeStatic = '1'
+    if (query.origin) params.origin = query.origin
+    if (query.q && query.q.trim()) params.q = query.q.trim()
+    return http.get<RecorderEntryIdsResponse>(
+      `${base}/recorder/entries/ids`,
+      Object.keys(params).length > 0 ? params : undefined,
+    )
+  },
   recorderEntry: (id: string) => http.get<RecorderEntryDetail>(`${base}/recorder/entries/${seg(id)}`),
-  recorderImportHar: (file: File) => http.raw<RecorderStatus>(`${base}/recorder/import-har`, file, { name: file.name }),
+  recorderImportHar: (file: File, maxEntries?: number) => {
+    const params: Record<string, string | number> = { name: file.name }
+    if (maxEntries != null) {
+      params.maxEntries = maxEntries
+    }
+    return http.raw<RecorderStatus>(`${base}/recorder/import-har`, file, params)
+  },
   recorderClearSession: () => http.del<RecorderStatus>(`${base}/recorder/session`),
   recorderSnapshots: () => http.get<{ snapshots: RecorderSnapshotSummary[] }>(`${base}/recorder/snapshots`),
   recorderCreateSnapshot: (body: RecorderCreateSnapshotRequest) =>
@@ -1724,6 +1754,39 @@ export interface RecorderEntrySummary {
   hasResponseBody: boolean
 }
 
+export interface RecorderOriginCount {
+  origin: string
+  count: number
+}
+
+export interface RecorderEntriesQuery {
+  includeStatic?: boolean
+  origin?: string
+  q?: string
+  page?: number
+  pageSize?: number
+}
+
+export interface RecorderEntryIdsQuery {
+  includeStatic?: boolean
+  origin?: string
+  q?: string
+}
+
+export interface RecorderEntriesPage {
+  entries: RecorderEntrySummary[]
+  total?: number
+  page?: number
+  pageSize?: number
+  totalBeforeFilter?: number
+  origins?: RecorderOriginCount[]
+}
+
+export interface RecorderEntryIdsResponse {
+  ids: string[]
+  total: number
+}
+
 export interface RecorderEntryDetail extends RecorderEntrySummary {
   requestHeaders: RecorderHeader[]
   requestBody: string | null
@@ -1760,6 +1823,8 @@ export interface RecorderStatus {
   stoppedAt: string | null
   totalEntries: number
   businessEntries: number
+  maxEntries?: number
+  droppedEntries?: number
   browserConnected: boolean
   disconnectReason: string | null
   defaultRemoteDebuggingDetected: boolean
@@ -1773,6 +1838,7 @@ export interface RecorderStartRequest {
   browserPath?: string
   debugEndpoint?: string
   ignoreCertErrors?: boolean
+  maxEntries?: number
 }
 
 export interface RecorderCreateSnapshotRequest {

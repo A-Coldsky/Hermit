@@ -17,8 +17,11 @@ import TimeText from '@shared/components/TimeText.vue'
 import { copyText, notifyError } from '@shared/format'
 import {
   api,
+  type RecorderEntriesPage,
+  type RecorderEntriesQuery,
   type RecorderEntryDetail,
   type RecorderEntrySummary,
+  type RecorderOriginCount,
   type RecorderSnapshotSummary,
   type RecorderStatus,
 } from '../api'
@@ -27,21 +30,50 @@ const CUSTOM_BROWSER = '__custom__'
 
 const router = useRouter()
 const loading = ref(true)
+const entriesLoading = ref(false)
+const selectingAll = ref(false)
 const busy = ref(false)
 const importing = ref(false)
 const creatingSnapshot = ref(false)
 const status = ref<RecorderStatus | null>(null)
 const entries = ref<RecorderEntrySummary[]>([])
+const totalFiltered = ref(0)
+const totalBeforeFilter = ref(0)
+const serverOrigins = ref<RecorderOriginCount[] | null>(null)
+const page = ref(1)
+const pageSize = ref(50)
 const selectedIds = ref<string[]>([])
 const hideStatic = ref(true)
 const activeOrigin = ref('')
 const keyword = ref('')
+const recordingPreviewOpen = ref(false)
 
 const detailOpen = ref(false)
 const detailLoading = ref(false)
 const detail = ref<RecorderEntryDetail | null>(null)
 const harInput = ref<HTMLInputElement>()
 const showAdvanced = ref(false)
+
+const MAX_ENTRIES_KEY = 'hermit.recorder.maxEntries'
+const MAX_ENTRIES_OPTIONS = [
+  { value: 500, label: '500 条' },
+  { value: 1000, label: '1000 条（默认）' },
+  { value: 2000, label: '2000 条' },
+  { value: 5000, label: '5000 条' },
+]
+const DEFAULT_MAX_ENTRIES = 1000
+
+function initialMaxEntries(): number {
+  try {
+    const stored = Number(localStorage.getItem(MAX_ENTRIES_KEY))
+    if (MAX_ENTRIES_OPTIONS.some((option) => option.value === stored)) {
+      return stored
+    }
+  } catch {
+    // 读不到就用默认值
+  }
+  return DEFAULT_MAX_ENTRIES
+}
 
 const form = reactive({
   mode: 'launch' as 'launch' | 'attach',
@@ -50,7 +82,19 @@ const form = reactive({
   startUrl: '',
   debugEndpoint: '',
   ignoreCertErrors: false,
+  maxEntries: initialMaxEntries(),
 })
+
+watch(
+  () => form.maxEntries,
+  (value) => {
+    try {
+      localStorage.setItem(MAX_ENTRIES_KEY, String(value))
+    } catch {
+      // 写不进去只影响下次打开
+    }
+  },
+)
 
 const BODY_CHARS_KEY = 'hermit.recorder.snapshotBodyChars'
 const BODY_CHARS_OPTIONS = [
@@ -91,9 +135,13 @@ watch(
 )
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
+let keywordTimer: ReturnType<typeof setTimeout> | null = null
 
 const isRecording = computed(() => status.value?.state === 'RECORDING')
 const hasSession = computed(() => status.value != null && status.value.state !== 'IDLE')
+const showEntriesTable = computed(() => hasSession.value && (!isRecording.value || recordingPreviewOpen.value))
+const effectiveMaxEntries = computed(() => status.value?.maxEntries ?? form.maxEntries)
+const droppedEntries = computed(() => status.value?.droppedEntries ?? 0)
 const browsers = computed(() => status.value?.browsers ?? [])
 const snapshots = computed(() => status.value?.snapshots ?? [])
 const selectedBrowserLabel = computed(() => {
@@ -110,7 +158,10 @@ const launchBlocked = computed(
   () => form.mode === 'launch' && browsers.value.length === 0 && !form.customBrowserPath.trim(),
 )
 
-const originCounts = computed(() => {
+const originCounts = computed<RecorderOriginCount[]>(() => {
+  if (serverOrigins.value != null) {
+    return serverOrigins.value
+  }
   const counts = new Map<string, number>()
   for (const item of entries.value) {
     if (!item.origin) continue
@@ -119,23 +170,44 @@ const originCounts = computed(() => {
   return Array.from(counts.entries()).map(([origin, count]) => ({ origin, count }))
 })
 
-const filteredEntries = computed(() => {
-  const q = keyword.value.trim().toLowerCase()
-  return entries.value.filter((item) => {
-    if (activeOrigin.value && item.origin !== activeOrigin.value) {
-      return false
-    }
-    if (!q) return true
-    return (
-      item.url.toLowerCase().includes(q)
-      || item.method.toLowerCase().includes(q)
-      || String(item.status).includes(q)
-      || item.resourceType.toLowerCase().includes(q)
-    )
-  })
-})
-
 const selectedSet = computed(() => new Set(selectedIds.value))
+
+let lastRequestedKeyword = ''
+
+function buildEntriesQuery(targetPage = page.value): RecorderEntriesQuery {
+  const trimmedKeyword = keyword.value.trim()
+  lastRequestedKeyword = trimmedKeyword
+  return {
+    includeStatic: !hideStatic.value,
+    origin: activeOrigin.value || undefined,
+    q: trimmedKeyword || undefined,
+    page: targetPage,
+    pageSize: pageSize.value,
+  }
+}
+
+function resetEntriesState() {
+  entries.value = []
+  totalFiltered.value = 0
+  totalBeforeFilter.value = 0
+  serverOrigins.value = null
+  page.value = 1
+  lastRequestedKeyword = ''
+}
+
+function applyEntriesPage(loaded: RecorderEntriesPage) {
+  const list = loaded.entries ?? []
+  entries.value = list
+  totalFiltered.value = typeof loaded.total === 'number' ? loaded.total : list.length
+  totalBeforeFilter.value = typeof loaded.totalBeforeFilter === 'number' ? loaded.totalBeforeFilter : totalFiltered.value
+  if (typeof loaded.page === 'number' && loaded.page >= 1) {
+    page.value = loaded.page
+  }
+  if (typeof loaded.pageSize === 'number' && loaded.pageSize >= 1) {
+    pageSize.value = loaded.pageSize
+  }
+  serverOrigins.value = Array.isArray(loaded.origins) ? loaded.origins : null
+}
 
 function sourceLabel(source: string | null | undefined): string {
   switch (source) {
@@ -164,6 +236,7 @@ function methodTone(method: string): 'primary' | 'success' | 'warning' | 'danger
     case 'POST':
       return 'primary'
     case 'PUT':
+      return 'warning'
     case 'PATCH':
       return 'warning'
     case 'DELETE':
@@ -216,23 +289,38 @@ function stopPolling() {
   }
 }
 
+function clearKeywordTimer() {
+  if (keywordTimer != null) {
+    clearTimeout(keywordTimer)
+    keywordTimer = null
+  }
+}
+
 async function refreshQuietly() {
   const seq = pollSeq
+  const wasRecording = status.value?.state === 'RECORDING'
   const stale = () => unmounted || seq !== pollSeq
   try {
     const next = await api.recorderStatus()
     if (stale()) return
     status.value = next
-    if (next.devMode && next.state !== 'IDLE') {
-      const loaded = await api.recorderEntries(!hideStatic.value)
-      if (stale()) return
-      entries.value = loaded.entries
-    } else {
-      entries.value = []
-      selectedIds.value = []
+    if (next.devMode && next.state === 'RECORDING') {
+      // 录制中仅刷新顶部实时计数，不反复拉取和重绘明细表，避免页面卡顿。
+      return
     }
-    if (next.state !== 'RECORDING') {
-      stopPolling()
+    stopPolling()
+    if (next.devMode && next.state === 'STOPPED') {
+      const loaded = await api.recorderEntries(buildEntriesQuery(page.value))
+      if (stale()) return
+      applyEntriesPage(loaded)
+      if (wasRecording && selectedIds.value.length === 0) {
+        const ids = await fetchAllBusinessIdsFallback(loaded)
+        if (stale()) return
+        selectedIds.value = ids
+      }
+    } else {
+      resetEntriesState()
+      selectedIds.value = []
     }
   } catch {
     // 后台轮询失败不弹窗打扰
@@ -249,13 +337,22 @@ async function load() {
     if (stale()) return
     status.value = next
     syncBrowserDefault(next)
-    if (next.devMode && next.state !== 'IDLE') {
-      const loaded = await api.recorderEntries(!hideStatic.value)
+    if (next.devMode && next.state === 'STOPPED') {
+      const loaded = await api.recorderEntries(buildEntriesQuery(page.value))
       if (stale()) return
-      entries.value = loaded.entries
+      applyEntriesPage(loaded)
+    } else if (next.devMode && next.state === 'RECORDING') {
+      if (recordingPreviewOpen.value) {
+        const loaded = await api.recorderEntries(buildEntriesQuery(page.value))
+        if (stale()) return
+        applyEntriesPage(loaded)
+      } else {
+        resetEntriesState()
+      }
     } else {
-      entries.value = []
+      resetEntriesState()
       selectedIds.value = []
+      recordingPreviewOpen.value = false
     }
     if (next.state === 'RECORDING') {
       startPolling()
@@ -272,27 +369,53 @@ async function load() {
   }
 }
 
-async function loadEntries() {
+async function loadEntries(targetPage = page.value) {
   const seq = ++pollSeq
   const eSeq = ++entriesSeq
   const stale = () => unmounted || seq !== pollSeq || eSeq !== entriesSeq
   if (!status.value?.devMode || status.value.state === 'IDLE') {
-    entries.value = []
+    resetEntriesState()
     return
   }
+  entriesLoading.value = true
   try {
-    const loaded = await api.recorderEntries(!hideStatic.value)
+    const loaded = await api.recorderEntries(buildEntriesQuery(targetPage))
     if (stale()) return
-    entries.value = loaded.entries
+    page.value = targetPage
+    applyEntriesPage(loaded)
   } catch (error) {
     if (stale()) return
     notifyError(error)
+  } finally {
+    if (eSeq === entriesSeq) {
+      entriesLoading.value = false
+    }
   }
+}
+
+async function previewRecordingEntries() {
+  recordingPreviewOpen.value = true
+  await loadEntries(1)
+}
+
+async function fetchAllBusinessIdsFallback(loaded: RecorderEntriesPage): Promise<string[]> {
+  if (typeof api.recorderEntryIds === 'function') {
+    try {
+      const res = await api.recorderEntryIds({ includeStatic: false })
+      if (res && Array.isArray(res.ids)) {
+        return res.ids
+      }
+    } catch {
+      // 回退到当前页的业务请求
+    }
+  }
+  return (loaded.entries ?? []).filter((item) => !item.staticAsset).map((item) => item.id)
 }
 
 async function startRecording() {
   busy.value = true
   pollSeq += 1
+  clearKeywordTimer()
   try {
     const browserPath =
       form.mode === 'launch'
@@ -306,11 +429,14 @@ async function startRecording() {
       browserPath: browserPath || undefined,
       debugEndpoint: form.mode === 'attach' ? form.debugEndpoint.trim() || undefined : undefined,
       ...(form.ignoreCertErrors ? { ignoreCertErrors: true } : {}),
+      ...(form.maxEntries !== DEFAULT_MAX_ENTRIES ? { maxEntries: form.maxEntries } : {}),
     })
     status.value = next
-    entries.value = []
+    resetEntriesState()
     selectedIds.value = []
     activeOrigin.value = ''
+    keyword.value = ''
+    recordingPreviewOpen.value = false
     startPolling()
     ElMessage.success(
       form.mode === 'launch'
@@ -326,15 +452,30 @@ async function startRecording() {
 
 async function stopRecording() {
   busy.value = true
-  pollSeq += 1
+  const seq = ++pollSeq
   stopPolling()
+  clearKeywordTimer()
   try {
     const next = await api.recorderStop()
+    if (unmounted || seq !== pollSeq) return
     status.value = next
-    const loaded = await api.recorderEntries(!hideStatic.value)
-    entries.value = loaded.entries
-    selectedIds.value = loaded.entries.filter((item) => !item.staticAsset).map((item) => item.id)
-    ElMessage.success(`已停止录制，当前捕获 ${next.businessEntries} 条业务请求`)
+    recordingPreviewOpen.value = false
+    activeOrigin.value = ''
+    keyword.value = ''
+    page.value = 1
+    const loaded = await api.recorderEntries(buildEntriesQuery(1))
+    if (unmounted || seq !== pollSeq) return
+    applyEntriesPage(loaded)
+    const ids = await fetchAllBusinessIdsFallback(loaded)
+    if (unmounted || seq !== pollSeq) return
+    selectedIds.value = ids
+    if ((next.droppedEntries ?? 0) > 0) {
+      ElMessage.warning(
+        `已停止录制：保留 ${next.businessEntries} 条业务请求（超出上限 ${next.maxEntries ?? form.maxEntries} 条，另有 ${next.droppedEntries} 条未记录）`,
+      )
+    } else {
+      ElMessage.success(`已停止录制，当前捕获 ${next.businessEntries} 条业务请求`)
+    }
   } catch (error) {
     notifyError(error)
   } finally {
@@ -346,11 +487,14 @@ async function clearSession() {
   busy.value = true
   pollSeq += 1
   stopPolling()
+  clearKeywordTimer()
   try {
     status.value = await api.recorderClearSession()
-    entries.value = []
+    resetEntriesState()
     selectedIds.value = []
     activeOrigin.value = ''
+    keyword.value = ''
+    recordingPreviewOpen.value = false
     ElMessage.success('已清空当前录制缓冲')
   } catch (error) {
     notifyError(error)
@@ -365,18 +509,31 @@ async function pickedHar(event: Event) {
   input.value = ''
   if (!file) return
   stopPolling()
+  clearKeywordTimer()
   const seq = ++pollSeq
   importing.value = true
   try {
-    const next = await api.recorderImportHar(file)
+    const customMax = form.maxEntries !== DEFAULT_MAX_ENTRIES ? form.maxEntries : undefined
+    const next = await api.recorderImportHar(file, customMax)
     if (unmounted || seq !== pollSeq) return
     status.value = next
     activeOrigin.value = ''
-    const loaded = await api.recorderEntries(!hideStatic.value)
+    keyword.value = ''
+    page.value = 1
+    recordingPreviewOpen.value = false
+    const loaded = await api.recorderEntries(buildEntriesQuery(1))
     if (unmounted || seq !== pollSeq) return
-    entries.value = loaded.entries
-    selectedIds.value = loaded.entries.filter((item) => !item.staticAsset).map((item) => item.id)
-    ElMessage.success(`已导入 HAR，识别出 ${next.businessEntries} 条业务请求（共 ${next.totalEntries} 条）`)
+    applyEntriesPage(loaded)
+    const ids = await fetchAllBusinessIdsFallback(loaded)
+    if (unmounted || seq !== pollSeq) return
+    selectedIds.value = ids
+    if ((next.droppedEntries ?? 0) > 0) {
+      ElMessage.warning(
+        `已导入 HAR，保留 ${next.businessEntries} 条业务请求（超出上限 ${next.maxEntries ?? form.maxEntries} 条，已跳过 ${next.droppedEntries} 条）`,
+      )
+    } else {
+      ElMessage.success(`已导入 HAR，识别出 ${next.businessEntries} 条业务请求（共 ${next.totalEntries} 条）`)
+    }
   } catch (error) {
     if (unmounted || seq !== pollSeq) return
     notifyError(error)
@@ -395,16 +552,71 @@ function toggleSelect(id: string, checked: boolean) {
   selectedIds.value = Array.from(next)
 }
 
-function selectAllFiltered() {
+function selectCurrentPage() {
   const next = new Set(selectedIds.value)
-  for (const item of filteredEntries.value) {
+  for (const item of entries.value) {
     next.add(item.id)
   }
   selectedIds.value = Array.from(next)
 }
 
+async function selectAllFiltered() {
+  if (typeof api.recorderEntryIds !== 'function') {
+    selectCurrentPage()
+    return
+  }
+  const seq = pollSeq
+  selectingAll.value = true
+  try {
+    const res = await api.recorderEntryIds({
+      includeStatic: !hideStatic.value,
+      origin: activeOrigin.value || undefined,
+      q: keyword.value.trim() || undefined,
+    })
+    if (unmounted || seq !== pollSeq) return
+    const next = new Set(selectedIds.value)
+    for (const id of res.ids) {
+      next.add(id)
+    }
+    selectedIds.value = Array.from(next)
+  } catch (error) {
+    if (unmounted || seq !== pollSeq) return
+    notifyError(error)
+  } finally {
+    selectingAll.value = false
+  }
+}
+
 function clearSelection() {
   selectedIds.value = []
+}
+
+function selectOrigin(origin: string) {
+  activeOrigin.value = activeOrigin.value === origin ? '' : origin
+  page.value = 1
+  if (showEntriesTable.value) {
+    void loadEntries(1)
+  }
+}
+
+function clearOrigin() {
+  if (!activeOrigin.value) return
+  activeOrigin.value = ''
+  page.value = 1
+  if (showEntriesTable.value) {
+    void loadEntries(1)
+  }
+}
+
+function onPageChange(nextPage: number) {
+  page.value = nextPage
+  void loadEntries(nextPage)
+}
+
+function onPageSizeChange(nextSize: number) {
+  pageSize.value = nextSize
+  page.value = 1
+  void loadEntries(1)
 }
 
 async function openDetail(row: RecorderEntrySummary) {
@@ -500,13 +712,27 @@ async function removeSnapshot(snap: RecorderSnapshotSummary) {
 }
 
 watch(hideStatic, () => {
-  void loadEntries()
+  page.value = 1
+  if (showEntriesTable.value) {
+    void loadEntries(1)
+  }
+})
+
+watch(keyword, () => {
+  clearKeywordTimer()
+  if (!showEntriesTable.value) return
+  if (keyword.value.trim() === lastRequestedKeyword) return
+  keywordTimer = setTimeout(() => {
+    page.value = 1
+    void loadEntries(1)
+  }, 250)
 })
 
 onMounted(load)
 onBeforeUnmount(() => {
   unmounted = true
   stopPolling()
+  clearKeywordTimer()
 })
 </script>
 
@@ -541,13 +767,25 @@ onBeforeUnmount(() => {
         <div class="hm-card-title">
           <span>1. 采集网络请求</span>
           <el-tag v-if="isRecording" type="danger" effect="dark" size="small" data-test="recording-badge">
-            录制中 · {{ status.businessEntries }} 条业务 / 共 {{ status.totalEntries }} 条
+            录制中 · {{ status.businessEntries }} / {{ effectiveMaxEntries }} 条业务（共 {{ status.totalEntries }} 条）
           </el-tag>
           <el-tag v-else-if="status.state === 'STOPPED'" type="success" effect="plain" size="small">
-            已采集 · {{ status.businessEntries }} 条业务 / 共 {{ status.totalEntries }} 条
+            已采集 · {{ status.businessEntries }} / {{ effectiveMaxEntries }} 条业务（共 {{ status.totalEntries }} 条）
           </el-tag>
-          <el-tag v-else type="info" effect="plain" size="small">空闲</el-tag>
+          <el-tag v-else type="info" effect="plain" size="small">空闲 · 上限 {{ form.maxEntries }} 条</el-tag>
         </div>
+
+        <el-alert
+          v-if="droppedEntries > 0"
+          type="warning"
+          show-icon
+          :closable="false"
+          :title="`已达到本次业务请求采集上限（${effectiveMaxEntries} 条），后续 ${droppedEntries} 条业务请求未记录`"
+          data-test="dropped-entries-alert"
+          class="block-gap"
+        >
+          静态资源不计入业务请求上限；如需保留更多业务请求，请在「高级选项」中调高单次采集上限（最高 5000 条）后重新录制或导入。
+        </el-alert>
 
         <el-alert
           v-if="status.disconnectReason && isRecording"
@@ -567,7 +805,7 @@ onBeforeUnmount(() => {
           data-test="no-browser-notice"
           class="block-gap"
         >
-          浏览器录制为可选项，不影响开发者模式正常使用。可直接点击下方「导入本地 .har 文件」，或在「高级连接选项」中手填浏览器路径。
+          浏览器录制为可选项，不影响开发者模式正常使用。可直接点击下方「导入本地 .har 文件」，或在「高级选项」中手填浏览器路径。
         </el-alert>
 
         <div class="primary-bar">
@@ -641,7 +879,7 @@ onBeforeUnmount(() => {
               data-test="toggle-advanced-recorder"
               @click="showAdvanced = !showAdvanced"
             >
-              {{ showAdvanced ? '收起高级连接选项' : '高级连接选项（切换浏览器 / 连接调试端口）' }}
+              {{ showAdvanced ? '收起高级选项' : `高级选项（上限 ${form.maxEntries} 条 / 切换浏览器）` }}
             </el-button>
           </div>
         </div>
@@ -697,14 +935,28 @@ onBeforeUnmount(() => {
               </template>
             </p>
           </div>
-          <div class="advanced-extra">
-            <el-checkbox
-              v-model="form.ignoreCertErrors"
-              :disabled="isRecording"
-              data-test="ignore-cert-errors"
-            >
-              忽略自签名 / 内网 HTTPS 证书错误（仅本次录制有效）
-            </el-checkbox>
+
+          <div class="form-grid advanced-extra">
+            <label class="field">
+              <span class="hm-muted">单次业务请求上限（静态资源独立计额，不挤占此上限）</span>
+              <el-select v-model="form.maxEntries" :disabled="isRecording" data-test="max-entries-select">
+                <el-option
+                  v-for="option in MAX_ENTRIES_OPTIONS"
+                  :key="option.value"
+                  :label="option.label"
+                  :value="option.value"
+                />
+              </el-select>
+            </label>
+            <div class="field cert-field">
+              <el-checkbox
+                v-model="form.ignoreCertErrors"
+                :disabled="isRecording"
+                data-test="ignore-cert-errors"
+              >
+                忽略自签名 / 内网 HTTPS 证书错误（仅本次录制有效）
+              </el-checkbox>
+            </div>
           </div>
         </div>
 
@@ -716,77 +968,113 @@ onBeforeUnmount(() => {
       <div v-if="hasSession" class="hm-card block-gap" data-test="recorder-entries-card">
         <div class="hm-card-title">
           <span>2. 勾选业务请求并生成脱敏快照</span>
-          <span class="hm-muted small">已选 {{ selectedIds.length }} 条</span>
+          <span class="hm-muted small">
+            <template v-if="showEntriesTable">共 {{ totalFiltered }} 条匹配 · </template>已选 {{ selectedIds.length }} 条
+          </span>
         </div>
 
-        <div class="filter-bar">
-          <div class="origin-pills">
-            <el-check-tag :checked="activeOrigin === ''" @change="activeOrigin = ''">
-              全部站点 ({{ entries.length }})
-            </el-check-tag>
-            <el-check-tag
-              v-for="item in originCounts"
-              :key="item.origin"
-              :checked="activeOrigin === item.origin"
-              @change="activeOrigin = activeOrigin === item.origin ? '' : item.origin"
-            >
-              {{ item.origin }} ({{ item.count }})
-            </el-check-tag>
+        <div v-if="isRecording && !recordingPreviewOpen" class="recording-placeholder" data-test="recording-live-placeholder">
+          <div class="placeholder-title">
+            正在录制中 · 已捕获 <strong>{{ status?.businessEntries ?? 0 }}</strong> / {{ effectiveMaxEntries }} 条业务请求（总计 {{ status?.totalEntries ?? 0 }} 条）
           </div>
-          <div class="filter-controls">
-            <el-input v-model="keyword" clearable placeholder="按路径、方法或状态码筛选" class="search-box" />
-            <el-switch v-model="hideStatic" active-text="隐藏静态资源" data-test="hide-static" />
-            <el-button size="small" @click="selectAllFiltered">全选当前</el-button>
-            <el-button size="small" @click="clearSelection">清空勾选</el-button>
-          </div>
+          <p class="hm-muted small">
+            录制过程中不自动刷表，避免请求较多时页面卡顿。请在浏览器完成操作后点击上方「停止录制」，再分页筛选与勾选。
+          </p>
+          <el-button size="small" :icon="Refresh" data-test="preview-recording-entries" @click="previewRecordingEntries">
+            手动加载当前列表预览
+          </el-button>
         </div>
 
-        <el-table :data="filteredEntries" size="small" max-height="420" data-test="entries-table">
-          <template #empty>
-            {{ isRecording ? '正在等待浏览器产生请求…' : '当前筛选条件下没有请求' }}
-          </template>
-          <el-table-column width="46">
-            <template #default="{ row }">
-              <el-checkbox
-                :model-value="selectedSet.has(row.id)"
-                :data-test="`entry-check-${row.id}`"
-                @change="(v: string | number | boolean) => toggleSelect(row.id, Boolean(v))"
-              />
+        <template v-else>
+          <div class="filter-bar">
+            <div class="origin-pills">
+              <el-check-tag :checked="activeOrigin === ''" @change="clearOrigin">
+                全部站点 ({{ totalBeforeFilter }})
+              </el-check-tag>
+              <el-check-tag
+                v-for="item in originCounts"
+                :key="item.origin"
+                :checked="activeOrigin === item.origin"
+                @change="selectOrigin(item.origin)"
+              >
+                {{ item.origin }} ({{ item.count }})
+              </el-check-tag>
+            </div>
+            <div class="filter-controls">
+              <el-input v-model="keyword" clearable placeholder="按路径、方法或状态码筛选" class="search-box" data-test="entries-keyword" />
+              <el-switch v-model="hideStatic" active-text="隐藏静态资源" data-test="hide-static" />
+              <el-button v-if="isRecording" size="small" :icon="Refresh" :loading="entriesLoading" data-test="refresh-entries-btn" @click="loadEntries(page)">
+                刷新列表
+              </el-button>
+              <el-button size="small" data-test="select-page" @click="selectCurrentPage">勾选本页</el-button>
+              <el-button size="small" :loading="selectingAll" data-test="select-all-filtered" @click="selectAllFiltered">
+                全选当前筛选 ({{ totalFiltered }})
+              </el-button>
+              <el-button size="small" data-test="clear-selection" @click="clearSelection">清空勾选</el-button>
+            </div>
+          </div>
+
+          <el-table v-loading="entriesLoading" :data="entries" size="small" max-height="420" data-test="entries-table">
+            <template #empty>
+              {{ isRecording ? '暂无已加载请求，可点击「刷新列表」或先「停止录制」' : '当前筛选条件下没有请求' }}
             </template>
-          </el-table-column>
-          <el-table-column label="#" prop="index" width="54" />
-          <el-table-column label="方法" width="84">
-            <template #default="{ row }">
-              <el-tag :type="methodTone(row.method)" size="small" effect="plain">{{ row.method }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="状态" width="84">
-            <template #default="{ row }">
-              <el-tag :type="statusTone(row.status)" size="small" effect="plain">
-                {{ row.status || 'ERR' }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="请求路径" min-width="280">
-            <template #default="{ row }">
-              <div class="url-cell">
-                <span class="mono url-main" :title="row.url">{{ row.path }}</span>
-                <span class="hm-muted tiny">{{ row.origin }}</span>
-                <span v-if="row.redirectTo" class="redirect-line mono">→ {{ row.redirectTo }}</span>
-                <el-tag v-if="row.binary" type="warning" size="small" effect="plain">文件下载</el-tag>
-              </div>
-            </template>
-          </el-table-column>
-          <el-table-column label="类型" width="96" prop="resourceType" />
-          <el-table-column label="大小" width="90">
-            <template #default="{ row }">{{ formatBytes(row.responseBytes) }}</template>
-          </el-table-column>
-          <el-table-column label="操作" width="82" fixed="right">
-            <template #default="{ row }">
-              <el-button link type="primary" size="small" :icon="View" @click="openDetail(row)">详情</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
+            <el-table-column width="46">
+              <template #default="{ row }">
+                <el-checkbox
+                  :model-value="selectedSet.has(row.id)"
+                  :data-test="`entry-check-${row.id}`"
+                  @change="(v: string | number | boolean) => toggleSelect(row.id, Boolean(v))"
+                />
+              </template>
+            </el-table-column>
+            <el-table-column label="#" prop="index" width="58" />
+            <el-table-column label="方法" width="84">
+              <template #default="{ row }">
+                <el-tag :type="methodTone(row.method)" size="small" effect="plain">{{ row.method }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="状态" width="84">
+              <template #default="{ row }">
+                <el-tag :type="statusTone(row.status)" size="small" effect="plain">
+                  {{ row.status || 'ERR' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="请求路径" min-width="280">
+              <template #default="{ row }">
+                <div class="url-cell">
+                  <span class="mono url-main" :title="row.url">{{ row.path }}</span>
+                  <span class="hm-muted tiny">{{ row.origin }}</span>
+                  <span v-if="row.redirectTo" class="redirect-line mono">→ {{ row.redirectTo }}</span>
+                  <el-tag v-if="row.binary" type="warning" size="small" effect="plain">文件下载</el-tag>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="类型" width="96" prop="resourceType" />
+            <el-table-column label="大小" width="90">
+              <template #default="{ row }">{{ formatBytes(row.responseBytes) }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="82" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" :icon="View" @click="openDetail(row)">详情</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+
+          <div v-if="totalFiltered > 0" class="pagination-bar" data-test="entries-pagination">
+            <el-pagination
+              background
+              size="small"
+              layout="total, sizes, prev, pager, next, jumper"
+              :current-page="page"
+              :page-size="pageSize"
+              :page-sizes="[20, 50, 100]"
+              :total="totalFiltered"
+              @update:current-page="onPageChange"
+              @update:page-size="onPageSizeChange"
+            />
+          </div>
+        </template>
 
         <div class="snapshot-builder" data-test="snapshot-builder">
           <div class="builder-row">
@@ -1001,6 +1289,11 @@ onBeforeUnmount(() => {
   grid-column: 1 / -1;
 }
 
+.cert-field {
+  justify-content: flex-end;
+  padding-bottom: 4px;
+}
+
 .hint-line {
   grid-column: 1 / -1;
   margin: 0;
@@ -1012,6 +1305,26 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 10px;
   margin-bottom: 10px;
+}
+
+.recording-placeholder {
+  padding: 20px 16px;
+  border-radius: 8px;
+  border: 1px dashed var(--el-border-color);
+  background: var(--hm-subtle, var(--el-fill-color-lighter));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.placeholder-title {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.recording-placeholder p {
+  margin: 0;
 }
 
 .filter-bar {
@@ -1036,6 +1349,12 @@ onBeforeUnmount(() => {
 
 .search-box {
   max-width: 280px;
+}
+
+.pagination-bar {
+  margin-top: 12px;
+  display: flex;
+  justify-content: flex-end;
 }
 
 .url-cell {

@@ -592,6 +592,124 @@ class RecorderConsoleAndMcpTest {
         }
     }
 
+    @Test
+    void paginationFilteringConfigurableLimitAndIndependentStaticQuotaWorkEndToEnd() throws Exception {
+        try (CrabRuntime runtime = CrabRuntime.open(new CrabPaths(temp.resolve("recorder-page")), CrabConfig.defaults());
+             CrabHttpServer server = new CrabHttpServer(runtime)) {
+            server.start();
+            runtime.debug().setEnabled(true, Actors.CONSOLE);
+            String base = "http://127.0.0.1:" + server.port();
+
+            // 越界上限校验（100..5000）
+            assertThat(consolePostJson(base + "/console/api/recorder/start", Map.of("mode", "launch", "maxEntries", 99))
+                    .statusCode()).isEqualTo(400);
+            assertThat(consolePostJson(base + "/console/api/recorder/start", Map.of("mode", "launch", "maxEntries", 5001))
+                    .statusCode()).isEqualTo(400);
+            assertThat(consolePostRaw(base + "/console/api/recorder/import-har?name=x.har&maxEntries=99", "{}")
+                    .statusCode()).isEqualTo(400);
+            assertThat(consolePostRaw(base + "/console/api/recorder/import-har?name=x.har&maxEntries=5001", "{}")
+                    .statusCode()).isEqualTo(400);
+
+            // 构造包含 60 条静态资源 + 110 条业务请求（分布在 2 个 origin）的 HAR，按 maxEntries=100 导入
+            StringBuilder entriesJson = new StringBuilder();
+            for (int i = 1; i <= 60; i++) {
+                if (entriesJson.length() > 0) {
+                    entriesJson.append(',');
+                }
+                entriesJson.append("""
+                        {
+                          "startedDateTime": "2026-12-09T08:00:00Z",
+                          "time": 2,
+                          "_resourceType": "Image",
+                          "request": { "method": "GET", "url": "https://oa.example.com/static/icon-%d.png", "headers": [] },
+                          "response": { "status": 200, "statusText": "OK", "headers": [], "content": { "size": 10, "mimeType": "image/png" } }
+                        }
+                        """.formatted(i));
+            }
+            for (int i = 1; i <= 110; i++) {
+                entriesJson.append(',');
+                String host = (i <= 70) ? "https://oa.example.com" : "https://sso.example.com";
+                String method = (i % 10 == 0) ? "POST" : "GET";
+                entriesJson.append("""
+                        {
+                          "startedDateTime": "2026-12-09T08:01:00Z",
+                          "time": 10,
+                          "_resourceType": "XHR",
+                          "request": { "method": "%s", "url": "%s/api/item-%03d?token=RAW_SECRET_TOKEN_%d", "headers": [] },
+                          "response": { "status": 200, "statusText": "OK", "headers": [{"name":"Content-Type","value":"application/json"}], "content": { "size": 20, "mimeType": "application/json", "text": "{\\"ok\\":true}" } }
+                        }
+                        """.formatted(method, host, i, i));
+            }
+            String bigHar = "{\"log\":{\"version\":\"1.2\",\"entries\":[" + entriesJson + "]}}";
+
+            HttpResponse<String> imported = consolePostRaw(
+                    base + "/console/api/recorder/import-har?name=big.har&maxEntries=100", bigHar);
+            assertThat(imported.statusCode()).as(imported.body()).isEqualTo(200);
+            JsonNode status = ApiJson.tree(imported.body()).path("data");
+            // 静态资源不挤占 100 条业务请求额度：60 条静态 + 100 条业务保留，仅丢弃超出上限的 10 条业务请求
+            assertThat(status.path("maxEntries").asInt()).isEqualTo(100);
+            assertThat(status.path("businessEntries").asInt()).isEqualTo(100);
+            assertThat(status.path("totalEntries").asInt()).isEqualTo(160);
+            assertThat(status.path("droppedEntries").asInt()).isEqualTo(10);
+
+            // 服务端分页：默认第 1 页每页 50 条，返回聚合 origins 与 total
+            JsonNode defaultPage = ApiJson.tree(consoleGet(base + "/console/api/recorder/entries").body()).path("data");
+            assertThat(defaultPage.path("entries")).hasSize(50);
+            assertThat(defaultPage.path("total").asInt()).isEqualTo(100);
+            assertThat(defaultPage.path("totalBeforeFilter").asInt()).isEqualTo(100);
+            assertThat(defaultPage.path("page").asInt()).isEqualTo(1);
+            assertThat(defaultPage.path("pageSize").asInt()).isEqualTo(50);
+            assertThat(defaultPage.path("origins")).hasSize(2);
+            assertThat(defaultPage.path("origins").get(0).path("origin").asText()).isEqualTo("https://oa.example.com");
+            assertThat(defaultPage.path("origins").get(0).path("count").asInt()).isEqualTo(70);
+            assertThat(defaultPage.path("origins").get(1).path("origin").asText()).isEqualTo("https://sso.example.com");
+            assertThat(defaultPage.path("origins").get(1).path("count").asInt()).isEqualTo(30);
+            assertThat(defaultPage.path("entries").get(0).path("url").asText()).doesNotContain("RAW_SECRET_TOKEN_1");
+
+            // 第 5 页每页 20 条
+            JsonNode page5 = ApiJson.tree(consoleGet(base + "/console/api/recorder/entries?page=5&pageSize=20").body()).path("data");
+            assertThat(page5.path("entries")).hasSize(20);
+            assertThat(page5.path("entries").get(0).path("index").asInt()).isEqualTo(81);
+            assertThat(page5.path("entries").get(19).path("index").asInt()).isEqualTo(100);
+
+            // 越界页码校验与超出范围页返回空列表
+            assertThat(consoleGet(base + "/console/api/recorder/entries?page=0").statusCode()).isEqualTo(400);
+            assertThat(consoleGet(base + "/console/api/recorder/entries?pageSize=201").statusCode()).isEqualTo(400);
+            JsonNode emptyPage = ApiJson.tree(consoleGet(base + "/console/api/recorder/entries?page=6&pageSize=20").body()).path("data");
+            assertThat(emptyPage.path("entries")).isEmpty();
+            assertThat(emptyPage.path("total").asInt()).isEqualTo(100);
+
+            // 按站点与关键词服务端筛选；搜索未脱敏密钥原文不得命中
+            JsonNode ssoOnly = ApiJson.tree(consoleGet(
+                    base + "/console/api/recorder/entries?origin=https%3A%2F%2Fsso.example.com&q=POST&page=1&pageSize=20").body())
+                    .path("data");
+            assertThat(ssoOnly.path("total").asInt()).isEqualTo(3);
+            assertThat(ssoOnly.path("entries")).hasSize(3);
+            assertThat(ssoOnly.path("totalBeforeFilter").asInt()).isEqualTo(100);
+            assertThat(ssoOnly.path("origins")).hasSize(2);
+
+            JsonNode secretSearch = ApiJson.tree(consoleGet(
+                    base + "/console/api/recorder/entries?q=RAW_SECRET_TOKEN_1").body()).path("data");
+            assertThat(secretSearch.path("total").asInt()).isEqualTo(0);
+
+            // 轻量 IDs 接口支持跨页全选（含筛选）
+            JsonNode allBusinessIds = ApiJson.tree(consoleGet(base + "/console/api/recorder/entries/ids").body()).path("data");
+            assertThat(allBusinessIds.path("total").asInt()).isEqualTo(100);
+            assertThat(allBusinessIds.path("ids")).hasSize(100);
+
+            JsonNode ssoIds = ApiJson.tree(consoleGet(
+                    base + "/console/api/recorder/entries/ids?origin=https%3A%2F%2Fsso.example.com").body()).path("data");
+            assertThat(ssoIds.path("total").asInt()).isEqualTo(30);
+            assertThat(ssoIds.path("ids")).hasSize(30);
+
+            // 开启 includeStatic 可查全部 160 条
+            JsonNode withStatic = ApiJson.tree(consoleGet(
+                    base + "/console/api/recorder/entries?includeStatic=1&page=1&pageSize=20").body()).path("data");
+            assertThat(withStatic.path("total").asInt()).isEqualTo(160);
+            assertThat(withStatic.path("entries")).hasSize(20);
+        }
+    }
+
     private HttpResponse<String> consoleGet(String url) throws Exception {
         return http.send(HttpRequest.newBuilder(URI.create(url))
                 .header("X-Hermit-Console", "1")

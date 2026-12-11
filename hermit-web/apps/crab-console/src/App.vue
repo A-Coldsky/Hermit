@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   ArrowDown,
+  Bell,
   Box,
   Check,
   Document,
@@ -48,8 +49,9 @@ const router = useRouter()
 
 const items = computed<NavItem[]>(() => [
   { to: '/', label: '概览', icon: House },
+  { to: '/tasks', label: '待办事项', icon: Bell, badge: pendingConches.value },
   { to: '/catalog', label: '可订阅规则包', icon: Shop },
-  { to: '/conches', label: '规则包与账号', icon: Box, badge: pendingConches.value },
+  { to: '/conches', label: '规则包与账号', icon: Box },
   { to: '/identities', label: '授权与身份', icon: User },
   { to: '/apikeys', label: 'API Key', icon: Key },
   { to: '/calls', label: '调用记录', icon: List },
@@ -241,12 +243,27 @@ async function handleTopbarReefCommand(command: string) {
 
 watch(reefConnectedSeq, () => {
   void refreshLease()
+  void refreshPending()
 })
+
+watch(
+  () => route.path,
+  (next, prev) => {
+    if (mounted && prev && next !== prev) void refreshPending()
+  },
+)
+
+function handleVisibilityChange() {
+  if (mounted && document.visibilityState === 'visible') {
+    void refreshPending()
+  }
+}
 
 onMounted(() => {
   void refreshPending()
   void checkReefStatus()
   void refreshLease()
+  document.addEventListener('visibilitychange', handleVisibilityChange)
   leaseTimer = setInterval(() => {
     if (mounted) void refreshLease()
   }, 60_000)
@@ -254,6 +271,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   mounted = false
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
   if (leaseTimer !== null) {
     clearInterval(leaseTimer)
     leaseTimer = null

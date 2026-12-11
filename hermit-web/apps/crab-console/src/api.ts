@@ -1358,6 +1358,9 @@ export const api = {
   updateEngineSettings: (capabilityTimeoutSeconds: number | null) =>
     http.put<EngineSettings>(`${base}/engine/settings`, { capabilityTimeoutSeconds }),
 
+  /** 控制台「待办事项」聚合视图（实时等待、异常与待配置、可选更新与红点计数）。 */
+  tasks: () => http.get<ConsoleTasksResponse>(`${base}/tasks`),
+
   conches: () => http.get<{ conches: ConchSummary[]; contention?: SessionContention[] }>(`${base}/conches`),
   conch: (conch: string) => http.get<ConchDetail>(conchPath(conch)),
 
@@ -1889,4 +1892,84 @@ export interface SubmittedIssueReport {
   traceId: string
   status: string
   createdAt: string
+}
+
+export interface TaskLoginInput {
+  conch: string
+  title: string
+  source: 'LOCAL' | 'REEF'
+  driver: 'http' | 'mcp' | 'auth' | string
+  isAuthenticator: boolean
+  account: string
+  kind: 'image' | 'code' | string
+  label: string
+  hint: string | null
+  expiresAt: string
+  hasImage: boolean
+  canResend: boolean
+  resendAfter: number
+}
+
+export type TaskLocalOverwrite = Omit<PendingLocalOverwrite, 'yaml'>
+
+export type TaskAccountIssueReason =
+  | 'NO_ACCOUNT'
+  | 'MISSING_CONFIG'
+  | 'MISSING_CREDENTIALS'
+  | 'CREDENTIALS_UNREADABLE'
+  | 'AUTH_BINDING_ISSUE'
+  | 'OAUTH_DISCONNECTED'
+  | 'LOGIN_PAUSED'
+  | string
+
+export interface TaskAccountIssue {
+  conch: string
+  title: string
+  source: 'LOCAL' | 'REEF'
+  driver: 'http' | 'mcp' | 'auth' | string
+  isAuthenticator: boolean
+  accountCount: number
+  loginPaused: boolean
+  reasons: TaskAccountIssueReason[]
+  targetTab: 'accounts' | 'config'
+}
+
+export interface TaskConchIssue {
+  conch: string
+  title: string
+  source: 'LOCAL' | 'REEF'
+  driver: 'http' | 'mcp' | 'auth' | string | null
+  isAuthenticator: boolean
+  kind: 'REPAIR_REQUIRED' | 'RULE_DISABLED' | 'LOCAL_BROKEN'
+  version: string | null
+  reason: string | null
+  message: string | null
+  fixHint: string | null
+}
+
+export interface TaskUpdate {
+  conch: string
+  title: string
+  driver: 'http' | 'mcp' | 'auth' | string
+  isAuthenticator: boolean
+  installedVersion: string | null
+  latestVersion: string | null
+  newRequiredCredentials: string[]
+}
+
+export interface TaskCounts {
+  realtime: number
+  attention: number
+  updates: number
+  badge: number
+}
+
+export interface ConsoleTasksResponse {
+  loginInputs: TaskLoginInput[]
+  localOverwrites: TaskLocalOverwrite[]
+  accountIssues: TaskAccountIssue[]
+  conchIssues: TaskConchIssue[]
+  contentions: SessionContention[]
+  updates: TaskUpdate[]
+  counts: TaskCounts
 }

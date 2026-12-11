@@ -139,10 +139,52 @@ async function loadSync() {
   }
 }
 
+const realtimeTasks = ref<{ loginInputs: number; localOverwrites: number }>({
+  loginInputs: 0,
+  localOverwrites: 0,
+})
+const realtimeTasksTotal = computed(
+  () => realtimeTasks.value.loginInputs + realtimeTasks.value.localOverwrites,
+)
+const realtimeTasksSummary = computed(() => {
+  const parts: string[] = []
+  if (realtimeTasks.value.loginInputs > 0) {
+    parts.push(`${realtimeTasks.value.loginInputs} 项待输入验证码`)
+  }
+  if (realtimeTasks.value.localOverwrites > 0) {
+    parts.push(`${realtimeTasks.value.localOverwrites} 项待确认本地包覆盖`)
+  }
+  return parts.join('、')
+})
+
+async function loadRealtimeTasks() {
+  if (typeof api.tasks !== 'function') {
+    realtimeTasks.value = { loginInputs: 0, localOverwrites: 0 }
+    return
+  }
+  try {
+    const res = await api.tasks()
+    realtimeTasks.value = {
+      loginInputs: Array.isArray(res?.loginInputs) ? res.loginInputs.length : 0,
+      localOverwrites: Array.isArray(res?.localOverwrites) ? res.localOverwrites.length : 0,
+    }
+  } catch {
+    // 实时待办汇总失败不影响概览主体展示
+  }
+}
+
 async function load() {
   loading.value = true
   try {
-    const [s, c, d] = await Promise.all([api.conches(), api.calls({ limit: 100 }), api.debug(), loadSync(), loadKeys(), loadAuthUpdates()])
+    const [s, c, d] = await Promise.all([
+      api.conches(),
+      api.calls({ limit: 100 }),
+      api.debug(),
+      loadSync(),
+      loadKeys(),
+      loadAuthUpdates(),
+      loadRealtimeTasks(),
+    ])
     conches.value = s.conches
     contention.value = s.contention ?? []
     calls.value = c.calls
@@ -282,6 +324,29 @@ watch(reefConnectedSeq, () => {
     >
       <template v-if="latestCrab.downloadUrl" #default>
         下载地址：<a v-if="isDownloadLink(latestCrab.downloadUrl)" :href="latestCrab.downloadUrl" target="_blank" rel="noopener">{{ latestCrab.downloadUrl }}</a><template v-else>{{ latestCrab.downloadUrl }}</template>
+      </template>
+    </el-alert>
+
+    <el-alert
+      v-if="realtimeTasksTotal > 0"
+      type="error"
+      show-icon
+      :closable="false"
+      class="notice"
+      data-test="realtime-tasks-banner"
+    >
+      <template #title>
+        <div class="realtime-banner-row">
+          <span>有实时待办需要立即处理：{{ realtimeTasksSummary }}</span>
+          <el-button
+            type="danger"
+            size="small"
+            data-test="realtime-tasks-go"
+            @click="router.push('/tasks')"
+          >
+            前往待办事项
+          </el-button>
+        </div>
       </template>
     </el-alert>
 
@@ -586,6 +651,14 @@ watch(reefConnectedSeq, () => {
 
 .notice {
   margin: 0;
+}
+
+.realtime-banner-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 .pending {

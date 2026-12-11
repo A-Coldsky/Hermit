@@ -12,6 +12,7 @@ export const router = createRouter({
       component: App,
       children: [
         { path: '', name: 'overview', component: () => import('./views/OverviewView.vue') },
+        { path: 'tasks', name: 'tasks', component: () => import('./views/TasksView.vue') },
         { path: 'conches', name: 'conches', component: () => import('./views/ConchesView.vue') },
         { path: 'catalog', name: 'catalog', component: () => import('./views/CatalogView.vue') },
         { path: 'conches/:conch', name: 'conch', component: () => import('./views/ConchDetailView.vue'), props: true },

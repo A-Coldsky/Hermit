@@ -112,6 +112,7 @@ final class ConsoleApi {
         post(app, "/console/api/session/password/clear", ctx -> clearPassword(runtime, ctx));
         get(app, "/console/api/engine/settings", ctx -> engineSettings(runtime, ctx));
         put(app, "/console/api/engine/settings", ctx -> updateEngineSettings(runtime, ctx));
+        get(app, "/console/api/tasks", ctx -> GatewayResponses.writeData(ctx, ConsoleTasks.build(runtime)));
         get(app, "/console/api/conches", ctx -> conches(runtime, ctx));
         get(app, "/console/api/conches/{conch}", ctx -> conch(runtime, ctx));
         get(app, "/console/api/conches/{conch}/icon", ctx -> conchIcon(runtime, ctx));
@@ -263,7 +264,7 @@ final class ConsoleApi {
     }
 
     /** 可能在互相顶掉登录的规则包，最近的在前。只在内存里，Crab 重启后清空。 */
-    private static List<Map<String, Object>> contention(CrabRuntime runtime) {
+    static List<Map<String, Object>> contention(CrabRuntime runtime) {
         ArrayList<Map<String, Object>> rows = new ArrayList<>();
         for (SessionContention.Pair pair : runtime.contention()) {
             LinkedHashMap<String, Object> row = new LinkedHashMap<>();
@@ -3157,7 +3158,7 @@ final class ConsoleApi {
         throw new IllegalArgumentException("conch not found");
     }
 
-    private static boolean loginPaused(CrabRuntime runtime, Origin source, ConchDoc doc, List<Account> accounts) {
+    static boolean loginPaused(CrabRuntime runtime, Origin source, ConchDoc doc, List<Account> accounts) {
         boolean usesAuth = AuthenticatorChecks.uses(doc);
         for (Account account : accounts) {
             if (runtime.admin().loginPaused(source, doc.conch(), account.account())) {

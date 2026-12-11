@@ -112,8 +112,14 @@ public final class Invoker {
     private volatile String fileBase;
     private volatile java.util.function.Predicate<String> switchedOff = name -> false;
     private volatile java.util.function.Function<String, java.util.List<String>> rivals = name -> java.util.List.of();
+    private volatile LoginInputLinkIssuer loginInputLinkIssuer = (o, d, a, k, b) -> Optional.empty();
     private volatile Runnable clientLeaseCheck = () -> {};
     public static final String RIVAL_HINT = "本机另有规则包访问同一网站或同一个认证中心，可能互相顶掉登录，请到控制台查看。";
+
+    @FunctionalInterface
+    public interface LoginInputLinkIssuer {
+        Optional<Map<String, Object>> issue(Origin origin, ConchDoc doc, String account, String apiKeyId, String baseUrl);
+    }
 
     public Invoker(
             ConchRegistry registry,
@@ -170,6 +176,11 @@ public final class Invoker {
     public void bindFileStage(FileStage stage, String fallbackBase) {
         this.fileStage = stage;
         this.fileBase = fallbackBase;
+    }
+
+    /** 为待输入验证码签发一次性直达验证链接（仅附加到本次响应体，不落库也不记入调用日志）。 */
+    public void bindLoginInputLinks(LoginInputLinkIssuer issuer) {
+        this.loginInputLinkIssuer = issuer == null ? (o, d, a, k, b) -> Optional.empty() : issuer;
     }
 
     /**
@@ -923,6 +934,14 @@ public final class Invoker {
         String message = result.error().message();
         if (result.error().code() == ErrorCode.SESSION_EXPIRED) {
             message = withRivalHint(principal, doc.conch(), message, idempotencyKey.isPresent());
+        } else if (result.error().code() == ErrorCode.LOGIN_INPUT_REQUIRED && errorData == null) {
+            String base = FileScope.currentPublicBase();
+            if (base == null || base.isBlank()) {
+                base = fileBase;
+            }
+            errorData = loginInputLinkIssuer
+                    .issue(origin, doc, account.account(), principal == null ? null : principal.id(), base)
+                    .orElse(null);
         }
         return done(traceId, result.error().code(), message, errorData, payload);
     }

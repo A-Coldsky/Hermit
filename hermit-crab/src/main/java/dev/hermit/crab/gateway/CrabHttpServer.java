@@ -140,6 +140,11 @@ public final class CrabHttpServer implements AutoCloseable {
         http.get(FileRoutes.DOWNLOAD_PREFIX + "{token}", this::downloadFile);
         http.get(FileRoutes.UPLOAD_TICKET_PREFIX + "{token}", this::uploadTicketPage);
         http.post(FileRoutes.UPLOAD_TICKET_PREFIX + "{token}", this::uploadByTicket);
+        http.get(dev.hermit.crab.engine.LoginInputTickets.ROUTE_PREFIX + "{token}", this::loginInputTicketPage);
+        http.get(dev.hermit.crab.engine.LoginInputTickets.ROUTE_PREFIX + "{token}/image", this::loginInputTicketImage);
+        http.post(dev.hermit.crab.engine.LoginInputTickets.ROUTE_PREFIX + "{token}", this::submitLoginInputTicket);
+        http.post(dev.hermit.crab.engine.LoginInputTickets.ROUTE_PREFIX + "{token}/resend", this::resendLoginInputTicket);
+        http.delete(dev.hermit.crab.engine.LoginInputTickets.ROUTE_PREFIX + "{token}", this::abandonLoginInputTicket);
         http.get("/openapi.json", ctx -> openApi(ctx, http.port()));
         route(http, "/api/{conch}/{action}", ctx -> handleApi(ctx, ctx.pathParam("conch"), ctx.pathParam("action")));
         for (Map.Entry<String, String> alias : runtime.config().aliases().entrySet()) {
@@ -480,6 +485,291 @@ public final class CrabHttpServer implements AutoCloseable {
                     : ErrorCode.INVALID_INPUT;
             GatewayResponses.writeError(ctx, status, code, ex.getMessage());
         }
+    }
+
+    private record ResolvedLoginTicket(
+            dev.hermit.crab.engine.LoginInputTickets.Live live,
+            dev.hermit.common.model.ConchDoc doc
+    ) {
+    }
+
+    /** 一次性验证码链接禁止携带 API Key，确保由用户在浏览器中直接完成而非 AI 代理提交。 */
+    private boolean rejectApiKeyOnLoginTicket(Context ctx) {
+        if (token(ctx) != null) {
+            GatewayResponses.writeError(ctx, 403, ErrorCode.FORBIDDEN,
+                    "一次性登录验证链接不允许携带 API Key 调用，请在浏览器中直接打开。");
+            return true;
+        }
+        return false;
+    }
+
+    /** 写操作携带 Origin 头时必须与当前 Host 同源，阻止跨站脚本滥用。 */
+    private boolean rejectCrossOriginLoginTicket(Context ctx) {
+        String origin = ctx.header("Origin");
+        if (origin == null || origin.isBlank()) {
+            return false;
+        }
+        String host = ctx.header("Host");
+        if (host == null || host.isBlank()) {
+            GatewayResponses.writeError(ctx, 403, ErrorCode.FORBIDDEN, "不允许跨源提交验证码。");
+            return true;
+        }
+        try {
+            URI originUri = URI.create(origin.trim());
+            URI reqUri = URI.create(("https".equalsIgnoreCase(ctx.scheme()) ? "https://" : "http://") + host.trim());
+            if (originUri.getHost() == null || reqUri.getHost() == null) {
+                GatewayResponses.writeError(ctx, 403, ErrorCode.FORBIDDEN, "不允许跨源提交验证码。");
+                return true;
+            }
+            int originPort = effectivePort(originUri.getScheme(), originUri.getPort());
+            int reqPort = effectivePort(reqUri.getScheme(), reqUri.getPort());
+            boolean sameHost = originUri.getHost().equalsIgnoreCase(reqUri.getHost());
+            boolean sameScheme = originUri.getScheme() != null
+                    && originUri.getScheme().equalsIgnoreCase(reqUri.getScheme());
+            if (!sameHost || !sameScheme || originPort != reqPort) {
+                GatewayResponses.writeError(ctx, 403, ErrorCode.FORBIDDEN, "不允许跨源提交验证码。");
+                return true;
+            }
+            return false;
+        } catch (IllegalArgumentException ex) {
+            GatewayResponses.writeError(ctx, 403, ErrorCode.FORBIDDEN, "不允许跨源提交验证码。");
+            return true;
+        }
+    }
+
+    private static int effectivePort(String scheme, int port) {
+        if (port > 0) {
+            return port;
+        }
+        return "https".equalsIgnoreCase(scheme) ? 443 : 80;
+    }
+
+    private Optional<ResolvedLoginTicket> resolveLoginInputTicket(String ticketToken) {
+        Optional<dev.hermit.crab.engine.LoginInputTickets.Live> found = runtime.loginInputTickets().inspect(ticketToken);
+        if (found.isEmpty()) {
+            return Optional.empty();
+        }
+        dev.hermit.crab.engine.SessionKey target = found.get().ticket().targetKey();
+        Optional<dev.hermit.crab.engine.ConchRegistry.Active> installed = runtime.registry().installed(target.conch());
+        if (installed.isEmpty()
+                || installed.get().origin() != target.origin()
+                || runtime.conchSwitchedOff(target.conch())) {
+            runtime.loginInputTickets().invalidate(ticketToken);
+            return Optional.empty();
+        }
+        return Optional.of(new ResolvedLoginTicket(found.get(), installed.get().doc()));
+    }
+
+    private static String sanitizeLoginTicketError(
+            ErrorCode code,
+            String raw,
+            dev.hermit.crab.engine.LoginInputTickets.Ticket ticket
+    ) {
+        String text = raw == null || raw.isBlank() ? "登录验证失败。" : raw;
+        if (!ticket.viaAuthenticator()) {
+            return text;
+        }
+        if (code == ErrorCode.NOT_CONFIGURED) {
+            String mapped = dev.hermit.crab.runtime.Authenticators.publicBindingProblem(text);
+            return mapped == null || mapped.isBlank()
+                    ? "该规则包关联的认证信息尚未就绪，请前往 Crab 控制台检查。"
+                    : mapped;
+        }
+        String authConch = ticket.targetKey().conch();
+        String authAccount = ticket.targetKey().account();
+        boolean leaksConch = authConch != null && !authConch.isBlank()
+                && !authConch.equals(ticket.displayConch())
+                && text.contains(authConch);
+        boolean leaksAccount = authAccount != null && authAccount.length() >= 3 && text.contains(authAccount);
+        if (leaksConch || leaksAccount) {
+            return "登录验证失败，请返回对话重试或前往 Crab 控制台检查。";
+        }
+        return text;
+    }
+
+    /** 免登录控制台的极简一次性验证码验证页。 */
+    private void loginInputTicketPage(Context ctx) {
+        if (rejectApiKeyOnLoginTicket(ctx)) {
+            return;
+        }
+        try {
+            runtime.requireUnlocked();
+        } catch (dev.hermit.crab.runtime.ClientLockedException ex) {
+            LoginInputTicketPage.renderLocked(ctx, ex.getMessage());
+            return;
+        }
+        Optional<ResolvedLoginTicket> resolved = resolveLoginInputTicket(ctx.pathParam("token"));
+        if (resolved.isEmpty()) {
+            LoginInputTicketPage.renderMissing(ctx);
+            return;
+        }
+        LoginInputTicketPage.renderValid(ctx, resolved.get().live());
+    }
+
+    /** 一次性验证码页拉取验证码图片字节。 */
+    private void loginInputTicketImage(Context ctx) {
+        if (rejectApiKeyOnLoginTicket(ctx) || !requireUnlocked(ctx)) {
+            return;
+        }
+        String ticketToken = ctx.pathParam("token");
+        Optional<ResolvedLoginTicket> resolved = resolveLoginInputTicket(ticketToken);
+        if (resolved.isEmpty()) {
+            GatewayResponses.writeRequestError(ctx, 404, ErrorCode.NOT_FOUND,
+                    dev.hermit.crab.engine.LoginInputMessages.NONE);
+            return;
+        }
+        dev.hermit.crab.engine.SessionKey target = resolved.get().live().ticket().targetKey();
+        dev.hermit.crab.engine.PendingLogins.Image image;
+        try {
+            image = runtime.admin().loginInputImage(target.origin(), target.conch(), target.account());
+        } catch (java.util.NoSuchElementException ex) {
+            runtime.loginInputTickets().invalidate(ticketToken);
+            GatewayResponses.writeRequestError(ctx, 404, ErrorCode.NOT_FOUND,
+                    dev.hermit.crab.engine.LoginInputMessages.NONE);
+            return;
+        }
+        if (image == null) {
+            GatewayResponses.writeRequestError(ctx, 404, ErrorCode.NOT_FOUND,
+                    dev.hermit.crab.engine.LoginInputMessages.NO_IMAGE);
+            return;
+        }
+        ctx.header("X-Content-Type-Options", "nosniff");
+        ctx.header("Referrer-Policy", "no-referrer");
+        GatewayResponses.writeBytes(ctx, 200, image.mediaType(), "no-store", image.bytes());
+    }
+
+    /** 一次性验证码页提交验证码并续跑登录；若命中第二步 ask，原地轮换新票据并返回下一步元数据。 */
+    private void submitLoginInputTicket(Context ctx) {
+        if (rejectApiKeyOnLoginTicket(ctx) || rejectCrossOriginLoginTicket(ctx) || !requireUnlocked(ctx)) {
+            return;
+        }
+        String ticketToken = ctx.pathParam("token");
+        Optional<ResolvedLoginTicket> resolved = resolveLoginInputTicket(ticketToken);
+        if (resolved.isEmpty()) {
+            GatewayResponses.writeRequestError(ctx, 404, ErrorCode.NOT_FOUND, "验证链接已失效或已过期。");
+            return;
+        }
+        JsonNode body;
+        try {
+            body = ApiJson.tree(ctx.body());
+        } catch (IllegalArgumentException ex) {
+            GatewayResponses.writeRequestError(ctx, 400, ErrorCode.INVALID_INPUT, "请求体必须是合法 JSON 对象。");
+            return;
+        }
+        if (body == null || !body.isObject()) {
+            GatewayResponses.writeRequestError(ctx, 400, ErrorCode.INVALID_INPUT, "请求体必须是 JSON 对象。");
+            return;
+        }
+        JsonNode valueNode = body.get("value");
+        if (valueNode == null || !valueNode.isTextual()) {
+            GatewayResponses.writeRequestError(ctx, 400, ErrorCode.INVALID_INPUT,
+                    dev.hermit.crab.engine.LoginInputMessages.NOT_STRING);
+            return;
+        }
+        dev.hermit.crab.engine.LoginInputTickets.Ticket ticket = resolved.get().live().ticket();
+        dev.hermit.crab.engine.SessionKey target = ticket.targetKey();
+        dev.hermit.crab.engine.ExecutionResult result;
+        try {
+            result = runtime.admin().submitLoginInput(
+                    target.origin(), resolved.get().doc(), target.account(), GatewayResponses.trace(ctx), valueNode.textValue());
+        } catch (java.util.NoSuchElementException ex) {
+            runtime.loginInputTickets().invalidate(ticketToken);
+            GatewayResponses.writeRequestError(ctx, 404, ErrorCode.NOT_FOUND, "验证链接已失效或已过期。");
+            return;
+        }
+        ctx.header("Cache-Control", "no-store");
+        ctx.header("Referrer-Policy", "no-referrer");
+        if (result.success()) {
+            runtime.loginInputTickets().invalidate(ticketToken);
+            GatewayResponses.writeData(ctx, Map.of("ok", true));
+            return;
+        }
+        ErrorCode code = result.error() == null ? ErrorCode.INTERNAL : result.error().code();
+        if (code == ErrorCode.LOGIN_INPUT_REQUIRED) {
+            Optional<dev.hermit.crab.engine.LoginInputTickets.Live> next =
+                    runtime.loginInputTickets().advanceIfStepped(ticket);
+            if (next.isPresent()) {
+                GatewayResponses.writeData(ctx, Map.of(
+                        "nextStep",
+                        LoginInputTicketPage.stepStateJson(next.get().ticket().token(), next.get().view())));
+                return;
+            }
+            runtime.loginInputTickets().invalidate(ticketToken);
+            GatewayResponses.writeRequestError(ctx, 409, ErrorCode.LOGIN_INPUT_REQUIRED,
+                    dev.hermit.crab.engine.LoginInputMessages.required(ticket.displayConch()));
+            return;
+        }
+        if (code != ErrorCode.INVALID_INPUT) {
+            runtime.loginInputTickets().invalidate(ticketToken);
+        }
+        String message = sanitizeLoginTicketError(code, result.error() == null ? null : result.error().message(), ticket);
+        GatewayResponses.writeRequestError(ctx, dev.hermit.crab.runtime.StatusCodes.of(code), code, message);
+    }
+
+    /** 一次性验证码页换图或重发短信，复用原有冷却与次数上限。 */
+    private void resendLoginInputTicket(Context ctx) {
+        if (rejectApiKeyOnLoginTicket(ctx) || rejectCrossOriginLoginTicket(ctx) || !requireUnlocked(ctx)) {
+            return;
+        }
+        String ticketToken = ctx.pathParam("token");
+        Optional<ResolvedLoginTicket> resolved = resolveLoginInputTicket(ticketToken);
+        if (resolved.isEmpty()) {
+            GatewayResponses.writeRequestError(ctx, 404, ErrorCode.NOT_FOUND, "验证链接已失效或已过期。");
+            return;
+        }
+        dev.hermit.crab.engine.LoginInputTickets.Ticket ticket = resolved.get().live().ticket();
+        dev.hermit.crab.engine.SessionKey target = ticket.targetKey();
+        dev.hermit.crab.engine.ExecutionResult result;
+        try {
+            result = runtime.admin().resendLoginInput(
+                    target.origin(), resolved.get().doc(), target.account(), GatewayResponses.trace(ctx));
+        } catch (java.util.NoSuchElementException ex) {
+            runtime.loginInputTickets().invalidate(ticketToken);
+            GatewayResponses.writeRequestError(ctx, 404, ErrorCode.NOT_FOUND, "验证链接已失效或已过期。");
+            return;
+        }
+        ctx.header("Cache-Control", "no-store");
+        ctx.header("Referrer-Policy", "no-referrer");
+        if (!result.success()) {
+            ErrorCode code = result.error() == null ? ErrorCode.INTERNAL : result.error().code();
+            if (code == ErrorCode.NOT_FOUND) {
+                runtime.loginInputTickets().invalidate(ticketToken);
+            }
+            String message = sanitizeLoginTicketError(
+                    code, result.error() == null ? null : result.error().message(), ticket);
+            GatewayResponses.writeRequestError(ctx, dev.hermit.crab.runtime.StatusCodes.of(code), code, message);
+            return;
+        }
+        Optional<dev.hermit.crab.engine.LoginInputTickets.Live> refreshed =
+                runtime.loginInputTickets().inspect(ticketToken);
+        if (refreshed.isEmpty()) {
+            GatewayResponses.writeData(ctx, Map.of("ok", true));
+            return;
+        }
+        GatewayResponses.writeData(ctx, LoginInputTicketPage.stepStateJson(ticketToken, refreshed.get().view()));
+    }
+
+    /** 一次性验证码页主动放弃本次登录等待。 */
+    private void abandonLoginInputTicket(Context ctx) {
+        if (rejectApiKeyOnLoginTicket(ctx) || rejectCrossOriginLoginTicket(ctx) || !requireUnlocked(ctx)) {
+            return;
+        }
+        String ticketToken = ctx.pathParam("token");
+        Optional<ResolvedLoginTicket> resolved = resolveLoginInputTicket(ticketToken);
+        if (resolved.isEmpty()) {
+            GatewayResponses.writeRequestError(ctx, 404, ErrorCode.NOT_FOUND, "验证链接已失效或已过期。");
+            return;
+        }
+        dev.hermit.crab.engine.SessionKey target = resolved.get().live().ticket().targetKey();
+        try {
+            runtime.admin().abandonLoginInput(target.origin(), target.conch(), target.account());
+        } catch (java.util.NoSuchElementException ignored) {
+            // 账号已删除视作等待已清理
+        }
+        runtime.loginInputTickets().invalidate(ticketToken);
+        ctx.header("Cache-Control", "no-store");
+        ctx.header("Referrer-Policy", "no-referrer");
+        GatewayResponses.writeData(ctx, Map.of("abandoned", true));
     }
 
     /** 不要 API Key：链接里的随机令牌就是凭据，有效期内可以反复下载。 */

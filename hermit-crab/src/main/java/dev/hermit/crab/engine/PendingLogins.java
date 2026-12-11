@@ -90,6 +90,9 @@ public final class PendingLogins {
     public record Image(byte[] bytes, String mediaType) {
     }
 
+    public record Entry(SessionKey key, Pending pending, View view) {
+    }
+
     /** {@code code} 为空表示已经接下这次重发，计数已加。 */
     public record ResendDecision(ErrorCode code, String message, Pending pending) {
         public boolean accepted() {
@@ -123,6 +126,22 @@ public final class PendingLogins {
             return null;
         }
         return new Image(Arrays.copyOf(pending.image(), pending.image().length), pending.mediaType());
+    }
+
+    /** 返回当前未过期的全部待输入登录，按最早创建时间排序。 */
+    public synchronized java.util.List<Entry> listAll() {
+        Instant now = clock.instant();
+        dropExpired(now);
+        if (rows.isEmpty()) {
+            return java.util.List.of();
+        }
+        java.util.ArrayList<Entry> out = new java.util.ArrayList<>(rows.size());
+        for (Map.Entry<SessionKey, Pending> row : rows.entrySet()) {
+            Pending p = row.getValue();
+            out.add(new Entry(row.getKey(), p, toView(p, now)));
+        }
+        out.sort(java.util.Comparator.comparing(e -> e.pending().createdAt()));
+        return java.util.List.copyOf(out);
     }
 
     public synchronized void store(SessionKey key, Draft draft) {

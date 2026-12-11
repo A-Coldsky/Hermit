@@ -1140,11 +1140,15 @@ final class AuthoringCalls {
         if ("NOT_CONFIGURED".equals(code)) {
             message = dev.hermit.crab.runtime.Authenticators.publicBindingProblem(message);
         }
+        Map<String, Object> loginLink = null;
         if ("LOGIN_INPUT_REQUIRED".equals(code)) {
-            message = message + "（请让用户在 Crab 控制台对应账号旁点「输入验证码」完成提交，不要向用户索要验证码发给 AI）";
+            loginLink = issueLoginLink(doc, resolvedAccount, principal);
+            message = loginLink != null
+                    ? message + "（请将一次性验证链接发给用户在浏览器打开提交，不要向用户索要验证码发给 AI）"
+                    : message + "（请让用户在 Crab 控制台对应账号旁点「输入验证码」完成提交，不要向用户索要验证码发给 AI）";
         }
         if (traced) {
-            return trialFailure(code, message, traceId, result.data(), attempt);
+            return trialFailure(code, message, traceId, result.data(), loginLink, attempt);
         }
         return McpCalls.failAsRequest(attempt, code, message);
     }
@@ -1689,7 +1693,10 @@ final class AuthoringCalls {
         }
         String code = result.error() == null ? "INTERNAL" : result.error().code().name();
         String message = result.error() == null || result.error().message() == null ? "" : result.error().message();
-        return trialFailure(code, message, traceId, result.data(), attempt);
+        Map<String, Object> loginLink = "LOGIN_INPUT_REQUIRED".equals(code)
+                ? issueLoginLink(local, account, principal)
+                : null;
+        return trialFailure(code, message, traceId, result.data(), loginLink, attempt);
     }
 
     private McpSchema.CallToolResult inspect(String yaml, McpCalls.Attempt attempt) {
@@ -1909,6 +1916,30 @@ final class AuthoringCalls {
         return new ElicitOutcome(null, remember);
     }
 
+    private Map<String, Object> issueLoginLink(ConchDoc doc, String account, ApiKeyPrincipal principal) {
+        String base = dev.hermit.crab.files.FileScope.currentPublicBase();
+        if (base == null || base.isBlank()) {
+            base = runtime.fileBase();
+        }
+        String finalBase = base;
+        return runtime.issueLoginInputTicket(
+                        Origin.LOCAL, doc, account, principal == null ? null : principal.id())
+                .map(live -> live.summary(finalBase))
+                .orElse(null);
+    }
+
+    private Map<String, Object> issueLoginLink(ConchDoc doc, Optional<String> account, ApiKeyPrincipal principal) {
+        String base = dev.hermit.crab.files.FileScope.currentPublicBase();
+        if (base == null || base.isBlank()) {
+            base = runtime.fileBase();
+        }
+        String finalBase = base;
+        return runtime.issueLoginInputTicket(
+                        Origin.LOCAL, doc, account, principal == null ? null : principal.id())
+                .map(live -> live.summary(finalBase))
+                .orElse(null);
+    }
+
     private static McpSchema.CallToolResult trialFailure(
             String code,
             String message,
@@ -1916,11 +1947,37 @@ final class AuthoringCalls {
             Object data,
             McpCalls.Attempt attempt
     ) {
-        LinkedHashMap<String, String> error = new LinkedHashMap<>();
+        return trialFailure(code, message, traceId, data, null, attempt);
+    }
+
+    private static McpSchema.CallToolResult trialFailure(
+            String code,
+            String message,
+            String traceId,
+            Object data,
+            Map<String, Object> loginLink,
+            McpCalls.Attempt attempt
+    ) {
+        LinkedHashMap<String, Object> error = new LinkedHashMap<>();
         error.put("code", code);
         error.put("message", message == null ? "" : message);
-        error.put("hint", McpErrors.toolHint(code, message, attempt.directory(), true));
+        String url = loginLink != null && loginLink.get("loginInputUrl") instanceof String s ? s : null;
+        error.put("hint", url != null && !url.isBlank()
+                ? McpErrors.loginInputHint(url)
+                : McpErrors.toolHint(code, message, attempt.directory(), true));
         error.put("traceId", traceId);
+        if (loginLink != null && url != null && !url.isBlank()) {
+            error.put("loginInputUrl", url);
+            if (loginLink.get("kind") != null) {
+                error.put("kind", loginLink.get("kind"));
+            }
+            if (loginLink.get("label") != null) {
+                error.put("label", loginLink.get("label"));
+            }
+            if (loginLink.get("expiresAt") != null) {
+                error.put("expiresAt", loginLink.get("expiresAt"));
+            }
+        }
         LinkedHashMap<String, Object> structured = new LinkedHashMap<>();
         structured.put("error", error);
         structured.put("traceId", traceId);

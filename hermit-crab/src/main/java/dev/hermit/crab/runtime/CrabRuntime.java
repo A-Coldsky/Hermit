@@ -1965,6 +1965,11 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         return loginInputTickets;
     }
 
+    /** 当前进程内所有尚未过期的待输入验证码等待项（供控制台「待办事项」聚合展示）。 */
+    public List<dev.hermit.crab.engine.PendingLogins.Entry> pendingLoginInputs() {
+        return sessions.pending().listAll();
+    }
+
     /**
      * 为当前活跃的待输入验证码签发一次性直达票据；业务包走 {@code auth.use} 授权器时
      * 内部自动定位到绑定的授权器账号，但票据对外仅记录业务包名与标题。

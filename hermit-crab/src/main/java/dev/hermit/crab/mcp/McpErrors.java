@@ -358,6 +358,14 @@ final class McpErrors {
         };
     }
 
+    static String loginInputHint(String url) {
+        if (url == null || url.isBlank()) {
+            return toolHint("LOGIN_INPUT_REQUIRED", "", true);
+        }
+        return "请将下方一次性登录验证链接直接发给用户，让用户在浏览器打开完成验证码提交后再重试（不要向用户索要验证码发给 AI）："
+                + url + " 。也可到 Crab 控制台对应账号页提交。";
+    }
+
     private static String notConfiguredHint(String message) {
         if (message != null) {
             if (dev.hermit.crab.runtime.ConchAdmin.MCP_NO_TEST_LOGIN.equals(message)) {

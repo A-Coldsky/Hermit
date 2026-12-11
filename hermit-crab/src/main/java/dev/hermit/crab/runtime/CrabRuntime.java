@@ -199,6 +199,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
     /** Last completed sync, from startup, the timer, or a manual request. Sync threads write; HTTP threads read. */
     private volatile SyncReport lastSync;
     private final FileStage fileStage;
+    private final dev.hermit.crab.engine.LoginInputTickets loginInputTickets;
     private final dev.hermit.crab.recorder.RecorderManager recorder;
     private final ClientLeaseGuard leaseGuard;
     private ScheduledExecutorService scheduler;
@@ -333,12 +334,18 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
                 new FileStageSettingsStore(database.dataSource()).read().orElse(config.fileStageSettings()),
                 config.uploadTicketTtlSeconds(),
                 owner -> owner == null || apiKeys.isActive(owner));
+        this.loginInputTickets = new dev.hermit.crab.engine.LoginInputTickets(
+                sessions.pending(),
+                owner -> owner == null || apiKeys.isActive(owner));
         this.recorder = new dev.hermit.crab.recorder.RecorderManager(
                 paths.data().resolve("chrome-recorder"),
                 clock,
                 environment,
                 () -> debug.get().enabled());
         this.invoker.bindFileStage(fileStage, fileBase());
+        this.invoker.bindLoginInputLinks((origin, doc, account, apiKeyId, baseUrl) ->
+                issueLoginInputTicket(origin, doc, account, apiKeyId)
+                        .map(live -> live.summary(baseUrl)));
         this.admin = new ConchAdmin(
                 database.dataSource(), accounts, vault, conchConfig, apiKeys, sessions, engine, registry, disabledConches, clock);
         this.admin.bindAuthenticatorCheck(this::isKnownAuthenticator);
@@ -1952,6 +1959,47 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
             host = "127.0.0.1";
         }
         return "http://" + (host.contains(":") ? "[" + host + "]" : host) + ":" + config.serverPort();
+    }
+
+    public dev.hermit.crab.engine.LoginInputTickets loginInputTickets() {
+        return loginInputTickets;
+    }
+
+    /**
+     * 为当前活跃的待输入验证码签发一次性直达票据；业务包走 {@code auth.use} 授权器时
+     * 内部自动定位到绑定的授权器账号，但票据对外仅记录业务包名与标题。
+     */
+    public Optional<dev.hermit.crab.engine.LoginInputTickets.Live> issueLoginInputTicket(
+            Origin origin, ConchDoc doc, Optional<String> account, String apiKeyId
+    ) {
+        if (origin == null || doc == null) {
+            return Optional.empty();
+        }
+        Account resolved = accounts.resolve(origin, doc.conch(), account == null ? Optional.empty() : account);
+        if (resolved == null) {
+            return Optional.empty();
+        }
+        return issueLoginInputTicket(origin, doc, resolved.account(), apiKeyId);
+    }
+
+    public Optional<dev.hermit.crab.engine.LoginInputTickets.Live> issueLoginInputTicket(
+            Origin origin, ConchDoc doc, String account, String apiKeyId
+    ) {
+        if (origin == null || doc == null || account == null || account.isBlank()) {
+            return Optional.empty();
+        }
+        SessionKey callerKey = new SessionKey(origin, doc.conch(), account);
+        SessionKey targetKey = callerKey;
+        boolean viaAuth = false;
+        if (dev.hermit.common.validate.AuthenticatorChecks.uses(doc)) {
+            dev.hermit.crab.store.AuthBinding binding = authenticators.find(callerKey);
+            if (binding == null) {
+                return Optional.empty();
+            }
+            targetKey = binding.authenticator();
+            viaAuth = true;
+        }
+        return loginInputTickets.issue(targetKey, apiKeyId, doc.conch(), doc.title(), viaAuth);
     }
 
     /** 新的有效期只作用于之后存入的文件；上限立即生效，已有文件不会因此被删。 */

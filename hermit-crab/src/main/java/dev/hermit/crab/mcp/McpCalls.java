@@ -1233,7 +1233,44 @@ final class McpCalls {
         }
         McpSchema.CallToolResult result =
                 toolError(code, message, null, attempt.directory(), traceId, true, outcome.replayed());
+        if ("LOGIN_INPUT_REQUIRED".equals(code)) {
+            result = withLoginInputDetails(result, envelope.get("data"));
+        }
         return outcome.isSavedUnderKey() && !outcome.replayed() ? withSavedUnderKeyHint(result) : result;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static McpSchema.CallToolResult withLoginInputDetails(McpSchema.CallToolResult result, JsonNode data) {
+        if (data == null || !data.isObject()) {
+            return result;
+        }
+        String url = data.path("loginInputUrl").asText("");
+        if (url.isBlank()) {
+            return result;
+        }
+        if (!(result.structuredContent() instanceof Map<?, ?> structured)
+                || !(structured.get("error") instanceof Map<?, ?> error)) {
+            return result;
+        }
+        LinkedHashMap<String, Object> patched = new LinkedHashMap<>((Map<String, Object>) error);
+        patched.put("hint", McpErrors.loginInputHint(url));
+        patched.put("loginInputUrl", url);
+        if (data.path("kind").isTextual()) {
+            patched.put("kind", data.path("kind").asText());
+        }
+        if (data.path("label").isTextual()) {
+            patched.put("label", data.path("label").asText());
+        }
+        if (data.path("expiresAt").isTextual()) {
+            patched.put("expiresAt", data.path("expiresAt").asText());
+        }
+        LinkedHashMap<String, Object> body = new LinkedHashMap<>((Map<String, Object>) structured);
+        body.put("error", patched);
+        return McpSchema.CallToolResult.builder()
+                .addTextContent(ApiJson.write(patched))
+                .structuredContent(body)
+                .isError(true)
+                .build();
     }
 
     @SuppressWarnings("unchecked")

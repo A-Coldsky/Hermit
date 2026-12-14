@@ -128,26 +128,29 @@ describe('Crab 概览', () => {
     expect(wrapper.text()).toContain('暂无调用')
   })
 
-  it('只是账号暂停时不说缺凭证或配置', async () => {
+  it('只是账号暂停时不说缺凭证或配置，并通过统一待办汇总条引导至待办页', async () => {
     crab.conches.mockResolvedValue({ conches: [summary({ needsConfiguration: true, loginPaused: true })] })
     const wrapper = await mountPage(OverviewView)
     await flushPromises()
 
-    expect(wrapper.text()).toContain('1 个规则包有账号暂停了自动登录')
-    expect(wrapper.text()).not.toContain('还缺凭证或配置')
-    expect(wrapper.text()).not.toContain('还没有账号，或还缺凭证、配置')
+    const banner = wrapper.get('[data-test="overview-tasks-summary"]')
+    expect(banner.text()).toContain('1 个规则包有账号暂停自动登录（legacy_oa）')
+    expect(banner.text()).not.toContain('还缺凭证或配置')
+    expect(banner.text()).not.toContain('还没有账号，或还缺凭证、配置')
+    expect(wrapper.findAll('[data-test="overview-tasks-summary"]')).toHaveLength(1)
   })
 
-  it('没有账号的规则包计入待配置，不说成账号暂停', async () => {
+  it('没有账号的规则包计入待办汇总，不说成账号暂停，多类异常合并为单条汇总', async () => {
     crab.conches.mockResolvedValue({
       conches: [summary({ accountCount: 0, needsConfiguration: true, loginPaused: false })],
     })
     const wrapper = await mountPage(OverviewView)
     await flushPromises()
 
-    expect(wrapper.text()).toContain('1 个规则包还没有账号，或还缺凭证、配置')
-    expect(wrapper.text()).toContain('legacy_oa')
-    expect(wrapper.text()).not.toContain('有账号暂停了自动登录')
+    const banner = wrapper.get('[data-test="overview-tasks-summary"]')
+    expect(banner.text()).toContain('1 个规则包还没有账号，或还缺凭证、配置（legacy_oa）')
+    expect(banner.text()).not.toContain('暂停自动登录')
+    expect(wrapper.find('a[href="/tasks"]').exists()).toBe(true)
   })
 
   it('有停用的规则包时同步卡不显示「已是最新」，也不重复列为已移除', async () => {

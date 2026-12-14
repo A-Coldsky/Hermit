@@ -719,7 +719,7 @@ watch(reefConnectedSeq, () => {
                 <strong>{{ row.title || row.conch }}</strong>
                 <span class="mono hm-muted">{{ row.conch }}</span>
                 <KindBadge :kind="row.driver" />
-                <el-tag v-if="row.isAuthenticator" type="warning" effect="plain" size="small">授权器</el-tag>
+                <el-tag v-if="row.isAuthenticator && row.driver !== 'auth'" type="warning" effect="plain" size="small">授权器</el-tag>
                 <el-tag v-if="row.source === 'LOCAL'" type="info" effect="plain" size="small">本地</el-tag>
               </div>
               <div class="reason-chips">
@@ -875,7 +875,7 @@ watch(reefConnectedSeq, () => {
                 <strong>{{ row.title || row.conch }}</strong>
                 <span class="mono hm-muted">{{ row.conch }}</span>
                 <KindBadge :kind="row.driver" />
-                <el-tag v-if="row.isAuthenticator" type="warning" effect="plain" size="small">授权器</el-tag>
+                <el-tag v-if="row.isAuthenticator && row.driver !== 'auth'" type="warning" effect="plain" size="small">授权器</el-tag>
               </div>
               <div class="task-detail">
                 版本 <span class="mono">{{ versionLabel(row.installedVersion) }}</span>

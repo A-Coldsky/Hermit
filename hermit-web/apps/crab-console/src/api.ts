@@ -1432,6 +1432,10 @@ export const api = {
   apiKeys: () => http.get<{ apiKeys: ApiKey[] }>(`${base}/apikeys`),
   createApiKey: (body: { name: string; readOnly: boolean; all: boolean; conches: string[]; groups?: string[]; actions: string[]; devTools?: boolean }) =>
     http.post<CreatedApiKey>(`${base}/apikeys`, body),
+  updateApiKey: (
+    id: string,
+    body: { name: string; readOnly: boolean; all: boolean; conches: string[]; groups?: string[]; actions: string[]; devTools?: boolean },
+  ) => http.put<ApiKey>(`${base}/apikeys/${seg(id)}`, body),
   revokeApiKey: (id: string) => http.del<{ revoked: boolean }>(`${base}/apikeys/${seg(id)}`),
 
   /**

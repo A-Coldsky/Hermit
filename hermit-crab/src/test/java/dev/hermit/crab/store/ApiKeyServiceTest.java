@@ -201,6 +201,60 @@ class ApiKeyServiceTest {
                 .isEqualTo(principal.scope());
     }
 
+    @Test
+    void updateChangesNameAndScopeInPlaceWithoutAlteringHashOrLeakingPlaintext() throws Exception {
+        Instant createdAt = Instant.parse("2026-10-12T00:00:00Z");
+        MutableClock clock = new MutableClock(createdAt);
+        ApiKeyService apiKeys = new ApiKeyService(fixture.dataSource, clock);
+        ApiKeyScope initialScope = ApiKeyScope.explicit(false, Set.of("oa"), Set.of(), Set.of("oa.list"), true, false);
+        CreatedApiKey created = apiKeys.create("reader", initialScope, Actors.CONSOLE);
+        String hashBefore = storedHash(created.id());
+
+        // 先使用一次，验证 lastUsedAt 也会被完整保留
+        assertThat(apiKeys.authenticate(created.plaintext())).isPresent();
+        Instant usedAt = lastUsedAt(apiKeys, created.id());
+
+        clock.advance(Duration.ofMinutes(5));
+        ApiKeyScope updatedScope = ApiKeyScope.explicit(true, Set.of(), Set.of(), Set.of(), false, true);
+        ApiKeyService.UpdatedApiKey result = apiKeys.update(created.id(), "  power-dev  ", updatedScope, Actors.CONSOLE);
+
+        assertThat(result.previousScope()).isEqualTo(initialScope);
+        assertThat(result.summary().id()).isEqualTo(created.id());
+        assertThat(result.summary().name()).isEqualTo("power-dev");
+        assertThat(result.summary().prefix()).isEqualTo(created.prefix());
+        assertThat(result.summary().createdAt()).isEqualTo(createdAt);
+        assertThat(result.summary().lastUsedAt()).isEqualTo(usedAt);
+        assertThat(result.summary().revokedAt()).isNull();
+        assertThat(result.summary().scope()).isEqualTo(updatedScope);
+        assertThat(storedHash(created.id())).isEqualTo(hashBefore);
+
+        // 原明文继续有效，但权限和名称立即变为新值
+        ApiKeyPrincipal principal = apiKeys.authenticate(created.plaintext()).orElseThrow();
+        assertThat(principal.name()).isEqualTo("power-dev");
+        assertThat(principal.scope()).isEqualTo(updatedScope);
+
+        // 审计日志记下 API_KEY_UPDATED 与变更字段，且不含明文
+        SecretChecks.absent(auditText(), created.plaintext());
+        TextColumnScanner.assertAbsent(fixture.dataSource, created.plaintext());
+        assertThat(auditText()).contains("API_KEY_UPDATED").contains("power-dev");
+        AuditLog.Page auditPage = AuditLog.page(fixture.dataSource, null, null, 1, 10);
+        assertThat(auditPage.entries()).first().satisfies(entry -> {
+            assertThat(entry.action()).isEqualTo("API_KEY_UPDATED");
+            assertThat(entry.conch()).isNull();
+            assertThat(entry.fields()).containsExactlyInAnyOrder(
+                    "name", "readOnly", "all", "conches", "actions", "devTools");
+        });
+
+        // 吊销后禁止修改；不存在的 ID 报 not found
+        apiKeys.revoke(created.id(), Actors.CONSOLE);
+        assertThatThrownBy(() -> apiKeys.update(created.id(), "after-revoke", updatedScope, Actors.CONSOLE))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("api key is already revoked");
+        assertThatThrownBy(() -> apiKeys.update("missing-id", "other", updatedScope, Actors.CONSOLE))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("api key not found");
+    }
+
     private static Instant lastUsedAt(ApiKeyService apiKeys, String id) {
         return apiKeys.list().stream()
                 .filter(summary -> summary.id().equals(id))

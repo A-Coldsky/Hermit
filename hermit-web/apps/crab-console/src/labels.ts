@@ -45,6 +45,7 @@ export const configAuditLabels: Record<string, { text: string; tone: 'success' |
   CONFIG_PUT: { text: '修改配置', tone: 'primary' },
   CONFIG_DELETED: { text: '清除配置', tone: 'warning' },
   API_KEY_CREATED: { text: '创建 API Key', tone: 'success' },
+  API_KEY_UPDATED: { text: '修改 API Key', tone: 'warning' },
   API_KEY_REVOKED: { text: '吊销 API Key', tone: 'danger' },
   CAPABILITY_ENABLED: { text: '启用能力', tone: 'success' },
   CAPABILITY_DISABLED: { text: '停用能力', tone: 'warning' },
@@ -169,6 +170,16 @@ const ENGINE_SETTING_FIELDS: Record<string, string> = {
   capabilityTimeoutSeconds: '单个能力超时上限',
 }
 
+const API_KEY_UPDATE_FIELDS: Record<string, string> = {
+  name: '名称',
+  readOnly: '只读限制',
+  all: '全部权限',
+  conches: '规则包',
+  groups: '分组',
+  actions: '能力',
+  devTools: '开发者工具',
+}
+
 /** 配置审计里一项的显示文字：认识的原因码或参数名换成中文，其余原样。 */
 export function auditFieldText(action: string, field: string): string {
   if (action === 'IDENTITY_UNBOUND') {
@@ -176,6 +187,9 @@ export function auditFieldText(action: string, field: string): string {
   }
   if (action === 'ENGINE_SETTINGS_CHANGED') {
     return ENGINE_SETTING_FIELDS[field] ?? field
+  }
+  if (action === 'API_KEY_UPDATED') {
+    return API_KEY_UPDATE_FIELDS[field] ?? field
   }
   return field
 }

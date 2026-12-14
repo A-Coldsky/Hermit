@@ -101,6 +101,7 @@ public final class McpEndpoint {
         this.maxSessions = maxSessions;
         runtime.registry().addListener(this::broadcastChanges);
         runtime.addCatalogListener(this::broadcastChanges);
+        runtime.addApiKeyListener(this::onApiKeyChanged);
         this.sweeper = Executors.newSingleThreadScheduledExecutor(task -> {
             Thread thread = new Thread(task, "mcp-session-sweep");
             thread.setDaemon(true);
@@ -173,6 +174,43 @@ public final class McpEndpoint {
         String tools = notifyTools ? notification(McpSchema.METHOD_NOTIFICATION_TOOLS_LIST_CHANGED) : null;
         String resources = notification(McpSchema.METHOD_NOTIFICATION_RESOURCES_LIST_CHANGED);
         for (McpSession session : sessions.values()) {
+            for (McpSession.Sink sink : snapshotSinks(session)) {
+                if (tools != null) {
+                    sink.queue.offer(tools);
+                }
+                sink.queue.offer(resources);
+            }
+        }
+    }
+
+    private void onApiKeyChanged(dev.hermit.crab.runtime.ConchAdmin.ApiKeyChange change) {
+        if (closed.get() || change == null || change.apiKeyId() == null) {
+            return;
+        }
+        if (change.revoked()) {
+            ArrayList<McpSession> evicted = new ArrayList<>();
+            synchronized (sessionLock) {
+                for (McpSession session : List.copyOf(sessions.values())) {
+                    if (change.apiKeyId().equals(session.apiKeyId) && sessions.remove(session.id, session)) {
+                        evicted.add(session);
+                    }
+                }
+            }
+            for (McpSession session : evicted) {
+                session.wake();
+            }
+            return;
+        }
+        if (!change.scopeChanged() || sessions.isEmpty()) {
+            return;
+        }
+        boolean notifyTools = runtime.config().mcpDirectLimit() > 0 || change.readOnlyChanged();
+        String tools = notifyTools ? notification(McpSchema.METHOD_NOTIFICATION_TOOLS_LIST_CHANGED) : null;
+        String resources = notification(McpSchema.METHOD_NOTIFICATION_RESOURCES_LIST_CHANGED);
+        for (McpSession session : sessions.values()) {
+            if (!change.apiKeyId().equals(session.apiKeyId)) {
+                continue;
+            }
             for (McpSession.Sink sink : snapshotSinks(session)) {
                 if (tools != null) {
                     sink.queue.offer(tools);

@@ -11,10 +11,13 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 
 public final class ApiKeyService {
@@ -30,6 +33,9 @@ public final class ApiKeyService {
     public ApiKeyService(DataSource dataSource, Clock clock) {
         this.dataSource = Objects.requireNonNull(dataSource, "dataSource");
         this.clock = Objects.requireNonNull(clock, "clock");
+    }
+
+    public record UpdatedApiKey(ApiKeySummary summary, ApiKeyScope previousScope) {
     }
 
     public CreatedApiKey create(String name, ApiKeyScope scope, String actor) {
@@ -66,6 +72,128 @@ public final class ApiKeyService {
             return null;
         });
         return new CreatedApiKey(id, name, issued.prefix(), issued.plaintext(), scope, createdAt);
+    }
+
+    /**
+     * 在线修改未吊销 API Key 的名称与权限范围。不改写密钥哈希与前缀，也不回显明文；
+     * 并在 {@code config_audit} 记下变更字段与前后范围摘要。
+     */
+    public UpdatedApiKey update(String id, String name, ApiKeyScope scope, String actor) {
+        if (id == null || id.isBlank()) {
+            throw new IllegalArgumentException("api key id is required");
+        }
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("api key name is required");
+        }
+        String trimmedName = name.trim();
+        Objects.requireNonNull(scope, "scope");
+        String checkedActor = Checks.actor(actor);
+        String nextScopeJson = Json.write(scope);
+        return Db.transaction(dataSource, connection -> {
+            String previousName;
+            String prefix;
+            ApiKeyScope previousScope;
+            Instant createdAt;
+            Instant lastUsedAt;
+            boolean revoked;
+            try (PreparedStatement statement = connection.prepareStatement("""
+                    SELECT name, prefix, scope_json, created_at, revoked_at, last_used_at
+                    FROM api_keys
+                    WHERE id = ?
+                    """)) {
+                statement.setString(1, id);
+                try (ResultSet resultSet = statement.executeQuery()) {
+                    if (!resultSet.next()) {
+                        throw new IllegalArgumentException("api key not found");
+                    }
+                    previousName = resultSet.getString("name");
+                    prefix = resultSet.getString("prefix");
+                    previousScope = Json.read(resultSet.getString("scope_json"), ApiKeyScope.class);
+                    createdAt = Db.instant(resultSet, "created_at");
+                    revoked = resultSet.getObject("revoked_at") != null;
+                    lastUsedAt = Db.instant(resultSet, "last_used_at");
+                }
+            }
+            if (revoked) {
+                throw new IllegalStateException("api key is already revoked");
+            }
+            Instant updatedAt = clock.instant();
+            try (PreparedStatement statement = connection.prepareStatement("""
+                    UPDATE api_keys SET name = ?, scope_json = ? WHERE id = ? AND revoked_at IS NULL
+                    """)) {
+                statement.setString(1, trimmedName);
+                statement.setString(2, nextScopeJson);
+                statement.setString(3, id);
+                if (statement.executeUpdate() != 1) {
+                    throw new IllegalStateException("api key is already revoked");
+                }
+            }
+            List<String> changedFields = diffFields(previousName, trimmedName, previousScope, scope);
+            LinkedHashMap<String, Object> detail = new LinkedHashMap<>();
+            detail.put("id", id);
+            detail.put("name", trimmedName);
+            detail.put("fields", changedFields);
+            detail.put("before", scopeAuditView(previousScope));
+            detail.put("after", scopeAuditView(scope));
+            ConfigAudit.append(
+                    connection,
+                    updatedAt,
+                    checkedActor,
+                    AuditKind.API_KEY_UPDATED,
+                    "apikey/" + id,
+                    Json.write(detail));
+            ApiKeySummary summary = new ApiKeySummary(id, trimmedName, prefix, scope, createdAt, null, lastUsedAt);
+            return new UpdatedApiKey(summary, previousScope);
+        });
+    }
+
+    private static List<String> diffFields(
+            String previousName,
+            String nextName,
+            ApiKeyScope before,
+            ApiKeyScope after
+    ) {
+        ArrayList<String> fields = new ArrayList<>();
+        if (!Objects.equals(previousName, nextName)) {
+            fields.add("name");
+        }
+        if (before.readOnlyOnly() != after.readOnlyOnly()) {
+            fields.add("readOnly");
+        }
+        if (before.grantsAllOfficial() != after.grantsAllOfficial()) {
+            fields.add("all");
+        }
+        if (!Objects.equals(before.conches(), after.conches())) {
+            fields.add("conches");
+        }
+        if (!Objects.equals(before.groups(), after.groups())) {
+            fields.add("groups");
+        }
+        if (!Objects.equals(before.actions(), after.actions())) {
+            fields.add("actions");
+        }
+        if (before.devTools() != after.devTools()) {
+            fields.add("devTools");
+        }
+        return List.copyOf(fields);
+    }
+
+    private static Map<String, Object> scopeAuditView(ApiKeyScope scope) {
+        LinkedHashMap<String, Object> view = new LinkedHashMap<>();
+        view.put("all", scope.grantsAllOfficial());
+        view.put("readOnly", scope.readOnlyOnly());
+        view.put("devTools", scope.devTools());
+        view.put("conches", sortedList(scope.conches()));
+        view.put("groups", sortedList(scope.groups()));
+        view.put("actions", sortedList(scope.actions()));
+        return view;
+    }
+
+    private static List<String> sortedList(Set<String> values) {
+        if (values == null || values.isEmpty()) {
+            return List.of();
+        }
+        return List.copyOf(new TreeSet<>(values));
     }
 
     public List<ApiKeySummary> list() {

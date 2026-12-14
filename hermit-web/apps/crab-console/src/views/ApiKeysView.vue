@@ -30,6 +30,8 @@ const form = reactive({
   groups: [] as string[],
   actions: [] as string[],
 })
+const editingKey = ref<ApiKey | null>(null)
+const isEditing = computed(() => editingKey.value !== null)
 const created = ref<CreatedApiKey | null>(null)
 
 const localNames = computed(() => conchDetails.value.filter((s) => s.source === 'LOCAL').map((s) => s.conch))
@@ -110,7 +112,7 @@ const groupOptions = computed(() =>
     .filter((section) => section.options.length),
 )
 
-const hasAnyGroups = computed(() => groupOptions.value.length > 0)
+const hasAnyGroups = computed(() => groupOptions.value.length > 0 || (isEditing.value && form.groups.length > 0))
 
 const actionOptions = computed(() => {
   const sections: {
@@ -150,14 +152,34 @@ const actionOptions = computed(() => {
   return sections
 })
 
+const validConchNames = computed(() => new Set(conchDetails.value.map((s) => s.conch)))
 const validGroupValues = computed(() => new Set(groupOptions.value.flatMap((g) => g.options.map((o) => o.value))))
 const validActionValues = computed(() => new Set(actionOptions.value.flatMap((g) => g.options.map((o) => o.value))))
 
-// 切换只读、收窄规则包或重新加载规则包后，及时清掉已经不在可选项里的分组和能力，避免残留项误触发本地包补齐而悄悄扩大范围。
+/** 编辑已有 Key 时，把不在当前已安装规则包或当前只读选项中的历史条目显式标出，绝不静默清空以免悄悄扩大范围。 */
+const staleConches = computed(() =>
+  isEditing.value && conchesLoaded.value && !form.all
+    ? form.conches.filter((c) => !validConchNames.value.has(c))
+    : [],
+)
+const staleGroups = computed(() =>
+  isEditing.value && conchesLoaded.value && !form.all
+    ? form.groups.filter((g) => !validGroupValues.value.has(g))
+    : [],
+)
+const staleActions = computed(() =>
+  isEditing.value && conchesLoaded.value && !form.all
+    ? form.actions.filter((a) => !validActionValues.value.has(a))
+    : [],
+)
+const staleItems = computed(() => [...staleConches.value, ...staleGroups.value, ...staleActions.value])
+
+// 创建模式下切换只读、收窄规则包或重新加载规则包后，及时清掉已经不在可选项里的分组和能力，避免残留项误触发本地包补齐。
+// 编辑模式下保留历史条目并由上方 stale-scope-warning 显式提示，防止静默删空 actions 把单能力 Key 误扩大成整包 Key。
 watch(
   () => [form.readOnly, form.conches.join('\0'), conchesLoaded.value, conchDetails.value] as const,
   () => {
-    if (!conchesLoaded.value) return
+    if (!conchesLoaded.value || isEditing.value) return
     const validGroups = validGroupValues.value
     const nextGroups = form.groups.filter((g) => validGroups.has(g))
     if (nextGroups.length !== form.groups.length) {
@@ -243,17 +265,48 @@ async function loadConches() {
 }
 
 function openCreate() {
+  editingKey.value = null
   Object.assign(form, { open: true, name: '', readOnly: true, all: false, devTools: false, conches: [], groups: [], actions: [] })
   void loadConches()
 }
 
-async function create() {
+function openEdit(key: ApiKey) {
+  editingKey.value = key
+  Object.assign(form, {
+    open: true,
+    name: key.name,
+    readOnly: Boolean(key.scope.readOnly),
+    all: Boolean(key.scope.all),
+    devTools: Boolean(key.scope.devTools),
+    conches: [...(key.scope.conches ?? [])],
+    groups: [...(key.scope.groups ?? [])],
+    actions: [...(key.scope.actions ?? [])],
+  })
+  void loadConches()
+}
+
+function describeEscalations(prev: ApiKey['scope'], next: { all: boolean; readOnly: boolean; devTools: boolean }): string[] {
+  const items: string[] = []
+  if (!prev.all && next.all) {
+    items.push('扩大为「全部权限」（包含本机所有现有及未来规则包，包括本地规则包）')
+  }
+  if (prev.readOnly && !next.readOnly) {
+    items.push('取消「仅只读能力」限制（允许调用写操作与敏感能力）')
+  }
+  if (!prev.devTools && next.devTools) {
+    items.push('开启「开发者工具」（允许通过 MCP 校验、保存本地规则包及查看开发追踪）')
+  }
+  return items
+}
+
+async function submitForm() {
   if (!form.name.trim()) {
     ElMessage.warning('请填写名称')
     return
   }
+  const editing = editingKey.value
   const validGroups = validGroupValues.value
-  const rawGroups = form.all ? [] : form.groups.filter((g) => validGroups.has(g))
+  const rawGroups = form.all ? [] : (editing ? form.groups : form.groups.filter((g) => validGroups.has(g)))
   // 一级分组已经覆盖其二级子组，去掉冗余子组保持范围简洁。
   const groups = rawGroups.filter((g) => {
     const colon = g.indexOf(':')
@@ -262,7 +315,7 @@ async function create() {
     return slash < 0 || !rawGroups.includes(`${g.slice(0, colon)}:${path.slice(0, slash)}`)
   })
   const validActions = validActionValues.value
-  const actions = form.all ? [] : form.actions.filter((a) => validActions.has(a))
+  const actions = form.all ? [] : (editing ? form.actions : form.actions.filter((a) => validActions.has(a)))
   const conches = form.all ? [] : form.conches
   if (!form.all && !conches.length && !groups.length && !actions.length) {
     ElMessage.warning(
@@ -272,14 +325,51 @@ async function create() {
     )
     return
   }
+  const base = groups.length
+    ? { name: form.name.trim(), readOnly: form.readOnly, all: form.all, conches, groups, actions }
+    : { name: form.name.trim(), readOnly: form.readOnly, all: form.all, conches, actions }
+
+  if (editing) {
+    const escalations = describeEscalations(editing.scope, {
+      all: form.all,
+      readOnly: form.readOnly,
+      devTools: form.devTools,
+    })
+    if (escalations.length) {
+      try {
+        await ElMessageBox.confirm(
+          `本次修改将扩大 API Key「${editing.name}」（${editing.prefix}…）的权限，并立即对所有使用该 Key 的调用方生效：\n• ${escalations.join('\n• ')}`,
+          '确认扩大 API Key 权限',
+          {
+            confirmButtonText: '确认修改',
+            cancelButtonText: '取消',
+            type: 'warning',
+          },
+        )
+      } catch {
+        return
+      }
+    }
+  }
+
   form.saving = true
   try {
-    const base = groups.length
-      ? { name: form.name.trim(), readOnly: form.readOnly, all: form.all, conches, groups, actions }
-      : { name: form.name.trim(), readOnly: form.readOnly, all: form.all, conches, actions }
-    created.value = await api.createApiKey(form.devTools ? { ...base, devTools: true } : base)
-    form.open = false
-    await load()
+    if (editing) {
+      await api.updateApiKey(editing.id, { ...base, devTools: form.devTools })
+      const readOnlyChanged = Boolean(editing.scope.readOnly) !== form.readOnly
+      form.open = false
+      editingKey.value = null
+      ElMessage.success(
+        readOnlyChanged
+          ? '权限已保存并立即生效（切换只读限制后，部分 MCP 客户端需重新连接以刷新工具列表）'
+          : '权限已保存并立即生效',
+      )
+      await load()
+    } else {
+      created.value = await api.createApiKey(form.devTools ? { ...base, devTools: true } : base)
+      form.open = false
+      await load()
+    }
   } catch (error) {
     notifyError(error)
   } finally {
@@ -358,7 +448,7 @@ onMounted(load)
       >
         <el-button size="small" :loading="loading" @click="load">重试</el-button>
       </el-alert>
-      <p class="hm-scroll-hint">表格可以左右滑动，「吊销」在最右侧。</p>
+      <p class="hm-scroll-hint">表格可以左右滑动，「编辑 / 吊销」在最右侧。</p>
       <el-table v-loading="loading" :data="visible">
         <template #empty>{{ loading ? '' : loadFailed ? '没有读到 API Key 列表' : '还没有 API Key' }}</template>
         <el-table-column label="名称" min-width="160">
@@ -398,17 +488,51 @@ onMounted(load)
         <el-table-column label="最近使用" width="120">
           <template #default="{ row }">{{ row.lastUsedAt ? relativeTime(row.lastUsedAt) : '从未' }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="90" align="right" fixed="right">
+        <el-table-column label="操作" width="136" align="right" fixed="right">
           <template #default="{ row }">
-            <el-button v-if="!row.revokedAt" link type="danger" @click="revoke(row)">吊销</el-button>
+            <template v-if="row?.id && !row.revokedAt">
+              <el-button link type="primary" data-test="edit-key" @click="openEdit(row)">编辑</el-button>
+              <el-button link type="danger" data-test="revoke-key" @click="revoke(row)">吊销</el-button>
+            </template>
           </template>
         </el-table-column>
       </el-table>
     </div>
 
-    <el-dialog v-model="form.open" title="创建 API Key" width="600px" top="6vh">
-      <el-alert type="info" :closable="false" show-icon title="创建后完整的 Key 只显示一次，请准备好立即复制保存。" class="once" />
-      <el-form label-position="top" @submit.prevent="create">
+    <el-dialog
+      v-model="form.open"
+      :title="isEditing ? '编辑 API Key 权限' : '创建 API Key'"
+      width="600px"
+      top="6vh"
+      @closed="editingKey = null"
+    >
+      <el-alert
+        v-if="!isEditing"
+        type="info"
+        :closable="false"
+        show-icon
+        title="创建后完整的 Key 只显示一次，请准备好立即复制保存。"
+        class="once"
+      />
+      <el-alert
+        v-else
+        type="info"
+        :closable="false"
+        show-icon
+        :title="`修改名称或权限范围后立即生效，不会更改原有 Key 密文（前缀 ${editingKey?.prefix}…）。`"
+        class="once"
+        data-test="edit-key-hint"
+      />
+      <el-alert
+        v-if="staleItems.length"
+        type="warning"
+        :closable="false"
+        show-icon
+        class="once"
+        data-test="stale-scope-warning"
+        :title="`以下 ${staleItems.length} 项原范围不在当前可选项内（可能已卸载、停用或与只读限制冲突），请核对并移除后再调整：${staleItems.join('、')}`"
+      />
+      <el-form label-position="top" @submit.prevent="submitForm">
         <el-form-item label="名称" required>
           <el-input v-model="form.name" placeholder="用途说明，例如 claude-desktop 或 ops-script" />
         </el-form-item>
@@ -444,6 +568,10 @@ onMounted(load)
               <span>{{ conchLabel(s) }}</span>
               <el-tag v-if="s.groups?.length" size="small" effect="plain" class="tag">{{ s.groups.length }} 个分组</el-tag>
               <el-tag v-if="s.source === 'LOCAL'" type="info" effect="plain" size="small" class="tag">本地</el-tag>
+            </el-option>
+            <el-option v-for="name in staleConches" :key="`stale-c:${name}`" :label="`${name}（已失效）`" :value="name">
+              <span class="mono">{{ name }}</span>
+              <el-tag size="small" type="warning" effect="plain" class="tag">未安装或已停用</el-tag>
             </el-option>
           </el-select>
           <p v-if="localNames.length && !form.conches.length" class="hint" data-test="local-hint">
@@ -489,6 +617,12 @@ onMounted(load)
                 <el-tag v-if="option.covered" size="small" type="info" effect="plain" class="tag">已由上级分组包含</el-tag>
               </el-option>
             </el-option-group>
+            <el-option-group v-if="staleGroups.length" label="历史保留项（不可用）">
+              <el-option v-for="g in staleGroups" :key="`stale-g:${g}`" :label="`${g}（已失效）`" :value="g">
+                <span class="mono">{{ g }}</span>
+                <el-tag size="small" type="warning" effect="plain" class="tag">已失效或与当前范围不匹配</el-tag>
+              </el-option>
+            </el-option-group>
           </el-select>
           <p class="field-tip">按分组授权时，以后该分组新增的能力会自动包含；也可在下方额外点选顶层未分组能力或其他单个能力。</p>
         </el-form-item>
@@ -507,6 +641,12 @@ onMounted(load)
                 <span class="mono">{{ option.label }}</span>
                 <span class="hm-muted option-title">{{ option.title }}</span>
                 <el-tag v-if="option.covered" size="small" type="info" effect="plain" class="tag">已由分组包含</el-tag>
+              </el-option>
+            </el-option-group>
+            <el-option-group v-if="staleActions.length" label="历史保留项（不可用）">
+              <el-option v-for="a in staleActions" :key="`stale-a:${a}`" :label="`${a}（已失效）`" :value="a">
+                <span class="mono">{{ a }}</span>
+                <el-tag size="small" type="warning" effect="plain" class="tag">已失效或非只读能力</el-tag>
               </el-option>
             </el-option-group>
           </el-select>
@@ -530,7 +670,9 @@ onMounted(load)
       </el-form>
       <template #footer>
         <el-button @click="form.open = false">取消</el-button>
-        <el-button type="primary" :loading="form.saving" @click="create">创建</el-button>
+        <el-button type="primary" :loading="form.saving" data-test="apikey-submit" @click="submitForm">
+          {{ isEditing ? '保存修改' : '创建' }}
+        </el-button>
       </template>
     </el-dialog>
 

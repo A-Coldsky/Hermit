@@ -190,6 +190,16 @@ public final class LoginInputTickets {
         tickets.values().removeIf(t -> targetKey.equals(t.targetKey()));
     }
 
+    /** 作废指定 API Key 签发的全部一次性验证码直达票据（不影响控制台继续完成登录）。 */
+    public synchronized int invalidateOwner(String apiKeyId) {
+        if (apiKeyId == null || apiKeyId.isBlank()) {
+            return 0;
+        }
+        int before = tickets.size();
+        tickets.values().removeIf(t -> Objects.equals(apiKeyId, t.apiKeyId()));
+        return before - tickets.size();
+    }
+
     public synchronized int size() {
         pruneDeadLocked();
         return tickets.size();

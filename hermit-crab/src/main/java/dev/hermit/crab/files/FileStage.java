@@ -587,6 +587,25 @@ public final class FileStage implements AutoCloseable {
         }
     }
 
+    /** 作废指定 API Key 签发的未完成一次性上传票据，防止权限收窄或吊销后仍能提交旧票据。 */
+    public int invalidateUploadTicketsForOwner(String owner) {
+        if (owner == null || owner.isBlank()) {
+            return 0;
+        }
+        synchronized (capacity) {
+            ArrayList<TicketEntry> doomed = new ArrayList<>();
+            for (TicketEntry entry : ticketsByToken.values()) {
+                if (Objects.equals(entry.owner, owner)) {
+                    doomed.add(entry);
+                }
+            }
+            for (TicketEntry entry : doomed) {
+                removeTicketLocked(entry);
+            }
+            return doomed.size();
+        }
+    }
+
     /** 正在上传的票据不按过期处理：正文读到一半跨过有效期时照常收完，和清扫的口径一致。 */
     private static boolean goneLocked(TicketEntry entry, Instant now) {
         return entry.state == TicketState.CONSUMED

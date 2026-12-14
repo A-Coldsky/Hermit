@@ -255,6 +255,7 @@ final class ConfigAudit {
             return new TargetView(null, target, null, null);
         }
         if (AuditKind.API_KEY_CREATED.name().equals(kind)
+                || AuditKind.API_KEY_UPDATED.name().equals(kind)
                 || AuditKind.API_KEY_REVOKED.name().equals(kind)
                 || AuditKind.DEBUG_CHANGED.name().equals(kind)
                 || AuditKind.SYNC_REQUESTED.name().equals(kind)

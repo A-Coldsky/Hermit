@@ -166,6 +166,8 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
     private final Set<String> configDisabled;
     private final Set<String> switchDisabled;
     private final List<Runnable> catalogListeners = new CopyOnWriteArrayList<>();
+    private final List<java.util.function.Consumer<ConchAdmin.ApiKeyChange>> apiKeyListeners =
+            new CopyOnWriteArrayList<>();
     private final TraceMemory traceMemory = new TraceMemory();
     private final DisabledConches disabledConches;
     private final Subscriptions subscriptions;
@@ -349,6 +351,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         this.admin = new ConchAdmin(
                 database.dataSource(), accounts, vault, conchConfig, apiKeys, sessions, engine, registry, disabledConches, clock);
         this.admin.bindAuthenticatorCheck(this::isKnownAuthenticator);
+        this.admin.bindApiKeyListener(this::onApiKeyChanged);
         this.localConches = new LocalConches(
                 paths, registry.scoped(Origin.LOCAL), database.dataSource(), () -> debug.get().enabled(), clock);
         this.localConches.onWidened(this::clearWidenedSessions);
@@ -3004,6 +3007,34 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
     public void addCatalogListener(Runnable listener) {
         if (listener != null) {
             catalogListeners.add(listener);
+        }
+    }
+
+    /** MCP notifications when an API key is updated or revoked. */
+    public void addApiKeyListener(java.util.function.Consumer<ConchAdmin.ApiKeyChange> listener) {
+        if (listener != null) {
+            apiKeyListeners.add(listener);
+        }
+    }
+
+    private void onApiKeyChanged(ConchAdmin.ApiKeyChange change) {
+        if (change == null) {
+            return;
+        }
+        if (change.revoked() || change.scopeChanged()) {
+            if (fileStage != null) {
+                fileStage.invalidateUploadTicketsForOwner(change.apiKeyId());
+            }
+            if (loginInputTickets != null) {
+                loginInputTickets.invalidateOwner(change.apiKeyId());
+            }
+        }
+        for (java.util.function.Consumer<ConchAdmin.ApiKeyChange> listener : apiKeyListeners) {
+            try {
+                listener.accept(change);
+            } catch (RuntimeException ex) {
+                LOG.warning("api key listener failed: " + ex.getClass().getName());
+            }
         }
     }
 

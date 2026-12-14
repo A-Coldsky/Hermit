@@ -67,6 +67,7 @@ class SiteMetaApiTest {
     void resetUsersAndSettings() throws Exception {
         jdbc.update("DELETE FROM hermit_site_settings");
         jdbc.update("DELETE FROM hermit_audit_log");
+        jdbc.update("DELETE FROM hermit_crab_instances");
         jdbc.update("DELETE FROM hermit_admin_login_failures");
         jdbc.update("DELETE FROM hermit_admin_users");
         jdbc.update(
@@ -319,6 +320,110 @@ class SiteMetaApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.minCrabVersion").value(nullValue()))
                 .andExpect(jsonPath("$.data.offlineGraceHours").value(12));
+    }
+
+    @Test
+    void crabVersionImpactPreviewDistinguishesActiveUnknownAndRoleAccess() throws Exception {
+        // 未登录 -> 401，普通用户 -> 403
+        mockMvc.perform(get("/api/admin/settings/crab-version-impact"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/admin/settings/crab-version-impact")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken))
+                .andExpect(status().isForbidden());
+
+        Long adminId = jdbc.queryForObject(
+                "SELECT id FROM hermit_admin_users WHERE username = ?", Long.class, TestSecrets.USERNAME);
+        Long userId = jdbc.queryForObject(
+                "SELECT id FROM hermit_admin_users WHERE username = ?", Long.class, "member");
+        java.time.Instant now = ReefTestConfig.START;
+        java.sql.Timestamp recent1 = java.sql.Timestamp.from(now.minus(java.time.Duration.ofHours(2)));
+        java.sql.Timestamp recent2 = java.sql.Timestamp.from(now.minus(java.time.Duration.ofDays(2)));
+        java.sql.Timestamp stale = java.sql.Timestamp.from(now.minus(java.time.Duration.ofDays(20)));
+
+        // 插入 5 台 Crab 实例：2 台近期旧版、1 台近期新版、1 台 20 天前僵尸旧版、1 台近期未上报版本
+        jdbc.update(
+                "INSERT INTO hermit_crab_instances (user_id, instance_id, token_id, first_seen_at, last_seen_at, crab_version) "
+                        + "VALUES (?, ?, NULL, ?, ?, ?)",
+                adminId, "inst-new-1", recent1, recent1, "1.18.0");
+        jdbc.update(
+                "INSERT INTO hermit_crab_instances (user_id, instance_id, token_id, first_seen_at, last_seen_at, crab_version) "
+                        + "VALUES (?, ?, NULL, ?, ?, ?)",
+                userId, "inst-old-1", recent1, recent1, "1.16.0");
+        jdbc.update(
+                "INSERT INTO hermit_crab_instances (user_id, instance_id, token_id, first_seen_at, last_seen_at, crab_version) "
+                        + "VALUES (?, ?, NULL, ?, ?, ?)",
+                userId, "inst-pre-1", recent2, recent2, "1.18.0-rc.1");
+        jdbc.update(
+                "INSERT INTO hermit_crab_instances (user_id, instance_id, token_id, first_seen_at, last_seen_at, crab_version) "
+                        + "VALUES (?, ?, NULL, ?, ?, ?)",
+                adminId, "inst-stale-old", stale, stale, "1.15.0");
+        jdbc.update(
+                "INSERT INTO hermit_crab_instances (user_id, instance_id, token_id, first_seen_at, last_seen_at, crab_version) "
+                        + "VALUES (?, ?, NULL, ?, ?, ?)",
+                userId, "inst-unknown-1", recent2, recent2, null);
+
+        // 不传 minVersion：返回全量分布，受影响数为 0，仍报告未上报版本数
+        mockMvc.perform(get("/api/admin/settings/crab-version-impact")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.candidateMinVersion").value(nullValue()))
+                .andExpect(jsonPath("$.data.activeDays").value(7))
+                .andExpect(jsonPath("$.data.totalInstances").value(5))
+                .andExpect(jsonPath("$.data.activeInstances").value(4))
+                .andExpect(jsonPath("$.data.affectedActiveCount").value(0))
+                .andExpect(jsonPath("$.data.affectedTotalCount").value(0))
+                .andExpect(jsonPath("$.data.unknownVersionActiveCount").value(1))
+                .andExpect(jsonPath("$.data.unknownVersionTotalCount").value(1))
+                .andExpect(jsonPath("$.data.versionDistribution[0].version").value("1.18.0"))
+                .andExpect(jsonPath("$.data.affectedSamples").isEmpty());
+
+        // 候选门禁 1.18.0（近 7 天）：1.16.0 与 1.18.0-rc.1 均低于 1.18.0（活跃 2 台 + 历史 1.15.0 共 3 台），未上报 1 台单独列示
+        mockMvc.perform(get("/api/admin/settings/crab-version-impact")
+                        .param("minVersion", "1.18.0")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.candidateMinVersion").value("1.18.0"))
+                .andExpect(jsonPath("$.data.affectedActiveCount").value(2))
+                .andExpect(jsonPath("$.data.affectedTotalCount").value(3))
+                .andExpect(jsonPath("$.data.unknownVersionActiveCount").value(1))
+                .andExpect(jsonPath("$.data.affectedSamples[0].instanceId").value("inst-old-1"))
+                .andExpect(jsonPath("$.data.affectedSamples[0].reason").value("BELOW_MIN"))
+                .andExpect(jsonPath("$.data.affectedSamples[0].active").value(true))
+                .andExpect(jsonPath("$.data.affectedSamples[1].instanceId").value("inst-pre-1"))
+                .andExpect(jsonPath("$.data.affectedSamples[2].instanceId").value("inst-stale-old"))
+                .andExpect(jsonPath("$.data.affectedSamples[2].active").value(false))
+                .andExpect(jsonPath("$.data.affectedSamples[3].instanceId").value("inst-unknown-1"))
+                .andExpect(jsonPath("$.data.affectedSamples[3].reason").value("UNKNOWN_VERSION"));
+
+        // 拉长窗口到 30 天：20 天前的 inst-stale-old 也计入活跃受影响（共 3 台）
+        mockMvc.perform(get("/api/admin/settings/crab-version-impact")
+                        .param("minVersion", "1.18.0")
+                        .param("activeDays", "30")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.activeDays").value(30))
+                .andExpect(jsonPath("$.data.activeInstances").value(5))
+                .andExpect(jsonPath("$.data.affectedActiveCount").value(3));
+
+        // 候选门禁 1.16.0：近期活跃均 >= 1.16.0，活跃受影响数为 0（仅历史 1.15.0 受影响）
+        mockMvc.perform(get("/api/admin/settings/crab-version-impact")
+                        .param("minVersion", "1.16.0")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.affectedActiveCount").value(0))
+                .andExpect(jsonPath("$.data.affectedTotalCount").value(1));
+
+        // 非法版本或越界天数 -> 400 INVALID_INPUT
+        mockMvc.perform(get("/api/admin/settings/crab-version-impact")
+                        .param("minVersion", "not-semver")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_INPUT"));
+        mockMvc.perform(get("/api/admin/settings/crab-version-impact")
+                        .param("activeDays", "0")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_INPUT"));
     }
 
     private String login(String username) throws Exception {

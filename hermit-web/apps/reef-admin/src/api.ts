@@ -43,6 +43,37 @@ export interface SiteSettings {
   offlineGraceHours?: number | null
 }
 
+export interface CrabVersionBucket {
+  version: string | null
+  activeCount: number
+  totalCount: number
+  belowMin: boolean
+  unknown: boolean
+}
+
+export interface CrabAffectedInstance {
+  owner: string
+  instanceId: string
+  tokenName: string | null
+  crabVersion: string | null
+  lastSeenAt: string
+  active: boolean
+  reason: 'BELOW_MIN' | 'UNKNOWN_VERSION' | string
+}
+
+export interface CrabVersionImpact {
+  candidateMinVersion: string | null
+  activeDays: number
+  totalInstances: number
+  activeInstances: number
+  affectedActiveCount: number
+  affectedTotalCount: number
+  unknownVersionActiveCount: number
+  unknownVersionTotalCount: number
+  versionDistribution: CrabVersionBucket[]
+  affectedSamples: CrabAffectedInstance[]
+}
+
 export interface ValidationIssue {
   code: string
   path: string
@@ -600,6 +631,8 @@ export const api = {
   meta: () => publicHttp.get<SiteMeta>('/api/admin/meta'),
   siteSettings: () => http.get<SiteSettings>('/api/admin/settings'),
   updateSiteSettings: (body: SiteSettings) => http.put<SiteSettings>('/api/admin/settings', body),
+  crabVersionImpact: (query?: { minVersion?: string; activeDays?: number }) =>
+    http.get<CrabVersionImpact>('/api/admin/settings/crab-version-impact', query),
   login: (username: string, password: string) =>
     http.post<{ token: string; expiresAt: string }>('/api/admin/login', { username, password }),
   me: () => http.get<{ username: string; role: AdminRole }>('/api/admin/me'),

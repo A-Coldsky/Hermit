@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { CopyDocument, Download, Refresh } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import PageHeader from '@shared/components/PageHeader.vue'
-import { copyText, notifyError } from '@shared/format'
-import { api } from '../api'
+import { copyText, notifyError, relativeTime } from '@shared/format'
+import { api, type CrabVersionImpact } from '../api'
 import { isAdmin } from '../auth'
 import { setSiteMetaAuthor, siteMeta } from '../meta'
+
+const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
 
 const loading = ref(true)
 const loadFailed = ref(false)
@@ -29,6 +31,24 @@ const form = reactive({
   offlineGraceHours: 8,
 })
 
+const impact = ref<CrabVersionImpact | null>(null)
+const impactLoading = ref(false)
+const impactFailed = ref(false)
+const impactDays = ref<7 | 30>(7)
+let impactSeq = 0
+let impactTimer: ReturnType<typeof setTimeout> | null = null
+
+const supportsVersionImpact = computed(() => typeof api.crabVersionImpact === 'function')
+const trimmedMinInput = computed(() => form.minCrabVersion.trim())
+const minInputSyntaxInvalid = computed(
+  () => trimmedMinInput.value.length > 0 && !SEMVER_PATTERN.test(trimmedMinInput.value),
+)
+const impactMatchesInput = computed(() => {
+  if (!impact.value) return false
+  const expected = trimmedMinInput.value || null
+  return impact.value.candidateMinVersion === expected && impact.value.activeDays === impactDays.value
+})
+
 const settingsDirty = computed(
   () =>
     settingsLoaded.value &&
@@ -38,6 +58,54 @@ const settingsDirty = computed(
       form.minCrabVersion.trim() !== savedSettings.minCrabVersion ||
       form.offlineGraceHours !== savedSettings.offlineGraceHours),
 )
+
+async function loadImpact(minVersion: string, days = impactDays.value): Promise<CrabVersionImpact | null> {
+  if (!isAdmin.value || !supportsVersionImpact.value) return null
+  const trimmed = minVersion.trim()
+  if (trimmed && !SEMVER_PATTERN.test(trimmed)) return null
+  const seq = ++impactSeq
+  impactLoading.value = true
+  try {
+    const query: { minVersion?: string; activeDays?: number } = { activeDays: days }
+    if (trimmed) {
+      query.minVersion = trimmed
+    }
+    const data = await api.crabVersionImpact(query)
+    if (seq !== impactSeq) return null
+    impact.value = data
+    impactFailed.value = false
+    return data
+  } catch {
+    if (seq !== impactSeq) return null
+    impactFailed.value = true
+    return null
+  } finally {
+    if (seq === impactSeq) {
+      impactLoading.value = false
+    }
+  }
+}
+
+function scheduleImpactRefresh() {
+  if (impactTimer) {
+    clearTimeout(impactTimer)
+    impactTimer = null
+  }
+  if (!isAdmin.value || !settingsLoaded.value || !supportsVersionImpact.value) return
+  if (minInputSyntaxInvalid.value) return
+  impactTimer = setTimeout(() => {
+    impactTimer = null
+    void loadImpact(form.minCrabVersion, impactDays.value)
+  }, 200)
+}
+
+function setImpactDays(days: 7 | 30) {
+  if (impactDays.value === days) return
+  impactDays.value = days
+  if (!minInputSyntaxInvalid.value) {
+    void loadImpact(form.minCrabVersion, days)
+  }
+}
 
 async function loadSettings() {
   if (!isAdmin.value || typeof api.siteSettings !== 'function') return
@@ -55,6 +123,7 @@ async function loadSettings() {
     setSiteMetaAuthor(data.author)
     settingsLoaded.value = true
     settingsLoadFailed.value = false
+    void loadImpact(savedSettings.minCrabVersion, impactDays.value)
   } catch (error) {
     settingsLoadFailed.value = true
     notifyError(error)
@@ -78,6 +147,41 @@ async function load() {
   }
 }
 
+async function confirmMinVersionGateIfNeeded(trimmedMinVersion: string): Promise<boolean> {
+  if (!trimmedMinVersion || trimmedMinVersion === savedSettings.minCrabVersion) return true
+  if (!supportsVersionImpact.value || !SEMVER_PATTERN.test(trimmedMinVersion)) return true
+  const current =
+    impactMatchesInput.value && impact.value
+      ? impact.value
+      : await loadImpact(trimmedMinVersion, impactDays.value)
+  if (!current) return true
+  if (current.affectedActiveCount <= 0 && current.unknownVersionActiveCount <= 0) return true
+
+  const lines: string[] = []
+  if (current.affectedActiveCount > 0) {
+    lines.push(
+      `近 ${current.activeDays} 天内有 ${current.affectedActiveCount} 台活跃 Crab 客户端低于 v${trimmedMinVersion}（历史累计 ${current.affectedTotalCount} 台），保存后将在下次续期租约时立即停用业务调用与本地开发能力。`,
+    )
+  }
+  if (current.unknownVersionActiveCount > 0) {
+    lines.push(
+      `另有 ${current.unknownVersionActiveCount} 台近 ${current.activeDays} 天活跃客户端未上报版本号，无法确认是否满足要求。`,
+    )
+  }
+  lines.push('请确认已通知相关用户或准备好新版 Crab 下载包。')
+
+  try {
+    await ElMessageBox.confirm(lines.join('\n'), `确认将最低版本门禁设为 v${trimmedMinVersion}？`, {
+      confirmButtonText: '确认启用门禁',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
 async function saveSettings() {
   if (!settingsLoaded.value || settingsLoadFailed.value || savingSettings.value || !settingsDirty.value) return
   const trimmedAuthor = form.author.trim()
@@ -90,6 +194,9 @@ async function saveSettings() {
   }
   if (!Number.isInteger(graceHours) || graceHours < 1 || graceHours > 720) {
     ElMessage.warning('离线最大宽限时间必须是 1 到 720 之间的整数（小时）')
+    return
+  }
+  if (!(await confirmMinVersionGateIfNeeded(trimmedMinVersion))) {
     return
   }
   savingSettings.value = true
@@ -110,6 +217,7 @@ async function saveSettings() {
     form.offlineGraceHours = savedSettings.offlineGraceHours
     setSiteMetaAuthor(saved.author)
     ElMessage.success('设置已保存')
+    void loadImpact(savedSettings.minCrabVersion, impactDays.value)
   } catch (error) {
     notifyError(error)
   } finally {
@@ -126,9 +234,27 @@ function download() {
   URL.revokeObjectURL(url)
 }
 
+function shortInstance(id: string): string {
+  return id.length > 14 ? `${id.slice(0, 12)}…` : id
+}
+
+watch(
+  () => form.minCrabVersion,
+  () => {
+    scheduleImpactRefresh()
+  },
+)
+
 watch(isAdmin, (admin) => {
   if (admin) {
     void loadSettings()
+  }
+})
+
+onBeforeUnmount(() => {
+  if (impactTimer) {
+    clearTimeout(impactTimer)
+    impactTimer = null
   }
 })
 
@@ -211,6 +337,132 @@ onMounted(load)
           <div class="field-hint">
             受控模式下的 Crab 若低于此版本，将自动停用业务调用与本地开发能力，并引导前往「下载 Crab」页面更新替换；若同时填写了上方最新版本，不能高于推荐版本。
           </div>
+
+          <div
+            v-if="supportsVersionImpact && (impact || impactLoading || impactFailed || minInputSyntaxInvalid)"
+            v-loading="impactLoading"
+            class="impact-panel"
+            data-test="version-impact-panel"
+          >
+            <div class="impact-head">
+              <span class="impact-title">
+                客户端版本分布
+                <template v-if="impact">
+                  （近 {{ impact.activeDays }} 天活跃 <strong>{{ impact.activeInstances }}</strong> 台 / 历史累计 {{ impact.totalInstances }} 台）
+                </template>
+              </span>
+              <div class="impact-window">
+                <el-button
+                  link
+                  size="small"
+                  :type="impactDays === 7 ? 'primary' : 'info'"
+                  data-test="impact-days-7"
+                  @click="setImpactDays(7)"
+                >
+                  近 7 天
+                </el-button>
+                <span class="hm-muted">/</span>
+                <el-button
+                  link
+                  size="small"
+                  :type="impactDays === 30 ? 'primary' : 'info'"
+                  data-test="impact-days-30"
+                  @click="setImpactDays(30)"
+                >
+                  近 30 天
+                </el-button>
+              </div>
+            </div>
+
+            <div v-if="minInputSyntaxInvalid" class="impact-hint hm-muted" data-test="version-impact-invalid">
+              请输入合法的语义化版本号（如 <code class="mono">1.18.0</code>）后查看受影响客户端预览。
+            </div>
+            <div v-else-if="impactFailed" class="impact-hint hm-muted" data-test="version-impact-failed">
+              暂时无法读取客户端版本分布，不影响手动保存。
+            </div>
+            <template v-else-if="impact">
+              <div v-if="impact.versionDistribution.length" class="version-chips" data-test="version-dist-chips">
+                <el-tag
+                  v-for="bucket in impact.versionDistribution"
+                  :key="bucket.version ?? '__unknown__'"
+                  size="small"
+                  :type="bucket.belowMin ? 'danger' : bucket.unknown ? 'warning' : 'info'"
+                  :effect="bucket.belowMin ? 'light' : 'plain'"
+                >
+                  <span class="mono">{{ bucket.unknown ? '未上报版本' : `v${bucket.version}` }}</span>
+                  <span class="chip-count"> · 活跃 {{ bucket.activeCount }} / 共 {{ bucket.totalCount }}</span>
+                </el-tag>
+              </div>
+              <div v-else class="impact-hint hm-muted" data-test="version-dist-empty">
+                暂无 Crab 客户端上报记录。
+              </div>
+
+              <template v-if="trimmedMinInput && impactMatchesInput">
+                <el-alert
+                  v-if="impact.affectedActiveCount > 0"
+                  type="error"
+                  show-icon
+                  :closable="false"
+                  class="impact-alert"
+                  data-test="version-impact-warning"
+                  :title="`设为 v${impact.candidateMinVersion} 后，近 ${impact.activeDays} 天有 ${impact.affectedActiveCount} 台活跃 Crab 将被门禁锁定（历史累计 ${impact.affectedTotalCount} 台）`"
+                >
+                  <div v-if="impact.unknownVersionActiveCount > 0" class="impact-sub">
+                    另有 {{ impact.unknownVersionActiveCount }} 台活跃客户端未上报版本号，无法确认是否达标。
+                  </div>
+                  <details v-if="impact.affectedSamples.length" class="impact-samples" data-test="affected-samples">
+                    <summary>查看受影响实例清单（前 {{ impact.affectedSamples.length }} 台）</summary>
+                    <ul class="sample-list">
+                      <li v-for="inst in impact.affectedSamples" :key="inst.instanceId">
+                        <span class="mono">{{ inst.owner }}</span>
+                        <span class="hm-muted"> · </span>
+                        <span class="mono">{{ shortInstance(inst.instanceId) }}</span>
+                        <el-tag
+                          size="small"
+                          :type="inst.reason === 'UNKNOWN_VERSION' ? 'warning' : 'danger'"
+                          effect="plain"
+                          class="sample-tag"
+                        >
+                          {{ inst.crabVersion ? `v${inst.crabVersion}` : '未上报版本' }}
+                        </el-tag>
+                        <el-tag v-if="inst.active" size="small" type="danger" effect="light" class="sample-tag">近期活跃</el-tag>
+                        <el-tag v-else size="small" type="info" effect="plain" class="sample-tag">超过 {{ impact.activeDays }} 天未活跃</el-tag>
+                        <span class="hm-muted sample-time">{{ relativeTime(inst.lastSeenAt) }}</span>
+                      </li>
+                    </ul>
+                  </details>
+                </el-alert>
+
+                <el-alert
+                  v-else-if="impact.unknownVersionActiveCount > 0"
+                  type="warning"
+                  show-icon
+                  :closable="false"
+                  class="impact-alert"
+                  data-test="version-impact-unknown"
+                  :title="`近 ${impact.activeDays} 天活跃客户端未发现低于 v${impact.candidateMinVersion} 的版本，但有 ${impact.unknownVersionActiveCount} 台未上报版本号`"
+                >
+                  <div v-if="impact.affectedTotalCount > 0" class="impact-sub">
+                    历史累计有 {{ impact.affectedTotalCount }} 台超过 {{ impact.activeDays }} 天未活跃的旧版实例。
+                  </div>
+                </el-alert>
+
+                <el-alert
+                  v-else-if="impact.activeInstances > 0"
+                  type="success"
+                  show-icon
+                  :closable="false"
+                  class="impact-alert"
+                  data-test="version-impact-safe"
+                  :title="`近 ${impact.activeDays} 天内 ${impact.activeInstances} 台活跃 Crab 均满足 v${impact.candidateMinVersion} 要求，保存后不会锁定活跃客户端`"
+                >
+                  <div v-if="impact.affectedTotalCount > 0" class="impact-sub">
+                    历史累计有 {{ impact.affectedTotalCount }} 台超过 {{ impact.activeDays }} 天未活跃的旧版实例（重新上线时需升级）。
+                  </div>
+                </el-alert>
+              </template>
+            </template>
+          </div>
         </el-form-item>
 
         <el-form-item label="离线最大宽限时间（小时）">
@@ -281,7 +533,7 @@ onMounted(load)
 }
 
 .settings-form {
-  max-width: 560px;
+  max-width: 660px;
 }
 
 .setting-input {
@@ -293,6 +545,86 @@ onMounted(load)
   font-size: 12.5px;
   line-height: 1.6;
   color: var(--hm-muted);
+}
+
+.impact-panel {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--hm-border);
+  background: var(--hm-subtle);
+  width: 100%;
+}
+
+.impact-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+
+.impact-title {
+  color: var(--hm-text);
+}
+
+.impact-window {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.impact-hint {
+  margin-top: 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.version-chips {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip-count {
+  font-size: 11.5px;
+}
+
+.impact-alert {
+  margin-top: 10px;
+}
+
+.impact-sub {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.impact-samples {
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.impact-samples summary {
+  cursor: pointer;
+  color: var(--el-color-danger);
+}
+
+.sample-list {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  line-height: 1.9;
+}
+
+.sample-tag {
+  margin-left: 6px;
+}
+
+.sample-time {
+  margin-left: 6px;
+  font-size: 11.5px;
 }
 
 .form-actions {

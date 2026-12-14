@@ -21,6 +21,7 @@ public class AgentAccessFilter extends OncePerRequestFilter {
 
     public static final String INSTANCE_HEADER = "X-Hermit-Instance";
     public static final String TOKEN_HEADER = "X-Hermit-Token";
+    public static final String CRAB_VERSION_HEADER = "X-Hermit-Crab-Version";
     public static final String PRINCIPAL = AgentPrincipal.class.getName();
 
     // Crab 用 UUID.toString() 生成实例号，只接受这种 8-4-4-4-12 形式。
@@ -58,6 +59,26 @@ public class AgentAccessFilter extends OncePerRequestFilter {
         }
         request.setAttribute(PRINCIPAL, principal.get());
         presence.seen(principal.get(), instanceId);
+        String headerVersion = validCrabVersion(request.getHeader(CRAB_VERSION_HEADER));
+        if (headerVersion != null) {
+            presence.noteCrabVersion(principal.get(), instanceId, headerVersion);
+        }
         filterChain.doFilter(request, response);
+    }
+
+    private static String validCrabVersion(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.length() > 32) {
+            return null;
+        }
+        try {
+            dev.hermit.common.version.SemVer.parse(trimmed);
+            return trimmed;
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
     }
 }

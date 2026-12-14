@@ -11,6 +11,10 @@ import dev.hermit.reef.web.ApiException;
 import dev.hermit.reef.web.ReefErrorCode;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +37,9 @@ public class SiteSettingsService {
     static final String KEY_MIN_CRAB_VERSION = "min_crab_version";
     static final String KEY_OFFLINE_GRACE_HOURS = "offline_grace_hours";
     static final int MAX_VERSION_LENGTH = 64;
+    static final int DEFAULT_IMPACT_ACTIVE_DAYS = 7;
+    static final int MAX_IMPACT_ACTIVE_DAYS = 365;
+    static final int MAX_AFFECTED_SAMPLES = 20;
 
     private final JdbcTemplate jdbc;
     private final ReefProperties properties;
@@ -86,6 +93,185 @@ public class SiteSettingsService {
                 currentLatestCrabVersion(),
                 currentMinCrabVersion(),
                 currentOfflineGraceHours());
+    }
+
+    /**
+     * 汇总所有已上报 Crab 客户端的版本分布，并按候选 {@code rawMinVersion} 预演会被门禁锁定的实例数与样本列表。
+     */
+    public CrabVersionImpactResponse previewMinVersionImpact(String rawMinVersion, Integer rawActiveDays) {
+        int activeDays = validateActiveDays(rawActiveDays);
+        String normalizedMin = normalizeCrabVersion(rawMinVersion);
+        String candidate = normalizedMin.isEmpty() ? null : normalizedMin;
+        SemVer candidateSemVer = candidate == null ? null : SemVer.parse(candidate);
+        Instant cutoff = clock.instant().minus(Duration.ofDays(activeDays));
+
+        List<InstanceRow> rows = jdbc.query(
+                "SELECT u.username AS owner, c.instance_id, t.name AS token_name, c.last_seen_at, c.crab_version "
+                        + "FROM hermit_crab_instances c "
+                        + "JOIN hermit_admin_users u ON u.id = c.user_id "
+                        + "LEFT JOIN hermit_agent_tokens t ON t.id = c.token_id "
+                        + "ORDER BY c.last_seen_at DESC, c.instance_id",
+                (rs, rowNum) -> new InstanceRow(
+                        rs.getString("owner"),
+                        rs.getString("instance_id"),
+                        rs.getString("token_name"),
+                        rs.getTimestamp("last_seen_at").toInstant(),
+                        rs.getString("crab_version")));
+
+        int totalInstances = rows.size();
+        int activeInstances = 0;
+        int affectedActiveCount = 0;
+        int affectedTotalCount = 0;
+        int unknownVersionActiveCount = 0;
+        int unknownVersionTotalCount = 0;
+
+        Map<String, BucketAcc> knownBuckets = new LinkedHashMap<>();
+        BucketAcc unknownBucket = new BucketAcc(null, null, false, true);
+        List<CrabVersionImpactResponse.AffectedInstance> activeBelowMin = new ArrayList<>();
+        List<CrabVersionImpactResponse.AffectedInstance> inactiveBelowMin = new ArrayList<>();
+        List<CrabVersionImpactResponse.AffectedInstance> activeUnknown = new ArrayList<>();
+        List<CrabVersionImpactResponse.AffectedInstance> inactiveUnknown = new ArrayList<>();
+
+        for (InstanceRow row : rows) {
+            boolean active = !row.lastSeenAt().isBefore(cutoff);
+            if (active) {
+                activeInstances++;
+            }
+            String trimmedVersion = row.crabVersion() == null ? "" : row.crabVersion().trim();
+            SemVer parsed = tryParseSemVer(trimmedVersion);
+            if (parsed == null) {
+                unknownVersionTotalCount++;
+                unknownBucket.totalCount++;
+                if (active) {
+                    unknownVersionActiveCount++;
+                    unknownBucket.activeCount++;
+                }
+                if (candidateSemVer != null) {
+                    CrabVersionImpactResponse.AffectedInstance sample = new CrabVersionImpactResponse.AffectedInstance(
+                            row.owner(),
+                            row.instanceId(),
+                            row.tokenName(),
+                            trimmedVersion.isEmpty() ? null : trimmedVersion,
+                            row.lastSeenAt(),
+                            active,
+                            "UNKNOWN_VERSION");
+                    (active ? activeUnknown : inactiveUnknown).add(sample);
+                }
+                continue;
+            }
+            boolean belowMin = candidateSemVer != null && parsed.compareTo(candidateSemVer) < 0;
+            BucketAcc acc = knownBuckets.computeIfAbsent(
+                    trimmedVersion, k -> new BucketAcc(trimmedVersion, parsed, belowMin, false));
+            acc.totalCount++;
+            if (active) {
+                acc.activeCount++;
+            }
+            if (belowMin) {
+                affectedTotalCount++;
+                if (active) {
+                    affectedActiveCount++;
+                }
+                CrabVersionImpactResponse.AffectedInstance sample = new CrabVersionImpactResponse.AffectedInstance(
+                        row.owner(),
+                        row.instanceId(),
+                        row.tokenName(),
+                        trimmedVersion,
+                        row.lastSeenAt(),
+                        active,
+                        "BELOW_MIN");
+                (active ? activeBelowMin : inactiveBelowMin).add(sample);
+            }
+        }
+
+        List<BucketAcc> sortedKnown = new ArrayList<>(knownBuckets.values());
+        sortedKnown.sort(Comparator.comparing((BucketAcc b) -> b.semVer).reversed()
+                .thenComparing(b -> b.version));
+        List<CrabVersionImpactResponse.VersionBucket> distribution = new ArrayList<>();
+        for (BucketAcc acc : sortedKnown) {
+            distribution.add(acc.toView());
+        }
+        if (unknownBucket.totalCount > 0) {
+            distribution.add(unknownBucket.toView());
+        }
+
+        List<CrabVersionImpactResponse.AffectedInstance> samples = new ArrayList<>();
+        appendBounded(samples, activeBelowMin, MAX_AFFECTED_SAMPLES);
+        appendBounded(samples, inactiveBelowMin, MAX_AFFECTED_SAMPLES);
+        appendBounded(samples, activeUnknown, MAX_AFFECTED_SAMPLES);
+        appendBounded(samples, inactiveUnknown, MAX_AFFECTED_SAMPLES);
+
+        return new CrabVersionImpactResponse(
+                candidate,
+                activeDays,
+                totalInstances,
+                activeInstances,
+                affectedActiveCount,
+                affectedTotalCount,
+                unknownVersionActiveCount,
+                unknownVersionTotalCount,
+                List.copyOf(distribution),
+                List.copyOf(samples));
+    }
+
+    private static int validateActiveDays(Integer raw) {
+        if (raw == null) {
+            return DEFAULT_IMPACT_ACTIVE_DAYS;
+        }
+        if (raw < 1 || raw > MAX_IMPACT_ACTIVE_DAYS) {
+            throw new ApiException(
+                    400,
+                    ReefErrorCode.INVALID_INPUT,
+                    "活跃统计天数必须是 1 到 " + MAX_IMPACT_ACTIVE_DAYS + " 之间的整数");
+        }
+        return raw;
+    }
+
+    private static SemVer tryParseSemVer(String trimmed) {
+        if (trimmed == null || trimmed.isEmpty() || trimmed.length() > MAX_VERSION_LENGTH) {
+            return null;
+        }
+        try {
+            return SemVer.parse(trimmed);
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    private static <T> void appendBounded(List<T> target, List<T> source, int max) {
+        for (T item : source) {
+            if (target.size() >= max) {
+                return;
+            }
+            target.add(item);
+        }
+    }
+
+    private record InstanceRow(
+            String owner,
+            String instanceId,
+            String tokenName,
+            Instant lastSeenAt,
+            String crabVersion) {
+    }
+
+    private static final class BucketAcc {
+        final String version;
+        final SemVer semVer;
+        final boolean belowMin;
+        final boolean unknown;
+        int activeCount;
+        int totalCount;
+
+        BucketAcc(String version, SemVer semVer, boolean belowMin, boolean unknown) {
+            this.version = version;
+            this.semVer = semVer;
+            this.belowMin = belowMin;
+            this.unknown = unknown;
+        }
+
+        CrabVersionImpactResponse.VersionBucket toView() {
+            return new CrabVersionImpactResponse.VersionBucket(version, activeCount, totalCount, belowMin, unknown);
+        }
     }
 
     @Transactional

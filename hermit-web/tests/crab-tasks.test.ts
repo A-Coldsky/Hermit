@@ -484,7 +484,46 @@ describe('Crab 控制台「待办事项」与统一红点', () => {
     wrapper.unmount()
   })
 
-  it('概览页在存在实时等待待办时顶部展示直达提醒条', async () => {
+  it('授权器在账号异常与可选更新行里只显示一个「授权器」徽标，不与 KindBadge 重复', async () => {
+    crab.tasks.mockResolvedValue({
+      ...emptyTasks(),
+      accountIssues: [
+        {
+          conch: 'corp_sso',
+          title: '统一认证',
+          source: 'REEF',
+          driver: 'auth',
+          isAuthenticator: true,
+          accountCount: 0,
+          loginPaused: false,
+          reasons: ['NO_ACCOUNT'],
+          targetTab: 'accounts',
+        },
+      ],
+      updates: [
+        {
+          conch: 'corp_sso',
+          title: '统一认证',
+          driver: 'auth',
+          isAuthenticator: true,
+          installedVersion: '1.0.0',
+          latestVersion: '1.1.0',
+          newRequiredCredentials: [],
+        },
+      ],
+      counts: { realtime: 0, attention: 1, updates: 1, badge: 1 },
+    })
+    const wrapper = await mountPage(TasksView)
+    await flushPromises()
+
+    const accountText = wrapper.get('[data-test="task-account-issue"] .task-title-row').text()
+    expect(accountText.match(/授权器/g)).toHaveLength(1)
+    const updateText = wrapper.get('[data-test="task-update"] .task-title-row').text()
+    expect(updateText.match(/授权器/g)).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('概览页将实时等待与各类异常收拢为单条统一待办汇总条，不堆叠多条横幅', async () => {
     crab.tasks.mockResolvedValue({
       ...emptyTasks(),
       loginInputs: [
@@ -504,14 +543,39 @@ describe('Crab 控制台「待办事项」与统一红点', () => {
           resendAfter: 0,
         },
       ],
-      counts: { realtime: 1, attention: 0, updates: 0, badge: 1 },
+      accountIssues: [
+        {
+          conch: 'crm_oa',
+          title: '客户系统',
+          source: 'REEF',
+          driver: 'http',
+          isAuthenticator: false,
+          accountCount: 1,
+          loginPaused: true,
+          reasons: ['LOGIN_PAUSED'],
+          targetTab: 'accounts',
+        },
+      ],
+      contentions: [
+        {
+          site: 'https://oa.corp.local:443',
+          conches: ['oa_a', 'oa_b'],
+          lastAt: new Date().toISOString(),
+        },
+      ],
+      counts: { realtime: 1, attention: 2, updates: 0, badge: 3 },
     })
     const wrapper = await mountPage(OverviewView)
     await flushPromises()
 
-    const banner = wrapper.find('[data-test="realtime-tasks-banner"]')
-    expect(banner.exists()).toBe(true)
-    expect(banner.text()).toContain('1 项待输入验证码')
+    const banners = wrapper.findAll('[data-test="overview-tasks-summary"]')
+    expect(banners).toHaveLength(1)
+    expect(banners[0].text()).toContain('有实时待办需要立即处理')
+    expect(banners[0].text()).toContain('1 项待输入验证码')
+    expect(banners[0].text()).toContain('1 个规则包有账号暂停自动登录（crm_oa）')
+    expect(banners[0].text()).toContain('1 组同站疑似登录互踢（oa_a / oa_b）')
+    // 顶部仅此一条待办汇总 alert，不再叠多个独立 warning alert
+    expect(wrapper.findAll('.el-alert')).toHaveLength(1)
     wrapper.unmount()
   })
 

@@ -22,7 +22,7 @@
 export HERMIT_REEF_ADMIN_USER=admin
 export HERMIT_REEF_ADMIN_PASSWORD='替换为管理员口令'
 export HERMIT_REEF_AGENT_TOKEN='替换为随机的非空Agent令牌'
-java -jar hermit-reef/target/hermit-reef-0.1.0-SNAPSHOT.jar \
+java -jar hermit-reef/target/hermit-reef-0.1.0.jar \
   --server.address=127.0.0.1 --server.port=8080 \
   --hermit.reef.data-dir=./reef-data
 ```
@@ -82,16 +82,16 @@ report:
 ```bash
 chmod 600 "$HERMIT_HOME/config.yml"
 # 方式一（推荐，无需拼 classpath）：直接运行独立可执行 JAR
-java -jar hermit-crab/target/hermit-crab-0.1.0-SNAPSHOT-all.jar serve
+java -jar hermit-crab/target/hermit-crab-0.1.0-all.jar serve
 # Windows PowerShell（可选指定不含分号的独立数据目录）：
-# $env:HERMIT_HOME=".\crab-data"; java -jar .\hermit-crab-0.1.0-SNAPSHOT-all.jar serve
+# $env:HERMIT_HOME=".\crab-data"; java -jar .\hermit-crab-0.1.0-all.jar serve
 
 # 方式二：用普通 jar + 依赖 classpath 运行
-# CP="hermit-crab/target/hermit-crab-0.1.0-SNAPSHOT.jar:$(cat hermit-crab/target/classpath.txt)"
+# CP="hermit-crab/target/hermit-crab-0.1.0.jar:$(cat hermit-crab/target/classpath.txt)"
 # java -cp "$CP" dev.hermit.crab.CrabMain serve
 ```
 
-正式打包后的 `hermit-reef` JAR 默认已经内置了同版本 `hermit-crab-0.1.0-SNAPSHOT-all.jar`，团队成员登录 Reef 后即可在「下载 Crab」页面直接下载并用本机 JDK 17 启动，无需额外配置；后续如需更新 Crab，管理员直接在「下载 Crab」页面上传新版 `hermit-crab-*-all.jar` 即可立即生效（自动仅保留当前版本与上一版本，支持一键回退或恢复内置默认版本）。
+正式打包后的 `hermit-reef` JAR 默认已经内置了同版本 `hermit-crab-0.1.0-all.jar`，团队成员登录 Reef 后即可在「下载 Crab」页面直接下载并用本机 JDK 17 启动，无需额外配置；后续如需更新 Crab，管理员直接在「下载 Crab」页面上传新版 `hermit-crab-*-all.jar` 即可立即生效（自动仅保留当前版本与上一版本，支持一键回退或恢复内置默认版本）。
 
 浏览器访问 Reef `http://127.0.0.1:8080/`、Crab `http://127.0.0.1:7777/console/`。
 

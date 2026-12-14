@@ -8,6 +8,8 @@ public enum AuditKind {
     CONFIG_PUT,
     CONFIG_DELETED,
     API_KEY_CREATED,
+    /** 修改了 API Key 的名称或权限范围。detail 只记变更字段与前后范围摘要，不含明文或哈希。 */
+    API_KEY_UPDATED,
     API_KEY_REVOKED,
     CAPABILITY_ENABLED,
     CAPABILITY_DISABLED,

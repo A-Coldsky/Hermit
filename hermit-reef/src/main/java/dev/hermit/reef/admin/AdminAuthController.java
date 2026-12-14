@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -42,6 +43,14 @@ public class AdminAuthController {
     @GetMapping("/settings")
     public ApiResponse<SiteSettingsResponse> settings(HttpServletRequest request) {
         return ApiResponse.ok(siteSettings.currentSettings(), TraceIds.current(request));
+    }
+
+    @GetMapping("/settings/crab-version-impact")
+    public ApiResponse<CrabVersionImpactResponse> crabVersionImpact(
+            @RequestParam(name = "minVersion", required = false) String minVersion,
+            @RequestParam(name = "activeDays", required = false) Integer activeDays,
+            HttpServletRequest request) {
+        return ApiResponse.ok(siteSettings.previewMinVersionImpact(minVersion, activeDays), TraceIds.current(request));
     }
 
     @PutMapping("/settings")

@@ -240,6 +240,7 @@ final class ReefClient {
         HttpRequest.Builder builder = HttpRequest.newBuilder(endpoint("agent/submissions"))
                 .timeout(REQUEST_TIMEOUT)
                 .header("X-Hermit-Instance", settings().instanceId().toString())
+                .header("X-Hermit-Crab-Version", dev.hermit.crab.engine.CrabVersion.CURRENT.toString())
                 .header("Content-Type", "application/json; charset=utf-8")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(payload));
         settings().token().ifPresent(token -> builder.header("X-Hermit-Token", token));
@@ -343,6 +344,7 @@ final class ReefClient {
         HttpRequest.Builder builder = HttpRequest.newBuilder(endpoint("agent/issue-reports"))
                 .timeout(REQUEST_TIMEOUT)
                 .header("X-Hermit-Instance", settings().instanceId().toString())
+                .header("X-Hermit-Crab-Version", dev.hermit.crab.engine.CrabVersion.CURRENT.toString())
                 .header("Content-Type", "application/json; charset=utf-8")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(payload));
         settings().token().ifPresent(token -> builder.header("X-Hermit-Token", token));
@@ -389,6 +391,7 @@ final class ReefClient {
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
                 .timeout(REQUEST_TIMEOUT)
                 .header("X-Hermit-Instance", settings().instanceId().toString())
+                .header("X-Hermit-Crab-Version", dev.hermit.crab.engine.CrabVersion.CURRENT.toString())
                 .GET();
         settings().token().ifPresent(token -> builder.header("X-Hermit-Token", token));
         return builder;

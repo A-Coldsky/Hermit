@@ -121,6 +121,7 @@ public final class ReportSender {
                 .timeout(REQUEST_TIMEOUT)
                 .header("Content-Type", "application/json")
                 .header("X-Hermit-Instance", snap.instanceId().toString())
+                .header("X-Hermit-Crab-Version", snap.crabVersion())
                 .POST(HttpRequest.BodyPublishers.ofString(json));
         snap.token().ifPresent(token -> builder.header("X-Hermit-Token", token));
         HttpResponse<Void> response = client.send(builder.build(), HttpResponse.BodyHandlers.discarding());

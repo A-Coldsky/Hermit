@@ -228,10 +228,10 @@ describe('同网站的规则包', () => {
     expect(text).not.toContain('oa_base')
   })
 
-  it('概览列出可能互相顶掉登录的两个包，覆盖认证中心并指到身份页，立即同步也会刷新冲突', async () => {
+  it('概览在统一待办汇总条里简要提示疑似登录互踢并引导至待办事项，立即同步也会刷新冲突', async () => {
     const quiet = await mountPage(OverviewView)
     await flushPromises()
-    expect(quiet.find('[data-test="contention"]').exists()).toBe(false)
+    expect(quiet.find('[data-test="overview-tasks-summary"]').exists()).toBe(false)
 
     crab.conches.mockResolvedValue({
       conches: [],
@@ -239,13 +239,10 @@ describe('同网站的规则包', () => {
     })
     const wrapper = await mountPage(OverviewView)
     await flushPromises()
-    const alert = wrapper.get('[data-test="contention"]')
-    expect(alert.text()).toContain('访问同一网站或同一个认证中心')
-    expect(alert.text()).toContain('oa_base')
-    expect(alert.text()).toContain('oa_leave')
-    expect(alert.text()).toContain('https://oa.corp.com:443')
-    expect(alert.text()).toContain('绑到一起共用 Cookie')
-    expect(alert.findAll('a').map((a) => a.attributes('href'))).toEqual(['/conches/oa_base', '/conches/oa_leave', '/identities'])
+    const alert = wrapper.get('[data-test="overview-tasks-summary"]')
+    expect(alert.text()).toContain('1 组同站疑似登录互踢')
+    expect(alert.text()).toContain('oa_base / oa_leave')
+    expect(alert.find('[data-test="overview-tasks-go"]').text()).toContain('前往待办事项')
 
     // 立即同步后更新 contention
     crab.sync.mockResolvedValue({
@@ -259,7 +256,7 @@ describe('同网站的规则包', () => {
     crab.conches.mockResolvedValueOnce({ conches: [], contention: [] })
     await wrapper.findAll('button').find((b) => b.text().includes('立即同步'))!.trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-test="contention"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="overview-tasks-summary"]').exists()).toBe(false)
   })
 
   it('M12: 保存配置后刷新详情页的站点与同站点/认证地址提示，且不切走配置标签', async () => {

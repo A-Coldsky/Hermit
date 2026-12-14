@@ -143,6 +143,7 @@ final class ConsoleApi {
         post(app, "/console/api/capabilities/{conch}/{action}/disable", ctx -> toggle(runtime, ctx, true));
         get(app, "/console/api/apikeys", ctx -> apiKeys(runtime, ctx));
         post(app, "/console/api/apikeys", ctx -> createApiKey(runtime, ctx));
+        put(app, "/console/api/apikeys/{id}", ctx -> updateApiKey(runtime, ctx));
         delete(app, "/console/api/apikeys/{id}", ctx -> revokeApiKey(runtime, ctx));
         get(app, "/console/api/authenticators", ctx -> authenticators(runtime, ctx));
         post(app, "/console/api/conches/{conch}/accounts/{account}/authenticator/check",
@@ -1607,6 +1608,33 @@ final class ConsoleApi {
         data.put("scope", scope(created.scope()));
         data.put("createdAt", created.createdAt());
         GatewayResponses.writeData(ctx, data);
+    }
+
+    private static void updateApiKey(CrabRuntime runtime, Context ctx) throws Exception {
+        if (apiKeyPresented(ctx)) {
+            GatewayResponses.writeError(ctx, 403, ErrorCode.FORBIDDEN, "API Key 不能修改权限范围，请在 Crab 控制台操作。");
+            return;
+        }
+        JsonNode body = object(ctx);
+        rejectUnknownFields(body, API_KEY_FIELDS);
+        String name = requiredText(body, "name");
+        boolean readOnly = bool(body, "readOnly", false);
+        boolean all = bool(body, "all", false);
+        Set<String> conches = stringSet(body.get("conches"));
+        Set<String> groups = stringSet(body.get("groups"));
+        Set<String> actions = stringSet(body.get("actions"));
+        ApiKeyScope scope = ApiKeyScope.explicit(all, conches, groups, actions, readOnly, bool(body, "devTools", false));
+        ApiKeySummary updated;
+        try {
+            updated = runtime.admin().updateApiKey(ctx.pathParam("id"), name, scope, Actors.CONSOLE);
+        } catch (IllegalStateException ex) {
+            if ("api key is already revoked".equals(ex.getMessage())) {
+                GatewayResponses.writeError(ctx, 409, ErrorCode.CONFLICT, "已吊销的 API Key 不能修改，请创建新的 API Key。");
+                return;
+            }
+            throw ex;
+        }
+        GatewayResponses.writeData(ctx, summary(updated));
     }
 
     private static void revokeApiKey(CrabRuntime runtime, Context ctx) {

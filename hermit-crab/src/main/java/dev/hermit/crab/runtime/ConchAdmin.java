@@ -52,6 +52,11 @@ public final class ConchAdmin {
     private volatile Function<String, Origin> originFallback = name -> null;
     private volatile java.util.function.Predicate<String> authenticatorCheck = name -> false;
     private volatile Runnable clientLockCheck = () -> {};
+    private volatile Consumer<ApiKeyChange> apiKeyChangeListener = change -> {};
+
+    /** API Key 变更事件：供运行时清理临时票据并同步通知活跃 MCP 会话。 */
+    public record ApiKeyChange(String apiKeyId, boolean revoked, boolean scopeChanged, boolean readOnlyChanged) {
+    }
 
     public ConchAdmin(
             DataSource dataSource,
@@ -488,9 +493,24 @@ public final class ConchAdmin {
         return fallback == null ? Origin.OFFICIAL : fallback;
     }
 
+    public void bindApiKeyListener(Consumer<ApiKeyChange> listener) {
+        this.apiKeyChangeListener = listener == null ? change -> {} : listener;
+    }
+
     public CreatedApiKey createApiKey(String name, ApiKeyScope scope, String actor) {
         ApiKeyScopes.requireInstalled(registry, scope, disabledConches, authenticatorCheck);
         return apiKeys.create(name, scope, actor);
+    }
+
+    public ApiKeySummary updateApiKey(String id, String name, ApiKeyScope scope, String actor) {
+        ApiKeyScopes.requireInstalled(registry, scope, disabledConches, authenticatorCheck);
+        ApiKeyService.UpdatedApiKey updated = apiKeys.update(id, name, scope, actor);
+        ApiKeyScope previous = updated.previousScope();
+        ApiKeyScope next = updated.summary().scope();
+        boolean scopeChanged = !previous.equals(next);
+        boolean readOnlyChanged = previous.readOnlyOnly() != next.readOnlyOnly();
+        apiKeyChangeListener.accept(new ApiKeyChange(id, false, scopeChanged, readOnlyChanged));
+        return updated.summary();
     }
 
     public List<ApiKeySummary> listApiKeys() {
@@ -499,6 +519,7 @@ public final class ConchAdmin {
 
     public void revokeApiKey(String id, String actor) {
         apiKeys.revoke(id, actor);
+        apiKeyChangeListener.accept(new ApiKeyChange(id, true, true, false));
     }
 
     private static ExecutionResult failed(ConchDoc doc, String traceId, String message) {

@@ -127,6 +127,7 @@ public final class ReefBootstrap {
         HttpRequest request = HttpRequest.newBuilder(uri)
                 .timeout(REQUEST_TIMEOUT)
                 .header("X-Hermit-Instance", instanceId.toString())
+                .header("X-Hermit-Crab-Version", dev.hermit.crab.engine.CrabVersion.CURRENT.toString())
                 .header("X-Hermit-Token", document.token())
                 .GET()
                 .build();

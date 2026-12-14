@@ -8,7 +8,16 @@ import StatCard from '@shared/components/StatCard.vue'
 import TraceId from '@shared/components/TraceId.vue'
 import { ApiError } from '@shared/http'
 import { copyText, errorCodeLabels, formatTime, notifyError, percent, relativeTime } from '@shared/format'
-import { api, type CallSummary, type CrabRelease, type DebugState, type ConchSummary, type SessionContention, type SyncReport } from '../api'
+import {
+  api,
+  type CallSummary,
+  type ConsoleTasksResponse,
+  type CrabRelease,
+  type DebugState,
+  type ConchSummary,
+  type SessionContention,
+  type SyncReport,
+} from '../api'
 import { connectPrompt } from '../connect'
 import { outcomeLabels, syncReasonLabels } from '../labels'
 import { clientLeaseState, refreshLease } from '../lease'
@@ -139,37 +148,71 @@ async function loadSync() {
   }
 }
 
-const realtimeTasks = ref<{ loginInputs: number; localOverwrites: number }>({
-  loginInputs: 0,
-  localOverwrites: 0,
-})
-const realtimeTasksTotal = computed(
-  () => realtimeTasks.value.loginInputs + realtimeTasks.value.localOverwrites,
-)
-const realtimeTasksSummary = computed(() => {
+const tasksData = ref<ConsoleTasksResponse | null>(null)
+
+function formatConchNames(names: string[], limit = 3): string {
+  if (!names.length) return ''
+  const shown = names.slice(0, limit).join('、')
+  return names.length > limit ? `${shown} 等 ${names.length} 个` : shown
+}
+
+/** 概览顶部统一待办汇总：优先使用 /console/api/tasks 聚合结果，不可用时无缝回退至本机状态。 */
+const tasksOverview = computed(() => {
+  const t = tasksData.value
+  const loginInputs = t ? t.loginInputs.length : 0
+  const localOverwrites = t ? t.localOverwrites.length : 0
+  const realtime = loginInputs + localOverwrites
+
+  const pausedList = t
+    ? t.accountIssues.filter((i) => i.loginPaused).map((i) => i.conch)
+    : paused.value.map((s) => s.conch)
+  const unconfiguredList = t
+    ? t.accountIssues.filter((i) => !i.loginPaused).map((i) => i.conch)
+    : unconfigured.value.map((s) => s.conch)
+  const conchIssuesCount = t ? t.conchIssues.length : repairs.value.length
+  const contentionList = t ? t.contentions : contention.value
+  const attention = pausedList.length + unconfiguredList.length + conchIssuesCount + contentionList.length
+  const total = realtime + attention
+
   const parts: string[] = []
-  if (realtimeTasks.value.loginInputs > 0) {
-    parts.push(`${realtimeTasks.value.loginInputs} 项待输入验证码`)
+  if (loginInputs > 0) {
+    parts.push(`${loginInputs} 项待输入验证码`)
   }
-  if (realtimeTasks.value.localOverwrites > 0) {
-    parts.push(`${realtimeTasks.value.localOverwrites} 项待确认本地包覆盖`)
+  if (localOverwrites > 0) {
+    parts.push(`${localOverwrites} 项待确认本地包覆盖`)
   }
-  return parts.join('、')
+  if (pausedList.length > 0) {
+    parts.push(`${pausedList.length} 个规则包有账号暂停自动登录（${formatConchNames(pausedList)}）`)
+  }
+  if (unconfiguredList.length > 0) {
+    parts.push(`${unconfiguredList.length} 个规则包还没有账号，或还缺凭证、配置（${formatConchNames(unconfiguredList)}）`)
+  }
+  if (conchIssuesCount > 0) {
+    parts.push(`${conchIssuesCount} 个规则包异常待修复`)
+  }
+  if (contentionList.length > 0) {
+    const pairs = contentionList.slice(0, 2).map((p) => p.conches.join(' / ')).join('；')
+    parts.push(`${contentionList.length} 组同站疑似登录互踢（${pairs}）`)
+  }
+  return {
+    realtime,
+    attention,
+    total,
+    parts,
+    headline: realtime > 0 ? '有实时待办需要立即处理' : `有 ${total} 项待办事项需要处理`,
+  }
 })
 
-async function loadRealtimeTasks() {
+async function loadTasksSummary() {
   if (typeof api.tasks !== 'function') {
-    realtimeTasks.value = { loginInputs: 0, localOverwrites: 0 }
+    tasksData.value = null
     return
   }
   try {
-    const res = await api.tasks()
-    realtimeTasks.value = {
-      loginInputs: Array.isArray(res?.loginInputs) ? res.loginInputs.length : 0,
-      localOverwrites: Array.isArray(res?.localOverwrites) ? res.localOverwrites.length : 0,
-    }
+    tasksData.value = await api.tasks()
   } catch {
-    // 实时待办汇总失败不影响概览主体展示
+    // 汇总接口失败时回退到 conches / contention / repairs 计算，不影响概览主体展示
+    tasksData.value = null
   }
 }
 
@@ -183,7 +226,7 @@ async function load() {
       loadSync(),
       loadKeys(),
       loadAuthUpdates(),
-      loadRealtimeTasks(),
+      loadTasksSummary(),
     ])
     conches.value = s.conches
     contention.value = s.contention ?? []
@@ -205,7 +248,7 @@ async function syncNow() {
     syncedAt.value = new Date().toISOString()
     const installed = report.value.conches.filter((s) => s.kind === 'INSTALLED').length
     const listed = await api.conches()
-    await loadAuthUpdates()
+    await Promise.all([loadAuthUpdates(), loadTasksSummary()])
     conches.value = listed.conches
     contention.value = listed.contention ?? []
     const waiting = [
@@ -328,61 +371,27 @@ watch(reefConnectedSeq, () => {
     </el-alert>
 
     <el-alert
-      v-if="realtimeTasksTotal > 0"
-      type="error"
+      v-if="tasksOverview.total > 0"
+      :type="tasksOverview.realtime > 0 ? 'error' : 'warning'"
       show-icon
       :closable="false"
       class="notice"
-      data-test="realtime-tasks-banner"
+      data-test="overview-tasks-summary"
     >
       <template #title>
         <div class="realtime-banner-row">
-          <span>有实时待办需要立即处理：{{ realtimeTasksSummary }}</span>
+          <span>
+            <strong>{{ tasksOverview.headline }}</strong>：{{ tasksOverview.parts.join(' · ') }}
+          </span>
           <el-button
-            type="danger"
+            :type="tasksOverview.realtime > 0 ? 'danger' : 'warning'"
             size="small"
-            data-test="realtime-tasks-go"
+            data-test="overview-tasks-go"
             @click="router.push('/tasks')"
           >
             前往待办事项
           </el-button>
         </div>
-      </template>
-    </el-alert>
-
-    <el-alert v-if="unconfigured.length" type="warning" show-icon :closable="false" class="notice">
-      <template #title>
-        {{ unconfigured.length }} 个规则包还没有账号，或还缺凭证、配置：
-        <router-link v-for="s in unconfigured" :key="s.conch" :to="`/conches/${encodeURIComponent(s.conch)}`" class="mono pending">
-          {{ s.conch }}
-        </router-link>
-      </template>
-    </el-alert>
-    <el-alert v-if="paused.length" type="warning" show-icon :closable="false" class="notice">
-      <template #title>
-        {{ paused.length }} 个规则包有账号暂停了自动登录，进入详情查看是哪个账号和恢复方法：
-        <router-link v-for="s in paused" :key="s.conch" :to="`/conches/${encodeURIComponent(s.conch)}`" class="mono pending">
-          {{ s.conch }}
-        </router-link>
-      </template>
-    </el-alert>
-    <el-alert
-      v-for="pair in contention"
-      :key="pair.conches.join('|')"
-      type="warning"
-      show-icon
-      :closable="false"
-      class="notice"
-      data-test="contention"
-    >
-      <template #title>
-        访问同一网站或同一个认证中心的两个规则包可能在互相顶掉登录：
-        <router-link v-for="name in pair.conches" :key="name" :to="`/conches/${encodeURIComponent(name)}`" class="mono pending">
-          {{ name }}
-        </router-link>
-      </template>
-      <template #default>
-        它们都访问 {{ pair.site }}，最近 10 分钟内轮流被对方的登录顶掉、又重新登录。如果两边是同一个人的账号，可以在「<router-link to="/identities" data-test="contention-identity-link">授权与身份</router-link>」里绑到一起共用 Cookie；否则可改用不同账号或只保留其中一个。
       </template>
     </el-alert>
 
@@ -395,12 +404,12 @@ watch(reefConnectedSeq, () => {
         to="/conches"
       />
       <StatCard
-        label="待配置"
-        :value="show(pending.length)"
-        :tone="!loaded ? 'default' : pending.length ? 'warn' : 'ok'"
-        hint="没有账号，或缺凭证、配置，或有账号暂停自动登录"
+        label="待办事项"
+        :value="show(tasksOverview.total)"
+        :tone="!loaded ? 'default' : tasksOverview.realtime ? 'danger' : tasksOverview.total ? 'warn' : 'ok'"
+        :hint="!loaded ? '' : tasksOverview.total ? tasksOverview.parts.slice(0, 2).join('；') : '全部就绪，暂无待处理事项'"
         :icon="Setting"
-        to="/conches"
+        to="/tasks"
       />
       <StatCard label="最近调用" :value="show(calls.length)" hint="最多显示最近 100 次" :icon="List" to="/calls" />
       <StatCard

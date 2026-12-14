@@ -2,7 +2,7 @@
 
 本页依据当前源码与回归测试概括 Hermit 各链路的已实现能力与已知边界，不给缺乏依据的“完成百分比”。“已实现”表示存在可运行并经测试覆盖的链路，不代表不存在缺陷或已在生产完成全量验收。
 
-- 当前版本与存储基线：规则兼容版本 `CrabVersion.CURRENT = 1.18.0`；Crab 本地 H2 `schema_version = 27`（冻结升级起点 `schema/crab-v15.sql`）；Reef Flyway `V1–V14`（生产投产后只追加新迁移）。
+- 当前版本与存储基线：Maven 制品版本 `0.1.0`；规则兼容版本 `CrabVersion.CURRENT = 1.18.0`；Crab 本地 H2 `schema_version = 27`（冻结升级起点 `schema/crab-v15.sql`）；Reef Flyway `V1–V14`（生产投产后只追加新迁移）。
 - 按日期归档的历次全量与专项回归验证流水已拆分至 [docs/verification-log.md](./verification-log.md)。审计与复查见 [2026-12-06 全项目审计与整改](./audits/2026-12-06.md)、[2026-11-22 整体复查](./audits/2026-11-22.md)、[2026-11-12 代码复核](./audits/2026-11-12.md) 与 [2026-10-16 项目审计](./audits/2026-10-16.md)。
 
 ## 主要链路

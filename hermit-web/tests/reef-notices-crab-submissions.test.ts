@@ -155,7 +155,7 @@ describe('CrabDownloadView 独立 JAR 下载', () => {
     reef.crabDownloadInfo.mockResolvedValue({
       available: true,
       source: 'LOCAL',
-      fileName: 'hermit-crab-0.1.0-SNAPSHOT-all.jar',
+      fileName: 'hermit-crab-0.1.0-all.jar',
       sizeBytes: 21 * 1024 * 1024,
       sha256: 'a'.repeat(64),
       updatedAt: '2026-11-24T08:00:00Z',
@@ -171,10 +171,10 @@ describe('CrabDownloadView 独立 JAR 下载', () => {
     const wrap = await mountPage(CrabDownloadView)
     await flushPromises()
 
-    expect(wrap.get('[data-test="jar-filename"]').text()).toBe('hermit-crab-0.1.0-SNAPSHOT-all.jar')
+    expect(wrap.get('[data-test="jar-filename"]').text()).toBe('hermit-crab-0.1.0-all.jar')
     expect(wrap.get('[data-test="jar-sha256"]').text()).toBe('a'.repeat(64))
-    expect(wrap.text()).toContain('java -jar hermit-crab-0.1.0-SNAPSHOT-all.jar serve')
-    expect(wrap.text()).toContain('$env:HERMIT_HOME=".\\crab-data"; java -jar .\\hermit-crab-0.1.0-SNAPSHOT-all.jar serve')
+    expect(wrap.text()).toContain('java -jar hermit-crab-0.1.0-all.jar serve')
+    expect(wrap.text()).toContain('$env:HERMIT_HOME=".\\crab-data"; java -jar .\\hermit-crab-0.1.0-all.jar serve')
     expect(wrap.text()).toContain('选择「保留」并核对上方 SHA-256 校验和')
     expect(wrap.text()).toContain('http://127.0.0.1:7777/console/')
     expect(wrap.text()).not.toContain('--port')
@@ -213,7 +213,7 @@ describe('CrabDownloadView 独立 JAR 下载', () => {
     reef.crabDownloadInfo.mockResolvedValue({
       available: true,
       source: 'BUNDLED',
-      fileName: 'hermit-crab-0.1.0-SNAPSHOT-all.jar',
+      fileName: 'hermit-crab-0.1.0-all.jar',
       sizeBytes: 21 * 1024 * 1024,
       sha256: 'c'.repeat(64),
       updatedAt: '2026-11-24T08:00:00Z',
@@ -221,7 +221,7 @@ describe('CrabDownloadView 独立 JAR 下载', () => {
       downloadUrl: '/api/admin/crab/download',
       externalUrl: null,
       bundledAvailable: true,
-      bundledFileName: 'hermit-crab-0.1.0-SNAPSHOT-all.jar',
+      bundledFileName: 'hermit-crab-0.1.0-all.jar',
       bundledSizeBytes: 21 * 1024 * 1024,
       bundledSha256: 'c'.repeat(64),
       previousUpload: null,
@@ -244,7 +244,7 @@ describe('CrabDownloadView 独立 JAR 下载', () => {
     const bundledState = {
       available: true,
       source: 'BUNDLED' as const,
-      fileName: 'hermit-crab-0.1.0-SNAPSHOT-all.jar',
+      fileName: 'hermit-crab-0.1.0-all.jar',
       sizeBytes: 21 * 1024 * 1024,
       sha256: '0'.repeat(64),
       updatedAt: '2026-11-24T08:00:00Z',
@@ -253,7 +253,7 @@ describe('CrabDownloadView 独立 JAR 下载', () => {
       externalUrl: null,
       uploadedBy: null,
       bundledAvailable: true,
-      bundledFileName: 'hermit-crab-0.1.0-SNAPSHOT-all.jar',
+      bundledFileName: 'hermit-crab-0.1.0-all.jar',
       bundledSizeBytes: 21 * 1024 * 1024,
       bundledSha256: '0'.repeat(64),
       previousUpload: null,
@@ -448,14 +448,14 @@ describe('GuideView 图文使用教程', () => {
     reef.crabDownloadInfo.mockResolvedValue({
       available: true,
       source: 'BUNDLED',
-      fileName: 'hermit-crab-0.1.0-SNAPSHOT-all.jar',
+      fileName: 'hermit-crab-0.1.0-all.jar',
     })
     const wrap = await mountPage(GuideView)
     await flushPromises()
 
     expect(wrap.findAll('[data-test="guide-tabs"] button')).toHaveLength(4)
     expect(wrap.find('[data-test="guide-panel-quickstart"] svg').exists()).toBe(true)
-    expect(wrap.text()).toContain('java -jar hermit-crab-0.1.0-SNAPSHOT-all.jar serve')
+    expect(wrap.text()).toContain('java -jar hermit-crab-0.1.0-all.jar serve')
     expect(wrap.text()).toContain('签名公钥指纹')
     expect(wrap.text()).not.toContain('证书指纹')
     expect(wrap.text()).toContain('Claude Code')
@@ -493,7 +493,7 @@ describe('GuideView 图文使用教程', () => {
 
     expect(wrap.text()).toContain('java -jar crab-custom-2.jar serve')
     expect(wrap.text()).toContain('java -jar .\\crab-custom-2.jar serve')
-    expect(wrap.text()).not.toContain('hermit-crab-0.1.0-SNAPSHOT-all.jar serve')
+    expect(wrap.text()).not.toContain('hermit-crab-0.1.0-all.jar serve')
     expect(wrap.find('[data-test="guide-jar-placeholder"]').exists()).toBe(false)
     wrap.unmount()
   })
@@ -504,7 +504,7 @@ describe('GuideView 图文使用教程', () => {
     await flushPromises()
 
     expect(wrap.text()).toContain('java -jar hermit-crab-*-all.jar serve')
-    expect(wrap.text()).not.toContain('hermit-crab-0.1.0-SNAPSHOT-all.jar serve')
+    expect(wrap.text()).not.toContain('hermit-crab-0.1.0-all.jar serve')
     expect(wrap.get('[data-test="guide-jar-placeholder"]').text()).toContain('换成实际下载到的文件名')
     wrap.unmount()
   })

@@ -98,6 +98,10 @@ public final class CrabCommand {
               crab local export <conch> [--out file]
               crab local history <conch>
               crab local restore <conch> <id>
+              crab local trash
+              crab local trash-restore <id> [--replace]
+              crab local trash-purge <id>
+              crab local trash-empty
               crab console password [--from-env VAR]
               crab debug status|on|off [--from-env VAR]
               crab debug run <conch> <action> --account NAME [--from-env VAR]
@@ -621,6 +625,10 @@ public final class CrabCommand {
             case "export" -> exportLocal(args, env, out, err);
             case "history" -> historyLocal(args, env, out, err);
             case "restore" -> restoreLocal(args, env, out, err);
+            case "trash" -> trashLocal(args, env, out, err);
+            case "trash-restore" -> restoreTrashLocal(args, env, out, err);
+            case "trash-purge" -> purgeTrashLocal(args, env, out, err);
+            case "trash-empty" -> emptyTrashLocal(args, env, out, err);
             default -> {
                 err.print(USAGE);
                 yield 1;
@@ -726,8 +734,12 @@ public final class CrabCommand {
         String conch = args[2];
         return withRuntime(env, runtime -> {
             runtime.loadInstalledConches();
-            runtime.localConches().delete(conch, Actors.CLI);
-            out.println(conch + " deleted");
+            LocalConches.DeleteResult deleted = runtime.localConches().deleteToTrash(conch, Actors.CLI);
+            if (deleted.trashId() != null) {
+                out.println(conch + " deleted (trash: " + deleted.trashId() + ")");
+            } else {
+                out.println(conch + " deleted");
+            }
             return 0;
         });
     }
@@ -807,6 +819,100 @@ public final class CrabCommand {
             runtime.loadInstalledConches();
             LocalConches.ImportResult result = runtime.localConches().restore(conch, id, Actors.CLI);
             out.println(result.conch() + " " + result.version() + " 已回退");
+            return 0;
+        });
+    }
+
+    private int trashLocal(String[] args, Function<String, String> env, PrintStream out, PrintStream err) {
+        if (args.length != 2) {
+            err.print(USAGE);
+            return 1;
+        }
+        return withRuntime(env, runtime -> {
+            runtime.loadInstalledConches();
+            for (LocalConches.TrashEntry entry : runtime.localConches().trash()) {
+                String version = entry.version() == null ? "-" : entry.version();
+                String conflict = entry.localConflict() ? " [冲突:本地已存在]" : "";
+                String official = entry.officialExists() ? " [同名正式包:" + entry.officialVersion() + "]" : "";
+                out.println(entry.id() + " " + entry.conch() + " " + version + " expires=" + entry.expiresAt()
+                        + conflict + official);
+            }
+            return 0;
+        });
+    }
+
+    private int restoreTrashLocal(String[] args, Function<String, String> env, PrintStream out, PrintStream err) {
+        boolean replace = false;
+        String id = null;
+        for (int i = 2; i < args.length; i++) {
+            String arg = args[i];
+            if ("--replace".equals(arg)) {
+                if (replace) {
+                    err.println("--replace 重复了。");
+                    return 1;
+                }
+                replace = true;
+                continue;
+            }
+            if (arg.startsWith("--")) {
+                err.println("不认识的选项 " + arg + "。");
+                return 1;
+            }
+            if (id != null) {
+                err.print(USAGE);
+                return 1;
+            }
+            id = arg;
+        }
+        if (id == null) {
+            err.print(USAGE);
+            return 1;
+        }
+        String targetId = id;
+        boolean confirmed = replace;
+        return withRuntime(env, runtime -> {
+            runtime.loadInstalledConches();
+            LocalConches.TrashRestoreResult restored = runtime.localConches().restoreFromTrash(
+                    targetId, Actors.CLI, confirmed);
+            LocalConches.ImportResult imported = restored.imported();
+            String movedHint = restored.replacedTrashId() != null
+                    ? "（原本地版本已移入回收站 " + restored.replacedTrashId() + "）"
+                    : "";
+            String suffix = restored.coexistsWithOfficial()
+                    ? "（本机已有同名正式包，当前仍以 " + restored.activeSource() + " 生效）"
+                    : "";
+            out.println(imported.conch() + " " + imported.version()
+                    + " 已恢复" + movedHint + suffix);
+            for (ValidationIssue issue : imported.warnings()) {
+                printIssue(err, issue);
+            }
+            return 0;
+        });
+    }
+
+    private int purgeTrashLocal(String[] args, Function<String, String> env, PrintStream out, PrintStream err) {
+        if (args.length != 3) {
+            err.print(USAGE);
+            return 1;
+        }
+        String id = args[2];
+        return withRuntime(env, runtime -> {
+            runtime.loadInstalledConches();
+            runtime.localConches().purgeTrash(id, Actors.CLI);
+            out.println(id + " purged");
+            return 0;
+        });
+    }
+
+    private int emptyTrashLocal(String[] args, Function<String, String> env, PrintStream out, PrintStream err) {
+        if (args.length != 2) {
+            err.print(USAGE);
+            return 1;
+        }
+        return withRuntime(env, runtime -> {
+            runtime.loadInstalledConches();
+            int count = runtime.localConches().emptyTrash(Actors.CLI);
+            out.println("purged " + count);
             return 0;
         });
     }

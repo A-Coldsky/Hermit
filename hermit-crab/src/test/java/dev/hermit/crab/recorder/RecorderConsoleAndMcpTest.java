@@ -710,6 +710,147 @@ class RecorderConsoleAndMcpTest {
         }
     }
 
+    @Test
+    void redactionPreviewAndSelectiveUnmaskFlowEnforcesRedlinesAndRejectsApiKey() throws Exception {
+        String har = """
+                {
+                  "log": {
+                    "version": "1.2",
+                    "entries": [
+                      {
+                        "startedDateTime": "2026-12-14T10:00:00Z",
+                        "time": 18,
+                        "request": {
+                          "method": "POST",
+                          "url": "https://oa.example/api/workorder/query?code=DEPT01&st=OPEN",
+                          "headers": [
+                            {"name": "Cookie", "value": "SID=LIVE_SESSION_999"},
+                            {"name": "Content-Type", "value": "application/json"}
+                          ],
+                          "postData": {
+                            "mimeType": "application/json",
+                            "text": "{\\"code\\":\\"LEAVE_FLOW\\",\\"password\\":\\"USER_RAW_PWD\\"}"
+                          }
+                        },
+                        "response": {
+                          "status": 200,
+                          "statusText": "OK",
+                          "headers": [{"name": "Content-Type", "value": "application/json"}],
+                          "content": {
+                            "size": 120,
+                            "mimeType": "application/json",
+                            "text": "{\\"code\\":0,\\"ticket\\":{\\"id\\":42,\\"title\\":\\"年假申请\\",\\"password\\":\\"NESTED_PWD\\"}}"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+                """;
+
+        try (CrabRuntime runtime = CrabRuntime.open(new CrabPaths(temp.resolve("selective-unmask")), CrabConfig.defaults());
+             CrabHttpServer server = new CrabHttpServer(runtime)) {
+            server.start();
+            runtime.debug().setEnabled(true, Actors.CONSOLE);
+            String base = "http://127.0.0.1:" + server.port();
+            CreatedApiKey devKey = runtime.apiKeys().create(
+                    "dev", new ApiKeyScope(Set.of(), Set.of(), false, true, Set.of(), true), Actors.CONSOLE);
+
+            HttpResponse<String> imported = consolePostRaw(base + "/console/api/recorder/import-har?name=workorder.har", har);
+            assertThat(imported.statusCode()).isEqualTo(200);
+            JsonNode entries = ApiJson.tree(consoleGet(base + "/console/api/recorder/entries").body())
+                    .path("data").path("entries");
+            assertThat(entries).hasSize(1);
+            String entryId = entries.get(0).path("id").asText();
+
+            // 1. API Key 禁止调用 redaction-preview
+            HttpResponse<String> apiKeyForbidden = http.send(HttpRequest.newBuilder(
+                            URI.create(base + "/console/api/recorder/redaction-preview"))
+                    .header("X-Hermit-Console", "1")
+                    .header("Authorization", "Bearer " + devKey.plaintext())
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(
+                            ApiJson.write(Map.of("entryIds", List.of(entryId))), StandardCharsets.UTF_8))
+                    .build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            assertThat(apiKeyForbidden.statusCode()).isEqualTo(403);
+
+            // 2. 控制台预览命中脱敏字段（区分可调整项与强制红线）
+            HttpResponse<String> previewResp = consolePostJson(
+                    base + "/console/api/recorder/redaction-preview", Map.of("entryIds", List.of(entryId)));
+            assertThat(previewResp.statusCode()).isEqualTo(200);
+            JsonNode preview = ApiJson.tree(previewResp.body()).path("data");
+            assertThat(preview.path("entryCount").asInt()).isEqualTo(1);
+            assertThat(preview.path("toggleableCount").asInt()).isEqualTo(3); // code, st, ticket
+            assertThat(preview.path("mandatoryCount").asInt()).isGreaterThanOrEqualTo(2); // Cookie, password
+            List<String> toggleableKeys = new ArrayList<>();
+            List<String> mandatoryKeys = new ArrayList<>();
+            for (JsonNode field : preview.path("fields")) {
+                if (field.path("mandatory").asBoolean()) {
+                    mandatoryKeys.add(field.path("normalizedKey").asText());
+                } else {
+                    toggleableKeys.add(field.path("normalizedKey").asText());
+                }
+            }
+            assertThat(toggleableKeys).containsExactlyInAnyOrder("code", "st", "ticket");
+            assertThat(mandatoryKeys).contains("password", "header:cookie");
+
+            // 3. 单条详情默认脱敏，带 unmaskKeys 时实时放行业务字段但守住红线
+            JsonNode defaultDetail = ApiJson.tree(consoleGet(base + "/console/api/recorder/entries/" + entryId).body())
+                    .path("data");
+            assertThat(defaultDetail.path("url").asText()).contains("code=***").contains("st=***");
+            assertThat(defaultDetail.path("responseBody").asText()).contains("\"id\":\"***\"").doesNotContain("年假申请");
+            assertThat(defaultDetail.path("redactionFields")).isNotEmpty();
+
+            JsonNode unmaskedDetail = ApiJson.tree(consoleGet(
+                    base + "/console/api/recorder/entries/" + entryId + "?unmaskKeys=ticket,code,password").body())
+                    .path("data");
+            assertThat(unmaskedDetail.path("url").asText()).contains("code=DEPT01").contains("st=***");
+            assertThat(unmaskedDetail.path("responseBody").asText())
+                    .contains("\"id\":42")
+                    .contains("\"title\":\"年假申请\"")
+                    .contains("\"password\":\"***\"")
+                    .doesNotContain("NESTED_PWD");
+            assertThat(unmaskedDetail.path("requestBody").asText())
+                    .contains("\"code\":\"LEAVE_FLOW\"")
+                    .contains("\"password\":\"***\"")
+                    .doesNotContain("USER_RAW_PWD");
+            assertThat(textList(unmaskedDetail.path("unmaskedKeys"))).containsExactlyInAnyOrder("ticket", "code");
+
+            // 4. 创建快照时试图放行强红线 password 返回 400
+            HttpResponse<String> badSnap = consolePostJson(base + "/console/api/recorder/snapshots", Map.of(
+                    "entryIds", List.of(entryId),
+                    "unmaskKeys", List.of("ticket", "password")));
+            assertThat(badSnap.statusCode()).isEqualTo(400);
+            assertThat(badSnap.body()).contains("强制脱敏红线");
+
+            // 5. 创建快照放行 ticket + code，同时额外脱敏词覆盖业务文本；MCP 读取生效且红线绝不泄露
+            HttpResponse<String> okSnap = consolePostJson(base + "/console/api/recorder/snapshots", Map.of(
+                    "title", "工单放行测试",
+                    "entryIds", List.of(entryId),
+                    "unmaskKeys", List.of("ticket", "code"),
+                    "extraSecrets", List.of("年假申请")));
+            assertThat(okSnap.statusCode()).isEqualTo(200);
+            JsonNode snapData = ApiJson.tree(okSnap.body()).path("data");
+            String captureId = snapData.path("id").asText();
+            assertThat(textList(snapData.path("unmaskedKeys"))).containsExactlyInAnyOrder("ticket", "code");
+
+            String session = mcpInit(base, devKey.plaintext());
+            JsonNode mcpDetail = mcpCall(base, devKey.plaintext(), session, "tools/call",
+                    Map.of("name", "call_capability", "arguments", Map.of(
+                            "name", "hermit_dev__capture_get", "arguments", Map.of("captureId", captureId))));
+            String payloadText = mcpDetail.path("result").path("content").get(0).path("text").asText();
+            assertThat(payloadText)
+                    .contains("code=DEPT01")
+                    .contains("LEAVE_FLOW")
+                    .contains("42")
+                    .contains("SID=***")
+                    .doesNotContain("LIVE_SESSION_999")
+                    .doesNotContain("USER_RAW_PWD")
+                    .doesNotContain("NESTED_PWD")
+                    .doesNotContain("年假申请");
+        }
+    }
+
     private HttpResponse<String> consoleGet(String url) throws Exception {
         return http.send(HttpRequest.newBuilder(URI.create(url))
                 .header("X-Hermit-Console", "1")

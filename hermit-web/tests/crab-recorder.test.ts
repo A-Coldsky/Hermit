@@ -10,6 +10,7 @@ const crab = vi.hoisted(() => ({
   recorderEntries: vi.fn(),
   recorderEntryIds: vi.fn(),
   recorderEntry: vi.fn(),
+  recorderRedactionPreview: vi.fn(),
   recorderImportHar: vi.fn(),
   recorderClearSession: vi.fn(),
   recorderSnapshots: vi.fn(),
@@ -709,6 +710,225 @@ describe('Crab 浏览器录制页面', () => {
     await flushPromises()
     expect(vm.entries.map((e) => e.id)).toEqual(['ext-1', 'ext-2'])
     expect(vm.selectedIds).toEqual(['ext-1', 'ext-2'])
+    wrapper.unmount()
+  })
+
+  it('默认直接点击生成快照不触发脱敏字段核对且不传 unmaskKeys；点击核对按钮可勾选放行并透传', async () => {
+    crab.recorderStatus.mockResolvedValue(statusBase({
+      state: 'STOPPED',
+      sessionId: 'rec_redact',
+      businessEntries: 1,
+      totalEntries: 1,
+    }))
+    crab.recorderEntries.mockResolvedValue({
+      entries: [detailOf('e-biz')],
+      total: 1,
+      page: 1,
+      pageSize: 50,
+      totalBeforeFilter: 1,
+      origins: [{ origin: 'https://oa.corp.local', count: 1 }],
+    })
+    crab.recorderEntryIds.mockResolvedValue({ ids: ['e-biz'], total: 1 })
+
+    const wrapper = await mountPage(RecorderView)
+    await flushPromises()
+    await wrapper.get('[data-test="select-page"]').trigger('click')
+    await flushPromises()
+
+    // 1. 直接点击主按钮：不触发 redactionPreview，且不传 unmaskKeys（不影响无需配置的用户）
+    crab.recorderCreateSnapshot.mockResolvedValueOnce({
+      id: 'cap_default',
+      title: '默认快照',
+      createdAt: '2026-12-14T10:00:00Z',
+      source: 'har_import',
+      origins: ['https://oa.corp.local'],
+      cookieNames: ['SID'],
+      hasRedirects: false,
+      hasDownloads: false,
+      entryCount: 1,
+      unmaskedKeys: [],
+      entries: [],
+    })
+    await wrapper.get('[data-test="create-snapshot"]').trigger('click')
+    await flushPromises()
+    expect(crab.recorderRedactionPreview).not.toHaveBeenCalled()
+    expect(crab.recorderCreateSnapshot).toHaveBeenCalledTimes(1)
+    expect(crab.recorderCreateSnapshot.mock.calls[0][0].unmaskKeys).toBeUndefined()
+
+    // 2. 点击「核对脱敏字段后生成」：扫描命中字段，展示可调整项与强制红线，取消勾选 ticket 后确认生成
+    crab.recorderRedactionPreview.mockResolvedValueOnce({
+      entryCount: 1,
+      toggleableCount: 2,
+      mandatoryCount: 2,
+      fields: [
+        {
+          key: 'ticket',
+          normalizedKey: 'ticket',
+          mandatory: false,
+          reason: '命中关键词 ticket',
+          hitCount: 3,
+          entryCount: 1,
+          nestedContainer: true,
+          locations: ['RESPONSE_BODY'],
+          samplePaths: ['POST /api/workorder/query'],
+        },
+        {
+          key: 'code',
+          normalizedKey: 'code',
+          mandatory: false,
+          reason: '精确敏感键名',
+          hitCount: 2,
+          entryCount: 1,
+          nestedContainer: false,
+          locations: ['QUERY', 'REQUEST_BODY'],
+          samplePaths: ['POST /api/workorder/query'],
+        },
+        {
+          key: 'Cookie',
+          normalizedKey: 'header:cookie',
+          mandatory: true,
+          reason: '认证/会话请求头',
+          hitCount: 1,
+          entryCount: 1,
+          nestedContainer: false,
+          locations: ['HEADER'],
+          samplePaths: ['POST /api/workorder/query'],
+        },
+        {
+          key: 'password',
+          normalizedKey: 'password',
+          mandatory: true,
+          reason: '强凭据红线',
+          hitCount: 1,
+          entryCount: 1,
+          nestedContainer: false,
+          locations: ['REQUEST_BODY'],
+          samplePaths: ['POST /api/workorder/query'],
+        },
+      ],
+    })
+    await wrapper.get('[data-test="review-redaction-btn"]').trigger('click')
+    await flushPromises()
+    expect(crab.recorderRedactionPreview).toHaveBeenCalledWith(['e-biz'])
+
+    const vm = wrapper.vm as unknown as {
+      redactionDialogOpen: boolean
+      dialogUnmaskKeys: string[]
+      toggleDialogField: (key: string, keepRedacted: boolean) => void
+      confirmRedactionAndCreate: () => Promise<void>
+      openDetail: (row: { id: string }) => Promise<void>
+      toggleDetailField: (key: string, keepRedacted: boolean) => Promise<void>
+      unmaskKeys: string[]
+    }
+    expect(vm.redactionDialogOpen).toBe(true)
+    expect(wrapper.get('[data-test="toggleable-redaction-list"]').text()).toContain('含嵌套对象')
+    expect(wrapper.get('[data-test="mandatory-redaction-list"]').text()).toContain('强制脱敏红线')
+    expect(wrapper.get('[data-test="mandatory-redaction-list"]').text()).toContain('password')
+
+    // 取消勾选 ticket（keepRedacted = false）
+    vm.toggleDialogField('ticket', false)
+    await flushPromises()
+    expect(vm.dialogUnmaskKeys).toEqual(['ticket'])
+    expect(wrapper.get('[data-test="dialog-unmask-summary"]').text()).toContain('本次快照将保留以下 1 个字段原文：ticket')
+
+    // 确认生成快照并展示已放行标签
+    crab.recorderCreateSnapshot.mockResolvedValueOnce({
+      id: 'cap_unmasked',
+      title: '放行工单快照',
+      createdAt: '2026-12-14T10:01:00Z',
+      source: 'har_import',
+      origins: ['https://oa.corp.local'],
+      cookieNames: ['SID'],
+      hasRedirects: false,
+      hasDownloads: false,
+      entryCount: 1,
+      unmaskedKeys: ['ticket'],
+      entries: [],
+    })
+    crab.recorderStatus.mockResolvedValueOnce(statusBase({
+      state: 'STOPPED',
+      sessionId: 'rec_redact',
+      businessEntries: 1,
+      totalEntries: 1,
+      snapshots: [
+        {
+          id: 'cap_unmasked',
+          title: '放行工单快照',
+          createdAt: '2026-12-14T10:01:00Z',
+          source: 'har_import',
+          origins: ['https://oa.corp.local'],
+          cookieNames: ['SID'],
+          hasRedirects: false,
+          hasDownloads: false,
+          entryCount: 1,
+          unmaskedKeys: ['ticket'],
+        },
+      ],
+    }))
+    await vm.confirmRedactionAndCreate()
+    await flushPromises()
+    expect(crab.recorderCreateSnapshot).toHaveBeenLastCalledWith(expect.objectContaining({
+      entryIds: ['e-biz'],
+      unmaskKeys: ['ticket'],
+    }))
+    expect(vm.redactionDialogOpen).toBe(false)
+    expect(wrapper.get('[data-test="snapshot-unmasked"]').text()).toContain('ticket')
+
+    // 3. 单条详情抽屉里取消勾选 code 时立即带 unmaskKeys 重拉详情并同步到待放行条，可一键恢复
+    crab.recorderEntry
+      .mockResolvedValueOnce({
+        ...detailOf('e-biz'),
+        redactionFields: [
+          {
+            key: 'code',
+            normalizedKey: 'code',
+            mandatory: false,
+            reason: '精确敏感键名',
+            hitCount: 1,
+            entryCount: 1,
+            nestedContainer: false,
+            locations: ['QUERY'],
+            samplePaths: ['POST /api/workorder/query'],
+          },
+        ],
+        unmaskedKeys: [],
+      })
+      .mockResolvedValueOnce({
+        ...detailOf('e-biz'),
+        url: 'https://oa.corp.local/api/workorder/query?code=DEPT01',
+        redactionFields: [
+          {
+            key: 'code',
+            normalizedKey: 'code',
+            mandatory: false,
+            reason: '精确敏感键名',
+            hitCount: 1,
+            entryCount: 1,
+            nestedContainer: false,
+            locations: ['QUERY'],
+            samplePaths: ['POST /api/workorder/query'],
+          },
+        ],
+        unmaskedKeys: ['code'],
+      })
+      .mockResolvedValueOnce({
+        ...detailOf('e-biz'),
+        url: 'https://oa.corp.local/api/workorder/query?code=***',
+        redactionFields: [],
+        unmaskedKeys: [],
+      })
+    await vm.openDetail({ id: 'e-biz' })
+    await flushPromises()
+    await vm.toggleDetailField('code', false)
+    await flushPromises()
+    expect(crab.recorderEntry).toHaveBeenNthCalledWith(2, 'e-biz', ['code'])
+    expect(vm.unmaskKeys).toEqual(['code'])
+    expect(wrapper.get('[data-test="active-unmask-bar"]').text()).toContain('code')
+
+    await wrapper.get('[data-test="reset-unmask-keys"]').trigger('click')
+    await flushPromises()
+    expect(vm.unmaskKeys).toEqual([])
+    expect(wrapper.find('[data-test="active-unmask-bar"]').exists()).toBe(false)
     wrapper.unmount()
   })
 })

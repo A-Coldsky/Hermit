@@ -73,6 +73,8 @@ export const configAuditLabels: Record<string, { text: string; tone: 'success' |
   LOCAL_CONCH_AUTO_APPROVED: { text: '自动确认覆盖', tone: 'warning' },
   LOCAL_CONCH_REPLACE_PENDING: { text: '等待确认覆盖', tone: 'warning' },
   LOCAL_CONCH_RESTORED: { text: '回退本地规则包', tone: 'info' },
+  LOCAL_CONCH_TRASH_RESTORED: { text: '从回收站恢复本地包', tone: 'success' },
+  LOCAL_CONCH_TRASH_PURGED: { text: '彻底清理本地回收站', tone: 'danger' },
   REEF_CONCH_DISABLED: { text: 'Reef 已停用', tone: 'warning' },
   REEF_CONCH_ENABLED: { text: 'Reef 重新启用', tone: 'success' },
   CONCH_UPDATED: { text: '更新规则包', tone: 'success' },

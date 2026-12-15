@@ -5,7 +5,9 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -34,6 +36,9 @@ public final class CaptureRedactor {
     public static final int DEFAULT_SNAPSHOT_BODY_CHARS = 512 * 1024;
     public static final int MIN_SNAPSHOT_BODY_CHARS = 8 * 1024;
     public static final int MAX_SNAPSHOT_BODY_CHARS = 512 * 1024;
+    public static final int MAX_UNMASK_KEYS = 200;
+    public static final int MAX_UNMASK_KEY_LENGTH = 128;
+    private static final int MAX_SAMPLE_PATHS = 3;
 
     private static final Set<String> STATIC_RESOURCE_TYPES = Set.of(
             "image", "stylesheet", "font", "media", "manifest", "script",
@@ -51,6 +56,14 @@ public final class CaptureRedactor {
             "session", "jwt", "ticket", "csrf", "xsrf", "credential", "private_key",
             "privatekey", "access_token", "refresh_token", "id_token", "bearer", "authcode",
             "verifycode", "smscode", "captcha");
+
+    /** 即使控制台用户手动取消勾选也绝不允许放行的强凭据子串（硬红线）。 */
+    private static final List<String> MANDATORY_KEY_PARTS = List.of(
+            "password", "passwd", "pwd", "passcode",
+            "apikey", "api_key", "api-key",
+            "cookie", "authorization", "set-cookie",
+            "jwt", "credential", "private_key", "privatekey",
+            "access_token", "refresh_token", "id_token", "bearer");
 
     private static final Set<String> SENSITIVE_EXACT_KEYS = Set.of(
             "code", "lt", "execution", "samlresponse", "samlrequest", "st", "tgc");
@@ -323,12 +336,82 @@ public final class CaptureRedactor {
             Collection<String> extraSecrets,
             int maxBodyChars
     ) {
+        return redactEntry(raw, newIndex, extraSecrets, Set.of(), maxBodyChars);
+    }
+
+    public static RecordedEntry redactEntry(
+            RecordedEntry raw,
+            int newIndex,
+            Collection<String> extraSecrets,
+            Collection<String> unmaskKeys,
+            int maxBodyChars
+    ) {
+        Set<String> allowedUnmask = sanitizeUnmaskKeys(unmaskKeys);
+        return redactEntryInternal(raw, newIndex, extraSecrets, allowedUnmask, maxBodyChars, null);
+    }
+
+    public static RedactionResult redactEntryWithReport(
+            RecordedEntry raw,
+            int newIndex,
+            Collection<String> extraSecrets,
+            Collection<String> unmaskKeys,
+            int maxBodyChars
+    ) {
+        Set<String> allowedUnmask = sanitizeUnmaskKeys(unmaskKeys);
+        HitCollector collector = new HitCollector();
+        RecordedEntry entry = redactEntryInternal(raw, newIndex, extraSecrets, allowedUnmask, maxBodyChars, collector);
+        List<RedactionField> fields = collector.toFields();
+        ArrayList<String> applied = new ArrayList<>();
+        for (RedactionField field : fields) {
+            if (!field.mandatory() && allowedUnmask.contains(field.normalizedKey())) {
+                applied.add(field.normalizedKey());
+            }
+        }
+        return new RedactionResult(entry, fields, List.copyOf(applied));
+    }
+
+    /** 扫描一批原始录制记录，汇总实际命中脱敏规则的字段清单（区分可调整项与强制脱敏红线）。 */
+    public static RedactionPreview inspectEntries(Collection<RecordedEntry> rawEntries) {
+        if (rawEntries == null || rawEntries.isEmpty()) {
+            return new RedactionPreview(0, 0, 0, List.of());
+        }
+        HitCollector collector = new HitCollector();
+        int idx = 0;
+        for (RecordedEntry raw : rawEntries) {
+            idx++;
+            redactEntryInternal(raw, idx, Set.of(), Set.of(), DEFAULT_SNAPSHOT_BODY_CHARS, collector);
+        }
+        List<RedactionField> fields = collector.toFields();
+        int toggleable = 0;
+        int mandatory = 0;
+        for (RedactionField field : fields) {
+            if (field.mandatory()) {
+                mandatory++;
+            } else {
+                toggleable++;
+            }
+        }
+        return new RedactionPreview(idx, toggleable, mandatory, fields);
+    }
+
+    private static RecordedEntry redactEntryInternal(
+            RecordedEntry raw,
+            int newIndex,
+            Collection<String> extraSecrets,
+            Set<String> unmaskKeys,
+            int maxBodyChars,
+            HitCollector hits
+    ) {
         Set<String> secrets = cleanSecrets(extraSecrets);
         Redactor secretRedactor = Redactor.of(secrets);
+        String entryId = raw.id();
+        String samplePath = formatSamplePath(raw.method(), raw.path());
 
-        String redactedUrl = redactUrl(raw.url(), secretRedactor);
-        String redactedPath = redactPath(raw.path(), secretRedactor);
-        String redactedRedirect = raw.redirectTo() == null ? null : redactUrl(raw.redirectTo(), secretRedactor);
+        String redactedUrl = redactUrl(raw.url(), secretRedactor, unmaskKeys, hits, entryId, samplePath, false);
+        String redactedPath = redactPath(raw.path(), secretRedactor, null, null, null);
+        String redactedRedirect = raw.redirectTo() == null
+                ? null
+                : redactUrl(raw.redirectTo(), secretRedactor, Set.of(), null, null, null, true);
 
         ArrayList<RecordedEntry.HeaderPair> reqHeaders = new ArrayList<>(raw.requestHeaders().size());
         String reqContentType = "";
@@ -336,20 +419,20 @@ public final class CaptureRedactor {
             if ("content-type".equalsIgnoreCase(header.name())) {
                 reqContentType = header.value();
             }
-            reqHeaders.add(redactHeader(header, secretRedactor));
+            reqHeaders.add(redactHeader(header, secretRedactor, hits, entryId, samplePath));
         }
 
         ArrayList<RecordedEntry.HeaderPair> respHeaders = new ArrayList<>(raw.responseHeaders().size());
         for (RecordedEntry.HeaderPair header : raw.responseHeaders()) {
-            respHeaders.add(redactHeader(header, secretRedactor));
+            respHeaders.add(redactHeader(header, secretRedactor, hits, entryId, samplePath));
         }
 
         TruncatedText reqBody = redactBody(raw.requestBody(), reqContentType, false,
-                raw.requestBodyTruncated(), secretRedactor, maxBodyChars);
+                raw.requestBodyTruncated(), secretRedactor, unmaskKeys, maxBodyChars, hits, entryId, samplePath);
         TruncatedText respBody = raw.binary()
                 ? new TruncatedText(null, false)
                 : redactBody(raw.responseBody(), raw.mimeType(), true,
-                        raw.responseBodyTruncated(), secretRedactor, maxBodyChars);
+                        raw.responseBodyTruncated(), secretRedactor, unmaskKeys, maxBodyChars, hits, entryId, samplePath);
 
         String redactedDisposition = raw.contentDisposition() == null
                 ? null
@@ -385,6 +468,15 @@ public final class CaptureRedactor {
                 raw.responseBodyTruncated() || respBody.truncated());
     }
 
+    private static String formatSamplePath(String method, String path) {
+        String safePath = redactPath(path == null ? "/" : path, EMPTY_SECRET_REDACTOR, null, null, null);
+        if (safePath.length() > 80) {
+            safePath = safePath.substring(0, 77) + "...";
+        }
+        String m = (method == null || method.isBlank()) ? "GET" : method.toUpperCase(Locale.ROOT);
+        return m + " " + safePath;
+    }
+
     private static final Redactor EMPTY_SECRET_REDACTOR = Redactor.of(Set.of());
 
     public static String redactUrlPreview(String url) {
@@ -396,6 +488,18 @@ public final class CaptureRedactor {
     }
 
     public static String redactUrl(String url, Redactor secretRedactor) {
+        return redactUrl(url, secretRedactor, Set.of(), null, null, null, false);
+    }
+
+    private static String redactUrl(
+            String url,
+            Redactor secretRedactor,
+            Set<String> unmaskKeys,
+            HitCollector hits,
+            String entryId,
+            String samplePath,
+            boolean forceMandatory
+    ) {
         if (url == null || url.isEmpty()) {
             return url;
         }
@@ -414,39 +518,85 @@ public final class CaptureRedactor {
             query = withoutFragment.substring(q + 1);
         }
         StringBuilder out = new StringBuilder();
-        out.append(redactPath(basePart, secretRedactor));
+        out.append(redactPath(basePart, secretRedactor, hits, entryId, samplePath));
         if (query != null) {
-            out.append('?').append(redactFormLike(query, secretRedactor));
+            out.append('?').append(redactFormLike(
+                    query, false, secretRedactor, forceMandatory ? Set.of() : unmaskKeys,
+                    hits, entryId, samplePath, forceMandatory ? "HEADER" : "QUERY", forceMandatory));
         }
         if (fragment != null) {
-            out.append('#').append(redactFormLike(fragment, secretRedactor));
+            out.append('#').append(redactFormLike(
+                    fragment, false, secretRedactor, forceMandatory ? Set.of() : unmaskKeys,
+                    hits, entryId, samplePath, forceMandatory ? "HEADER" : "FRAGMENT", forceMandatory));
         }
         return out.toString();
     }
 
     private static String redactPath(String path, Redactor secretRedactor) {
+        return redactPath(path, secretRedactor, null, null, null);
+    }
+
+    private static String redactPath(
+            String path,
+            Redactor secretRedactor,
+            HitCollector hits,
+            String entryId,
+            String samplePath
+    ) {
         if (path == null || path.isEmpty()) {
             return path;
         }
-        String masked = PATH_SESSION_PARAM.matcher(path).replaceAll("$1" + MASK);
-        return secretRedactor.redact(masked);
+        Matcher matcher = PATH_SESSION_PARAM.matcher(path);
+        StringBuffer sb = new StringBuffer(path.length());
+        while (matcher.find()) {
+            if (hits != null) {
+                String paramPrefix = matcher.group(1);
+                String keyName = paramPrefix.endsWith("=")
+                        ? paramPrefix.substring(0, paramPrefix.length() - 1)
+                        : paramPrefix;
+                hits.record(keyName, keyName.toLowerCase(Locale.ROOT), true, "路径会话参数",
+                        "URL_PATH", false, entryId, samplePath);
+            }
+            matcher.appendReplacement(sb, Matcher.quoteReplacement(matcher.group(1) + MASK));
+        }
+        matcher.appendTail(sb);
+        return secretRedactor.redact(sb.toString());
     }
 
     private static RecordedEntry.HeaderPair redactHeader(RecordedEntry.HeaderPair header, Redactor secretRedactor) {
+        return redactHeader(header, secretRedactor, null, null, null);
+    }
+
+    private static RecordedEntry.HeaderPair redactHeader(
+            RecordedEntry.HeaderPair header,
+            Redactor secretRedactor,
+            HitCollector hits,
+            String entryId,
+            String samplePath
+    ) {
         String name = header.name();
         String lower = name.toLowerCase(Locale.ROOT);
         String value = header.value();
         if ("cookie".equals(lower)) {
+            if (hits != null && value != null && !value.isBlank()) {
+                hits.record("Cookie", "header:cookie", true, "认证/会话请求头", "HEADER", false, entryId, samplePath);
+            }
             return new RecordedEntry.HeaderPair(name, redactCookieHeader(value));
         }
         if ("set-cookie".equals(lower)) {
+            if (hits != null && value != null && !value.isBlank()) {
+                hits.record("Set-Cookie", "header:set-cookie", true, "认证/会话响应头", "HEADER", false, entryId, samplePath);
+            }
             return new RecordedEntry.HeaderPair(name, redactSetCookieHeader(value, secretRedactor));
         }
         if ("authorization".equals(lower) || "proxy-authorization".equals(lower)) {
+            if (hits != null && value != null && !value.isBlank()) {
+                hits.record(name, "header:" + lower, true, "认证请求头", "HEADER", false, entryId, samplePath);
+            }
             return new RecordedEntry.HeaderPair(name, redactAuthorization(value));
         }
         if (URL_HEADERS.contains(lower)) {
-            return new RecordedEntry.HeaderPair(name, redactUrl(value, secretRedactor));
+            return new RecordedEntry.HeaderPair(name, redactUrl(value, secretRedactor, Set.of(), null, null, null, true));
         }
         if ("link".equals(lower)) {
             return new RecordedEntry.HeaderPair(name, redactEmbeddedUrls(LINK_TARGET, value, secretRedactor));
@@ -455,6 +605,9 @@ public final class CaptureRedactor {
             return new RecordedEntry.HeaderPair(name, redactRefreshValue(value, secretRedactor));
         }
         if (isSensitiveHeader(lower)) {
+            if (hits != null && value != null && !value.isEmpty()) {
+                hits.record(name, "header:" + lower, true, "敏感请求/响应头", "HEADER", false, entryId, samplePath);
+            }
             return new RecordedEntry.HeaderPair(name, value.isEmpty() ? "" : MASK);
         }
         return new RecordedEntry.HeaderPair(name, secretRedactor.redact(value));
@@ -625,31 +778,37 @@ public final class CaptureRedactor {
             boolean isResponse,
             boolean alreadyTruncated,
             Redactor secretRedactor,
-            int maxBodyChars
+            Set<String> unmaskKeys,
+            int maxBodyChars,
+            HitCollector hits,
+            String entryId,
+            String samplePath
     ) {
         if (body == null) {
             return new TruncatedText(null, false);
         }
+        String location = isResponse ? "RESPONSE_BODY" : "REQUEST_BODY";
         String mime = baseMime(contentType);
         String redacted;
         if ("application/json".equals(mime) || mime.endsWith("+json") || looksLikeJson(body)
                 || (alreadyTruncated && looksLikeJsonStart(body))) {
-            redacted = redactJsonOrFallback(body, isResponse, secretRedactor);
+            redacted = redactJsonOrFallback(body, isResponse, secretRedactor, unmaskKeys, hits, entryId, samplePath, location);
         } else if ("application/x-www-form-urlencoded".equals(mime)) {
-            redacted = redactFormLike(body, isResponse, secretRedactor);
+            redacted = redactFormLike(body, isResponse, secretRedactor, unmaskKeys, hits, entryId, samplePath, location, false);
         } else if (!isResponse && mime.startsWith("multipart/")) {
-            redacted = redactMultipart(body, contentType, secretRedactor);
+            redacted = redactMultipart(body, contentType, secretRedactor, unmaskKeys, hits, entryId, samplePath);
         } else if ("text/html".equals(mime) || "application/xhtml+xml".equals(mime)) {
-            redacted = redactHtml(body, secretRedactor);
+            redacted = redactHtml(body, secretRedactor, unmaskKeys, hits, entryId, samplePath);
         } else if ("application/xml".equals(mime) || "text/xml".equals(mime) || mime.endsWith("+xml")) {
-            redacted = redactXml(body, secretRedactor);
+            redacted = redactXml(body, secretRedactor, unmaskKeys, hits, entryId, samplePath);
         } else if ("application/javascript".equals(mime) || "text/javascript".equals(mime)
                 || "application/x-javascript".equals(mime)) {
-            redacted = secretRedactor.redact(redactJsonLikeText(body, isResponse));
+            redacted = secretRedactor.redact(redactJsonLikeText(
+                    body, isResponse, unmaskKeys, hits, entryId, samplePath, location));
         } else {
-            String temp = redactXml(body, secretRedactor);
+            String temp = redactXml(body, secretRedactor, unmaskKeys, hits, entryId, samplePath);
             if (looksLikeForm(temp)) {
-                temp = redactFormLike(temp, isResponse, secretRedactor);
+                temp = redactFormLike(temp, isResponse, secretRedactor, unmaskKeys, hits, entryId, samplePath, location, false);
             }
             redacted = secretRedactor.redact(temp);
         }
@@ -659,15 +818,24 @@ public final class CaptureRedactor {
         return new TruncatedText(redacted, false);
     }
 
-    private static String redactJsonOrFallback(String body, boolean isResponse, Redactor secretRedactor) {
+    private static String redactJsonOrFallback(
+            String body,
+            boolean isResponse,
+            Redactor secretRedactor,
+            Set<String> unmaskKeys,
+            HitCollector hits,
+            String entryId,
+            String samplePath,
+            String location
+    ) {
         Matcher xssi = XSSI_PREFIX.matcher(body);
         String prefix = xssi.find() ? body.substring(0, xssi.end()) : "";
         try {
             JsonNode tree = ApiJson.tree(body.substring(prefix.length()));
-            JsonNode clean = redactJsonNode(tree, isResponse, false, secretRedactor);
+            JsonNode clean = redactJsonNode(tree, isResponse, false, secretRedactor, unmaskKeys, hits, entryId, samplePath, location);
             return prefix + ApiJson.write(clean);
         } catch (RuntimeException ex) {
-            return secretRedactor.redact(redactJsonLikeText(body, isResponse));
+            return secretRedactor.redact(redactJsonLikeText(body, isResponse, unmaskKeys, hits, entryId, samplePath, location));
         }
     }
 
@@ -677,9 +845,22 @@ public final class CaptureRedactor {
      * numbers and brackets; everything else is copied as-is.
      */
     static String redactJsonLikeText(String text, boolean isResponse) {
+        return redactJsonLikeText(text, isResponse, Set.of(), null, null, null, null);
+    }
+
+    private static String redactJsonLikeText(
+            String text,
+            boolean isResponse,
+            Set<String> unmaskKeys,
+            HitCollector hits,
+            String entryId,
+            String samplePath,
+            String location
+    ) {
         StringBuilder out = new StringBuilder(text.length());
         ArrayList<Boolean> sensitiveScopes = new ArrayList<>();
-        boolean pendingSensitive = false;
+        boolean pendingMask = false;
+        String pendingMatchedKey = null;
         char prevNonSpace = '{';
         int n = text.length();
         int i = 0;
@@ -718,10 +899,15 @@ public final class CaptureRedactor {
                 if (isKey) {
                     String key = text.substring(i + 1, Math.min(end, n));
                     boolean responseStatusCode = isResponse && "code".equalsIgnoreCase(key);
-                    pendingSensitive = !responseStatusCode && isSensitiveKey(key);
+                    boolean matched = !responseStatusCode && isSensitiveKey(key);
+                    pendingMatchedKey = matched ? key : null;
+                    pendingMask = matched && shouldMaskKey(key, unmaskKeys);
                     out.append(text, i, after);
                 } else {
-                    if (pendingSensitive || inSensitive) {
+                    if (pendingMatchedKey != null && hits != null) {
+                        recordKeyHit(hits, pendingMatchedKey, location, false, entryId, samplePath);
+                    }
+                    if (pendingMask || inSensitive) {
                         out.append(quote).append(MASK);
                         if (closed) {
                             out.append(quote);
@@ -729,7 +915,8 @@ public final class CaptureRedactor {
                     } else {
                         out.append(text, i, after);
                     }
-                    pendingSensitive = false;
+                    pendingMask = false;
+                    pendingMatchedKey = null;
                 }
                 prevNonSpace = quote;
                 i = after;
@@ -748,16 +935,23 @@ public final class CaptureRedactor {
                         && !(look + 1 < n && text.charAt(look + 1) == ':')) {
                     String key = text.substring(i, end);
                     boolean responseStatusCode = isResponse && "code".equalsIgnoreCase(key);
-                    pendingSensitive = !responseStatusCode && isSensitiveKey(key);
+                    boolean matched = !responseStatusCode && isSensitiveKey(key);
+                    pendingMatchedKey = matched ? key : null;
+                    pendingMask = matched && shouldMaskKey(key, unmaskKeys);
                 } else {
-                    pendingSensitive = false;
+                    pendingMask = false;
+                    pendingMatchedKey = null;
                 }
                 out.append(text, i, end);
                 prevNonSpace = text.charAt(end - 1);
                 i = end;
             } else if (c == '{' || c == '[') {
-                sensitiveScopes.add(inSensitive || pendingSensitive);
-                pendingSensitive = false;
+                if (pendingMatchedKey != null && hits != null) {
+                    recordKeyHit(hits, pendingMatchedKey, location, true, entryId, samplePath);
+                }
+                sensitiveScopes.add(inSensitive || pendingMask);
+                pendingMask = false;
+                pendingMatchedKey = null;
                 out.append(c);
                 prevNonSpace = c;
                 i++;
@@ -765,22 +959,33 @@ public final class CaptureRedactor {
                 if (!sensitiveScopes.isEmpty()) {
                     sensitiveScopes.remove(sensitiveScopes.size() - 1);
                 }
-                pendingSensitive = false;
+                pendingMask = false;
+                pendingMatchedKey = null;
                 out.append(c);
                 prevNonSpace = c;
                 i++;
-            } else if ((c == '-' || (c >= '0' && c <= '9')) && (pendingSensitive || inSensitive)) {
+            } else if (c == '-' || (c >= '0' && c <= '9')) {
                 int end = i + 1;
                 while (end < n && "0123456789.eE+-".indexOf(text.charAt(end)) >= 0) {
                     end++;
                 }
-                out.append('"').append(MASK).append('"');
-                pendingSensitive = false;
-                prevNonSpace = '"';
+                if (pendingMatchedKey != null && hits != null) {
+                    recordKeyHit(hits, pendingMatchedKey, location, false, entryId, samplePath);
+                }
+                if (pendingMask || inSensitive) {
+                    out.append('"').append(MASK).append('"');
+                    prevNonSpace = '"';
+                } else {
+                    out.append(text, i, end);
+                    prevNonSpace = text.charAt(end - 1);
+                }
+                pendingMask = false;
+                pendingMatchedKey = null;
                 i = end;
             } else {
                 if (c != ':' && !Character.isWhitespace(c)) {
-                    pendingSensitive = false;
+                    pendingMask = false;
+                    pendingMatchedKey = null;
                 }
                 if (!Character.isWhitespace(c)) {
                     prevNonSpace = c;
@@ -796,7 +1001,12 @@ public final class CaptureRedactor {
             JsonNode node,
             boolean isResponse,
             boolean underSensitive,
-            Redactor secretRedactor
+            Redactor secretRedactor,
+            Set<String> unmaskKeys,
+            HitCollector hits,
+            String entryId,
+            String samplePath,
+            String location
     ) {
         if (node == null || node.isNull()) {
             return node;
@@ -812,11 +1022,17 @@ public final class CaptureRedactor {
                 String key = entry.getKey();
                 JsonNode value = entry.getValue();
                 boolean responseStatusCode = isResponse && "code".equalsIgnoreCase(key);
-                boolean sensitive = underSensitive || (!responseStatusCode && isSensitiveKey(key));
+                boolean matchedSensitive = !responseStatusCode && isSensitiveKey(key);
+                if (matchedSensitive && hits != null && hasMaskableJsonValue(value)) {
+                    recordKeyHit(hits, key, location, value.isContainerNode(), entryId, samplePath);
+                }
+                boolean maskField = matchedSensitive && shouldMaskKey(key, unmaskKeys);
+                boolean sensitive = underSensitive || maskField;
                 if (sensitive && !value.isNull() && !value.isContainerNode() && !value.isBoolean()) {
                     copy.set(key, TextNode.valueOf(MASK));
                 } else {
-                    copy.set(key, redactJsonNode(value, isResponse, sensitive, secretRedactor));
+                    copy.set(key, redactJsonNode(
+                            value, isResponse, sensitive, secretRedactor, unmaskKeys, hits, entryId, samplePath, location));
                 }
             }
             return copy;
@@ -824,7 +1040,8 @@ public final class CaptureRedactor {
         if (node.isArray()) {
             ArrayNode copy = ((ArrayNode) node).arrayNode();
             for (JsonNode item : node) {
-                copy.add(redactJsonNode(item, isResponse, underSensitive, secretRedactor));
+                copy.add(redactJsonNode(
+                        item, isResponse, underSensitive, secretRedactor, unmaskKeys, hits, entryId, samplePath, location));
             }
             return copy;
         }
@@ -834,11 +1051,48 @@ public final class CaptureRedactor {
         return node;
     }
 
-    private static String redactFormLike(String raw, Redactor secretRedactor) {
-        return redactFormLike(raw, false, secretRedactor);
+    private static boolean hasMaskableJsonValue(JsonNode value) {
+        if (value == null || value.isNull() || value.isBoolean()) {
+            return false;
+        }
+        if (value.isTextual() || value.isNumber()) {
+            return true;
+        }
+        if (value.isObject()) {
+            Iterator<JsonNode> it = value.elements();
+            while (it.hasNext()) {
+                if (hasMaskableJsonValue(it.next())) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (value.isArray()) {
+            for (JsonNode item : value) {
+                if (hasMaskableJsonValue(item)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return true;
     }
 
-    private static String redactFormLike(String raw, boolean isResponse, Redactor secretRedactor) {
+    private static String redactFormLike(String raw, Redactor secretRedactor) {
+        return redactFormLike(raw, false, secretRedactor, Set.of(), null, null, null, null, false);
+    }
+
+    private static String redactFormLike(
+            String raw,
+            boolean isResponse,
+            Redactor secretRedactor,
+            Set<String> unmaskKeys,
+            HitCollector hits,
+            String entryId,
+            String samplePath,
+            String location,
+            boolean forceMandatory
+    ) {
         if (raw == null || raw.isEmpty()) {
             return raw;
         }
@@ -859,7 +1113,20 @@ public final class CaptureRedactor {
             String decodedKey = safeUrlDecode(rawKey);
             boolean responseStatusCode = isResponse && "code".equalsIgnoreCase(decodedKey.trim());
             if (!responseStatusCode && isSensitiveKey(decodedKey) && !rawValue.isEmpty()) {
-                out.append(rawKey).append('=').append(MASK);
+                if (hits != null) {
+                    if (forceMandatory) {
+                        String trimmed = decodedKey.trim();
+                        hits.record(trimmed, "header:" + trimmed.toLowerCase(Locale.ROOT), true,
+                                "重定向/引用头参数", location, false, entryId, samplePath);
+                    } else {
+                        recordKeyHit(hits, decodedKey.trim(), location, false, entryId, samplePath);
+                    }
+                }
+                if (forceMandatory || shouldMaskKey(decodedKey, unmaskKeys)) {
+                    out.append(rawKey).append('=').append(MASK);
+                } else {
+                    out.append(rawKey).append('=').append(secretRedactor.redact(rawValue));
+                }
             } else {
                 out.append(rawKey).append('=').append(secretRedactor.redact(rawValue));
             }
@@ -867,7 +1134,15 @@ public final class CaptureRedactor {
         return out.toString();
     }
 
-    private static String redactMultipart(String body, String contentType, Redactor secretRedactor) {
+    private static String redactMultipart(
+            String body,
+            String contentType,
+            Redactor secretRedactor,
+            Set<String> unmaskKeys,
+            HitCollector hits,
+            String entryId,
+            String samplePath
+    ) {
         String boundary = extractBoundary(contentType);
         if (boundary == null || boundary.isEmpty()) {
             return secretRedactor.redact(body);
@@ -909,7 +1184,14 @@ public final class CaptureRedactor {
             if (hasFilename) {
                 out.append("[BINARY FILE CONTENT OMITTED, ").append(content.length()).append(" chars]");
             } else if (fieldName != null && isSensitiveKey(fieldName) && !content.isEmpty()) {
-                out.append(MASK);
+                if (hits != null) {
+                    recordKeyHit(hits, fieldName.trim(), "REQUEST_BODY", false, entryId, samplePath);
+                }
+                if (shouldMaskKey(fieldName, unmaskKeys)) {
+                    out.append(MASK);
+                } else {
+                    out.append(secretRedactor.redact(content));
+                }
             } else {
                 out.append(secretRedactor.redact(content));
             }
@@ -918,18 +1200,41 @@ public final class CaptureRedactor {
         return out.toString();
     }
 
-    private static String redactHtml(String body, Redactor secretRedactor) {
+    private static String redactHtml(
+            String body,
+            Redactor secretRedactor,
+            Set<String> unmaskKeys,
+            HitCollector hits,
+            String entryId,
+            String samplePath
+    ) {
         Matcher m = HTML_SENSITIVE_INPUT.matcher(body);
         StringBuilder out = new StringBuilder(body.length());
         while (m.find()) {
             String attrs = m.group(1);
             String name = firstGroup(HTML_ATTR_NAME, attrs);
             String type = firstGroup(HTML_ATTR_TYPE, attrs);
-            boolean maskInput = (type != null && "password".equalsIgnoreCase(type))
-                    || (name != null && isSensitiveKey(name));
-            if (maskInput) {
+            boolean isPasswordInput = type != null && "password".equalsIgnoreCase(type);
+            boolean sensitiveName = name != null && isSensitiveKey(name);
+            boolean hasValueAttr = HTML_ATTR_VALUE.matcher(attrs).find();
+            if (isPasswordInput) {
+                if (hits != null && hasValueAttr) {
+                    String displayKey = (name != null && !name.isBlank()) ? name.trim() : "input[type=password]";
+                    hits.record(displayKey, "html:password:" + displayKey.toLowerCase(Locale.ROOT),
+                            true, "密码输入框（红线）", "HTML", false, entryId, samplePath);
+                }
                 String maskedAttrs = HTML_ATTR_VALUE.matcher(attrs).replaceAll("$1\"" + MASK + "\"");
                 m.appendReplacement(out, Matcher.quoteReplacement("<input" + maskedAttrs + ">"));
+            } else if (sensitiveName) {
+                if (hits != null && hasValueAttr) {
+                    recordKeyHit(hits, name.trim(), "HTML", false, entryId, samplePath);
+                }
+                if (shouldMaskKey(name, unmaskKeys)) {
+                    String maskedAttrs = HTML_ATTR_VALUE.matcher(attrs).replaceAll("$1\"" + MASK + "\"");
+                    m.appendReplacement(out, Matcher.quoteReplacement("<input" + maskedAttrs + ">"));
+                } else {
+                    m.appendReplacement(out, Matcher.quoteReplacement(m.group(0)));
+                }
             } else {
                 m.appendReplacement(out, Matcher.quoteReplacement(m.group(0)));
             }
@@ -942,9 +1247,19 @@ public final class CaptureRedactor {
             String name = firstGroup(HTML_ATTR_NAME, attrs);
             String property = firstGroup(HTML_ATTR_PROPERTY, attrs);
             String httpEquiv = firstGroup(HTML_ATTR_HTTP_EQUIV, attrs);
-            if ((name != null && isSensitiveKey(name)) || (property != null && isSensitiveKey(property))) {
-                String maskedAttrs = HTML_ATTR_CONTENT.matcher(attrs).replaceAll("$1\"" + MASK + "\"");
-                meta.appendReplacement(metaOut, Matcher.quoteReplacement("<meta" + maskedAttrs + ">"));
+            String matchedMetaKey = (name != null && isSensitiveKey(name))
+                    ? name.trim()
+                    : ((property != null && isSensitiveKey(property)) ? property.trim() : null);
+            if (matchedMetaKey != null) {
+                if (hits != null && HTML_ATTR_CONTENT.matcher(attrs).find()) {
+                    recordKeyHit(hits, matchedMetaKey, "HTML", false, entryId, samplePath);
+                }
+                if (shouldMaskKey(matchedMetaKey, unmaskKeys)) {
+                    String maskedAttrs = HTML_ATTR_CONTENT.matcher(attrs).replaceAll("$1\"" + MASK + "\"");
+                    meta.appendReplacement(metaOut, Matcher.quoteReplacement("<meta" + maskedAttrs + ">"));
+                } else {
+                    meta.appendReplacement(metaOut, Matcher.quoteReplacement(meta.group(0)));
+                }
             } else if ("refresh".equalsIgnoreCase(httpEquiv)) {
                 String maskedAttrs = redactMetaRefreshContent(attrs, secretRedactor);
                 meta.appendReplacement(metaOut, Matcher.quoteReplacement("<meta" + maskedAttrs + ">"));
@@ -978,9 +1293,143 @@ public final class CaptureRedactor {
         return out.toString();
     }
 
-    private static String redactXml(String body, Redactor secretRedactor) {
-        String masked = XML_SENSITIVE_TAG.matcher(body).replaceAll("<$1$2>" + MASK + "</$1>");
-        return secretRedactor.redact(masked);
+    private static String redactXml(
+            String body,
+            Redactor secretRedactor,
+            Set<String> unmaskKeys,
+            HitCollector hits,
+            String entryId,
+            String samplePath
+    ) {
+        Matcher m = XML_SENSITIVE_TAG.matcher(body);
+        StringBuilder out = new StringBuilder(body.length());
+        while (m.find()) {
+            String tagName = m.group(1);
+            String attrs = m.group(2);
+            String inner = m.group(3);
+            if (hits != null) {
+                recordKeyHit(hits, tagName, "XML", false, entryId, samplePath);
+            }
+            if (shouldMaskKey(tagName, unmaskKeys)) {
+                m.appendReplacement(out, Matcher.quoteReplacement("<" + tagName + attrs + ">" + MASK + "</" + tagName + ">"));
+            } else {
+                m.appendReplacement(out, Matcher.quoteReplacement("<" + tagName + attrs + ">" + inner + "</" + tagName + ">"));
+            }
+        }
+        m.appendTail(out);
+        return secretRedactor.redact(out.toString());
+    }
+
+    private static void recordKeyHit(
+            HitCollector hits,
+            String rawKey,
+            String location,
+            boolean nestedContainer,
+            String entryId,
+            String samplePath
+    ) {
+        if (hits == null || rawKey == null || rawKey.isBlank()) {
+            return;
+        }
+        String trimmed = rawKey.trim();
+        String normalized = trimmed.toLowerCase(Locale.ROOT);
+        boolean mandatory = isMandatoryKey(trimmed);
+        hits.record(trimmed, normalized, mandatory, reasonForKey(trimmed, mandatory),
+                location, nestedContainer, entryId, samplePath);
+    }
+
+    private static boolean shouldMaskKey(String key, Set<String> unmaskKeys) {
+        if (isMandatoryKey(key)) {
+            return true;
+        }
+        if (unmaskKeys == null || unmaskKeys.isEmpty() || key == null) {
+            return true;
+        }
+        return !unmaskKeys.contains(key.trim().toLowerCase(Locale.ROOT));
+    }
+
+    private static String reasonForKey(String key, boolean mandatory) {
+        if (mandatory) {
+            return "强凭据红线";
+        }
+        String lower = key == null ? "" : key.trim().toLowerCase(Locale.ROOT);
+        if (SENSITIVE_EXACT_KEYS.contains(lower)) {
+            return "精确敏感键名";
+        }
+        for (String part : SENSITIVE_KEY_PARTS) {
+            if (lower.contains(part)) {
+                return "命中关键词 " + part;
+            }
+        }
+        return "敏感字段规则";
+    }
+
+    public static boolean isMandatoryKey(String key) {
+        if (key == null || key.isBlank()) {
+            return false;
+        }
+        String lower = key.trim().toLowerCase(Locale.ROOT);
+        if (lower.startsWith("header:") || lower.startsWith("html:") || lower.startsWith(";")) {
+            return true;
+        }
+        for (String part : MANDATORY_KEY_PARTS) {
+            if (lower.contains(part)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 校验快照创建请求传入的 {@code unmaskKeys}：拒绝超限或试图放行强制脱敏红线的字段。 */
+    public static List<String> validateUnmaskKeys(Collection<String> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return List.of();
+        }
+        LinkedHashSet<String> normalized = new LinkedHashSet<>();
+        ArrayList<String> forbidden = new ArrayList<>();
+        for (String item : raw) {
+            if (item == null || item.isBlank()) {
+                continue;
+            }
+            String trimmed = item.trim();
+            if (trimmed.length() > MAX_UNMASK_KEY_LENGTH) {
+                throw new IllegalArgumentException("放行字段名过长（上限 " + MAX_UNMASK_KEY_LENGTH + " 字符）。");
+            }
+            if (isMandatoryKey(trimmed)) {
+                forbidden.add(trimmed);
+                continue;
+            }
+            normalized.add(trimmed.toLowerCase(Locale.ROOT));
+            if (normalized.size() > MAX_UNMASK_KEYS) {
+                throw new IllegalArgumentException("放行字段数量不能超过 " + MAX_UNMASK_KEYS + " 个。");
+            }
+        }
+        if (!forbidden.isEmpty()) {
+            throw new IllegalArgumentException("以下字段属于强制脱敏红线，不能放行：" + String.join("、", forbidden));
+        }
+        return List.copyOf(normalized);
+    }
+
+    /** 预览查询时的安全清理版本：静默丢弃空白、超长或属于强制脱敏红线的字段。 */
+    public static Set<String> sanitizeUnmaskKeys(Collection<String> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return Set.of();
+        }
+        LinkedHashSet<String> cleaned = new LinkedHashSet<>();
+        for (String item : raw) {
+            if (item == null || item.isBlank()) {
+                continue;
+            }
+            String trimmed = item.trim();
+            if (trimmed.length() > MAX_UNMASK_KEY_LENGTH || isMandatoryKey(trimmed)) {
+                continue;
+            }
+            cleaned.add(trimmed.toLowerCase(Locale.ROOT));
+            if (cleaned.size() >= MAX_UNMASK_KEYS) {
+                break;
+            }
+        }
+        return Set.copyOf(cleaned);
     }
 
     private static String extractBoundary(String contentType) {
@@ -1100,5 +1549,116 @@ public final class CaptureRedactor {
     }
 
     private record TruncatedText(String text, boolean truncated) {
+    }
+
+    public record RedactionField(
+            String key,
+            String normalizedKey,
+            boolean mandatory,
+            String reason,
+            int hitCount,
+            int entryCount,
+            boolean nestedContainer,
+            List<String> locations,
+            List<String> samplePaths
+    ) {
+    }
+
+    public record RedactionResult(
+            RecordedEntry entry,
+            List<RedactionField> fields,
+            List<String> appliedUnmaskKeys
+    ) {
+    }
+
+    public record RedactionPreview(
+            int entryCount,
+            int toggleableCount,
+            int mandatoryCount,
+            List<RedactionField> fields
+    ) {
+    }
+
+    private static final class HitCollector {
+        private final LinkedHashMap<String, HitAcc> byKey = new LinkedHashMap<>();
+
+        void record(
+                String displayKey,
+                String normalizedKey,
+                boolean mandatory,
+                String reason,
+                String location,
+                boolean nestedContainer,
+                String entryId,
+                String samplePath
+        ) {
+            if (normalizedKey == null || normalizedKey.isBlank()) {
+                return;
+            }
+            HitAcc acc = byKey.computeIfAbsent(
+                    normalizedKey,
+                    k -> new HitAcc(displayKey, normalizedKey, mandatory, reason));
+            acc.mandatory = acc.mandatory || mandatory;
+            if (acc.mandatory && !"认证/会话请求头".equals(acc.reason) && !"认证/会话响应头".equals(acc.reason)
+                    && !"认证请求头".equals(acc.reason) && !"敏感请求/响应头".equals(acc.reason)
+                    && !"路径会话参数".equals(acc.reason) && !"密码输入框（红线）".equals(acc.reason)) {
+                acc.reason = "强凭据红线";
+            }
+            acc.hitCount++;
+            if (nestedContainer) {
+                acc.nestedContainer = true;
+            }
+            if (location != null && !location.isBlank()) {
+                acc.locations.add(location);
+            }
+            if (entryId != null && !entryId.isBlank()) {
+                acc.entryIds.add(entryId);
+            }
+            if (samplePath != null && !samplePath.isBlank() && acc.samplePaths.size() < MAX_SAMPLE_PATHS) {
+                acc.samplePaths.add(samplePath);
+            }
+        }
+
+        List<RedactionField> toFields() {
+            ArrayList<HitAcc> list = new ArrayList<>(byKey.values());
+            list.sort(Comparator
+                    .comparing((HitAcc a) -> a.mandatory)
+                    .thenComparing(Comparator.comparingInt((HitAcc a) -> a.entryIds.size()).reversed())
+                    .thenComparing(Comparator.comparingInt((HitAcc a) -> a.hitCount).reversed())
+                    .thenComparing(a -> a.normalizedKey));
+            ArrayList<RedactionField> out = new ArrayList<>(list.size());
+            for (HitAcc acc : list) {
+                out.add(new RedactionField(
+                        acc.displayKey,
+                        acc.normalizedKey,
+                        acc.mandatory,
+                        acc.reason,
+                        acc.hitCount,
+                        acc.entryIds.size(),
+                        acc.nestedContainer,
+                        List.copyOf(acc.locations),
+                        List.copyOf(acc.samplePaths)));
+            }
+            return List.copyOf(out);
+        }
+    }
+
+    private static final class HitAcc {
+        final String displayKey;
+        final String normalizedKey;
+        boolean mandatory;
+        String reason;
+        int hitCount;
+        boolean nestedContainer;
+        final LinkedHashSet<String> locations = new LinkedHashSet<>();
+        final LinkedHashSet<String> entryIds = new LinkedHashSet<>();
+        final LinkedHashSet<String> samplePaths = new LinkedHashSet<>();
+
+        HitAcc(String displayKey, String normalizedKey, boolean mandatory, String reason) {
+            this.displayKey = displayKey;
+            this.normalizedKey = normalizedKey;
+            this.mandatory = mandatory;
+            this.reason = reason;
+        }
     }
 }

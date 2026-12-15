@@ -410,6 +410,99 @@ class CaptureRedactorTest {
                 .doesNotContain("ST-META").doesNotContain("JWT-META");
     }
 
+    @Test
+    void inspectsAndSelectivelyUnmasksNonMandatoryFieldsWhileEnforcingRedlines() {
+        RecordedEntry jsonEntry = new RecordedEntry(
+                "e-biz", 1, Instant.EPOCH, 12L, "POST",
+                "https://oa.example/api/workorder;jsessionid=RAW_JSID?code=DEPT01&st=OPEN",
+                "https://oa.example", "/api/workorder;jsessionid=RAW_JSID",
+                "XHR", false, 200, "OK", "application/json",
+                null, false, null, 200L, null,
+                CaptureRedactor.scrubWireHeaders(List.of(
+                        new RecordedEntry.HeaderPair("Cookie", "SID=LIVE_COOKIE"),
+                        new RecordedEntry.HeaderPair("Authorization", "Bearer LIVE_BEARER"),
+                        new RecordedEntry.HeaderPair("Content-Type", "application/json"))),
+                "{\"code\":\"REQ_CODE\",\"password\":\"REQ_PWD\",\"tokenExpired\":false}",
+                false,
+                List.of(),
+                "{\"code\":0,\"ticket\":{\"id\":1001,\"title\":\"出差报销单\",\"password\":\"INNER_PWD\"},"
+                        + "\"tickets\":[],\"emptyTicket\":null}",
+                false);
+        RecordedEntry xmlEntry = new RecordedEntry(
+                "e-xml", 2, Instant.EPOCH, 8L, "POST",
+                "https://oa.example/soap/order",
+                "https://oa.example", "/soap/order",
+                "XHR", false, 200, "OK", "application/xml",
+                null, false, null, 120L, null,
+                List.of(new RecordedEntry.HeaderPair("Content-Type", "application/xml")),
+                "<req><ticketNo>TK-2026</ticketNo><password>XML_PWD</password></req>",
+                false,
+                List.of(),
+                "<resp><ok>true</ok></resp>",
+                false);
+
+        CaptureRedactor.RedactionPreview preview = CaptureRedactor.inspectEntries(List.of(jsonEntry, xmlEntry));
+        assertThat(preview.entryCount()).isEqualTo(2);
+        assertThat(preview.toggleableCount()).isEqualTo(4); // code, st, ticket, ticketno
+        assertThat(preview.mandatoryCount()).isGreaterThanOrEqualTo(4); // Cookie, Authorization, ;jsessionid, password
+
+        CaptureRedactor.RedactionField ticketField = preview.fields().stream()
+                .filter(f -> "ticket".equals(f.normalizedKey()))
+                .findFirst()
+                .orElseThrow();
+        assertThat(ticketField.mandatory()).isFalse();
+        assertThat(ticketField.nestedContainer()).isTrue();
+        assertThat(ticketField.locations()).containsExactly("RESPONSE_BODY");
+        assertThat(ticketField.samplePaths()).containsExactly("POST /api/workorder;jsessionid=***");
+
+        // 布尔/空数组/null 字段不会误列进待核对清单
+        assertThat(preview.fields().stream().map(CaptureRedactor.RedactionField::normalizedKey))
+                .doesNotContain("tokenexpired", "tickets", "emptyticket");
+
+        // 强红线校验：尝试放行 password / access_token / header:cookie 均被拒绝
+        assertThat(CaptureRedactor.validateUnmaskKeys(List.of(" ticket ", "CODE", "ticket")))
+                .containsExactly("ticket", "code");
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> CaptureRedactor.validateUnmaskKeys(List.of("ticket", "password")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("强制脱敏红线")
+                .hasMessageContaining("password");
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> CaptureRedactor.validateUnmaskKeys(List.of("access_token")))
+                .isInstanceOf(IllegalArgumentException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> CaptureRedactor.validateUnmaskKeys(List.of("header:cookie")))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        // 放行 ticket + code（同时故意传入红线 password 与额外脱敏词 "出差报销单"）
+        CaptureRedactor.RedactionResult unmasked = CaptureRedactor.redactEntryWithReport(
+                jsonEntry, 1, Set.of("出差报销单"), List.of("ticket", "code", "password"), 4096);
+        assertThat(unmasked.appliedUnmaskKeys()).containsExactlyInAnyOrder("ticket", "code");
+        assertThat(unmasked.entry().url())
+                .contains("code=DEPT01")
+                .contains("st=***")
+                .contains(";jsessionid=***")
+                .doesNotContain("RAW_JSID");
+        assertThat(unmasked.entry().requestBody())
+                .contains("\"code\":\"REQ_CODE\"")
+                .contains("\"password\":\"***\"")
+                .doesNotContain("REQ_PWD");
+        JsonNode respJson = ApiJson.tree(unmasked.entry().responseBody());
+        assertThat(respJson.path("ticket").path("id").asInt()).isEqualTo(1001);
+        assertThat(respJson.path("ticket").path("title").asText()).isEqualTo("***"); // extraSecrets 仍生效
+        assertThat(respJson.path("ticket").path("password").asText()).isEqualTo("***"); // 嵌套红线仍脱敏
+        assertThat(header(unmasked.entry().requestHeaders(), "Cookie")).isEqualTo("SID=***");
+        assertThat(header(unmasked.entry().requestHeaders(), "Authorization")).isEqualTo("Bearer ***");
+
+        // XML 放行 ticketNo，但 password 仍强制脱敏
+        RecordedEntry unmaskedXml = CaptureRedactor.redactEntry(
+                xmlEntry, 2, Set.of(), List.of("ticketNo", "password"), 4096);
+        assertThat(unmaskedXml.requestBody())
+                .contains("<ticketNo>TK-2026</ticketNo>")
+                .contains("<password>***</password>")
+                .doesNotContain("XML_PWD");
+    }
+
     private static RecordedEntry entry(
             List<RecordedEntry.HeaderPair> requestHeaders,
             String requestBody,

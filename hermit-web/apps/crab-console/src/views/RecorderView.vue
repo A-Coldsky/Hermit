@@ -3,7 +3,9 @@ import {
   CopyDocument,
   Delete,
   Download,
+  Lock,
   Refresh,
+  Setting,
   Upload,
   VideoCamera,
   VideoPause,
@@ -22,6 +24,8 @@ import {
   type RecorderEntryDetail,
   type RecorderEntrySummary,
   type RecorderOriginCount,
+  type RecorderRedactionField,
+  type RecorderRedactionPreview,
   type RecorderSnapshotSummary,
   type RecorderStatus,
 } from '../api'
@@ -51,8 +55,64 @@ const recordingPreviewOpen = ref(false)
 const detailOpen = ref(false)
 const detailLoading = ref(false)
 const detail = ref<RecorderEntryDetail | null>(null)
+const detailRedactionOpen = ref(false)
 const harInput = ref<HTMLInputElement>()
 const showAdvanced = ref(false)
+
+const unmaskKeys = ref<string[]>([])
+const redactionDialogOpen = ref(false)
+const redactionLoading = ref(false)
+const redactionPreview = ref<RecorderRedactionPreview | null>(null)
+const dialogUnmaskKeys = ref<string[]>([])
+let redactionSeq = 0
+
+const supportsRedactionPreview = computed(() => typeof api.recorderRedactionPreview === 'function')
+const unmaskKeySet = computed(() => new Set(unmaskKeys.value))
+const dialogUnmaskSet = computed(() => new Set(dialogUnmaskKeys.value))
+const previewToggleableFields = computed<RecorderRedactionField[]>(() =>
+  (redactionPreview.value?.fields ?? []).filter((f) => !f.mandatory),
+)
+const previewMandatoryFields = computed<RecorderRedactionField[]>(() =>
+  (redactionPreview.value?.fields ?? []).filter((f) => f.mandatory),
+)
+const detailToggleableFields = computed<RecorderRedactionField[]>(() =>
+  (detail.value?.redactionFields ?? []).filter((f) => !f.mandatory),
+)
+const detailMandatoryFields = computed<RecorderRedactionField[]>(() =>
+  (detail.value?.redactionFields ?? []).filter((f) => f.mandatory),
+)
+
+function locationLabel(location: string): string {
+  switch (location) {
+    case 'HEADER':
+      return '请求/响应头'
+    case 'URL_PATH':
+      return 'URL 路径'
+    case 'QUERY':
+      return 'URL 参数'
+    case 'FRAGMENT':
+      return 'URL 锚点'
+    case 'REQUEST_BODY':
+      return '请求体'
+    case 'RESPONSE_BODY':
+      return '响应体'
+    case 'HTML':
+      return 'HTML'
+    case 'XML':
+      return 'XML'
+    default:
+      return location
+  }
+}
+
+function resetRedactionState() {
+  redactionSeq += 1
+  unmaskKeys.value = []
+  dialogUnmaskKeys.value = []
+  redactionPreview.value = null
+  redactionDialogOpen.value = false
+  redactionLoading.value = false
+}
 
 const MAX_ENTRIES_KEY = 'hermit.recorder.maxEntries'
 const MAX_ENTRIES_OPTIONS = [
@@ -433,6 +493,7 @@ async function startRecording() {
     })
     status.value = next
     resetEntriesState()
+    resetRedactionState()
     selectedIds.value = []
     activeOrigin.value = ''
     keyword.value = ''
@@ -491,6 +552,7 @@ async function clearSession() {
   try {
     status.value = await api.recorderClearSession()
     resetEntriesState()
+    resetRedactionState()
     selectedIds.value = []
     activeOrigin.value = ''
     keyword.value = ''
@@ -517,6 +579,7 @@ async function pickedHar(event: Event) {
     const next = await api.recorderImportHar(file, customMax)
     if (unmounted || seq !== pollSeq) return
     status.value = next
+    resetRedactionState()
     activeOrigin.value = ''
     keyword.value = ''
     page.value = 1
@@ -619,28 +682,110 @@ function onPageSizeChange(nextSize: number) {
   void loadEntries(1)
 }
 
-async function openDetail(row: RecorderEntrySummary) {
+async function loadDetailEntry(id: string, preserveDrawerOpen = true) {
   const seq = ++detailSeq
-  detailOpen.value = true
   detailLoading.value = true
-  detail.value = null
   try {
-    const loaded = await api.recorderEntry(row.id)
+    const loaded = unmaskKeys.value.length > 0
+      ? await api.recorderEntry(id, unmaskKeys.value)
+      : await api.recorderEntry(id)
     if (unmounted || seq !== detailSeq || !detailOpen.value) return
     detail.value = loaded
+    if ((loaded.unmaskedKeys?.length ?? 0) > 0) {
+      detailRedactionOpen.value = true
+    }
   } catch (error) {
     if (unmounted || seq !== detailSeq || !detailOpen.value) return
     notifyError(error)
-    detailOpen.value = false
+    if (!preserveDrawerOpen) {
+      detailOpen.value = false
+    }
   } finally {
     if (seq === detailSeq) detailLoading.value = false
   }
 }
 
-async function createSnapshot() {
+async function openDetail(row: RecorderEntrySummary) {
+  detailOpen.value = true
+  detailRedactionOpen.value = unmaskKeys.value.length > 0
+  detail.value = null
+  await loadDetailEntry(row.id, false)
+}
+
+async function toggleDetailField(normalizedKey: string, keepRedacted: boolean) {
+  const next = new Set(unmaskKeys.value)
+  if (keepRedacted) {
+    next.delete(normalizedKey)
+  } else {
+    next.add(normalizedKey)
+  }
+  unmaskKeys.value = Array.from(next)
+  if (detail.value) {
+    await loadDetailEntry(detail.value.id, true)
+  }
+}
+
+async function openRedactionDialog() {
   if (selectedIds.value.length === 0) {
     ElMessage.warning('请先勾选要保留的请求')
     return
+  }
+  if (!supportsRedactionPreview.value) {
+    await createSnapshot()
+    return
+  }
+  const seq = ++redactionSeq
+  redactionDialogOpen.value = true
+  redactionLoading.value = true
+  redactionPreview.value = null
+  try {
+    const preview = await api.recorderRedactionPreview(selectedIds.value)
+    if (unmounted || seq !== redactionSeq || !redactionDialogOpen.value) return
+    redactionPreview.value = preview
+    const toggleableSet = new Set(preview.fields.filter((f) => !f.mandatory).map((f) => f.normalizedKey))
+    dialogUnmaskKeys.value = unmaskKeys.value.filter((k) => toggleableSet.has(k))
+  } catch (error) {
+    if (unmounted || seq !== redactionSeq || !redactionDialogOpen.value) return
+    notifyError(error)
+    redactionDialogOpen.value = false
+  } finally {
+    if (seq === redactionSeq) redactionLoading.value = false
+  }
+}
+
+function toggleDialogField(normalizedKey: string, keepRedacted: boolean) {
+  const next = new Set(dialogUnmaskKeys.value)
+  if (keepRedacted) {
+    next.delete(normalizedKey)
+  } else {
+    next.add(normalizedKey)
+  }
+  dialogUnmaskKeys.value = Array.from(next)
+}
+
+function resetDialogUnmask() {
+  dialogUnmaskKeys.value = []
+}
+
+function clearUnmaskKeys() {
+  unmaskKeys.value = []
+  if (detailOpen.value && detail.value) {
+    void loadDetailEntry(detail.value.id, true)
+  }
+}
+
+async function confirmRedactionAndCreate() {
+  unmaskKeys.value = [...dialogUnmaskKeys.value]
+  const ok = await createSnapshot(dialogUnmaskKeys.value)
+  if (ok) {
+    redactionDialogOpen.value = false
+  }
+}
+
+async function createSnapshot(explicitUnmaskKeys?: string[]): Promise<boolean> {
+  if (selectedIds.value.length === 0) {
+    ElMessage.warning('请先勾选要保留的请求')
+    return false
   }
   creatingSnapshot.value = true
   try {
@@ -648,18 +793,29 @@ async function createSnapshot() {
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter((line) => line.length > 0)
-    const created = await api.recorderCreateSnapshot({
+    const keysToUnmask = explicitUnmaskKeys ?? unmaskKeys.value
+    const payload: Parameters<typeof api.recorderCreateSnapshot>[0] = {
       title: snapshotForm.title.trim() || undefined,
       entryIds: selectedIds.value,
       extraSecrets: extraSecrets.length > 0 ? extraSecrets : undefined,
       maxBodyChars: snapshotForm.maxBodyChars,
-    })
+      ...(keysToUnmask.length > 0 ? { unmaskKeys: keysToUnmask } : {}),
+    }
+    const created = await api.recorderCreateSnapshot(payload)
     snapshotForm.title = ''
     snapshotForm.extraSecretsText = ''
+    unmaskKeys.value = []
+    dialogUnmaskKeys.value = []
     status.value = await api.recorderStatus()
-    ElMessage.success(`已生成脱敏快照 ${created.id}（${created.entryCount} 条请求）`)
+    const unmaskedHint =
+      created.unmaskedKeys && created.unmaskedKeys.length > 0
+        ? `，已放行 ${created.unmaskedKeys.length} 项字段`
+        : ''
+    ElMessage.success(`已生成脱敏快照 ${created.id}（${created.entryCount} 条请求${unmaskedHint}）`)
+    return true
   } catch (error) {
     notifyError(error)
+    return false
   } finally {
     creatingSnapshot.value = false
   }
@@ -1111,11 +1267,27 @@ onBeforeUnmount(() => {
               :disabled="selectedIds.length === 0"
               :loading="creatingSnapshot"
               data-test="create-snapshot"
-              @click="createSnapshot"
+              @click="createSnapshot()"
             >
               生成脱敏快照（已选 {{ selectedIds.length }} 条）
             </el-button>
-            <span class="hm-muted small">生成后即可一键复制给 AI 自动读取，或下载脱敏 HAR。</span>
+            <el-button
+              v-if="supportsRedactionPreview"
+              :icon="Setting"
+              :disabled="selectedIds.length === 0"
+              data-test="review-redaction-btn"
+              @click="openRedactionDialog"
+            >
+              {{ unmaskKeys.length > 0 ? `核对脱敏字段后生成（已放行 ${unmaskKeys.length} 项）` : '核对脱敏字段后生成' }}
+            </el-button>
+            <span class="hm-muted small">默认按全部规则脱敏；如有业务字段被误脱，可点「核对脱敏字段后生成」取消勾选。</span>
+          </div>
+          <div v-if="unmaskKeys.length > 0" class="active-unmask-bar" data-test="active-unmask-bar">
+            <span class="hm-muted small">本次待放行字段（保留原文）：</span>
+            <el-tag v-for="k in unmaskKeys" :key="k" size="small" type="warning" effect="plain" class="mono">{{ k }}</el-tag>
+            <el-button link type="primary" size="small" data-test="reset-unmask-keys" @click="clearUnmaskKeys">
+              恢复全部默认脱敏
+            </el-button>
           </div>
         </div>
       </div>
@@ -1180,6 +1352,12 @@ onBeforeUnmount(() => {
                   {{ name }}
                 </el-tag>
               </div>
+              <div v-if="snap.unmaskedKeys && snap.unmaskedKeys.length" class="meta-line" data-test="snapshot-unmasked">
+                <span class="hm-muted small">已放行字段（保留原文）：</span>
+                <el-tag v-for="key in snap.unmaskedKeys" :key="key" size="small" type="warning" effect="light" class="mono">
+                  {{ key }}
+                </el-tag>
+              </div>
             </div>
           </div>
         </div>
@@ -1196,6 +1374,65 @@ onBeforeUnmount(() => {
             </div>
             <div v-if="detail.redirectTo" class="small">重定向目标：<span class="mono">{{ detail.redirectTo }}</span></div>
             <div v-if="detail.contentDisposition" class="small">Content-Disposition：<span class="mono">{{ detail.contentDisposition }}</span></div>
+          </div>
+
+          <div
+            v-if="detailToggleableFields.length > 0 || detailMandatoryFields.length > 0"
+            class="detail-redaction-bar"
+            data-test="detail-redaction-bar"
+          >
+            <div class="detail-redaction-head">
+              <span class="small">
+                本条命中
+                <template v-if="detailToggleableFields.length > 0">
+                  <strong>{{ detailToggleableFields.length }}</strong> 个可调整脱敏字段
+                </template>
+                <template v-if="detailToggleableFields.length > 0 && detailMandatoryFields.length > 0">、</template>
+                <template v-if="detailMandatoryFields.length > 0">
+                  {{ detailMandatoryFields.length }} 个强制脱敏项
+                </template>
+              </span>
+              <el-button
+                v-if="detailToggleableFields.length > 0"
+                link
+                type="primary"
+                size="small"
+                data-test="detail-redaction-toggle"
+                @click="detailRedactionOpen = !detailRedactionOpen"
+              >
+                {{ detailRedactionOpen ? '收起' : '展开核对/放行' }}
+              </el-button>
+            </div>
+            <div v-if="detailRedactionOpen && detailToggleableFields.length > 0" class="detail-redaction-items">
+              <p class="hm-muted tiny">取消勾选可在本页实时预览未脱敏结构，并自动带入生成快照时的放行清单：</p>
+              <div class="detail-checkbox-list">
+                <el-checkbox
+                  v-for="field in detailToggleableFields"
+                  :key="field.normalizedKey"
+                  :model-value="!unmaskKeySet.has(field.normalizedKey)"
+                  :data-test="`detail-field-${field.normalizedKey}`"
+                  @change="(v: string | number | boolean) => toggleDetailField(field.normalizedKey, Boolean(v))"
+                >
+                  <span class="mono">{{ field.key }}</span>
+                  <span class="hm-muted tiny">
+                    （{{ field.locations.map(locationLabel).join('/') }}<template v-if="field.nestedContainer"> · 含嵌套对象</template>）
+                  </span>
+                </el-checkbox>
+              </div>
+              <div v-if="detailMandatoryFields.length > 0" class="mandatory-chips compact">
+                <span class="hm-muted tiny">强制脱敏：</span>
+                <el-tag
+                  v-for="field in detailMandatoryFields"
+                  :key="field.normalizedKey"
+                  size="small"
+                  type="info"
+                  effect="plain"
+                  class="mono"
+                >
+                  <el-icon class="lock-icon"><Lock /></el-icon>{{ field.key }}
+                </el-tag>
+              </div>
+            </div>
           </div>
 
           <h4>请求头（已脱敏）</h4>
@@ -1222,6 +1459,132 @@ onBeforeUnmount(() => {
         </template>
       </div>
     </el-drawer>
+
+    <el-dialog
+      v-model="redactionDialogOpen"
+      title="核对脱敏字段"
+      width="680px"
+      destroy-on-close
+      data-test="redaction-review-dialog"
+    >
+      <div v-loading="redactionLoading" class="review-dialog-body">
+        <template v-if="redactionPreview">
+          <p class="review-intro hm-muted">
+            已扫描勾选的 <strong>{{ redactionPreview.entryCount }}</strong> 条请求。以下字段默认都会脱敏为 <code class="mono">***</code>；如果其中有误伤的业务字段（如工单 <code class="mono">ticket</code>、业务编码 <code class="mono">code</code>），取消勾选即可在本次快照中保留原文。
+          </p>
+
+          <div v-if="previewToggleableFields.length > 0" class="review-section" data-test="toggleable-redaction-list">
+            <div class="review-section-head">
+              <strong>可调整字段（{{ previewToggleableFields.length }} 项）</strong>
+              <el-button
+                v-if="dialogUnmaskKeys.length > 0"
+                link
+                type="primary"
+                size="small"
+                data-test="dialog-reset-unmask"
+                @click="resetDialogUnmask"
+              >
+                全部恢复默认脱敏
+              </el-button>
+            </div>
+            <div class="review-field-list">
+              <div
+                v-for="field in previewToggleableFields"
+                :key="field.normalizedKey"
+                class="review-field-row"
+                :class="{ unmasked: dialogUnmaskSet.has(field.normalizedKey) }"
+                :data-test="`review-row-${field.normalizedKey}`"
+              >
+                <div class="review-field-top">
+                  <el-checkbox
+                    :model-value="!dialogUnmaskSet.has(field.normalizedKey)"
+                    :data-test="`redaction-check-${field.normalizedKey}`"
+                    @change="(v: string | number | boolean) => toggleDialogField(field.normalizedKey, Boolean(v))"
+                  >
+                    <span class="mono field-key">{{ field.key }}</span>
+                  </el-checkbox>
+                  <el-tag
+                    v-if="dialogUnmaskSet.has(field.normalizedKey)"
+                    type="warning"
+                    size="small"
+                    effect="light"
+                  >
+                    本次保留原文
+                  </el-tag>
+                  <el-tag v-else type="info" size="small" effect="plain">默认脱敏</el-tag>
+                  <el-tag v-if="field.nestedContainer" type="primary" size="small" effect="plain">含嵌套对象</el-tag>
+                  <el-tag v-for="loc in field.locations" :key="loc" size="small" effect="plain">
+                    {{ locationLabel(loc) }}
+                  </el-tag>
+                </div>
+                <div class="review-field-meta hm-muted tiny">
+                  <span>命中 {{ field.hitCount }} 处（{{ field.entryCount }} 条请求）· {{ field.reason }}</span>
+                  <span v-if="field.samplePaths.length" class="mono"> · {{ field.samplePaths.join('、') }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <el-alert
+            v-else
+            type="success"
+            show-icon
+            :closable="false"
+            class="review-section"
+            data-test="no-toggleable-fields"
+            title="所选请求未发现可调整的敏感业务字段，可直接按默认规则生成脱敏快照。"
+          />
+
+          <div v-if="previewMandatoryFields.length > 0" class="review-section" data-test="mandatory-redaction-list">
+            <div class="review-section-head">
+              <strong>强制脱敏红线（{{ previewMandatoryFields.length }} 项，不可取消）</strong>
+            </div>
+            <div class="mandatory-chips">
+              <el-tag
+                v-for="field in previewMandatoryFields"
+                :key="field.normalizedKey"
+                size="small"
+                type="info"
+                effect="plain"
+                class="mandatory-chip"
+                :title="`${field.reason} · 命中 ${field.hitCount} 处`"
+              >
+                <el-icon class="lock-icon"><Lock /></el-icon>
+                <span class="mono">{{ field.key }}</span>
+                <span class="hm-muted"> · {{ field.reason }}（{{ field.hitCount }}）</span>
+              </el-tag>
+            </div>
+            <p class="hm-muted tiny mandatory-note">
+              Cookie、Authorization、密码、私钥、Access/Refresh Token 等强凭据红线及手填的「额外脱敏词」始终强制打码；即使放行外层嵌套对象，其内部的红线字段仍会自动脱敏。
+            </p>
+          </div>
+
+          <el-alert
+            v-if="dialogUnmaskKeys.length > 0"
+            type="warning"
+            show-icon
+            :closable="false"
+            class="review-warning"
+            data-test="dialog-unmask-summary"
+            :title="`本次快照将保留以下 ${dialogUnmaskKeys.length} 个字段原文：${dialogUnmaskKeys.join('、')}`"
+          >
+            请确认这些字段不含真实口令或登录凭据；生成的快照会供本地开发者模式 AI 工具读取。
+          </el-alert>
+        </template>
+      </div>
+      <template #footer>
+        <el-button @click="redactionDialogOpen = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="creatingSnapshot"
+          :disabled="redactionLoading"
+          data-test="confirm-create-snapshot"
+          @click="confirmRedactionAndCreate"
+        >
+          {{ dialogUnmaskKeys.length > 0 ? `确认放行 ${dialogUnmaskKeys.length} 项并生成快照` : '按默认脱敏生成快照' }}
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -1486,5 +1849,139 @@ onBeforeUnmount(() => {
   overflow: auto;
   white-space: pre-wrap;
   word-break: break-all;
+}
+
+.active-unmask-bar {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--el-color-warning-light-9);
+  border: 1px solid var(--el-color-warning-light-7);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.detail-redaction-bar {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--hm-subtle, var(--el-fill-color-lighter));
+  border: 1px solid var(--el-border-color-lighter);
+}
+
+.detail-redaction-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.detail-redaction-items {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+
+.detail-redaction-items p {
+  margin: 0 0 6px;
+}
+
+.detail-checkbox-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+
+.review-dialog-body {
+  min-height: 120px;
+}
+
+.review-intro {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.review-section {
+  margin-bottom: 14px;
+}
+
+.review-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+
+.review-field-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.review-field-row {
+  padding: 8px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--el-border-color-lighter);
+  background: var(--el-bg-color);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.review-field-row.unmasked {
+  border-color: var(--el-color-warning-light-5);
+  background: var(--el-color-warning-light-9);
+}
+
+.review-field-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.field-key {
+  font-weight: 600;
+}
+
+.review-field-meta {
+  margin-top: 4px;
+  padding-left: 22px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+.mandatory-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.mandatory-chips.compact {
+  margin-top: 8px;
+}
+
+.mandatory-chip {
+  display: inline-flex;
+  align-items: center;
+}
+
+.lock-icon {
+  margin-right: 3px;
+  vertical-align: -1px;
+}
+
+.mandatory-note {
+  margin: 8px 0 0;
+  line-height: 1.5;
+}
+
+.review-warning {
+  margin-top: 4px;
 }
 </style>

@@ -588,6 +588,13 @@ public final class RecorderManager implements AutoCloseable {
     }
 
     public Optional<RecordedEntry> getSessionEntry(String entryId) {
+        return getSessionEntryWithReport(entryId, Set.of()).map(CaptureRedactor.RedactionResult::entry);
+    }
+
+    public Optional<CaptureRedactor.RedactionResult> getSessionEntryWithReport(
+            String entryId,
+            Collection<String> unmaskKeys
+    ) {
         requireDevMode();
         if (entryId == null || entryId.isBlank()) {
             return Optional.empty();
@@ -598,11 +605,46 @@ public final class RecorderManager implements AutoCloseable {
         }
         for (RecordedEntry raw : current) {
             if (entryId.equals(raw.id())) {
-                return Optional.of(CaptureRedactor.redactEntry(
-                        raw, raw.index(), Set.of(), CaptureRedactor.DEFAULT_PREVIEW_BODY_CHARS));
+                return Optional.of(CaptureRedactor.redactEntryWithReport(
+                        raw, raw.index(), Set.of(), unmaskKeys, CaptureRedactor.DEFAULT_PREVIEW_BODY_CHARS));
             }
         }
         return Optional.empty();
+    }
+
+    public CaptureRedactor.RedactionPreview previewRedaction(List<String> entryIds) {
+        requireDevMode();
+        LinkedHashSet<String> wanted = normalizeEntryIds(entryIds);
+        List<RecordedEntry> current;
+        synchronized (lock) {
+            current = currentEntriesLocked();
+        }
+        ArrayList<RecordedEntry> selectedRaw = new ArrayList<>();
+        for (RecordedEntry entry : current) {
+            if (wanted.contains(entry.id())) {
+                selectedRaw.add(entry);
+            }
+        }
+        if (selectedRaw.isEmpty()) {
+            throw new RecorderException(404, ErrorCode.NOT_FOUND, "勾选的请求记录不存在，请刷新列表后重试。");
+        }
+        return CaptureRedactor.inspectEntries(selectedRaw);
+    }
+
+    private static LinkedHashSet<String> normalizeEntryIds(List<String> entryIds) {
+        if (entryIds == null || entryIds.isEmpty()) {
+            throw new RecorderException(400, ErrorCode.INVALID_INPUT, "请至少勾选一条请求。");
+        }
+        LinkedHashSet<String> wanted = new LinkedHashSet<>();
+        for (String id : entryIds) {
+            if (id != null && !id.isBlank()) {
+                wanted.add(id.trim());
+            }
+        }
+        if (wanted.isEmpty()) {
+            throw new RecorderException(400, ErrorCode.INVALID_INPUT, "请至少勾选一条请求。");
+        }
+        return wanted;
     }
 
     public RecorderStatus clearSession() {
@@ -635,7 +677,7 @@ public final class RecorderManager implements AutoCloseable {
             List<String> entryIds,
             Collection<String> extraSecrets
     ) {
-        return createSnapshot(rawTitle, entryIds, extraSecrets, null);
+        return createSnapshot(rawTitle, entryIds, extraSecrets, null, List.of());
     }
 
     /** @param maxBodyChars 快照里单条正文保留的字符数；{@code null} 用默认值。 */
@@ -645,12 +687,32 @@ public final class RecorderManager implements AutoCloseable {
             Collection<String> extraSecrets,
             Integer maxBodyChars
     ) {
+        return createSnapshot(rawTitle, entryIds, extraSecrets, maxBodyChars, List.of());
+    }
+
+    /**
+     * @param maxBodyChars 快照里单条正文保留的字符数；{@code null} 用默认值。
+     * @param unmaskKeys   控制台用户显式取消勾选的业务字段名（强制脱敏红线字段会被服务端拒绝）。
+     */
+    public CaptureSnapshot createSnapshot(
+            String rawTitle,
+            List<String> entryIds,
+            Collection<String> extraSecrets,
+            Integer maxBodyChars,
+            Collection<String> unmaskKeys
+    ) {
         requireDevMode();
         int bodyChars = maxBodyChars == null ? CaptureRedactor.DEFAULT_SNAPSHOT_BODY_CHARS : maxBodyChars;
         if (bodyChars < CaptureRedactor.MIN_SNAPSHOT_BODY_CHARS || bodyChars > CaptureRedactor.MAX_SNAPSHOT_BODY_CHARS) {
             throw new RecorderException(400, ErrorCode.INVALID_INPUT,
                     "maxBodyChars 必须在 " + CaptureRedactor.MIN_SNAPSHOT_BODY_CHARS + " 到 "
                             + CaptureRedactor.MAX_SNAPSHOT_BODY_CHARS + " 之间。");
+        }
+        List<String> validatedUnmaskKeys;
+        try {
+            validatedUnmaskKeys = CaptureRedactor.validateUnmaskKeys(unmaskKeys);
+        } catch (IllegalArgumentException ex) {
+            throw new RecorderException(400, ErrorCode.INVALID_INPUT, ex.getMessage());
         }
         if (entryIds == null || entryIds.isEmpty()) {
             throw new RecorderException(400, ErrorCode.INVALID_INPUT, "请至少勾选一条请求再生成脱敏快照。");
@@ -682,6 +744,7 @@ public final class RecorderManager implements AutoCloseable {
         }
 
         ArrayList<RecordedEntry> redacted = new ArrayList<>(selectedRaw.size());
+        LinkedHashSet<String> appliedUnmaskKeys = new LinkedHashSet<>();
         boolean hasRedirects = false;
         boolean hasDownloads = false;
         boolean hasUploads = false;
@@ -689,7 +752,10 @@ public final class RecorderManager implements AutoCloseable {
         long totalChars = 0;
         for (RecordedEntry raw : selectedRaw) {
             idx++;
-            RecordedEntry clean = CaptureRedactor.redactEntry(raw, idx, extraSecrets, bodyChars);
+            CaptureRedactor.RedactionResult result = CaptureRedactor.redactEntryWithReport(
+                    raw, idx, extraSecrets, validatedUnmaskKeys, bodyChars);
+            RecordedEntry clean = result.entry();
+            appliedUnmaskKeys.addAll(result.appliedUnmaskKeys());
             totalChars += clean.requestBody() == null ? 0 : clean.requestBody().length();
             totalChars += clean.responseBody() == null ? 0 : clean.responseBody().length();
             if (totalChars > MAX_SNAPSHOT_TOTAL_CHARS) {
@@ -725,7 +791,8 @@ public final class RecorderManager implements AutoCloseable {
                 hasRedirects,
                 hasDownloads,
                 hasUploads,
-                redacted);
+                redacted,
+                List.copyOf(appliedUnmaskKeys));
 
         synchronized (lock) {
             if (!devModeEnabled.getAsBoolean()) {

@@ -17,8 +17,24 @@ public record CaptureSnapshot(
         boolean hasRedirects,
         boolean hasDownloads,
         boolean hasUploads,
-        List<RecordedEntry> entries
+        List<RecordedEntry> entries,
+        List<String> unmaskedKeys
 ) {
+    public CaptureSnapshot(
+            String id,
+            String title,
+            Instant createdAt,
+            String source,
+            List<String> origins,
+            List<String> cookieNames,
+            boolean hasRedirects,
+            boolean hasDownloads,
+            boolean hasUploads,
+            List<RecordedEntry> entries
+    ) {
+        this(id, title, createdAt, source, origins, cookieNames, hasRedirects, hasDownloads, hasUploads, entries, List.of());
+    }
+
     public CaptureSnapshot(
             String id,
             String title,
@@ -30,7 +46,7 @@ public record CaptureSnapshot(
             boolean hasDownloads,
             List<RecordedEntry> entries
     ) {
-        this(id, title, createdAt, source, origins, cookieNames, hasRedirects, hasDownloads, false, entries);
+        this(id, title, createdAt, source, origins, cookieNames, hasRedirects, hasDownloads, false, entries, List.of());
     }
 
     public CaptureSnapshot {
@@ -41,5 +57,6 @@ public record CaptureSnapshot(
         origins = origins == null ? List.of() : List.copyOf(origins);
         cookieNames = cookieNames == null ? List.of() : List.copyOf(cookieNames);
         entries = entries == null ? List.of() : List.copyOf(entries);
+        unmaskedKeys = unmaskedKeys == null ? List.of() : List.copyOf(unmaskedKeys);
     }
 }

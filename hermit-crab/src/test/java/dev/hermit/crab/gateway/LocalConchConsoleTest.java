@@ -784,6 +784,110 @@ class LocalConchConsoleTest {
         }
     }
 
+    @Test
+    void consoleTrashLifecycleConflictAndApiKeyRejection() throws Exception {
+        CrabConfig config = CrabConfig.defaults().withListen("127.0.0.1", 0);
+        try (TestServer server = TestServer.open(temp.resolve("trash-http"), PASSWORD, config)) {
+            byte[] v1 = LocalConchBehaviorTest.ping("trash_http", "1.0.0").getBytes(StandardCharsets.UTF_8);
+            byte[] v2 = LocalConchBehaviorTest.ping("trash_http", "2.0.0").getBytes(StandardCharsets.UTF_8);
+            assertThat(post(server, "/console/api/local-conches", "text/yaml; charset=utf-8", v1).statusCode())
+                    .isEqualTo(200);
+
+            // 删除进入回收站，返回 trashId 与 expiresAt
+            TestServer.Reply deleted = server.console("DELETE", "/console/api/local-conches/trash_http", null, true);
+            assertThat(deleted.status()).isEqualTo(200);
+            JsonNode delData = ApiJson.tree(deleted.body()).path("data");
+            assertThat(delData.path("deleted").asBoolean()).isTrue();
+            String trashId = delData.path("trashId").asText();
+            assertThat(trashId).isNotBlank();
+            assertThat(delData.path("expiresAt").asText()).isNotBlank();
+
+            // API Key 访问全部回收站接口一律返回 403
+            CreatedApiKey key = server.runtime.admin().createApiKey(
+                    "caller", new ApiKeyScope(Set.of(), Set.of(), true, true), Actors.CLI);
+            HttpResponse<String> keyList = server.http.send(
+                    HttpRequest.newBuilder(URI.create(server.base() + "/console/api/local-conches/trash"))
+                            .header("X-Hermit-Console", "1")
+                            .header("Authorization", "Bearer " + key.plaintext())
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            assertThat(keyList.statusCode()).isEqualTo(403);
+            HttpResponse<String> keyRestore = server.http.send(
+                    HttpRequest.newBuilder(URI.create(server.base() + "/console/api/local-conches/trash/" + trashId + "/restore"))
+                            .header("X-Hermit-Console", "1")
+                            .header("X-Hermit-Key", key.plaintext())
+                            .header("Content-Type", "application/json")
+                            .POST(HttpRequest.BodyPublishers.ofString("{}"))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            assertThat(keyRestore.statusCode()).isEqualTo(403);
+
+            // 导出回收站 YAML 与原文一致
+            HttpResponse<byte[]> exported = server.http.send(
+                    HttpRequest.newBuilder(URI.create(server.base() + "/console/api/local-conches/trash/" + trashId + "/export"))
+                            .header("X-Hermit-Console", "1")
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            assertThat(exported.statusCode()).isEqualTo(200);
+            assertThat(exported.body()).isEqualTo(v1);
+
+            // 导入同名 v2.0.0 制造冲突 -> GET /trash 标出冲突，POST /restore 未确认返回 409 带 baseSha
+            assertThat(post(server, "/console/api/local-conches", "text/yaml; charset=utf-8", v2).statusCode())
+                    .isEqualTo(200);
+            TestServer.Reply listed = server.console("GET", "/console/api/local-conches/trash", null, true);
+            assertThat(listed.status()).isEqualTo(200);
+            JsonNode listData = ApiJson.tree(listed.body()).path("data");
+            assertThat(listData.path("retentionDays").asInt()).isEqualTo(3);
+            assertThat(listData.path("items").get(0).path("localConflict").asBoolean()).isTrue();
+            assertThat(listData.path("items").get(0).path("currentLocalVersion").asText()).isEqualTo("2.0.0");
+
+            TestServer.Reply conflict = server.console(
+                    "POST", "/console/api/local-conches/trash/" + trashId + "/restore", "{}", true);
+            assertThat(conflict.status()).isEqualTo(409);
+            JsonNode conflictData = ApiJson.tree(conflict.body()).path("data");
+            assertThat(conflictData.path("confirm").asBoolean()).isTrue();
+            assertThat(conflictData.path("currentVersion").asText()).isEqualTo("2.0.0");
+            assertThat(conflictData.path("restoreVersion").asText()).isEqualTo("1.0.0");
+            String baseSha = conflictData.path("baseSha").asText();
+            assertThat(baseSha).matches("[0-9a-f]{64}");
+
+            // 确认恢复（带 expectedBaseSha）成功：v1.0.0 恢复，原本地 v2.0.0 自动移入回收站
+            TestServer.Reply restored = server.console(
+                    "POST",
+                    "/console/api/local-conches/trash/" + trashId + "/restore",
+                    "{\"confirm\":true,\"expectedBaseSha\":\"" + baseSha + "\"}",
+                    true);
+            assertThat(restored.status()).isEqualTo(200);
+            JsonNode restoredData = ApiJson.tree(restored.body()).path("data");
+            assertThat(restoredData.path("replaced").asBoolean()).isTrue();
+            assertThat(restoredData.path("version").asText()).isEqualTo("1.0.0");
+            assertThat(restoredData.path("previousVersion").asText()).isEqualTo("2.0.0");
+            String replacedTrashId = restoredData.path("replacedTrashId").asText();
+            assertThat(replacedTrashId).isNotBlank();
+            assertThat(restoredData.path("replacedExpiresAt").asText()).isNotBlank();
+
+            TestServer.Reply afterSwap = server.console("GET", "/console/api/local-conches/trash", null, true);
+            assertThat(afterSwap.status()).isEqualTo(200);
+            JsonNode swappedItems = ApiJson.tree(afterSwap.body()).path("data").path("items");
+            assertThat(swappedItems).hasSize(1);
+            assertThat(swappedItems.get(0).path("id").asText()).isEqualTo(replacedTrashId);
+            assertThat(swappedItems.get(0).path("version").asText()).isEqualTo("2.0.0");
+
+            // 再次删除 v1.0.0 后，测试单条彻底删除（删 v1）与一键清空（清掉剩下的 v2）
+            TestServer.Reply delAgain = server.console("DELETE", "/console/api/local-conches/trash_http", null, true);
+            String trashId2 = ApiJson.tree(delAgain.body()).path("data").path("trashId").asText();
+            TestServer.Reply purged = server.console("DELETE", "/console/api/local-conches/trash/" + trashId2, null, true);
+            assertThat(purged.status()).isEqualTo(200);
+            assertThat(purged.body()).contains("\"purged\":true");
+
+            TestServer.Reply emptied = server.console("DELETE", "/console/api/local-conches/trash", null, true);
+            assertThat(emptied.status()).isEqualTo(200);
+            assertThat(emptied.body()).contains("\"purgedCount\":1");
+        }
+    }
+
     private static HttpResponse<String> post(TestServer server, String path, String type, byte[] body) throws Exception {
         return server.http.send(
                 HttpRequest.newBuilder(URI.create(server.base() + path))

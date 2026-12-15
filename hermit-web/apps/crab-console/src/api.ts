@@ -1710,7 +1710,13 @@ export const api = {
       Object.keys(params).length > 0 ? params : undefined,
     )
   },
-  recorderEntry: (id: string) => http.get<RecorderEntryDetail>(`${base}/recorder/entries/${seg(id)}`),
+  recorderEntry: (id: string, unmaskKeys?: string[]) =>
+    http.get<RecorderEntryDetail>(
+      `${base}/recorder/entries/${seg(id)}`,
+      unmaskKeys && unmaskKeys.length > 0 ? { unmaskKeys: unmaskKeys.join(',') } : undefined,
+    ),
+  recorderRedactionPreview: (entryIds: string[]) =>
+    http.post<RecorderRedactionPreview>(`${base}/recorder/redaction-preview`, { entryIds }),
   recorderImportHar: (file: File, maxEntries?: number) => {
     const params: Record<string, string | number> = { name: file.name }
     if (maxEntries != null) {
@@ -1794,6 +1800,25 @@ export interface RecorderEntryIdsResponse {
   total: number
 }
 
+export interface RecorderRedactionField {
+  key: string
+  normalizedKey: string
+  mandatory: boolean
+  reason: string
+  hitCount: number
+  entryCount: number
+  nestedContainer: boolean
+  locations: string[]
+  samplePaths: string[]
+}
+
+export interface RecorderRedactionPreview {
+  entryCount: number
+  toggleableCount: number
+  mandatoryCount: number
+  fields: RecorderRedactionField[]
+}
+
 export interface RecorderEntryDetail extends RecorderEntrySummary {
   requestHeaders: RecorderHeader[]
   requestBody: string | null
@@ -1801,6 +1826,8 @@ export interface RecorderEntryDetail extends RecorderEntrySummary {
   responseHeaders: RecorderHeader[]
   responseBody: string | null
   responseBodyTruncated: boolean
+  redactionFields?: RecorderRedactionField[]
+  unmaskedKeys?: string[]
 }
 
 export interface RecorderSnapshotSummary {
@@ -1813,6 +1840,7 @@ export interface RecorderSnapshotSummary {
   hasRedirects: boolean
   hasDownloads: boolean
   entryCount: number
+  unmaskedKeys?: string[]
 }
 
 export interface RecorderSnapshotDetail extends RecorderSnapshotSummary {
@@ -1854,6 +1882,8 @@ export interface RecorderCreateSnapshotRequest {
   extraSecrets?: string[]
   /** 快照里单条请求体/响应体保留的字符数，8192–524288，省略用默认 524288。 */
   maxBodyChars?: number
+  /** 控制台用户显式取消勾选的业务字段名（强制脱敏红线不可放行）。 */
+  unmaskKeys?: string[]
 }
 
 export interface IssueReportStep {

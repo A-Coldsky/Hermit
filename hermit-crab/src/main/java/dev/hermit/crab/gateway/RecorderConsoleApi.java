@@ -12,6 +12,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 
 import dev.hermit.common.error.ErrorCode;
 import dev.hermit.crab.recorder.BrowserDetector;
+import dev.hermit.crab.recorder.CaptureRedactor;
 import dev.hermit.crab.recorder.CaptureSnapshot;
 import dev.hermit.crab.recorder.HarImporter;
 import dev.hermit.crab.recorder.RecordedEntry;
@@ -30,8 +31,9 @@ import io.javalin.http.UploadedFile;
 final class RecorderConsoleApi {
     private static final Set<String> START_FIELDS = Set.of(
             "mode", "startUrl", "browserPath", "debugEndpoint", "headless", "ignoreCertErrors", "maxEntries");
+    private static final Set<String> PREVIEW_FIELDS = Set.of("entryIds");
     private static final Set<String> SNAPSHOT_FIELDS = Set.of(
-            "title", "entryIds", "extraSecrets", "maxBodyChars");
+            "title", "entryIds", "extraSecrets", "maxBodyChars", "unmaskKeys");
 
     private RecorderConsoleApi() {
     }
@@ -43,6 +45,7 @@ final class RecorderConsoleApi {
         app.get("/console/api/recorder/entries", ctx -> run(ctx, () -> entries(runtime, ctx)));
         app.get("/console/api/recorder/entries/ids", ctx -> run(ctx, () -> entryIds(runtime, ctx)));
         app.get("/console/api/recorder/entries/{id}", ctx -> run(ctx, () -> entry(runtime, ctx)));
+        app.post("/console/api/recorder/redaction-preview", ctx -> run(ctx, () -> redactionPreview(runtime, ctx)));
         app.post("/console/api/recorder/import-har", ctx -> run(ctx, () -> importHar(runtime, ctx)));
         app.delete("/console/api/recorder/session", ctx -> run(ctx, () -> clearSession(runtime, ctx)));
         app.get("/console/api/recorder/snapshots", ctx -> run(ctx, () -> snapshots(runtime, ctx)));
@@ -121,9 +124,43 @@ final class RecorderConsoleApi {
 
     private static void entry(CrabRuntime runtime, Context ctx) {
         String id = ctx.pathParam("id");
-        RecordedEntry found = runtime.recorder().getSessionEntry(id).orElseThrow(() ->
-                new RecorderException(404, ErrorCode.NOT_FOUND, "请求记录不存在。"));
+        List<String> unmaskKeys = queryUnmaskKeys(ctx);
+        CaptureRedactor.RedactionResult found = runtime.recorder().getSessionEntryWithReport(id, unmaskKeys)
+                .orElseThrow(() -> new RecorderException(404, ErrorCode.NOT_FOUND, "请求记录不存在。"));
         GatewayResponses.writeData(ctx, entryDetailView(found));
+    }
+
+    private static void redactionPreview(CrabRuntime runtime, Context ctx) throws Exception {
+        runtime.requireUnlocked();
+        JsonNode body = ApiJson.objectNode(RequestBodies.read(ctx.req()));
+        rejectUnknown(body, PREVIEW_FIELDS);
+        List<String> entryIds = stringList(body.get("entryIds"), true);
+        CaptureRedactor.RedactionPreview preview = runtime.recorder().previewRedaction(entryIds);
+        LinkedHashMap<String, Object> out = new LinkedHashMap<>();
+        out.put("entryCount", preview.entryCount());
+        out.put("toggleableCount", preview.toggleableCount());
+        out.put("mandatoryCount", preview.mandatoryCount());
+        out.put("fields", redactionFieldViews(preview.fields()));
+        GatewayResponses.writeData(ctx, out);
+    }
+
+    private static List<String> queryUnmaskKeys(Context ctx) {
+        List<String> rawValues = ctx.queryParams("unmaskKeys");
+        if (rawValues == null || rawValues.isEmpty()) {
+            return List.of();
+        }
+        ArrayList<String> out = new ArrayList<>();
+        for (String raw : rawValues) {
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            for (String part : raw.split(",")) {
+                if (!part.isBlank()) {
+                    out.add(part.trim());
+                }
+            }
+        }
+        return out;
     }
 
     private static void importHar(CrabRuntime runtime, Context ctx) throws Exception {
@@ -171,7 +208,9 @@ final class RecorderConsoleApi {
         List<String> entryIds = stringList(body.get("entryIds"), true);
         List<String> extraSecrets = stringList(body.get("extraSecrets"), false);
         Integer maxBodyChars = optionalInt(body, "maxBodyChars");
-        CaptureSnapshot created = runtime.recorder().createSnapshot(title, entryIds, extraSecrets, maxBodyChars);
+        List<String> unmaskKeys = stringList(body.get("unmaskKeys"), false);
+        CaptureSnapshot created = runtime.recorder().createSnapshot(
+                title, entryIds, extraSecrets, maxBodyChars, unmaskKeys);
         GatewayResponses.writeData(ctx, snapshotDetailView(created));
     }
 
@@ -250,6 +289,7 @@ final class RecorderConsoleApi {
         map.put("hasRedirects", snapshot.hasRedirects());
         map.put("hasDownloads", snapshot.hasDownloads());
         map.put("entryCount", snapshot.entries().size());
+        map.put("unmaskedKeys", snapshot.unmaskedKeys());
         return map;
     }
 
@@ -313,7 +353,8 @@ final class RecorderConsoleApi {
         return map;
     }
 
-    private static Map<String, Object> entryDetailView(RecordedEntry entry) {
+    private static Map<String, Object> entryDetailView(CaptureRedactor.RedactionResult result) {
+        RecordedEntry entry = result.entry();
         LinkedHashMap<String, Object> map = new LinkedHashMap<>(entrySummaryView(entry));
         map.put("requestHeaders", headerRows(entry.requestHeaders()));
         map.put("requestBody", entry.requestBody());
@@ -321,7 +362,27 @@ final class RecorderConsoleApi {
         map.put("responseHeaders", headerRows(entry.responseHeaders()));
         map.put("responseBody", entry.responseBody());
         map.put("responseBodyTruncated", entry.responseBodyTruncated());
+        map.put("redactionFields", redactionFieldViews(result.fields()));
+        map.put("unmaskedKeys", result.appliedUnmaskKeys());
         return map;
+    }
+
+    private static List<Map<String, Object>> redactionFieldViews(List<CaptureRedactor.RedactionField> fields) {
+        ArrayList<Map<String, Object>> rows = new ArrayList<>(fields.size());
+        for (CaptureRedactor.RedactionField f : fields) {
+            LinkedHashMap<String, Object> row = new LinkedHashMap<>();
+            row.put("key", f.key());
+            row.put("normalizedKey", f.normalizedKey());
+            row.put("mandatory", f.mandatory());
+            row.put("reason", f.reason());
+            row.put("hitCount", f.hitCount());
+            row.put("entryCount", f.entryCount());
+            row.put("nestedContainer", f.nestedContainer());
+            row.put("locations", f.locations());
+            row.put("samplePaths", f.samplePaths());
+            rows.add(row);
+        }
+        return rows;
     }
 
     private static List<Map<String, Object>> headerRows(List<RecordedEntry.HeaderPair> headers) {

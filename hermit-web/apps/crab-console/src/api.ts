@@ -1099,6 +1099,59 @@ export interface LocalConchHistoryEntry {
   savedAt: string | null
 }
 
+/** `GET /console/api/local-conches/trash` 返回的单条回收站记录。 */
+export interface LocalConchTrashEntry {
+  id: string
+  conch: string
+  version: string | null
+  title: string | null
+  driver: string | null
+  broken: boolean
+  hasIcon: boolean
+  sha256: string | null
+  deletedAt: string
+  expiresAt: string
+  deletedBy: string | null
+  localConflict: boolean
+  localBroken: boolean
+  currentLocalVersion: string | null
+  sameAsCurrentLocal: boolean
+  officialExists: boolean
+  officialVersion: string | null
+}
+
+/** 从回收站恢复遇到同名本地规则包时 409 CONFLICT 的结构化冲突分析。 */
+export interface LocalConchTrashConflict {
+  trashId: string
+  conch: string
+  confirm: true
+  baseSha: string
+  currentVersion: string | null
+  restoreVersion: string
+  localBroken: boolean
+  sameContent: boolean
+  officialExists: boolean
+  officialVersion: string | null
+  addedDestinations: string[]
+  undetermined: boolean
+  widened: boolean
+  authChanged: boolean
+  boundIdentity: boolean
+  willUnbindAuth: boolean
+  boundOfficialAuth: boolean
+  upstreamHostChanged: boolean
+  trashHasIcon: boolean
+  currentHasIcon: boolean
+}
+
+export interface LocalConchTrashRestoreResult extends LocalImportResult {
+  trashId: string
+  iconRestored: boolean
+  coexistsWithOfficial: boolean
+  officialVersion: string | null
+  activeSource: string
+}
+
 /**
  * `GET /local-conches` 的一行。已载入的本地包和载入失败的坏包都在这里。
  * 解析或读失败的坏包不在 `GET /conches` 里，详情、导出和调用都是 404，只能删除后重新导入。
@@ -1593,7 +1646,24 @@ export const api = {
     http.post<LocalImportResult>(`${base}/local-conches/${seg(conch)}/history/${seg(id)}/restore`),
   reloadLocalConches: () => http.post<{ results: LocalFileResult[] }>(`${base}/local-conches/reload`),
   deleteLocalConch: (conch: string) =>
-    http.del<{ conch: string; deleted: boolean }>(`${base}/local-conches/${seg(conch)}`),
+    http.del<{ conch: string; deleted: boolean; trashId?: string | null; expiresAt?: string | null }>(
+      `${base}/local-conches/${seg(conch)}`,
+    ),
+  /** 列出回收站里尚未过期的本地规则包（3 天保留期，含实时冲突状态）。 */
+  localConchTrash: () => http.get<{ items: LocalConchTrashEntry[]; retentionDays: number }>(`${base}/local-conches/trash`),
+  /** 从回收站恢复本地规则包；遇到同名本地包未 confirm 时返回 409 CONFLICT 附结构化冲突分析。 */
+  restoreLocalConchTrash: (id: string, opts?: { confirm?: boolean; expectedBaseSha?: string }) =>
+    http.post<LocalConchTrashRestoreResult>(
+      `${base}/local-conches/trash/${seg(id)}/restore`,
+      opts ? { confirm: Boolean(opts.confirm), ...(opts.expectedBaseSha ? { expectedBaseSha: opts.expectedBaseSha } : {}) } : {},
+    ),
+  /** 导出回收站中的原始 YAML 文本（含损坏文件，可用于离线改名或修复后再导入）。 */
+  exportLocalConchTrash: (id: string) => http.text(`${base}/local-conches/trash/${seg(id)}/export`),
+  /** 彻底删除回收站中的单条规则包。 */
+  purgeLocalConchTrash: (id: string) =>
+    http.del<{ id: string; purged: boolean }>(`${base}/local-conches/trash/${seg(id)}`),
+  /** 清空回收站。 */
+  emptyLocalConchTrash: () => http.del<{ purgedCount: number }>(`${base}/local-conches/trash`),
   /** 响应体是原始 YAML 文本，与磁盘文件一致。 */
   exportLocalConch: (conch: string) => http.text(`${base}/local-conches/${seg(conch)}/export`),
   /** 读取正式规则包的 Markdown 人工说明（仅展示，不注入 MCP）。 */

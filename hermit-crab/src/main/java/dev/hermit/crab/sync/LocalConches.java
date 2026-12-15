@@ -31,6 +31,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -39,12 +40,15 @@ import java.util.logging.Logger;
 
 import javax.sql.DataSource;
 
+import com.fasterxml.jackson.databind.JsonNode;
+
 import dev.hermit.common.mcp.McpAddresses;
 import dev.hermit.common.model.ConchDoc;
 import dev.hermit.common.model.McpAuth;
 import dev.hermit.common.model.McpUpstream;
 import dev.hermit.common.parse.ConchParseException;
 import dev.hermit.common.parse.ConchParser;
+import dev.hermit.common.pkg.ConchIcon;
 import dev.hermit.common.validate.ConchDestinations;
 import dev.hermit.common.validate.ConchValidator;
 import dev.hermit.common.validate.DuplicateActions;
@@ -87,11 +91,19 @@ public final class LocalConches {
      * 启动和 reload 也修剪，旧安装里多出来的不会留到下一次写入。和当前内容相同的不进历史。
      */
     static final int HISTORY_KEEP = 2;
+    /** 回收站默认保留时长：删除后 3 天内可恢复，到期自动清理。 */
+    public static final Duration TRASH_TTL = Duration.ofDays(3);
+    /** 回收站最大保留条数，超出时优先清理过期条目再淘汰最旧条目。 */
+    static final int MAX_TRASH_ENTRIES = 100;
     /** 带 API Key 的请求不能创建或撤销自动确认，即使同时带了控制台头。 */
     public static final String GRANT_API_KEY = "API Key 不能授权或撤销自动确认。";
 
     private static final Logger LOG = Logger.getLogger(LocalConches.class.getName());
     private static final String SUFFIX = ".yaml";
+    private static final String TRASH_DIR = ".trash";
+    private static final String TRASH_YAML = "conch.yaml";
+    private static final String TRASH_META = "meta.json";
+    private static final String TRASH_ICON = "icon.bin";
     private static final DateTimeFormatter HISTORY_STAMP =
             DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS").withZone(ZoneOffset.UTC);
 
@@ -117,8 +129,12 @@ public final class LocalConches {
     };
     private volatile Consumer<String> onAuthSpecChanged = name -> {
     };
-    private volatile java.util.function.BiConsumer<String, String> onDeleted = (name, actor) -> {
+    private volatile BiConsumer<String, String> onDeleted = (name, actor) -> {
     };
+    private volatile Function<String, Optional<byte[]>> iconReader = conch -> Optional.empty();
+    private volatile BiConsumer<String, byte[]> iconWriter = (conch, bytes) -> {
+    };
+    private volatile Predicate<String> hasIconCheck = conch -> false;
     private volatile Runnable clientLockCheck = () -> {
     };
     private volatile Predicate<String> boundToIdentity = conch -> false;
@@ -181,9 +197,21 @@ public final class LocalConches {
     }
 
     /** 本地包被使用者删掉之后调用，参数是包名和操作者。放开本地包的锁之后才调用。 */
-    public void onDeleted(java.util.function.BiConsumer<String, String> listener) {
+    public void onDeleted(BiConsumer<String, String> listener) {
         this.onDeleted = listener == null ? (name, actor) -> {
         } : listener;
+    }
+
+    /** 本地包自定义图标的读取、恢复写入与存在性检查，用于在移入回收站和从回收站恢复时同步保留图标。 */
+    public void onLocalIcon(
+            Function<String, Optional<byte[]>> reader,
+            BiConsumer<String, byte[]> writer,
+            Predicate<String> hasIcon
+    ) {
+        this.iconReader = reader == null ? conch -> Optional.empty() : reader;
+        this.iconWriter = writer == null ? (conch, bytes) -> {
+        } : writer;
+        this.hasIconCheck = hasIcon == null ? conch -> false : hasIcon;
     }
 
     /** 检查本地包是否有任意账号绑到了共享身份。已绑共享身份的包覆盖前必须确认，确认后自动移出共享身份。 */
@@ -603,7 +631,16 @@ public final class LocalConches {
     }
 
     public void delete(String conch, String actor) {
+        deleteToTrash(conch, actor);
+    }
+
+    /**
+     * 删除本地规则包：在移除磁盘 YAML 之前，将其原文和自定义图标归档至 {@code local-conches/.trash/}
+     * 保留 {@link #TRASH_TTL}（3 天），随后卸载注册表、清理待确认覆盖和免确认授权并触发 {@code onDeleted}。
+     */
+    public DeleteResult deleteToTrash(String conch, String actor) {
         String checked = actor(actor);
+        DeleteResult result;
         synchronized (lock) {
             if (registry.origin(conch) == Origin.OFFICIAL) {
                 throw LocalConchException.notFound();
@@ -619,6 +656,7 @@ public final class LocalConches {
                 if (Files.isSymbolicLink(file)) {
                     throw LocalConchException.invalid("local conch path is a symlink");
                 }
+                result = archiveToTrash(conch, doc, failed != null, file, checked);
                 try {
                     Files.deleteIfExists(file);
                 } catch (IOException ex) {
@@ -628,10 +666,251 @@ public final class LocalConches {
                     registry.remove(conch);
                 }
                 broken.remove(conch);
+                pending.remove(conch);
+                grants.remove(conch);
                 audit(checked, AuditKind.LOCAL_CONCH_DELETED, conch, doc == null ? "" : doc.version().toString());
             }
+            pruneTrashUnlocked();
         }
         onDeleted.accept(conch, checked);
+        return result;
+    }
+
+    /** 列出回收站里尚未过期的本地规则包（最新删除在前），并附带与当前本地包/正式包的实时冲突状态。 */
+    public List<TrashEntry> trash() {
+        synchronized (lock) {
+            pruneTrashUnlocked();
+            Path root = trashRoot();
+            if (Files.isSymbolicLink(root) || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+                return List.of();
+            }
+            Instant now = clock.instant();
+            ArrayList<TrashMeta> metas = new ArrayList<>();
+            try (var children = Files.list(root)) {
+                for (Path child : children.toList()) {
+                    if (Files.isSymbolicLink(child) || !Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) {
+                        continue;
+                    }
+                    TrashMeta meta = readTrashMeta(child);
+                    if (meta == null) {
+                        continue;
+                    }
+                    if (!meta.expiresAt().isAfter(now)) {
+                        deleteDirectoryQuietly(child);
+                        continue;
+                    }
+                    Path yamlFile = child.resolve(TRASH_YAML);
+                    if (Files.isSymbolicLink(yamlFile) || !Files.isRegularFile(yamlFile, LinkOption.NOFOLLOW_LINKS)) {
+                        continue;
+                    }
+                    metas.add(meta);
+                }
+            } catch (IOException ex) {
+                throw new IllegalStateException("local conch trash was not listed");
+            }
+            metas.sort(Comparator.comparing(TrashMeta::deletedAt).reversed().thenComparing(Comparator.comparing(TrashMeta::id).reversed()));
+            ArrayList<TrashEntry> out = new ArrayList<>(metas.size());
+            for (TrashMeta meta : metas) {
+                String conch = meta.conch();
+                boolean localConflict = localPackageExists(conch);
+                boolean localBroken = false;
+                String currentLocalVersion = null;
+                boolean sameAsCurrentLocal = false;
+                if (localConflict) {
+                    byte[] currentBytes = readIfRegular(conch);
+                    ConchDoc currentDoc = baseline(conch, currentBytes);
+                    localBroken = broken.containsKey(conch) || (currentBytes != null && currentDoc == null);
+                    currentLocalVersion = currentDoc == null ? null : currentDoc.version().toString();
+                    if (currentBytes != null && meta.sha256() != null && !meta.sha256().isBlank()) {
+                        sameAsCurrentLocal = meta.sha256().equals(sha256(currentBytes));
+                    }
+                }
+                Optional<ConchDoc> official = registry.find(conch, Origin.OFFICIAL);
+                out.add(new TrashEntry(
+                        meta.id(),
+                        conch,
+                        meta.version(),
+                        meta.title(),
+                        meta.driver(),
+                        meta.broken(),
+                        meta.hasIcon(),
+                        meta.sha256(),
+                        meta.deletedAt(),
+                        meta.expiresAt(),
+                        meta.deletedBy(),
+                        localConflict,
+                        localBroken,
+                        currentLocalVersion,
+                        sameAsCurrentLocal,
+                        official.isPresent(),
+                        official.map(d -> d.version().toString()).orElse(null)));
+            }
+            return List.copyOf(out);
+        }
+    }
+
+    /** 导出回收站里某份规则包的原始 YAML（含损坏文件，便于离线改名或修复后再导入）。 */
+    public Export exportTrash(String id) {
+        synchronized (lock) {
+            LoadedTrash loaded = loadTrashItem(id);
+            String version = loaded.meta().version();
+            String safeVersion = (version != null && ConchFiles.safeSegment(version)) ? version : "unknown";
+            return new Export(loaded.meta().conch(), safeVersion, loaded.yaml());
+        }
+    }
+
+    public TrashRestoreResult restoreFromTrash(String id, String actor, boolean confirm) {
+        return restoreFromTrash(id, actor, confirm, null);
+    }
+
+    /**
+     * 从回收站恢复一份本地规则包：
+     * <ul>
+     *   <li>若已超过 3 天保留期则自动清理并抛出 404；</li>
+     *   <li>若回收站内 YAML 自身无法通过当前校验则抛出 400 且保留回收站条目以便导出修复；</li>
+     *   <li>若本机已存在同名本地规则包（含损坏文件），未传 {@code confirm=true} 时返回 409 及详细冲突分析；
+     *       确认覆盖前自动将现有本地包备份至 {@code .history}，并按覆盖边界清理会话/共享身份/失效授权器绑定/上游令牌；</li>
+     *   <li>若本机已安装同名 Reef 正式包，则以本地来源并存恢复，不自动抢占正式包生效状态，并在结果中明确标注。</li>
+     * </ul>
+     */
+    public TrashRestoreResult restoreFromTrash(String id, String actor, boolean confirm, String expectedBaseSha) {
+        clientLockCheck.run();
+        String checked = actor(actor);
+        synchronized (lock) {
+            LoadedTrash loaded = loadTrashItem(id);
+            pruneTrashUnlocked();
+            Parsed parsed = parse(loaded.yaml());
+            String conch = parsed.doc().conch();
+            if (!conch.equals(loaded.meta().conch())) {
+                throw LocalConchException.invalid("回收站文件里的包名与元数据不一致。");
+            }
+            Optional<ConchDoc> official = registry.find(conch, Origin.OFFICIAL);
+            String officialVersion = official.map(d -> d.version().toString()).orElse(null);
+            boolean exists = localPackageExists(conch);
+            String normalizedExpectedSha = blankToNull(expectedBaseSha);
+            if (exists) {
+                byte[] previous = readIfRegular(conch);
+                String currentSha = previous == null ? "" : sha256(previous);
+                ConchDoc before = baseline(conch, previous);
+                boolean localBroken = broken.containsKey(conch) || (previous != null && before == null);
+                if (!confirm) {
+                    ConchDestinations.Boundary boundary = before == null ? null : boundaryBetween(before, parsed.doc());
+                    boolean widened = before != null
+                            && (!boundary.sameBoundary() || ConchDestinations.authOriginsWidened(before, parsed.doc()));
+                    boolean authChanged = before != null
+                            && (boundary.authChanged() || !Objects.equals(before.auth(), parsed.doc().auth()));
+                    boolean boundIdentity = boundToIdentity.test(conch);
+                    boolean willUnbindAuth = authUnbindCheck.wouldUnbind(conch, before, parsed.doc());
+                    boolean boundOfficialAuth = boundToOfficialAuth.test(conch);
+                    boolean upstreamHostChanged = dropUpstreamSecrets(before, parsed.doc(), previous != null);
+                    boolean sameContent = !currentSha.isEmpty() && currentSha.equals(sha256(loaded.yaml()));
+                    LinkedHashMap<String, Object> conflict = new LinkedHashMap<>();
+                    conflict.put("trashId", id);
+                    conflict.put("conch", conch);
+                    conflict.put("confirm", true);
+                    conflict.put("baseSha", currentSha);
+                    conflict.put("currentVersion", before == null ? null : before.version().toString());
+                    conflict.put("restoreVersion", parsed.doc().version().toString());
+                    conflict.put("localBroken", localBroken);
+                    conflict.put("sameContent", sameContent);
+                    conflict.put("officialExists", officialVersion != null);
+                    conflict.put("officialVersion", officialVersion);
+                    conflict.put("addedDestinations", boundary == null ? List.of() : boundary.addedDestinations());
+                    conflict.put("undetermined", boundary != null && boundary.undetermined());
+                    conflict.put("widened", widened);
+                    conflict.put("authChanged", authChanged);
+                    conflict.put("boundIdentity", boundIdentity);
+                    conflict.put("willUnbindAuth", willUnbindAuth);
+                    conflict.put("boundOfficialAuth", boundOfficialAuth);
+                    conflict.put("upstreamHostChanged", upstreamHostChanged);
+                    conflict.put("trashHasIcon", loaded.iconBytes() != null);
+                    conflict.put("currentHasIcon", hasIconCheck.test(conch));
+                    String message = localBroken
+                            ? "本机已存在同名的损坏本地文件 " + conch + "，确认后将覆盖并恢复。"
+                            : "本机已存在同名本地规则包 " + conch + "（当前 v" + before.version()
+                                    + "），确认后将备份现有版本至历史并覆盖恢复。";
+                    throw LocalConchException.trashRestoreConflict(message, conch, conflict);
+                }
+                grants.remove(conch);
+            }
+            ImportResult imported = writeUnlocked(
+                    loaded.yaml(),
+                    checked,
+                    exists && confirm,
+                    new ReplaceOptions(normalizedExpectedSha, null, AuditKind.LOCAL_CONCH_TRASH_RESTORED));
+            boolean iconRestored = false;
+            if (loaded.iconBytes() != null) {
+                try {
+                    iconWriter.accept(conch, loaded.iconBytes());
+                    iconRestored = true;
+                } catch (RuntimeException ex) {
+                    LOG.warning("local conch icon was not restored from trash: " + ex.getClass().getName());
+                }
+            }
+            deleteDirectoryQuietly(loaded.dir());
+            Origin activeOrigin = registry.installed(conch)
+                    .map(ConchRegistry.Active::origin)
+                    .orElse(Origin.LOCAL);
+            return new TrashRestoreResult(
+                    imported,
+                    id,
+                    iconRestored,
+                    officialVersion != null,
+                    officialVersion,
+                    activeOrigin.name());
+        }
+    }
+
+    /** 彻底删除回收站中的单条记录（不可再恢复）。 */
+    public void purgeTrash(String id, String actor) {
+        String checked = actor(actor);
+        synchronized (lock) {
+            Path dir = trashEntryDir(id);
+            if (Files.isSymbolicLink(dir) || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+                throw LocalConchException.trashMissing();
+            }
+            TrashMeta meta = readTrashMeta(dir);
+            deleteDirectoryQuietly(dir);
+            String conch = meta != null ? meta.conch() : id;
+            String version = meta != null && meta.version() != null ? meta.version() : "";
+            audit(checked, AuditKind.LOCAL_CONCH_TRASH_PURGED, conch, version);
+        }
+    }
+
+    /** 清空回收站中全部记录，返回实际清理的条数。 */
+    public int emptyTrash(String actor) {
+        String checked = actor(actor);
+        synchronized (lock) {
+            Path root = trashRoot();
+            if (Files.isSymbolicLink(root) || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+                return 0;
+            }
+            int removed = 0;
+            try (var children = Files.list(root)) {
+                for (Path child : children.toList()) {
+                    if (Files.isSymbolicLink(child)) {
+                        Files.deleteIfExists(child);
+                        continue;
+                    }
+                    if (Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) {
+                        deleteDirectoryQuietly(child);
+                        removed++;
+                    }
+                }
+            } catch (IOException ex) {
+                throw new IllegalStateException("local conch trash was not emptied");
+            }
+            if (removed > 0) {
+                AuditLog.record(
+                        dataSource,
+                        clock.instant(),
+                        checked,
+                        AuditKind.LOCAL_CONCH_TRASH_PURGED,
+                        Origin.LOCAL.name() + "/.trash",
+                        "{\"purgedCount\":" + removed + "}");
+            }
+            return removed;
+        }
     }
 
     /** Loaded local packages and broken files whose stem is a legal package name, sorted by name. */
@@ -833,6 +1112,7 @@ public final class LocalConches {
     private List<FileResult> scan(String actor, boolean auditChanges, List<String> deletedOut) {
         Path root = paths.localConches().toAbsolutePath().normalize();
         pruneAllHistory();
+        pruneTrashUnlocked();
         Map<String, ConchDoc> beforeDocs = localDocs();
         Map<String, String> beforeVersions = localVersions();
         Set<String> beforeBroken = Set.copyOf(broken.keySet());
@@ -2087,5 +2367,327 @@ public final class LocalConches {
         public byte[] bytes() {
             return bytes.clone();
         }
+    }
+
+    public record DeleteResult(String conch, String trashId, Instant expiresAt) {
+    }
+
+    /** 回收站单条本地规则包视图，含删除元信息与当前磁盘/注册表的实时冲突状态。 */
+    public record TrashEntry(
+            String id,
+            String conch,
+            String version,
+            String title,
+            String driver,
+            boolean broken,
+            boolean hasIcon,
+            String sha256,
+            Instant deletedAt,
+            Instant expiresAt,
+            String deletedBy,
+            boolean localConflict,
+            boolean localBroken,
+            String currentLocalVersion,
+            boolean sameAsCurrentLocal,
+            boolean officialExists,
+            String officialVersion
+    ) {
+    }
+
+    public record TrashRestoreResult(
+            ImportResult imported,
+            String trashId,
+            boolean iconRestored,
+            boolean coexistsWithOfficial,
+            String officialVersion,
+            String activeSource
+    ) {
+    }
+
+    private record TrashMeta(
+            String id,
+            String conch,
+            String version,
+            String title,
+            String driver,
+            boolean broken,
+            boolean hasIcon,
+            String sha256,
+            Instant deletedAt,
+            Instant expiresAt,
+            String deletedBy
+    ) {
+    }
+
+    private record LoadedTrash(Path dir, TrashMeta meta, byte[] yaml, byte[] iconBytes) {
+    }
+
+    private DeleteResult archiveToTrash(
+            String conch,
+            ConchDoc doc,
+            boolean isBroken,
+            Path yamlFile,
+            String actor
+    ) {
+        if (!Files.isRegularFile(yamlFile, LinkOption.NOFOLLOW_LINKS)) {
+            return new DeleteResult(conch, null, null);
+        }
+        byte[] raw;
+        try {
+            if (Files.size(yamlFile) > MAX_BYTES) {
+                return new DeleteResult(conch, null, null);
+            }
+            raw = Files.readAllBytes(yamlFile);
+        } catch (IOException ex) {
+            return new DeleteResult(conch, null, null);
+        }
+        Path root = trashRoot();
+        if (Files.isSymbolicLink(root)) {
+            throw LocalConchException.invalid("local conch trash path is a symlink");
+        }
+        try {
+            Files.createDirectories(root);
+        } catch (IOException ex) {
+            throw new IllegalStateException("local conch trash was not created");
+        }
+        Instant now = clock.instant();
+        Instant expiresAt = now.plus(TRASH_TTL);
+        String baseId = HISTORY_STAMP.format(now) + "-" + conch;
+        String id = baseId;
+        Path dir = root.resolve(id).normalize();
+        int suffix = 2;
+        while (Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
+            id = baseId + "-" + suffix;
+            dir = root.resolve(id).normalize();
+            suffix++;
+            if (suffix > 100) {
+                throw new IllegalStateException("local conch trash entry id exhausted");
+            }
+        }
+        if (!dir.startsWith(root) || !root.equals(dir.getParent())) {
+            throw LocalConchException.invalid("trash path escapes local-conches");
+        }
+        ConchDoc metaDoc = doc != null ? doc : readStored(conch).filter(d -> conch.equals(d.conch())).orElse(null);
+        String version = metaDoc == null || metaDoc.version() == null ? null : metaDoc.version().toString();
+        String title = metaDoc == null ? null : blankToNull(metaDoc.title());
+        String driver = metaDoc == null ? null : driverOf(metaDoc);
+        byte[] iconBytes = null;
+        try {
+            iconBytes = iconReader.apply(conch).orElse(null);
+            if (iconBytes != null && iconBytes.length > ConchIcon.MAX_BYTES) {
+                iconBytes = null;
+            }
+        } catch (RuntimeException ex) {
+            LOG.warning("local conch icon was not snapshotted to trash: " + ex.getClass().getName());
+        }
+        LinkedHashMap<String, Object> metaMap = new LinkedHashMap<>();
+        metaMap.put("id", id);
+        metaMap.put("conch", conch);
+        metaMap.put("version", version);
+        metaMap.put("title", title);
+        metaMap.put("driver", driver);
+        metaMap.put("broken", isBroken);
+        metaMap.put("hasIcon", iconBytes != null);
+        metaMap.put("sha256", sha256(raw));
+        metaMap.put("deletedAt", now.toString());
+        metaMap.put("expiresAt", expiresAt.toString());
+        metaMap.put("deletedBy", actor);
+        try {
+            Files.createDirectories(dir);
+            atomicWrite(dir.resolve(TRASH_YAML), raw);
+            if (iconBytes != null) {
+                atomicWrite(dir.resolve(TRASH_ICON), iconBytes);
+            }
+            atomicWrite(dir.resolve(TRASH_META), ApiJson.write(metaMap).getBytes(StandardCharsets.UTF_8));
+        } catch (IOException | RuntimeException ex) {
+            deleteDirectoryQuietly(dir);
+            throw new IllegalStateException("local conch was not moved to trash", ex);
+        }
+        return new DeleteResult(conch, id, expiresAt);
+    }
+
+    private Path trashRoot() {
+        Path root = paths.localConches().toAbsolutePath().normalize();
+        Path trash = root.resolve(TRASH_DIR).normalize();
+        if (!trash.startsWith(root) || !root.equals(trash.getParent())) {
+            throw LocalConchException.invalid("trash path escapes local-conches");
+        }
+        return trash;
+    }
+
+    private Path trashEntryDir(String id) {
+        if (id == null || id.length() > 180 || id.contains("..") || id.indexOf('/') >= 0 || id.indexOf('\\') >= 0
+                || !id.matches("[0-9A-Za-z._-]+") || !ConchFiles.safeSegment(id)) {
+            throw LocalConchException.invalid("回收站编号无效。");
+        }
+        Path root = trashRoot();
+        Path dir = root.resolve(id).normalize();
+        if (!dir.startsWith(root) || !root.equals(dir.getParent())) {
+            throw LocalConchException.invalid("回收站编号无效。");
+        }
+        return dir;
+    }
+
+    private LoadedTrash loadTrashItem(String id) {
+        Path dir = trashEntryDir(id);
+        Path root = dir.getParent();
+        if (root != null && Files.isSymbolicLink(root)) {
+            throw LocalConchException.trashMissing();
+        }
+        if (Files.isSymbolicLink(dir) || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+            throw LocalConchException.trashMissing();
+        }
+        TrashMeta meta = readTrashMeta(dir);
+        if (meta == null) {
+            throw LocalConchException.trashMissing();
+        }
+        if (!meta.expiresAt().isAfter(clock.instant())) {
+            deleteDirectoryQuietly(dir);
+            throw LocalConchException.trashExpired();
+        }
+        Path yamlFile = dir.resolve(TRASH_YAML).normalize();
+        if (!dir.equals(yamlFile.getParent())
+                || Files.isSymbolicLink(yamlFile)
+                || !Files.isRegularFile(yamlFile, LinkOption.NOFOLLOW_LINKS)) {
+            throw LocalConchException.trashMissing();
+        }
+        byte[] yaml;
+        try {
+            if (Files.size(yamlFile) > MAX_BYTES) {
+                throw LocalConchException.invalid("yaml exceeds 1 MiB");
+            }
+            yaml = Files.readAllBytes(yamlFile);
+        } catch (LocalConchException ex) {
+            throw ex;
+        } catch (IOException ex) {
+            throw LocalConchException.trashMissing();
+        }
+        byte[] iconBytes = null;
+        Path iconFile = dir.resolve(TRASH_ICON).normalize();
+        if (dir.equals(iconFile.getParent())
+                && !Files.isSymbolicLink(iconFile)
+                && Files.isRegularFile(iconFile, LinkOption.NOFOLLOW_LINKS)) {
+            try {
+                if (Files.size(iconFile) <= ConchIcon.MAX_BYTES) {
+                    iconBytes = Files.readAllBytes(iconFile);
+                }
+            } catch (IOException ex) {
+                LOG.warning("local conch trash icon was not read: " + ex.getClass().getName());
+            }
+        }
+        return new LoadedTrash(dir, meta, yaml, iconBytes);
+    }
+
+    private TrashMeta readTrashMeta(Path dir) {
+        Path metaFile = dir.resolve(TRASH_META).normalize();
+        if (!dir.equals(metaFile.getParent())
+                || Files.isSymbolicLink(metaFile)
+                || !Files.isRegularFile(metaFile, LinkOption.NOFOLLOW_LINKS)) {
+            return null;
+        }
+        try {
+            if (Files.size(metaFile) > 64 * 1024) {
+                return null;
+            }
+            JsonNode tree = ApiJson.tree(Files.readString(metaFile, StandardCharsets.UTF_8));
+            if (tree == null || !tree.isObject()) {
+                return null;
+            }
+            String id = textOrNull(tree.get("id"));
+            String conch = textOrNull(tree.get("conch"));
+            String deletedRaw = textOrNull(tree.get("deletedAt"));
+            String expiresRaw = textOrNull(tree.get("expiresAt"));
+            if (id == null || !id.equals(dir.getFileName().toString())
+                    || conch == null || !ConchValidator.isConchName(conch) || !ConchFiles.safeSegment(conch)
+                    || deletedRaw == null || expiresRaw == null) {
+                return null;
+            }
+            Instant deletedAt = Instant.parse(deletedRaw);
+            Instant expiresAt = Instant.parse(expiresRaw);
+            return new TrashMeta(
+                    id,
+                    conch,
+                    textOrNull(tree.get("version")),
+                    textOrNull(tree.get("title")),
+                    textOrNull(tree.get("driver")),
+                    tree.path("broken").asBoolean(false),
+                    tree.path("hasIcon").asBoolean(false),
+                    textOrNull(tree.get("sha256")),
+                    deletedAt,
+                    expiresAt,
+                    textOrNull(tree.get("deletedBy")));
+        } catch (IOException | RuntimeException ex) {
+            return null;
+        }
+    }
+
+    private void pruneTrashUnlocked() {
+        try {
+            Path root = trashRoot();
+            if (Files.isSymbolicLink(root) || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+                return;
+            }
+            Instant now = clock.instant();
+            ArrayList<Map.Entry<Path, Instant>> kept = new ArrayList<>();
+            try (var children = Files.list(root)) {
+                for (Path child : children.toList()) {
+                    if (Files.isSymbolicLink(child)) {
+                        Files.deleteIfExists(child);
+                        continue;
+                    }
+                    if (!Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) {
+                        continue;
+                    }
+                    TrashMeta meta = readTrashMeta(child);
+                    if (meta == null || !meta.expiresAt().isAfter(now)) {
+                        deleteDirectoryQuietly(child);
+                        continue;
+                    }
+                    kept.add(Map.entry(child, meta.deletedAt()));
+                }
+            }
+            if (kept.size() > MAX_TRASH_ENTRIES) {
+                kept.sort(Comparator.comparing((Map.Entry<Path, Instant> e) -> e.getValue()).reversed()
+                        .thenComparing(e -> e.getKey().getFileName().toString(), Comparator.reverseOrder()));
+                for (int i = MAX_TRASH_ENTRIES; i < kept.size(); i++) {
+                    deleteDirectoryQuietly(kept.get(i).getKey());
+                }
+            }
+        } catch (IOException | RuntimeException ex) {
+            LOG.warning("local conch trash was not pruned: " + ex.getClass().getName());
+        }
+    }
+
+    private static void deleteDirectoryQuietly(Path dir) {
+        if (dir == null || !Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        try {
+            if (Files.isSymbolicLink(dir) || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+                Files.deleteIfExists(dir);
+                return;
+            }
+            try (var children = Files.list(dir)) {
+                for (Path child : children.toList()) {
+                    deleteDirectoryQuietly(child);
+                }
+            }
+            Files.deleteIfExists(dir);
+        } catch (IOException ex) {
+            LOG.warning("local conch trash entry was not deleted: " + ex.getClass().getName());
+        }
+    }
+
+    private static String textOrNull(JsonNode node) {
+        if (node == null || node.isNull() || !node.isTextual()) {
+            return null;
+        }
+        String s = node.asText();
+        return s.isBlank() ? null : s;
+    }
+
+    private static String driverOf(ConchDoc doc) {
+        String value = doc.driver();
+        return value == null || value.isBlank() ? "http" : value;
     }
 }

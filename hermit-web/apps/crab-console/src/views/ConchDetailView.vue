@@ -459,15 +459,15 @@ async function confirmThen(message: string, title: string, confirm: string): Pro
 
 async function removeLocal() {
   const ok = await confirmThen(
-    `删除后 ${props.conch} 的 YAML 文件会从本机移除，调用会失败。账号、凭证和配置会保留，再次导入同名规则包后可以直接使用。`,
+    `删除后 ${props.conch} 将移入回收站（3 天内可在「规则包与账号 → 回收站」随时恢复），期间调用会失败。账号、凭证和配置会保留。`,
     `删除本地规则包 ${props.conch}`,
-    '删除',
+    '移入回收站',
   )
   if (!ok) return
   working.value = true
   try {
     await api.deleteLocalConch(props.conch)
-    ElMessage.success(`已删除本地规则包 ${props.conch}`)
+    ElMessage.success(`已将本地规则包 ${props.conch} 移入回收站（3 天内可恢复）`)
     void refreshPending()
     void router.push('/conches')
   } catch (error) {

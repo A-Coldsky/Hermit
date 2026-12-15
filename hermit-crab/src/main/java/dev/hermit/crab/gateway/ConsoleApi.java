@@ -199,6 +199,11 @@ final class ConsoleApi {
         get(app, "/console/api/local-conches/pending", ctx -> listPending(runtime, ctx));
         get(app, "/console/api/local-conches/grants", ctx -> listGrants(runtime, ctx));
         delete(app, "/console/api/local-conches/grants/{conch}", ctx -> revokeGrant(runtime, ctx));
+        get(app, "/console/api/local-conches/trash", ctx -> listLocalTrash(runtime, ctx));
+        delete(app, "/console/api/local-conches/trash", ctx -> emptyLocalTrash(runtime, ctx));
+        post(app, "/console/api/local-conches/trash/{id}/restore", ctx -> restoreLocalTrash(runtime, ctx));
+        get(app, "/console/api/local-conches/trash/{id}/export", ctx -> exportLocalTrash(runtime, ctx));
+        delete(app, "/console/api/local-conches/trash/{id}", ctx -> purgeLocalTrash(runtime, ctx));
         delete(app, "/console/api/local-conches/{conch}", ctx -> deleteLocal(runtime, ctx));
         get(app, "/console/api/local-conches/{conch}/export", ctx -> exportLocal(runtime, ctx));
         post(app, "/console/api/local-conches/{conch}/pending/confirm", ctx -> confirmPending(runtime, ctx));
@@ -2634,6 +2639,9 @@ final class ConsoleApi {
             } catch (LocalConchException ex) {
                 if (ex.replaceConch() != null) {
                     LinkedHashMap<String, Object> data = new LinkedHashMap<>();
+                    if (ex.conflictData() != null) {
+                        data.putAll(ex.conflictData());
+                    }
                     data.put("conch", ex.replaceConch());
                     data.put("confirm", true);
                     GatewayResponses.writeRequestError(ctx, ex.status(), ex.code(), ex.getMessage(), data);
@@ -2855,8 +2863,128 @@ final class ConsoleApi {
 
     private static void deleteLocal(CrabRuntime runtime, Context ctx) {
         String conch = ctx.pathParam("conch");
-        runtime.localConches().delete(conch, Actors.CONSOLE);
-        GatewayResponses.writeData(ctx, Map.of("conch", conch, "deleted", true));
+        LocalConches.DeleteResult deleted = runtime.localConches().deleteToTrash(conch, Actors.CONSOLE);
+        LinkedHashMap<String, Object> body = new LinkedHashMap<>();
+        body.put("conch", conch);
+        body.put("deleted", true);
+        body.put("trashId", deleted.trashId());
+        body.put("expiresAt", deleted.expiresAt() == null ? null : deleted.expiresAt().toString());
+        GatewayResponses.writeData(ctx, body);
+    }
+
+    private static void listLocalTrash(CrabRuntime runtime, Context ctx) {
+        if (apiKeyPresented(ctx)) {
+            throw LocalConchException.forbidden("API Key 不能查看本地规则包回收站，请在 Crab 控制台操作。");
+        }
+        ArrayList<Map<String, Object>> items = new ArrayList<>();
+        for (LocalConches.TrashEntry entry : runtime.localConches().trash()) {
+            LinkedHashMap<String, Object> row = new LinkedHashMap<>();
+            row.put("id", entry.id());
+            row.put("conch", entry.conch());
+            row.put("version", entry.version());
+            row.put("title", entry.title());
+            row.put("driver", entry.driver());
+            row.put("broken", entry.broken());
+            row.put("hasIcon", entry.hasIcon());
+            row.put("sha256", entry.sha256());
+            row.put("deletedAt", entry.deletedAt().toString());
+            row.put("expiresAt", entry.expiresAt().toString());
+            row.put("deletedBy", entry.deletedBy());
+            row.put("localConflict", entry.localConflict());
+            row.put("localBroken", entry.localBroken());
+            row.put("currentLocalVersion", entry.currentLocalVersion());
+            row.put("sameAsCurrentLocal", entry.sameAsCurrentLocal());
+            row.put("officialExists", entry.officialExists());
+            row.put("officialVersion", entry.officialVersion());
+            items.add(row);
+        }
+        LinkedHashMap<String, Object> out = new LinkedHashMap<>();
+        out.put("items", items);
+        out.put("retentionDays", LocalConches.TRASH_TTL.toDays());
+        GatewayResponses.writeData(ctx, out);
+    }
+
+    private static void restoreLocalTrash(CrabRuntime runtime, Context ctx) throws Exception {
+        runtime.requireUnlocked();
+        if (apiKeyPresented(ctx)) {
+            throw LocalConchException.forbidden("API Key 不能从回收站恢复本地规则包，请在 Crab 控制台操作。");
+        }
+        boolean confirmed = confirm(ctx);
+        String expectedBaseSha = null;
+        byte[] rawBody = RequestBodies.read(ctx.req());
+        if (rawBody != null && rawBody.length > 0) {
+            JsonNode body = ApiJson.tree(rawBody);
+            if (body != null && !body.isNull()) {
+                if (!body.isObject()) {
+                    throw new IllegalArgumentException("请求体必须是 JSON 对象");
+                }
+                rejectUnknownFields(body, Set.of("confirm", "expectedBaseSha"));
+                JsonNode confirmNode = body.get("confirm");
+                if (confirmNode != null && !confirmNode.isNull()) {
+                    if (!confirmNode.isBoolean()) {
+                        throw new IllegalArgumentException("confirm 只能是 true 或 false。");
+                    }
+                    confirmed = confirmed || confirmNode.booleanValue();
+                }
+                JsonNode shaNode = body.get("expectedBaseSha");
+                if (shaNode != null && !shaNode.isNull()) {
+                    if (!shaNode.isTextual()) {
+                        throw new IllegalArgumentException("expectedBaseSha 必须是字符串。");
+                    }
+                    String trimmed = shaNode.asText().trim();
+                    if (!trimmed.isEmpty()) {
+                        if (!trimmed.matches("[0-9a-f]{64}")) {
+                            throw new IllegalArgumentException("expectedBaseSha 无效。");
+                        }
+                        expectedBaseSha = trimmed;
+                    }
+                }
+            }
+        }
+        LocalConches.TrashRestoreResult restored = runtime.localConches().restoreFromTrash(
+                ctx.pathParam("id"), Actors.CONSOLE, confirmed, expectedBaseSha);
+        LocalConches.ImportResult result = restored.imported();
+        LinkedHashMap<String, Object> body = new LinkedHashMap<>();
+        body.put("conch", result.conch());
+        body.put("version", result.version());
+        body.put("replaced", result.replaced());
+        body.put("previousVersion", result.previousVersion());
+        body.put("backupId", result.backupId());
+        body.put("warnings", issues(result.warnings()));
+        body.put("sameSite", runtime.sameSite(result.conch()));
+        body.put("sameAuth", runtime.sameAuth(result.conch()));
+        body.put("trashId", restored.trashId());
+        body.put("iconRestored", restored.iconRestored());
+        body.put("coexistsWithOfficial", restored.coexistsWithOfficial());
+        body.put("officialVersion", restored.officialVersion());
+        body.put("activeSource", restored.activeSource());
+        GatewayResponses.writeData(ctx, body);
+    }
+
+    private static void exportLocalTrash(CrabRuntime runtime, Context ctx) {
+        if (apiKeyPresented(ctx)) {
+            throw LocalConchException.forbidden("API Key 不能导出回收站里的本地规则包，请在 Crab 控制台操作。");
+        }
+        LocalConches.Export export = runtime.localConches().exportTrash(ctx.pathParam("id"));
+        ctx.header("Content-Disposition", "attachment; filename=\"" + export.conch() + "-" + export.version() + ".yaml\"");
+        GatewayResponses.writeBytes(ctx, 200, "application/yaml", "no-store", export.bytes());
+    }
+
+    private static void purgeLocalTrash(CrabRuntime runtime, Context ctx) {
+        if (apiKeyPresented(ctx)) {
+            throw LocalConchException.forbidden("API Key 不能彻底删除回收站里的本地规则包，请在 Crab 控制台操作。");
+        }
+        String id = ctx.pathParam("id");
+        runtime.localConches().purgeTrash(id, Actors.CONSOLE);
+        GatewayResponses.writeData(ctx, Map.of("id", id, "purged", true));
+    }
+
+    private static void emptyLocalTrash(CrabRuntime runtime, Context ctx) {
+        if (apiKeyPresented(ctx)) {
+            throw LocalConchException.forbidden("API Key 不能清空本地规则包回收站，请在 Crab 控制台操作。");
+        }
+        int purgedCount = runtime.localConches().emptyTrash(Actors.CONSOLE);
+        GatewayResponses.writeData(ctx, Map.of("purgedCount", purgedCount));
     }
 
     private static void exportLocal(CrabRuntime runtime, Context ctx) {

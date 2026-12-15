@@ -5,6 +5,7 @@ import {
   CircleCloseFilled,
   Clock,
   Delete,
+  Download,
   FolderOpened,
   Refresh,
   RefreshLeft,
@@ -30,6 +31,8 @@ import {
   type ConchSummary,
   type LocalConchEntry,
   type LocalConchHistoryEntry,
+  type LocalConchTrashConflict,
+  type LocalConchTrashEntry,
   type LocalFileResult,
   type LocalImportConflict,
   type LocalOverrideGrant,
@@ -101,6 +104,18 @@ const historyDialog = reactive({ open: false, conch: '' })
 const pendingConflicts = reactive<Record<string, string>>({})
 /** 磁盘已变的 409 会丢掉待确认。卡片随之消失，这句话留在列表上方。 */
 const pendingDropped = ref('')
+const supportsTrash = computed(() => typeof api.localConchTrash === 'function')
+const trashItems = ref<LocalConchTrashEntry[]>([])
+const trashRetentionDays = ref(3)
+const trashOpen = ref(false)
+const trashLoading = ref(false)
+const trashEmptying = ref(false)
+const trashConflict = reactive({
+  open: false,
+  entry: null as LocalConchTrashEntry | null,
+  detail: null as LocalConchTrashConflict | null,
+  message: '',
+})
 
 const report = reactive({
   open: false,
@@ -195,9 +210,9 @@ async function upload(file: File, confirm: boolean) {
 async function removeBroken(row: LocalConchEntry) {
   try {
     await ElMessageBox.confirm(
-      `删除后 ${row.file} 会从本机移除。账号、凭证和配置会保留，重新导入同名规则包后可以直接使用。`,
+      `删除后 ${row.file} 将移入回收站（3 天内可在「回收站」导出或恢复）。账号、凭证和配置会保留。`,
       `删除本地规则包 ${row.conch}`,
-      { confirmButtonText: '删除', cancelButtonText: '保留', type: 'warning', confirmButtonType: 'danger' },
+      { confirmButtonText: '移入回收站', cancelButtonText: '保留', type: 'warning', confirmButtonType: 'danger' },
     )
   } catch {
     return
@@ -205,7 +220,7 @@ async function removeBroken(row: LocalConchEntry) {
   deleting.value = row.conch
   try {
     await api.deleteLocalConch(row.conch)
-    ElMessage.success(`已删除本地规则包 ${row.conch}，可以重新导入`)
+    ElMessage.success(`已将本地规则包 ${row.conch} 移入回收站（3 天内可恢复）`)
     await load()
   } catch (error) {
     notifyError(error)
@@ -312,6 +327,192 @@ function rememberPending(rows: PendingLocalOverwrite[]) {
   pendingOverwrites.value = rows
 }
 
+async function loadTrash(silent = false) {
+  if (!supportsTrash.value) {
+    trashItems.value = []
+    return
+  }
+  trashLoading.value = true
+  try {
+    const res = await api.localConchTrash()
+    trashItems.value = Array.isArray(res?.items) ? res.items : []
+    if (typeof res?.retentionDays === 'number' && res.retentionDays > 0) {
+      trashRetentionDays.value = res.retentionDays
+    }
+  } catch (error) {
+    if (!silent) notifyError(error)
+  } finally {
+    trashLoading.value = false
+  }
+}
+
+async function openTrash() {
+  trashOpen.value = true
+  await loadTrash(false)
+}
+
+function trashRestoreKey(id: string) {
+  return `trash-restore:${id}`
+}
+
+function trashPurgeKey(id: string) {
+  return `trash-purge:${id}`
+}
+
+function trashConflictOf(error: unknown): LocalConchTrashConflict | null {
+  if (!(error instanceof ApiError) || error.status !== 409 || error.code !== 'CONFLICT') return null
+  const data = error.data as Partial<LocalConchTrashConflict> | null
+  if (!data || data.confirm !== true || typeof data.conch !== 'string' || typeof data.trashId !== 'string') {
+    return null
+  }
+  return data as LocalConchTrashConflict
+}
+
+function remainingLabel(expiresAt: string): string {
+  const diffMs = new Date(expiresAt).getTime() - Date.now()
+  if (!Number.isFinite(diffMs) || diffMs <= 0) return '即将到期自动清理'
+  const totalMinutes = Math.floor(diffMs / 60000)
+  const days = Math.floor(totalMinutes / (60 * 24))
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60)
+  const minutes = totalMinutes % 60
+  if (days > 0) return `剩余 ${days} 天 ${hours} 小时到期`
+  if (hours > 0) return `剩余 ${hours} 小时 ${minutes} 分钟到期`
+  return `剩余 ${Math.max(1, minutes)} 分钟到期`
+}
+
+async function performTrashRestore(entry: LocalConchTrashEntry, confirm: boolean, expectedBaseSha?: string) {
+  const key = trashRestoreKey(entry.id)
+  acting.value = key
+  try {
+    const result = await api.restoreLocalConchTrash(entry.id, { confirm, expectedBaseSha })
+    trashConflict.open = false
+    trashConflict.entry = null
+    trashConflict.detail = null
+    const verb = result.replaced ? '已覆盖恢复' : '已恢复'
+    const iconHint = result.iconRestored ? '（含自定义图标）' : ''
+    if (result.warnings.length) {
+      showReport({
+        title: `${verb}本地规则包 ${result.conch}`,
+        summary: `v${result.version}${iconHint} 已恢复，有 ${result.warnings.length} 条警告。`
+          + (result.coexistsWithOfficial
+            ? ` 本机已有同名正式包（v${result.officialVersion ?? ''}）正在生效，未自动切换来源。`
+            : ''),
+        warnings: result.warnings,
+      })
+    } else if (result.coexistsWithOfficial) {
+      ElMessage.success(
+        `${verb}本地规则包 ${result.conch} v${result.version}${iconHint}；本机已有同名正式包（v${result.officialVersion ?? ''}）正在生效，未自动切换来源`,
+      )
+    } else {
+      ElMessage.success(`${verb}本地规则包 ${result.conch} v${result.version}${iconHint}`)
+    }
+    notifySameSite(result.conch, result)
+    await load()
+  } catch (error) {
+    const conflict = confirm ? null : trashConflictOf(error)
+    if (conflict) {
+      trashConflict.entry = entry
+      trashConflict.detail = conflict
+      trashConflict.message = error instanceof Error ? error.message : ''
+      trashConflict.open = true
+      return
+    }
+    const issues = error instanceof ApiError ? issuesOf(error.data) : null
+    if (issues) {
+      showReport({
+        title: `恢复失败 · ${entry.conch}`,
+        summary: '这份规则包未通过当前校验，已保留在回收站中，可先点「导出 YAML」修复后再导入。',
+        ...issues,
+      })
+      return
+    }
+    notifyError(error)
+    if (error instanceof ApiError && (error.status === 404 || error.status === 409)) {
+      trashConflict.open = false
+      await loadTrash(true)
+    }
+  } finally {
+    if (acting.value === key) acting.value = null
+  }
+}
+
+async function restoreTrash(entry: LocalConchTrashEntry) {
+  await performTrashRestore(entry, false)
+}
+
+async function confirmTrashConflict() {
+  if (!trashConflict.entry || !trashConflict.detail) return
+  await performTrashRestore(
+    trashConflict.entry,
+    true,
+    trashConflict.detail.baseSha || undefined,
+  )
+}
+
+async function exportTrash(entry: LocalConchTrashEntry) {
+  try {
+    const text = await api.exportLocalConchTrash(entry.id)
+    const blob = new Blob([text], { type: 'application/yaml;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${entry.conch}-${entry.version ?? 'trash'}.yaml`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+    ElMessage.success(`已导出 ${entry.conch} 的 YAML`)
+  } catch (error) {
+    notifyError(error)
+  }
+}
+
+async function purgeTrash(entry: LocalConchTrashEntry) {
+  try {
+    await ElMessageBox.confirm(
+      `彻底删除后将无法从回收站恢复 ${entry.conch}${entry.version ? ` v${entry.version}` : ''}。确定继续吗？`,
+      `彻底删除 ${entry.conch}`,
+      { confirmButtonText: '彻底删除', cancelButtonText: '取消', type: 'warning', confirmButtonType: 'danger' },
+    )
+  } catch {
+    return
+  }
+  const key = trashPurgeKey(entry.id)
+  acting.value = key
+  try {
+    await api.purgeLocalConchTrash(entry.id)
+    ElMessage.success(`已彻底删除 ${entry.conch}`)
+    await loadTrash(true)
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    if (acting.value === key) acting.value = null
+  }
+}
+
+async function emptyTrash() {
+  if (!trashItems.value.length) return
+  try {
+    await ElMessageBox.confirm(
+      `清空后回收站里的 ${trashItems.value.length} 份已删除本地规则包将永久移除，无法再恢复。确定清空吗？`,
+      '清空回收站',
+      { confirmButtonText: '全部彻底删除', cancelButtonText: '取消', type: 'warning', confirmButtonType: 'danger' },
+    )
+  } catch {
+    return
+  }
+  trashEmptying.value = true
+  try {
+    const res = await api.emptyLocalConchTrash()
+    ElMessage.success(`已清空回收站（共彻底删除 ${res.purgedCount} 份）`)
+    trashItems.value = []
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    trashEmptying.value = false
+  }
+}
+
 async function load() {
   loading.value = true
   pendingDropped.value = ''
@@ -340,7 +541,7 @@ async function load() {
     const nextBroken = local ? local.conches.filter((row) => row.broken) : []
     const nextPending = Array.isArray(pendingResult?.pending) ? pendingResult.pending : []
     grants.value = Array.isArray(grantResult?.grants) ? grantResult.grants : []
-    await loadHistories(brokenNames(nextBroken))
+    await Promise.all([loadHistories(brokenNames(nextBroken)), loadTrash(true)])
     conches.value = nextConches
     if (authResult) authenticators.value = nextAuth
     broken.value = nextBroken
@@ -535,6 +736,14 @@ watch(reefConnectedSeq, () => {
   <div>
     <PageHeader title="规则包与账号" description="已安装到本机的规则包。为每个规则包建账号、填凭证和配置后即可调用">
       <el-button :icon="Refresh" @click="load">刷新</el-button>
+      <el-button
+        v-if="supportsTrash"
+        :icon="Delete"
+        data-test="open-trash-btn"
+        @click="openTrash"
+      >
+        回收站<span v-if="trashItems.length" class="trash-count" data-test="trash-count">（{{ trashItems.length }}）</span>
+      </el-button>
       <el-button :icon="FolderOpened" :loading="reloading" @click="reloadLocal">重新加载本地目录</el-button>
       <el-button type="primary" :icon="Upload" :loading="importing" @click="pickFile">导入本地规则包</el-button>
       <input ref="fileInput" type="file" accept=".yaml,.yml" class="file" data-test="local-file" @change="importFile" />
@@ -975,6 +1184,196 @@ watch(reefConnectedSeq, () => {
       </el-table>
       <template #footer>
         <el-button type="primary" @click="report.open = false">知道了</el-button>
+      </template>
+    </el-dialog>
+
+    <el-drawer
+      v-model="trashOpen"
+      title="本地规则包回收站"
+      size="min(640px, 94vw)"
+      data-test="local-trash-drawer"
+    >
+      <div v-loading="trashLoading" class="trash-drawer">
+        <div class="trash-intro-row">
+          <p class="hm-muted trash-intro">
+            已删除的本地规则包保留 <strong>{{ trashRetentionDays }} 天</strong>（72 小时），到期后自动清理；关联的账号、凭证和配置仍保留在本机，恢复后可直接继续使用。
+          </p>
+          <el-button
+            v-if="trashItems.length"
+            type="danger"
+            plain
+            size="small"
+            :loading="trashEmptying"
+            data-test="empty-trash-btn"
+            @click="emptyTrash"
+          >清空回收站</el-button>
+        </div>
+
+        <div v-if="!trashLoading && trashItems.length === 0" class="trash-empty hm-muted" data-test="trash-empty">
+          回收站是空的。删除本地规则包后会先移到这里保留 {{ trashRetentionDays }} 天。
+        </div>
+
+        <div v-else class="trash-list" data-test="trash-list">
+          <article
+            v-for="item in trashItems"
+            :key="item.id"
+            class="hm-card trash-item"
+            :class="{ 'has-conflict': item.localConflict }"
+            :data-test="`trash-item-${item.id}`"
+          >
+            <div class="trash-head">
+              <div class="trash-title-col">
+                <div class="trash-title-line">
+                  <strong>{{ item.title || item.conch }}</strong>
+                  <span class="mono hm-muted">{{ item.conch }}</span>
+                  <el-tag v-if="item.version" size="small" effect="plain" class="mono">v{{ item.version }}</el-tag>
+                  <KindBadge v-if="item.driver" :kind="item.driver" />
+                  <el-tag v-if="item.broken" type="danger" size="small" effect="plain">删除时未通过校验</el-tag>
+                  <el-tag v-if="item.hasIcon" type="info" size="small" effect="plain">含自定义图标</el-tag>
+                </div>
+                <div class="trash-meta hm-muted">
+                  <span>删除于 <TimeText :value="item.deletedAt" /></span>
+                  <span class="dot">·</span>
+                  <span class="trash-remaining" data-test="trash-remaining">{{ remainingLabel(item.expiresAt) }}</span>
+                </div>
+              </div>
+            </div>
+
+            <div v-if="item.localConflict || item.officialExists" class="trash-notices">
+              <p v-if="item.localConflict" class="trash-notice warn" data-test="trash-local-conflict">
+                <template v-if="item.localBroken">
+                  与现有本地文件同名（当前磁盘文件未通过校验）；恢复时需确认覆盖。
+                </template>
+                <template v-else-if="item.sameAsCurrentLocal">
+                  本机已有同名且内容完全一致的本地规则包（当前 v{{ item.currentLocalVersion }}）。
+                </template>
+                <template v-else>
+                  与现有本地规则包同名（当前 v{{ item.currentLocalVersion ?? '未知' }}）；恢复前会先校验影响并自动备份当前版本。
+                </template>
+              </p>
+              <p v-if="item.officialExists" class="trash-notice info" data-test="trash-official-coexist">
+                本机已有同名正式包（v{{ item.officialVersion }}）：恢复后以本地来源并存，不会自动切换生效来源。
+              </p>
+            </div>
+
+            <div class="trash-actions">
+              <el-button
+                :type="item.localConflict ? 'warning' : 'primary'"
+                size="small"
+                :icon="RefreshLeft"
+                :loading="acting === trashRestoreKey(item.id)"
+                :data-test="`trash-restore-${item.id}`"
+                @click="restoreTrash(item)"
+              >{{ item.localConflict ? '核对冲突并恢复' : '恢复' }}</el-button>
+              <el-button
+                size="small"
+                :icon="Download"
+                :data-test="`trash-export-${item.id}`"
+                @click="exportTrash(item)"
+              >导出 YAML</el-button>
+              <el-button
+                text
+                type="danger"
+                size="small"
+                :icon="Delete"
+                :loading="acting === trashPurgeKey(item.id)"
+                :data-test="`trash-purge-${item.id}`"
+                @click="purgeTrash(item)"
+              >彻底删除</el-button>
+            </div>
+          </article>
+        </div>
+      </div>
+    </el-drawer>
+
+    <el-dialog
+      v-model="trashConflict.open"
+      title="恢复冲突确认"
+      width="min(580px, 94vw)"
+      destroy-on-close
+      data-test="trash-conflict-dialog"
+    >
+      <div v-if="trashConflict.detail && trashConflict.entry" class="conflict-body">
+        <p class="conflict-lead">
+          本机已存在同名本地规则包 <strong class="mono">{{ trashConflict.detail.conch }}</strong>。直接恢复将覆盖当前本地文件：
+        </p>
+
+        <div class="conflict-versions" data-test="trash-conflict-versions">
+          <span>
+            当前本地：
+            <strong class="mono">
+              {{ trashConflict.detail.localBroken ? '损坏/未载入文件' : versionLabel(trashConflict.detail.currentVersion) }}
+            </strong>
+          </span>
+          <span>
+            回收站版本：
+            <strong class="mono">{{ versionLabel(trashConflict.detail.restoreVersion) }}</strong>
+          </span>
+        </div>
+
+        <el-alert
+          v-if="trashConflict.detail.sameContent"
+          type="info"
+          show-icon
+          :closable="false"
+          class="conflict-alert"
+          data-test="trash-conflict-same-content"
+          title="两份 YAML 内容完全一致，覆盖不会改变规则内容。"
+        />
+
+        <el-alert
+          type="success"
+          show-icon
+          :closable="false"
+          class="conflict-alert"
+          title="安全兜底：确认覆盖前会自动将当前本地版本备份到「历史版本（.history）」，随时可以回退。"
+        />
+
+        <div class="conflict-callouts">
+          <p
+            v-if="trashConflict.detail.widened || trashConflict.detail.addedDestinations.length || trashConflict.detail.undetermined"
+            class="pending-callout warn"
+            data-test="trash-conflict-widened"
+          >
+            恢复版本包含更多目标地址
+            <template v-if="trashConflict.detail.addedDestinations.length">
+              （{{ trashConflict.detail.addedDestinations.join('、') }}）
+            </template>
+            <template v-else-if="trashConflict.detail.undetermined">（含无法静态确定的地址）</template>
+            ，覆盖后会清空该本地包的登录会话。
+          </p>
+          <p v-if="trashConflict.detail.boundIdentity" class="pending-callout bad" data-test="trash-conflict-identity">
+            当前本地包已绑定共享身份，覆盖恢复后会自动将其移出共享身份并清空会话。
+          </p>
+          <p v-if="trashConflict.detail.willUnbindAuth" class="pending-callout bad" data-test="trash-conflict-unbind-auth">
+            恢复版本与现有授权器绑定不兼容，覆盖后会自动解除授权器绑定，需重新绑定后才可调用。
+          </p>
+          <p v-if="trashConflict.detail.upstreamHostChanged" class="pending-callout warn" data-test="trash-conflict-upstream">
+            上游主机或令牌端点有变化，覆盖后会清掉已保存的上游 OAuth 令牌。
+          </p>
+          <p v-if="trashConflict.detail.officialExists" class="pending-callout ok" data-test="trash-conflict-official">
+            本机同时存在同名正式包（v{{ trashConflict.detail.officialVersion }}），本次操作只影响本地版本，不会修改正式包或其生效状态。
+          </p>
+        </div>
+
+        <p class="hm-muted conflict-tip">
+          如果想保留现有本地版本并把回收站这份另存为其他包名，可先点下方「导出回收站 YAML」，修改 <code class="mono">conch</code> 名称后再重新导入。
+        </p>
+      </div>
+      <template #footer>
+        <el-button
+          v-if="trashConflict.entry"
+          :icon="Download"
+          data-test="trash-conflict-export"
+          @click="exportTrash(trashConflict.entry)"
+        >导出回收站 YAML</el-button>
+        <el-button @click="trashConflict.open = false">取消</el-button>
+        <el-button
+          type="warning"
+          :loading="trashConflict.entry ? acting === trashRestoreKey(trashConflict.entry.id) : false"
+          data-test="trash-conflict-confirm"
+          @click="confirmTrashConflict"
+        >确认覆盖并恢复</el-button>
       </template>
     </el-dialog>
   </div>
@@ -1433,5 +1832,146 @@ watch(reefConnectedSeq, () => {
 
 .ok {
   color: var(--el-color-success-dark-2);
+}
+
+.trash-count {
+  font-weight: 600;
+}
+
+.trash-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.trash-intro-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.trash-intro {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.trash-empty {
+  padding: 28px 16px;
+  text-align: center;
+  border: 1px dashed var(--hm-border);
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.trash-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.trash-item {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+.trash-item.has-conflict {
+  border-color: var(--el-color-warning-light-5);
+}
+
+.trash-title-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.trash-meta {
+  margin-top: 4px;
+  font-size: 12.5px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.trash-remaining {
+  color: var(--hm-warning);
+  font-weight: 500;
+}
+
+.trash-notices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.trash-notice {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  border-left: 3px solid transparent;
+}
+
+.trash-notice.warn {
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning-dark-2);
+  border-left-color: var(--hm-warning);
+}
+
+.trash-notice.info {
+  background: var(--el-color-info-light-9);
+  color: var(--hm-muted);
+  border-left-color: var(--el-color-info);
+}
+
+.trash-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.conflict-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.conflict-lead {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+.conflict-versions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--hm-surface-muted, var(--el-fill-color-light));
+  font-size: 13px;
+}
+
+.conflict-alert {
+  margin: 0;
+}
+
+.conflict-callouts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.conflict-tip {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
 }
 </style>

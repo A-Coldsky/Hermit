@@ -101,5 +101,9 @@ public enum AuditKind {
     /** 控制台为本地规则包上传或更换了图标。 */
     LOCAL_CONCH_ICON_UPDATED,
     /** 控制台删除了本地规则包的自定义图标（恢复默认首字母头像）。 */
-    LOCAL_CONCH_ICON_DELETED
+    LOCAL_CONCH_ICON_DELETED,
+    /** 从本地规则包回收站恢复。 */
+    LOCAL_CONCH_TRASH_RESTORED,
+    /** 彻底删除或清空本地规则包回收站。 */
+    LOCAL_CONCH_TRASH_PURGED
 }

@@ -1,0 +1,370 @@
+package dev.hermit.crab.sync;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
+
+import javax.imageio.ImageIO;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import dev.hermit.common.error.ErrorCode;
+import dev.hermit.common.parse.ConchParser;
+import dev.hermit.crab.cli.CrabCommand;
+import dev.hermit.crab.engine.ConchRegistry;
+import dev.hermit.crab.store.Actors;
+import dev.hermit.crab.store.AuditKind;
+import dev.hermit.crab.store.Origin;
+import dev.hermit.crab.testing.MutableClock;
+
+class LocalConchTrashTest {
+
+    @TempDir
+    Path temp;
+
+    @Test
+    void deleteMovesYamlAndIconToTrashAndFreshRestoreRestoresBoth() throws Exception {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-15T00:00:00Z"));
+        try (OpenCrab crab = OpenCrab.open(temp.resolve("basic"))) {
+            ConchRegistry registry = new ConchRegistry();
+            ConchIcons icons = new ConchIcons(crab.paths);
+            LocalConches local = new LocalConches(crab.paths, registry.scoped(Origin.LOCAL), crab.dataSource, () -> false, clock);
+            local.onDeleted((name, actor) -> icons.deleteLocal(name));
+            local.onLocalIcon(
+                    name -> icons.readLocal(name).map(ConchIcons.StoredIcon::bytes),
+                    icons::saveLocal,
+                    name -> icons.localSha256(name).isPresent());
+
+            byte[] yaml = pingAt("trash_oa", "1.0.0", "https://oa.example").getBytes(StandardCharsets.UTF_8);
+            byte[] png = tinyPng();
+            local.importBytes(yaml, Actors.CONSOLE);
+            icons.saveLocal("trash_oa", png);
+            assertThat(icons.localSha256("trash_oa")).isPresent();
+
+            LocalConches.DeleteResult deleted = local.deleteToTrash("trash_oa", Actors.CONSOLE);
+            assertThat(deleted.conch()).isEqualTo("trash_oa");
+            assertThat(deleted.trashId()).isNotBlank();
+            assertThat(deleted.expiresAt()).isEqualTo(Instant.parse("2026-12-18T00:00:00Z"));
+            assertThat(crab.paths.localConches().resolve("trash_oa.yaml")).doesNotExist();
+            assertThat(icons.localSha256("trash_oa")).isEmpty();
+            assertThat(registry.find("trash_oa", Origin.LOCAL)).isEmpty();
+
+            List<LocalConches.TrashEntry> items = local.trash();
+            assertThat(items).hasSize(1);
+            LocalConches.TrashEntry entry = items.get(0);
+            assertThat(entry.id()).isEqualTo(deleted.trashId());
+            assertThat(entry.conch()).isEqualTo("trash_oa");
+            assertThat(entry.version()).isEqualTo("1.0.0");
+            assertThat(entry.driver()).isEqualTo("http");
+            assertThat(entry.hasIcon()).isTrue();
+            assertThat(entry.broken()).isFalse();
+            assertThat(entry.localConflict()).isFalse();
+            assertThat(entry.officialExists()).isFalse();
+
+            LocalConches.TrashRestoreResult restored = local.restoreFromTrash(entry.id(), Actors.CONSOLE, false);
+            assertThat(restored.imported().conch()).isEqualTo("trash_oa");
+            assertThat(restored.imported().version()).isEqualTo("1.0.0");
+            assertThat(restored.imported().replaced()).isFalse();
+            assertThat(restored.iconRestored()).isTrue();
+            assertThat(restored.coexistsWithOfficial()).isFalse();
+            assertThat(restored.activeSource()).isEqualTo("LOCAL");
+            assertThat(Files.readAllBytes(crab.paths.localConches().resolve("trash_oa.yaml"))).isEqualTo(yaml);
+            assertThat(icons.readLocal("trash_oa")).isPresent();
+            assertThat(local.trash()).isEmpty();
+            assertThat(auditCount(crab, AuditKind.LOCAL_CONCH_TRASH_RESTORED.name())).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void trashExpiresAfterThreeDaysAndAutoPrunes() throws Exception {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-15T00:00:00Z"));
+        try (OpenCrab crab = OpenCrab.open(temp.resolve("ttl"))) {
+            LocalConches local = new LocalConches(crab.paths, new ConchRegistry().scoped(Origin.LOCAL), crab.dataSource, () -> false, clock);
+            local.importBytes(pingAt("expire_oa", "1.0.0", "https://oa.example").getBytes(StandardCharsets.UTF_8), Actors.CONSOLE);
+            LocalConches.DeleteResult deleted = local.deleteToTrash("expire_oa", Actors.CONSOLE);
+
+            clock.advance(Duration.ofDays(3).minusMinutes(1));
+            assertThat(local.trash()).hasSize(1);
+
+            clock.advance(Duration.ofMinutes(1));
+            // 到达 3 天到期线后，直接恢复抛 404 过期提示并自动删除目录
+            assertThatThrownBy(() -> local.restoreFromTrash(deleted.trashId(), Actors.CONSOLE, false))
+                    .isInstanceOf(LocalConchException.class)
+                    .satisfies(ex -> {
+                        LocalConchException lce = (LocalConchException) ex;
+                        assertThat(lce.status()).isEqualTo(404);
+                        assertThat(lce.code()).isEqualTo(ErrorCode.NOT_FOUND);
+                        assertThat(lce.getMessage()).contains("3 天");
+                    });
+            assertThat(local.trash()).isEmpty();
+            assertThat(crab.paths.localConches().resolve(".trash").resolve(deleted.trashId())).doesNotExist();
+        }
+    }
+
+    @Test
+    void restoreDetectsLocalConflictChecksStaleShaAndBacksUpCurrentVersion() throws Exception {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-15T00:00:00Z"));
+        try (OpenCrab crab = OpenCrab.open(temp.resolve("conflict"))) {
+            ConchRegistry registry = new ConchRegistry();
+            LocalConches local = new LocalConches(crab.paths, registry.scoped(Origin.LOCAL), crab.dataSource, () -> false, clock);
+            AtomicBoolean boundIdentity = new AtomicBoolean(true);
+            AtomicInteger widenedCount = new AtomicInteger();
+            local.onBoundCheck(name -> boundIdentity.get());
+            local.onWidened(name -> widenedCount.incrementAndGet());
+
+            // 1. 删除含额外地址的 v1.0.0 进入回收站
+            byte[] v1 = pingAt("clash_oa", "1.0.0", "https://wider.example").getBytes(StandardCharsets.UTF_8);
+            local.importBytes(v1, Actors.CONSOLE);
+            LocalConches.DeleteResult deleted = local.deleteToTrash("clash_oa", Actors.CONSOLE);
+
+            // 2. 期间导入了同名 v2.0.0
+            clock.advance(Duration.ofMinutes(5));
+            byte[] v2 = pingAt("clash_oa", "2.0.0", "https://oa.example").getBytes(StandardCharsets.UTF_8);
+            local.importBytes(v2, Actors.CONSOLE);
+
+            // 3. 回收站列表实时标出冲突
+            List<LocalConches.TrashEntry> listed = local.trash();
+            assertThat(listed).hasSize(1);
+            assertThat(listed.get(0).localConflict()).isTrue();
+            assertThat(listed.get(0).currentLocalVersion()).isEqualTo("2.0.0");
+            assertThat(listed.get(0).sameAsCurrentLocal()).isFalse();
+
+            // 4. 未确认恢复返回 409 CONFLICT 与完整冲突分析
+            Map<String, Object>[] captured = new Map[1];
+            assertThatThrownBy(() -> local.restoreFromTrash(deleted.trashId(), Actors.CONSOLE, false))
+                    .isInstanceOf(LocalConchException.class)
+                    .satisfies(ex -> {
+                        LocalConchException lce = (LocalConchException) ex;
+                        assertThat(lce.status()).isEqualTo(409);
+                        assertThat(lce.code()).isEqualTo(ErrorCode.CONFLICT);
+                        assertThat(lce.replaceConch()).isEqualTo("clash_oa");
+                        assertThat(lce.conflictData()).isNotNull();
+                        assertThat(lce.conflictData().get("currentVersion")).isEqualTo("2.0.0");
+                        assertThat(lce.conflictData().get("restoreVersion")).isEqualTo("1.0.0");
+                        assertThat(lce.conflictData().get("widened")).isEqualTo(true);
+                        assertThat(lce.conflictData().get("boundIdentity")).isEqualTo(true);
+                        assertThat(lce.conflictData().get("sameContent")).isEqualTo(false);
+                        captured[0] = lce.conflictData();
+                    });
+            // 冲突拒绝时回收站条目和当前本地文件都不变
+            assertThat(local.trash()).hasSize(1);
+            assertThat(registry.find("clash_oa", Origin.LOCAL).orElseThrow().version().toString()).isEqualTo("2.0.0");
+
+            // 5. 传入过期 baseSha 被 TOCTOU 保护拦截
+            assertThatThrownBy(() -> local.restoreFromTrash(
+                    deleted.trashId(), Actors.CONSOLE, true, "0".repeat(64)))
+                    .isInstanceOf(LocalConchException.class)
+                    .satisfies(ex -> assertThat(((LocalConchException) ex).status()).isEqualTo(409));
+
+            // 6. 携带正确 baseSha 确认覆盖恢复：现有 v2.0.0 自动备份进 .history，触发会话清理
+            String baseSha = (String) captured[0].get("baseSha");
+            LocalConches.TrashRestoreResult restored = local.restoreFromTrash(
+                    deleted.trashId(), Actors.CONSOLE, true, baseSha);
+            assertThat(restored.imported().replaced()).isTrue();
+            assertThat(restored.imported().version()).isEqualTo("1.0.0");
+            assertThat(restored.imported().previousVersion()).isEqualTo("2.0.0");
+            assertThat(restored.imported().backupId()).isNotBlank();
+            assertThat(widenedCount.get()).isGreaterThanOrEqualTo(2);
+            assertThat(local.history("clash_oa")).extracting(LocalConches.HistoryEntry::version).contains("2.0.0");
+            assertThat(local.trash()).isEmpty();
+        }
+    }
+
+    @Test
+    void restoreCoexistsWithSameNamedOfficialWithoutHijackingActiveSource() throws Exception {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-15T00:00:00Z"));
+        try (OpenCrab crab = OpenCrab.open(temp.resolve("official-coexist"))) {
+            ConchRegistry registry = new ConchRegistry();
+            LocalConches local = new LocalConches(crab.paths, registry.scoped(Origin.LOCAL), crab.dataSource, () -> false, clock);
+
+            local.importBytes(pingAt("corp_oa", "1.0.0", "https://oa.example").getBytes(StandardCharsets.UTF_8), Actors.CONSOLE);
+            LocalConches.DeleteResult deleted = local.deleteToTrash("corp_oa", Actors.CONSOLE);
+
+            // 删除后本机安装了同名 Reef 正式包 v2.3.0 并生效
+            registry.put(ConchParser.parse(pingAt("corp_oa", "2.3.0", "https://oa.example")), Origin.OFFICIAL);
+            assertThat(registry.installed("corp_oa").orElseThrow().origin()).isEqualTo(Origin.OFFICIAL);
+
+            List<LocalConches.TrashEntry> items = local.trash();
+            assertThat(items).hasSize(1);
+            assertThat(items.get(0).localConflict()).isFalse();
+            assertThat(items.get(0).officialExists()).isTrue();
+            assertThat(items.get(0).officialVersion()).isEqualTo("2.3.0");
+
+            // 直接恢复：与正式包并存，不抢占正式包生效来源
+            LocalConches.TrashRestoreResult restored = local.restoreFromTrash(deleted.trashId(), Actors.CONSOLE, false);
+            assertThat(restored.coexistsWithOfficial()).isTrue();
+            assertThat(restored.officialVersion()).isEqualTo("2.3.0");
+            assertThat(restored.activeSource()).isEqualTo("OFFICIAL");
+            assertThat(registry.installed("corp_oa").orElseThrow().origin()).isEqualTo(Origin.OFFICIAL);
+            assertThat(registry.find("corp_oa", Origin.LOCAL)).isPresent();
+        }
+    }
+
+    @Test
+    void brokenFileInTrashStaysExportableOnValidationFailureAndSupportsMultipleDeletesAndPurge() throws Exception {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-15T00:00:00Z"));
+        try (OpenCrab crab = OpenCrab.open(temp.resolve("broken-and-purge"))) {
+            LocalConches local = new LocalConches(crab.paths, new ConchRegistry().scoped(Origin.LOCAL), crab.dataSource, () -> false, clock);
+
+            // 写入损坏 YAML -> reload 记为 broken -> delete 移入回收站
+            Path brokenFile = crab.paths.localConches().resolve("bad_oa.yaml");
+            Files.writeString(brokenFile, "conch: bad_oa\nversion: [broken\n");
+            local.reload(Actors.CONSOLE);
+            LocalConches.DeleteResult brokenDeleted = local.deleteToTrash("bad_oa", Actors.CONSOLE);
+
+            assertThat(local.trash()).hasSize(1);
+            assertThat(local.trash().get(0).broken()).isTrue();
+
+            // 尝试恢复坏包抛 400 且保留在回收站中可导出
+            assertThatThrownBy(() -> local.restoreFromTrash(brokenDeleted.trashId(), Actors.CONSOLE, false))
+                    .isInstanceOf(LocalConchException.class)
+                    .satisfies(ex -> assertThat(((LocalConchException) ex).status()).isEqualTo(400));
+            assertThat(local.trash()).hasSize(1);
+            LocalConches.Export exported = local.exportTrash(brokenDeleted.trashId());
+            assertThat(new String(exported.bytes(), StandardCharsets.UTF_8)).contains("conch: bad_oa");
+
+            // 同一包多次删除各自独立保留
+            clock.advance(Duration.ofSeconds(1));
+            local.importBytes(pingAt("dup_oa", "1.0.0", "https://oa.example").getBytes(StandardCharsets.UTF_8), Actors.CONSOLE);
+            LocalConches.DeleteResult del1 = local.deleteToTrash("dup_oa", Actors.CONSOLE);
+            clock.advance(Duration.ofSeconds(1));
+            local.importBytes(pingAt("dup_oa", "1.1.0", "https://oa.example").getBytes(StandardCharsets.UTF_8), Actors.CONSOLE);
+            LocalConches.DeleteResult del2 = local.deleteToTrash("dup_oa", Actors.CONSOLE);
+            assertThat(del1.trashId()).isNotEqualTo(del2.trashId());
+            assertThat(local.trash()).hasSize(3);
+
+            // 彻底删除单条 & 清空回收站
+            local.purgeTrash(del1.trashId(), Actors.CONSOLE);
+            assertThat(local.trash()).hasSize(2);
+            int emptied = local.emptyTrash(Actors.CONSOLE);
+            assertThat(emptied).isEqualTo(2);
+            assertThat(local.trash()).isEmpty();
+            assertThat(auditCount(crab, AuditKind.LOCAL_CONCH_TRASH_PURGED.name())).isEqualTo(2);
+        }
+    }
+
+    @Test
+    void cliLocalTrashCommandsWorkEndToEnd() throws Exception {
+        Path home = temp.resolve("cli-trash");
+        Files.createDirectories(home);
+        Function<String, String> env = key -> "HERMIT_HOME".equals(key) ? home.toString() : null;
+        Path file = home.resolve("v1.yaml");
+        Files.writeString(file, pingAt("cli_oa", "1.0.0", "https://oa.example"));
+
+        assertThat(runCli(env, new ByteArrayOutputStream(), new ByteArrayOutputStream(),
+                "local", "import", file.toString())).isZero();
+
+        ByteArrayOutputStream delOut = new ByteArrayOutputStream();
+        assertThat(runCli(env, delOut, new ByteArrayOutputStream(), "local", "delete", "cli_oa")).isZero();
+        assertThat(delOut.toString(StandardCharsets.UTF_8)).contains("cli_oa deleted").contains("trash:");
+
+        ByteArrayOutputStream listOut = new ByteArrayOutputStream();
+        assertThat(runCli(env, listOut, new ByteArrayOutputStream(), "local", "trash")).isZero();
+        String line = listOut.toString(StandardCharsets.UTF_8).trim();
+        assertThat(line).contains("cli_oa 1.0.0");
+        String trashId = line.split("\\s+")[0];
+
+        // 制造本地冲突后不带 --replace 应失败，带 --replace 成功覆盖恢复
+        Path file2 = home.resolve("v2.yaml");
+        Files.writeString(file2, pingAt("cli_oa", "2.0.0", "https://oa.example"));
+        assertThat(runCli(env, new ByteArrayOutputStream(), new ByteArrayOutputStream(),
+                "local", "import", file2.toString())).isZero();
+
+        ByteArrayOutputStream conflictErr = new ByteArrayOutputStream();
+        assertThat(runCli(env, new ByteArrayOutputStream(), conflictErr,
+                "local", "trash-restore", trashId)).isEqualTo(1);
+        assertThat(conflictErr.toString(StandardCharsets.UTF_8)).contains("已存在同名本地规则包");
+
+        ByteArrayOutputStream restoreOut = new ByteArrayOutputStream();
+        assertThat(runCli(env, restoreOut, new ByteArrayOutputStream(),
+                "local", "trash-restore", "--replace", trashId)).isZero();
+        assertThat(restoreOut.toString(StandardCharsets.UTF_8)).contains("cli_oa 1.0.0 已覆盖恢复");
+
+        // 再删一次测试 trash-empty
+        assertThat(runCli(env, new ByteArrayOutputStream(), new ByteArrayOutputStream(),
+                "local", "delete", "cli_oa")).isZero();
+        ByteArrayOutputStream emptyOut = new ByteArrayOutputStream();
+        assertThat(runCli(env, emptyOut, new ByteArrayOutputStream(), "local", "trash-empty")).isZero();
+        assertThat(emptyOut.toString(StandardCharsets.UTF_8)).contains("purged 1");
+    }
+
+    private static int runCli(
+            Function<String, String> env,
+            ByteArrayOutputStream out,
+            ByteArrayOutputStream err,
+            String... args
+    ) {
+        return new CrabCommand().run(
+                args,
+                env,
+                InputStream.nullInputStream(),
+                new PrintStream(out, true, StandardCharsets.UTF_8),
+                new PrintStream(err, true, StandardCharsets.UTF_8));
+    }
+
+    private static String pingAt(String conch, String version, String baseUrl) {
+        return """
+                conch: %s
+                version: %s
+                driver: http
+                min_crab_version: 1.0.0
+                title: 测试规则包
+                description: 回收站测试
+                base_url: %s
+                credentials: {}
+                actions:
+                  ping:
+                    title: 探测
+                    description: 探测接口
+                    steps:
+                      - request:
+                          method: GET
+                          path: /ping
+                    output:
+                      ok: {type: string, description: 结果}
+                    examples:
+                      - input: {}
+                        output: {ok: yes}
+                    notes: 测试
+                    related: []
+                """.formatted(conch, version, baseUrl);
+    }
+
+    private static byte[] tinyPng() throws Exception {
+        BufferedImage img = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        ImageIO.write(img, "png", baos);
+        return baos.toByteArray();
+    }
+
+    private static int auditCount(OpenCrab crab, String kind) throws Exception {
+        try (Connection conn = crab.dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement("SELECT COUNT(*) FROM config_audit WHERE kind = ?")) {
+            ps.setString(1, kind);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
+        }
+    }
+}

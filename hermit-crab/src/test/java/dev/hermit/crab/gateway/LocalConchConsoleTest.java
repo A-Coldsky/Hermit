@@ -853,7 +853,7 @@ class LocalConchConsoleTest {
             String baseSha = conflictData.path("baseSha").asText();
             assertThat(baseSha).matches("[0-9a-f]{64}");
 
-            // 确认覆盖恢复（带 expectedBaseSha）成功，并自动备份 v2.0.0 至历史
+            // 确认恢复（带 expectedBaseSha）成功：v1.0.0 恢复，原本地 v2.0.0 自动移入回收站
             TestServer.Reply restored = server.console(
                     "POST",
                     "/console/api/local-conches/trash/" + trashId + "/restore",
@@ -864,9 +864,18 @@ class LocalConchConsoleTest {
             assertThat(restoredData.path("replaced").asBoolean()).isTrue();
             assertThat(restoredData.path("version").asText()).isEqualTo("1.0.0");
             assertThat(restoredData.path("previousVersion").asText()).isEqualTo("2.0.0");
-            assertThat(restoredData.path("backupId").asText()).isNotBlank();
+            String replacedTrashId = restoredData.path("replacedTrashId").asText();
+            assertThat(replacedTrashId).isNotBlank();
+            assertThat(restoredData.path("replacedExpiresAt").asText()).isNotBlank();
 
-            // 再次删除后测试单条彻底删除与清空
+            TestServer.Reply afterSwap = server.console("GET", "/console/api/local-conches/trash", null, true);
+            assertThat(afterSwap.status()).isEqualTo(200);
+            JsonNode swappedItems = ApiJson.tree(afterSwap.body()).path("data").path("items");
+            assertThat(swappedItems).hasSize(1);
+            assertThat(swappedItems.get(0).path("id").asText()).isEqualTo(replacedTrashId);
+            assertThat(swappedItems.get(0).path("version").asText()).isEqualTo("2.0.0");
+
+            // 再次删除 v1.0.0 后，测试单条彻底删除（删 v1）与一键清空（清掉剩下的 v2）
             TestServer.Reply delAgain = server.console("DELETE", "/console/api/local-conches/trash_http", null, true);
             String trashId2 = ApiJson.tree(delAgain.body()).path("data").path("trashId").asText();
             TestServer.Reply purged = server.console("DELETE", "/console/api/local-conches/trash/" + trashId2, null, true);
@@ -875,7 +884,7 @@ class LocalConchConsoleTest {
 
             TestServer.Reply emptied = server.console("DELETE", "/console/api/local-conches/trash", null, true);
             assertThat(emptied.status()).isEqualTo(200);
-            assertThat(emptied.body()).contains("\"purgedCount\":0");
+            assertThat(emptied.body()).contains("\"purgedCount\":1");
         }
     }
 

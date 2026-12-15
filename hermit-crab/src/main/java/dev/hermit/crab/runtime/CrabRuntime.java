@@ -363,6 +363,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         this.localConches.onLocalIcon(
                 name -> icons.readLocal(name).map(ConchIcons.StoredIcon::bytes),
                 icons::saveLocal,
+                icons::deleteLocal,
                 name -> icons.localSha256(name).isPresent());
         this.localConches.onBoundCheck(identities::hasSharedIdentityLocal);
         this.localConches.onBoundAuthChecks(authenticators::hasBoundToOfficial, authenticators::hasBoundLocal);

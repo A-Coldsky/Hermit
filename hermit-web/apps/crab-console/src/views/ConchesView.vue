@@ -380,6 +380,15 @@ function remainingLabel(expiresAt: string): string {
   return `剩余 ${Math.max(1, minutes)} 分钟到期`
 }
 
+function conflictSideEffects(detail: LocalConchTrashConflict): string[] {
+  const notes: string[] = []
+  if (detail.willClearSessions || detail.widened) notes.push('清空登录会话')
+  if (detail.boundIdentity) notes.push('移出共享身份')
+  if (detail.willUnbindAuth) notes.push('解除不兼容的授权器绑定')
+  if (detail.upstreamHostChanged) notes.push('清除已保存的上游 OAuth 令牌')
+  return notes
+}
+
 async function performTrashRestore(entry: LocalConchTrashEntry, confirm: boolean, expectedBaseSha?: string) {
   const key = trashRestoreKey(entry.id)
   acting.value = key
@@ -388,23 +397,19 @@ async function performTrashRestore(entry: LocalConchTrashEntry, confirm: boolean
     trashConflict.open = false
     trashConflict.entry = null
     trashConflict.detail = null
-    const verb = result.replaced ? '已覆盖恢复' : '已恢复'
     const iconHint = result.iconRestored ? '（含自定义图标）' : ''
+    const movedHint = result.replacedTrashId ? '，原本地版本已移入回收站（保留 3 天）' : ''
+    const officialHint = result.coexistsWithOfficial
+      ? `；本机已有同名正式包（v${result.officialVersion ?? ''}）正在生效，未自动切换来源`
+      : ''
     if (result.warnings.length) {
       showReport({
-        title: `${verb}本地规则包 ${result.conch}`,
-        summary: `v${result.version}${iconHint} 已恢复，有 ${result.warnings.length} 条警告。`
-          + (result.coexistsWithOfficial
-            ? ` 本机已有同名正式包（v${result.officialVersion ?? ''}）正在生效，未自动切换来源。`
-            : ''),
+        title: `已恢复本地规则包 ${result.conch}`,
+        summary: `v${result.version}${iconHint} 已恢复${movedHint}，有 ${result.warnings.length} 条警告。${officialHint}`,
         warnings: result.warnings,
       })
-    } else if (result.coexistsWithOfficial) {
-      ElMessage.success(
-        `${verb}本地规则包 ${result.conch} v${result.version}${iconHint}；本机已有同名正式包（v${result.officialVersion ?? ''}）正在生效，未自动切换来源`,
-      )
     } else {
-      ElMessage.success(`${verb}本地规则包 ${result.conch} v${result.version}${iconHint}`)
+      ElMessage.success(`已恢复本地规则包 ${result.conch} v${result.version}${iconHint}${movedHint}${officialHint}`)
     }
     notifySameSite(result.conch, result)
     await load()
@@ -1242,13 +1247,13 @@ watch(reefConnectedSeq, () => {
             <div v-if="item.localConflict || item.officialExists" class="trash-notices">
               <p v-if="item.localConflict" class="trash-notice warn" data-test="trash-local-conflict">
                 <template v-if="item.localBroken">
-                  与现有本地文件同名（当前磁盘文件未通过校验）；恢复时需确认覆盖。
+                  本机已有同名损坏文件；恢复时可选择保留哪一份。
                 </template>
                 <template v-else-if="item.sameAsCurrentLocal">
-                  本机已有同名且内容完全一致的本地规则包（当前 v{{ item.currentLocalVersion }}）。
+                  本机已有同名且内容完全一致的本地包（当前 v{{ item.currentLocalVersion }}）。
                 </template>
                 <template v-else>
-                  与现有本地规则包同名（当前 v{{ item.currentLocalVersion ?? '未知' }}）；恢复前会先校验影响并自动备份当前版本。
+                  本机已有同名本地包（当前 v{{ item.currentLocalVersion ?? '未知' }}）；恢复时可选择保留哪一份。
                 </template>
               </p>
               <p v-if="item.officialExists" class="trash-notice info" data-test="trash-official-coexist">
@@ -1264,7 +1269,7 @@ watch(reefConnectedSeq, () => {
                 :loading="acting === trashRestoreKey(item.id)"
                 :data-test="`trash-restore-${item.id}`"
                 @click="restoreTrash(item)"
-              >{{ item.localConflict ? '核对冲突并恢复' : '恢复' }}</el-button>
+              >{{ item.localConflict ? '选择恢复' : '恢复' }}</el-button>
               <el-button
                 size="small"
                 :icon="Download"
@@ -1288,92 +1293,89 @@ watch(reefConnectedSeq, () => {
 
     <el-dialog
       v-model="trashConflict.open"
-      title="恢复冲突确认"
-      width="min(580px, 94vw)"
+      title="本机已有同名规则包"
+      width="min(520px, 94vw)"
       destroy-on-close
       data-test="trash-conflict-dialog"
     >
       <div v-if="trashConflict.detail && trashConflict.entry" class="conflict-body">
         <p class="conflict-lead">
-          本机已存在同名本地规则包 <strong class="mono">{{ trashConflict.detail.conch }}</strong>。直接恢复将覆盖当前本地文件：
+          本机已存在同名本地规则包 <strong class="mono">{{ trashConflict.detail.conch }}</strong>，请选择要保留哪一份：
         </p>
 
-        <div class="conflict-versions" data-test="trash-conflict-versions">
-          <span>
-            当前本地：
-            <strong class="mono">
-              {{ trashConflict.detail.localBroken ? '损坏/未载入文件' : versionLabel(trashConflict.detail.currentVersion) }}
-            </strong>
-          </span>
-          <span>
-            回收站版本：
-            <strong class="mono">{{ versionLabel(trashConflict.detail.restoreVersion) }}</strong>
-          </span>
+        <div class="conflict-choices" data-test="trash-conflict-versions">
+          <div class="conflict-choice">
+            <div class="conflict-choice-head">
+              <span class="conflict-choice-label">当前本地版本</span>
+              <el-tag
+                :type="trashConflict.detail.localBroken ? 'danger' : 'info'"
+                size="small"
+                effect="plain"
+                class="mono"
+              >
+                {{ trashConflict.detail.localBroken ? '损坏文件' : versionLabel(trashConflict.detail.currentVersion) }}
+              </el-tag>
+            </div>
+            <p v-if="trashConflict.detail.currentTitle" class="conflict-choice-title">
+              {{ trashConflict.detail.currentTitle }}
+            </p>
+            <p class="hm-muted conflict-choice-desc">
+              保持现状，回收站里的旧版本继续留存。
+            </p>
+          </div>
+
+          <div class="conflict-choice highlight">
+            <div class="conflict-choice-head">
+              <span class="conflict-choice-label">回收站版本</span>
+              <el-tag type="warning" size="small" effect="plain" class="mono">
+                {{ versionLabel(trashConflict.detail.restoreVersion) }}
+              </el-tag>
+            </div>
+            <p v-if="trashConflict.detail.restoreTitle || trashConflict.entry.title" class="conflict-choice-title">
+              {{ trashConflict.detail.restoreTitle || trashConflict.entry.title }}
+            </p>
+            <p class="hm-muted conflict-choice-desc">
+              恢复此版本生效，当前本地版本自动移入回收站（保留 {{ trashRetentionDays }} 天）。
+            </p>
+          </div>
         </div>
 
-        <el-alert
+        <p
           v-if="trashConflict.detail.sameContent"
-          type="info"
-          show-icon
-          :closable="false"
-          class="conflict-alert"
+          class="conflict-note info"
           data-test="trash-conflict-same-content"
-          title="两份 YAML 内容完全一致，覆盖不会改变规则内容。"
-        />
+        >
+          两份 YAML 内容完全一致。
+        </p>
 
-        <el-alert
-          type="success"
-          show-icon
-          :closable="false"
-          class="conflict-alert"
-          title="安全兜底：确认覆盖前会自动将当前本地版本备份到「历史版本（.history）」，随时可以回退。"
-        />
+        <p
+          v-if="conflictSideEffects(trashConflict.detail).length"
+          class="conflict-note warn"
+          data-test="trash-conflict-effects"
+        >
+          提示：切换为回收站版本后将自动{{ conflictSideEffects(trashConflict.detail).join('、') }}。
+        </p>
 
-        <div class="conflict-callouts">
-          <p
-            v-if="trashConflict.detail.widened || trashConflict.detail.addedDestinations.length || trashConflict.detail.undetermined"
-            class="pending-callout warn"
-            data-test="trash-conflict-widened"
-          >
-            恢复版本包含更多目标地址
-            <template v-if="trashConflict.detail.addedDestinations.length">
-              （{{ trashConflict.detail.addedDestinations.join('、') }}）
-            </template>
-            <template v-else-if="trashConflict.detail.undetermined">（含无法静态确定的地址）</template>
-            ，覆盖后会清空该本地包的登录会话。
-          </p>
-          <p v-if="trashConflict.detail.boundIdentity" class="pending-callout bad" data-test="trash-conflict-identity">
-            当前本地包已绑定共享身份，覆盖恢复后会自动将其移出共享身份并清空会话。
-          </p>
-          <p v-if="trashConflict.detail.willUnbindAuth" class="pending-callout bad" data-test="trash-conflict-unbind-auth">
-            恢复版本与现有授权器绑定不兼容，覆盖后会自动解除授权器绑定，需重新绑定后才可调用。
-          </p>
-          <p v-if="trashConflict.detail.upstreamHostChanged" class="pending-callout warn" data-test="trash-conflict-upstream">
-            上游主机或令牌端点有变化，覆盖后会清掉已保存的上游 OAuth 令牌。
-          </p>
-          <p v-if="trashConflict.detail.officialExists" class="pending-callout ok" data-test="trash-conflict-official">
-            本机同时存在同名正式包（v{{ trashConflict.detail.officialVersion }}），本次操作只影响本地版本，不会修改正式包或其生效状态。
-          </p>
-        </div>
-
-        <p class="hm-muted conflict-tip">
-          如果想保留现有本地版本并把回收站这份另存为其他包名，可先点下方「导出回收站 YAML」，修改 <code class="mono">conch</code> 名称后再重新导入。
+        <p
+          v-if="trashConflict.detail.officialExists"
+          class="hm-muted conflict-tip"
+          data-test="trash-conflict-official"
+        >
+          仅影响本地版本，不影响本机同名正式包（v{{ trashConflict.detail.officialVersion }}）。
         </p>
       </div>
       <template #footer>
-        <el-button
-          v-if="trashConflict.entry"
-          :icon="Download"
-          data-test="trash-conflict-export"
-          @click="exportTrash(trashConflict.entry)"
-        >导出回收站 YAML</el-button>
-        <el-button @click="trashConflict.open = false">取消</el-button>
+        <el-button data-test="trash-conflict-keep-current" @click="trashConflict.open = false">
+          保留当前版本
+        </el-button>
         <el-button
           type="warning"
           :loading="trashConflict.entry ? acting === trashRestoreKey(trashConflict.entry.id) : false"
           data-test="trash-conflict-confirm"
           @click="confirmTrashConflict"
-        >确认覆盖并恢复</el-button>
+        >
+          恢复回收站版本（当前移入回收站）
+        </el-button>
       </template>
     </el-dialog>
   </div>
@@ -1949,29 +1951,78 @@ watch(reefConnectedSeq, () => {
   line-height: 1.6;
 }
 
-.conflict-versions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 20px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--hm-surface-muted, var(--el-fill-color-light));
-  font-size: 13px;
+.conflict-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
 }
 
-.conflict-alert {
-  margin: 0;
+@media (max-width: 520px) {
+  .conflict-choices {
+    grid-template-columns: 1fr;
+  }
 }
 
-.conflict-callouts {
+.conflict-choice {
   display: flex;
   flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--hm-border);
+  background: var(--hm-surface-muted, var(--el-fill-color-light));
+}
+
+.conflict-choice.highlight {
+  border-color: var(--el-color-warning-light-5);
+  background: var(--el-color-warning-light-9);
+}
+
+.conflict-choice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
+}
+
+.conflict-choice-label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.conflict-choice-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.conflict-choice-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.conflict-note {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.conflict-note.warn {
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning-dark-2);
+}
+
+.conflict-note.info {
+  background: var(--el-color-info-light-9);
+  color: var(--hm-muted);
 }
 
 .conflict-tip {
   margin: 0;
   font-size: 12.5px;
-  line-height: 1.6;
+  line-height: 1.5;
 }
 </style>

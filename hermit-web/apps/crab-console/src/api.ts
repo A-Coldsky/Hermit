@@ -1120,14 +1120,16 @@ export interface LocalConchTrashEntry {
   officialVersion: string | null
 }
 
-/** 从回收站恢复遇到同名本地规则包时 409 CONFLICT 的结构化冲突分析。 */
+/** 从回收站恢复遇到同名本地规则包时 409 CONFLICT 的冲突信息（让用户选择保留当前还是恢复旧版并把当前移入回收站）。 */
 export interface LocalConchTrashConflict {
   trashId: string
   conch: string
   confirm: true
   baseSha: string
   currentVersion: string | null
+  currentTitle: string | null
   restoreVersion: string
+  restoreTitle: string | null
   localBroken: boolean
   sameContent: boolean
   officialExists: boolean
@@ -1135,6 +1137,7 @@ export interface LocalConchTrashConflict {
   addedDestinations: string[]
   undetermined: boolean
   widened: boolean
+  willClearSessions: boolean
   authChanged: boolean
   boundIdentity: boolean
   willUnbindAuth: boolean
@@ -1147,6 +1150,8 @@ export interface LocalConchTrashConflict {
 export interface LocalConchTrashRestoreResult extends LocalImportResult {
   trashId: string
   iconRestored: boolean
+  replacedTrashId: string | null
+  replacedExpiresAt: string | null
   coexistsWithOfficial: boolean
   officialVersion: string | null
   activeSource: string

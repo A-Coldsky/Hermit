@@ -2955,6 +2955,8 @@ final class ConsoleApi {
         body.put("sameAuth", runtime.sameAuth(result.conch()));
         body.put("trashId", restored.trashId());
         body.put("iconRestored", restored.iconRestored());
+        body.put("replacedTrashId", restored.replacedTrashId());
+        body.put("replacedExpiresAt", restored.replacedExpiresAt() == null ? null : restored.replacedExpiresAt().toString());
         body.put("coexistsWithOfficial", restored.coexistsWithOfficial());
         body.put("officialVersion", restored.officialVersion());
         body.put("activeSource", restored.activeSource());

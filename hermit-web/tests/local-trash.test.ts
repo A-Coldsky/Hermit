@@ -118,10 +118,11 @@ describe('本地规则包回收站', () => {
     wrapper.unmount()
   })
 
-  it('恢复遇同名本地包冲突时弹出冲突影响确认框，确认后携带 expectedBaseSha 覆盖恢复', async () => {
+  it('恢复遇同名本地包冲突时弹出保留哪一个选择框，支持保留当前或恢复旧版（当前移入回收站）', async () => {
     const clashItem = trashItem({
       id: '20261215060000002-clash_oa',
       conch: 'clash_oa',
+      title: '旧版报销',
       version: '1.0.0',
       localConflict: true,
       currentLocalVersion: '2.0.0',
@@ -136,70 +137,93 @@ describe('本地规则包回收站', () => {
     await flushPromises()
 
     expect(wrapper.get('[data-test="trash-local-conflict"]').text()).toContain('v2.0.0')
-    expect(wrapper.get(`[data-test="trash-restore-${clashItem.id}"]`).text()).toContain('核对冲突并恢复')
+    expect(wrapper.get(`[data-test="trash-restore-${clashItem.id}"]`).text()).toContain('选择恢复')
+
+    const conflictErr = new ApiError(
+      409,
+      'CONFLICT',
+      '本机已存在同名本地规则包 clash_oa（当前 v2.0.0）',
+      {
+        trashId: clashItem.id,
+        conch: 'clash_oa',
+        confirm: true,
+        baseSha,
+        currentVersion: '2.0.0',
+        currentTitle: '新版报销',
+        restoreVersion: '1.0.0',
+        restoreTitle: '旧版报销',
+        localBroken: false,
+        sameContent: false,
+        officialExists: true,
+        officialVersion: '3.0.0',
+        addedDestinations: ['https://wider.example:443'],
+        undetermined: false,
+        widened: true,
+        willClearSessions: true,
+        authChanged: false,
+        boundIdentity: true,
+        willUnbindAuth: true,
+        boundOfficialAuth: false,
+        upstreamHostChanged: false,
+        trashHasIcon: true,
+        currentHasIcon: false,
+      },
+    )
 
     crab.restoreLocalConchTrash
-      .mockRejectedValueOnce(new ApiError(
-        409,
-        'CONFLICT',
-        '本机已存在同名本地规则包 clash_oa（当前 v2.0.0）',
-        {
-          trashId: clashItem.id,
-          conch: 'clash_oa',
-          confirm: true,
-          baseSha,
-          currentVersion: '2.0.0',
-          restoreVersion: '1.0.0',
-          localBroken: false,
-          sameContent: false,
-          officialExists: true,
-          officialVersion: '3.0.0',
-          addedDestinations: ['https://wider.example:443'],
-          undetermined: false,
-          widened: true,
-          authChanged: false,
-          boundIdentity: true,
-          willUnbindAuth: true,
-          boundOfficialAuth: false,
-          upstreamHostChanged: false,
-          trashHasIcon: true,
-          currentHasIcon: false,
-        },
-      ))
+      .mockRejectedValueOnce(conflictErr)
+      .mockRejectedValueOnce(conflictErr)
       .mockResolvedValueOnce({
         conch: 'clash_oa',
         version: '1.0.0',
         replaced: true,
         previousVersion: '2.0.0',
-        backupId: '20261215060100000-2.0.0',
+        backupId: null,
         warnings: [],
         sameSite: [],
         sameAuth: [],
         trashId: clashItem.id,
         iconRestored: true,
+        replacedTrashId: '20261215060500001-clash_oa',
+        replacedExpiresAt: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(),
         coexistsWithOfficial: true,
         officialVersion: '3.0.0',
         activeSource: 'OFFICIAL',
       })
 
+    // 第一次点击 -> 弹窗后点「保留当前版本」，不触发二次恢复
     await wrapper.get(`[data-test="trash-restore-${clashItem.id}"]`).trigger('click')
     await flushPromises()
 
     expect(wrapper.get('[data-test="trash-conflict-versions"]').text()).toContain('v2.0.0')
+    expect(wrapper.get('[data-test="trash-conflict-versions"]').text()).toContain('新版报销')
     expect(wrapper.get('[data-test="trash-conflict-versions"]').text()).toContain('v1.0.0')
-    expect(wrapper.get('[data-test="trash-conflict-widened"]').text()).toContain('https://wider.example:443')
-    expect(wrapper.get('[data-test="trash-conflict-identity"]').text()).toContain('移出共享身份')
-    expect(wrapper.get('[data-test="trash-conflict-unbind-auth"]').text()).toContain('解除授权器绑定')
+    expect(wrapper.get('[data-test="trash-conflict-versions"]').text()).toContain('旧版报销')
+    expect(wrapper.get('[data-test="trash-conflict-effects"]').text()).toContain('清空登录会话')
+    expect(wrapper.get('[data-test="trash-conflict-effects"]').text()).toContain('移出共享身份')
+    expect(wrapper.get('[data-test="trash-conflict-effects"]').text()).toContain('解除不兼容的授权器绑定')
     expect(wrapper.get('[data-test="trash-conflict-official"]').text()).toContain('v3.0.0')
 
-    crab.localConchTrash.mockResolvedValueOnce({ items: [], retentionDays: 3 })
+    await wrapper.get('[data-test="trash-conflict-keep-current"]').trigger('click')
+    await flushPromises()
+    expect(crab.restoreLocalConchTrash).toHaveBeenCalledTimes(1)
+
+    // 再次点击 -> 点「恢复回收站版本（当前移入回收站）」
+    await wrapper.get(`[data-test="trash-restore-${clashItem.id}"]`).trigger('click')
+    await flushPromises()
+
+    crab.localConchTrash.mockResolvedValueOnce({
+      items: [trashItem({ id: '20261215060500001-clash_oa', conch: 'clash_oa', version: '2.0.0', localConflict: true, currentLocalVersion: '1.0.0' })],
+      retentionDays: 3,
+    })
     await wrapper.get('[data-test="trash-conflict-confirm"]').trigger('click')
     await flushPromises()
 
-    expect(crab.restoreLocalConchTrash).toHaveBeenNthCalledWith(2, clashItem.id, {
+    expect(crab.restoreLocalConchTrash).toHaveBeenNthCalledWith(3, clashItem.id, {
       confirm: true,
       expectedBaseSha: baseSha,
     })
+    expect(ElMessage.success).toHaveBeenCalledWith(expect.stringContaining('原本地版本已移入回收站'))
     wrapper.unmount()
   })
 

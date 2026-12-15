@@ -123,25 +123,34 @@ class LocalConchTrashTest {
     }
 
     @Test
-    void restoreDetectsLocalConflictChecksStaleShaAndBacksUpCurrentVersion() throws Exception {
+    void restoreDetectsLocalConflictChecksStaleShaAndSwapsCurrentIntoTrash() throws Exception {
         MutableClock clock = new MutableClock(Instant.parse("2026-12-15T00:00:00Z"));
         try (OpenCrab crab = OpenCrab.open(temp.resolve("conflict"))) {
             ConchRegistry registry = new ConchRegistry();
+            ConchIcons icons = new ConchIcons(crab.paths);
             LocalConches local = new LocalConches(crab.paths, registry.scoped(Origin.LOCAL), crab.dataSource, () -> false, clock);
+            local.onDeleted((name, actor) -> icons.deleteLocal(name));
+            local.onLocalIcon(
+                    name -> icons.readLocal(name).map(ConchIcons.StoredIcon::bytes),
+                    icons::saveLocal,
+                    icons::deleteLocal,
+                    name -> icons.localSha256(name).isPresent());
             AtomicBoolean boundIdentity = new AtomicBoolean(true);
             AtomicInteger widenedCount = new AtomicInteger();
             local.onBoundCheck(name -> boundIdentity.get());
             local.onWidened(name -> widenedCount.incrementAndGet());
 
-            // 1. 删除含额外地址的 v1.0.0 进入回收站
+            // 1. 删除无图标但含额外地址的 v1.0.0 进入回收站
             byte[] v1 = pingAt("clash_oa", "1.0.0", "https://wider.example").getBytes(StandardCharsets.UTF_8);
             local.importBytes(v1, Actors.CONSOLE);
             LocalConches.DeleteResult deleted = local.deleteToTrash("clash_oa", Actors.CONSOLE);
 
-            // 2. 期间导入了同名 v2.0.0
+            // 2. 期间导入了带自定义图标的同名 v2.0.0
             clock.advance(Duration.ofMinutes(5));
             byte[] v2 = pingAt("clash_oa", "2.0.0", "https://oa.example").getBytes(StandardCharsets.UTF_8);
             local.importBytes(v2, Actors.CONSOLE);
+            icons.saveLocal("clash_oa", tinyPng());
+            assertThat(icons.localSha256("clash_oa")).isPresent();
 
             // 3. 回收站列表实时标出冲突
             List<LocalConches.TrashEntry> listed = local.trash();
@@ -150,7 +159,7 @@ class LocalConchTrashTest {
             assertThat(listed.get(0).currentLocalVersion()).isEqualTo("2.0.0");
             assertThat(listed.get(0).sameAsCurrentLocal()).isFalse();
 
-            // 4. 未确认恢复返回 409 CONFLICT 与完整冲突分析
+            // 4. 未确认恢复返回 409 CONFLICT，提示用户选择保留哪一份
             Map<String, Object>[] captured = new Map[1];
             assertThatThrownBy(() -> local.restoreFromTrash(deleted.trashId(), Actors.CONSOLE, false))
                     .isInstanceOf(LocalConchException.class)
@@ -163,31 +172,71 @@ class LocalConchTrashTest {
                         assertThat(lce.conflictData().get("currentVersion")).isEqualTo("2.0.0");
                         assertThat(lce.conflictData().get("restoreVersion")).isEqualTo("1.0.0");
                         assertThat(lce.conflictData().get("widened")).isEqualTo(true);
+                        assertThat(lce.conflictData().get("willClearSessions")).isEqualTo(true);
                         assertThat(lce.conflictData().get("boundIdentity")).isEqualTo(true);
                         assertThat(lce.conflictData().get("sameContent")).isEqualTo(false);
                         captured[0] = lce.conflictData();
                     });
-            // 冲突拒绝时回收站条目和当前本地文件都不变
+            // 选择保留当前（不确认）时：回收站条目和当前本地文件都不变
             assertThat(local.trash()).hasSize(1);
             assertThat(registry.find("clash_oa", Origin.LOCAL).orElseThrow().version().toString()).isEqualTo("2.0.0");
 
-            // 5. 传入过期 baseSha 被 TOCTOU 保护拦截
+            // 5. 传入过期 baseSha 被 TOCTOU 保护拦截，且不会在回收站里留下多余条目
             assertThatThrownBy(() -> local.restoreFromTrash(
                     deleted.trashId(), Actors.CONSOLE, true, "0".repeat(64)))
                     .isInstanceOf(LocalConchException.class)
                     .satisfies(ex -> assertThat(((LocalConchException) ex).status()).isEqualTo(409));
+            assertThat(local.trash()).hasSize(1);
 
-            // 6. 携带正确 baseSha 确认覆盖恢复：现有 v2.0.0 自动备份进 .history，触发会话清理
+            // 6. 携带正确 baseSha 确认恢复：老版本 v1.0.0 恢复生效，原本地 v2.0.0（含图标）自动移入回收站保留 3 天
             String baseSha = (String) captured[0].get("baseSha");
             LocalConches.TrashRestoreResult restored = local.restoreFromTrash(
                     deleted.trashId(), Actors.CONSOLE, true, baseSha);
             assertThat(restored.imported().replaced()).isTrue();
             assertThat(restored.imported().version()).isEqualTo("1.0.0");
             assertThat(restored.imported().previousVersion()).isEqualTo("2.0.0");
-            assertThat(restored.imported().backupId()).isNotBlank();
+            assertThat(restored.imported().backupId()).isNull();
+            assertThat(restored.replacedTrashId()).isNotBlank();
+            assertThat(restored.replacedExpiresAt()).isEqualTo(clock.instant().plus(LocalConches.TRASH_TTL));
             assertThat(widenedCount.get()).isGreaterThanOrEqualTo(2);
-            assertThat(local.history("clash_oa")).extracting(LocalConches.HistoryEntry::version).contains("2.0.0");
-            assertThat(local.trash()).isEmpty();
+            assertThat(local.history("clash_oa")).isEmpty();
+            // v1.0.0 原来没有图标，置换后当前不再残留 v2.0.0 的图标
+            assertThat(icons.localSha256("clash_oa")).isEmpty();
+            // v2.0.0（连同图标）现在就在回收站里，随时可一键换回
+            List<LocalConches.TrashEntry> afterSwap = local.trash();
+            assertThat(afterSwap).hasSize(1);
+            assertThat(afterSwap.get(0).id()).isEqualTo(restored.replacedTrashId());
+            assertThat(afterSwap.get(0).version()).isEqualTo("2.0.0");
+            assertThat(afterSwap.get(0).hasIcon()).isTrue();
+            assertThat(afterSwap.get(0).localConflict()).isTrue();
+
+            // 7. 再次从回收站把 v2.0.0 换回来：图标对称还原，v1.0.0 回到回收站
+            LocalConches.TrashRestoreResult swappedBack = local.restoreFromTrash(
+                    restored.replacedTrashId(), Actors.CONSOLE, true);
+            assertThat(swappedBack.imported().version()).isEqualTo("2.0.0");
+            assertThat(swappedBack.iconRestored()).isTrue();
+            assertThat(icons.localSha256("clash_oa")).isPresent();
+            assertThat(local.trash()).hasSize(1);
+            assertThat(local.trash().get(0).version()).isEqualTo("1.0.0");
+
+            // 8. 若当前磁盘存在同名损坏文件，409 预检也会标出 willClearSessions=true，确认后损坏文件移入回收站并恢复好包
+            Path diskFile = crab.paths.localConches().resolve("clash_oa.yaml");
+            Files.writeString(diskFile, "conch: clash_oa\nversion: [broken\n");
+            local.reload(Actors.CONSOLE);
+            String v1TrashId = local.trash().get(0).id();
+            assertThatThrownBy(() -> local.restoreFromTrash(v1TrashId, Actors.CONSOLE, false))
+                    .isInstanceOf(LocalConchException.class)
+                    .satisfies(ex -> {
+                        LocalConchException lce = (LocalConchException) ex;
+                        assertThat(lce.status()).isEqualTo(409);
+                        assertThat(lce.conflictData().get("localBroken")).isEqualTo(true);
+                        assertThat(lce.conflictData().get("willClearSessions")).isEqualTo(true);
+                    });
+            LocalConches.TrashRestoreResult overBroken = local.restoreFromTrash(v1TrashId, Actors.CONSOLE, true);
+            assertThat(overBroken.imported().version()).isEqualTo("1.0.0");
+            assertThat(overBroken.replacedTrashId()).isNotBlank();
+            assertThat(local.trash()).hasSize(1);
+            assertThat(local.trash().get(0).broken()).isTrue();
         }
     }
 
@@ -216,6 +265,7 @@ class LocalConchTrashTest {
             assertThat(restored.coexistsWithOfficial()).isTrue();
             assertThat(restored.officialVersion()).isEqualTo("2.3.0");
             assertThat(restored.activeSource()).isEqualTo("OFFICIAL");
+            assertThat(restored.replacedTrashId()).isNull();
             assertThat(registry.installed("corp_oa").orElseThrow().origin()).isEqualTo(Origin.OFFICIAL);
             assertThat(registry.find("corp_oa", Origin.LOCAL)).isPresent();
         }
@@ -285,7 +335,7 @@ class LocalConchTrashTest {
         assertThat(line).contains("cli_oa 1.0.0");
         String trashId = line.split("\\s+")[0];
 
-        // 制造本地冲突后不带 --replace 应失败，带 --replace 成功覆盖恢复
+        // 制造本地冲突后不带 --replace 应失败，带 --replace 成功置换恢复（v2.0.0 进入回收站）
         Path file2 = home.resolve("v2.yaml");
         Files.writeString(file2, pingAt("cli_oa", "2.0.0", "https://oa.example"));
         assertThat(runCli(env, new ByteArrayOutputStream(), new ByteArrayOutputStream(),
@@ -299,14 +349,16 @@ class LocalConchTrashTest {
         ByteArrayOutputStream restoreOut = new ByteArrayOutputStream();
         assertThat(runCli(env, restoreOut, new ByteArrayOutputStream(),
                 "local", "trash-restore", "--replace", trashId)).isZero();
-        assertThat(restoreOut.toString(StandardCharsets.UTF_8)).contains("cli_oa 1.0.0 已覆盖恢复");
+        assertThat(restoreOut.toString(StandardCharsets.UTF_8))
+                .contains("cli_oa 1.0.0 已恢复")
+                .contains("原本地版本已移入回收站");
 
-        // 再删一次测试 trash-empty
+        // 此时回收站里已有刚换进去的 v2.0.0；再删一次 v1.0.0 后回收站有 2 条，trash-empty 一次清空
         assertThat(runCli(env, new ByteArrayOutputStream(), new ByteArrayOutputStream(),
                 "local", "delete", "cli_oa")).isZero();
         ByteArrayOutputStream emptyOut = new ByteArrayOutputStream();
         assertThat(runCli(env, emptyOut, new ByteArrayOutputStream(), "local", "trash-empty")).isZero();
-        assertThat(emptyOut.toString(StandardCharsets.UTF_8)).contains("purged 1");
+        assertThat(emptyOut.toString(StandardCharsets.UTF_8)).contains("purged 2");
     }
 
     private static int runCli(

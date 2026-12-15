@@ -134,6 +134,8 @@ public final class LocalConches {
     private volatile Function<String, Optional<byte[]>> iconReader = conch -> Optional.empty();
     private volatile BiConsumer<String, byte[]> iconWriter = (conch, bytes) -> {
     };
+    private volatile Consumer<String> iconDeleter = conch -> {
+    };
     private volatile Predicate<String> hasIconCheck = conch -> false;
     private volatile Runnable clientLockCheck = () -> {
     };
@@ -208,9 +210,21 @@ public final class LocalConches {
             BiConsumer<String, byte[]> writer,
             Predicate<String> hasIcon
     ) {
+        onLocalIcon(reader, writer, null, hasIcon);
+    }
+
+    /** 本地包自定义图标的读取、恢复写入、清理与存在性检查，用于回收站置换恢复时对称保留/恢复双方图标。 */
+    public void onLocalIcon(
+            Function<String, Optional<byte[]>> reader,
+            BiConsumer<String, byte[]> writer,
+            Consumer<String> deleter,
+            Predicate<String> hasIcon
+    ) {
         this.iconReader = reader == null ? conch -> Optional.empty() : reader;
         this.iconWriter = writer == null ? (conch, bytes) -> {
         } : writer;
+        this.iconDeleter = deleter == null ? conch -> {
+        } : deleter;
         this.hasIconCheck = hasIcon == null ? conch -> false : hasIcon;
     }
 
@@ -768,8 +782,8 @@ public final class LocalConches {
      * <ul>
      *   <li>若已超过 3 天保留期则自动清理并抛出 404；</li>
      *   <li>若回收站内 YAML 自身无法通过当前校验则抛出 400 且保留回收站条目以便导出修复；</li>
-     *   <li>若本机已存在同名本地规则包（含损坏文件），未传 {@code confirm=true} 时返回 409 及详细冲突分析；
-     *       确认覆盖前自动将现有本地包备份至 {@code .history}，并按覆盖边界清理会话/共享身份/失效授权器绑定/上游令牌；</li>
+     *   <li>若本机已存在同名本地规则包（含损坏文件），未传 {@code confirm=true} 时返回 409 让用户选择保留当前还是恢复旧版；
+     *       确认恢复时将当前本地包（含自定义图标）自动移入回收站保留 3 天，再恢复回收站版本，并按安全边界清理会话/共享身份/失效授权器绑定/上游令牌；</li>
      *   <li>若本机已安装同名 Reef 正式包，则以本地来源并存恢复，不自动抢占正式包生效状态，并在结果中明确标注。</li>
      * </ul>
      */
@@ -788,76 +802,116 @@ public final class LocalConches {
             String officialVersion = official.map(d -> d.version().toString()).orElse(null);
             boolean exists = localPackageExists(conch);
             String normalizedExpectedSha = blankToNull(expectedBaseSha);
-            if (exists) {
-                byte[] previous = readIfRegular(conch);
-                String currentSha = previous == null ? "" : sha256(previous);
-                ConchDoc before = baseline(conch, previous);
-                boolean localBroken = broken.containsKey(conch) || (previous != null && before == null);
-                if (!confirm) {
-                    ConchDestinations.Boundary boundary = before == null ? null : boundaryBetween(before, parsed.doc());
-                    boolean widened = before != null
-                            && (!boundary.sameBoundary() || ConchDestinations.authOriginsWidened(before, parsed.doc()));
-                    boolean authChanged = before != null
-                            && (boundary.authChanged() || !Objects.equals(before.auth(), parsed.doc().auth()));
-                    boolean boundIdentity = boundToIdentity.test(conch);
-                    boolean willUnbindAuth = authUnbindCheck.wouldUnbind(conch, before, parsed.doc());
-                    boolean boundOfficialAuth = boundToOfficialAuth.test(conch);
-                    boolean upstreamHostChanged = dropUpstreamSecrets(before, parsed.doc(), previous != null);
-                    boolean sameContent = !currentSha.isEmpty() && currentSha.equals(sha256(loaded.yaml()));
-                    LinkedHashMap<String, Object> conflict = new LinkedHashMap<>();
-                    conflict.put("trashId", id);
-                    conflict.put("conch", conch);
-                    conflict.put("confirm", true);
-                    conflict.put("baseSha", currentSha);
-                    conflict.put("currentVersion", before == null ? null : before.version().toString());
-                    conflict.put("restoreVersion", parsed.doc().version().toString());
-                    conflict.put("localBroken", localBroken);
-                    conflict.put("sameContent", sameContent);
-                    conflict.put("officialExists", officialVersion != null);
-                    conflict.put("officialVersion", officialVersion);
-                    conflict.put("addedDestinations", boundary == null ? List.of() : boundary.addedDestinations());
-                    conflict.put("undetermined", boundary != null && boundary.undetermined());
-                    conflict.put("widened", widened);
-                    conflict.put("authChanged", authChanged);
-                    conflict.put("boundIdentity", boundIdentity);
-                    conflict.put("willUnbindAuth", willUnbindAuth);
-                    conflict.put("boundOfficialAuth", boundOfficialAuth);
-                    conflict.put("upstreamHostChanged", upstreamHostChanged);
-                    conflict.put("trashHasIcon", loaded.iconBytes() != null);
-                    conflict.put("currentHasIcon", hasIconCheck.test(conch));
-                    String message = localBroken
-                            ? "本机已存在同名的损坏本地文件 " + conch + "，确认后将覆盖并恢复。"
-                            : "本机已存在同名本地规则包 " + conch + "（当前 v" + before.version()
-                                    + "），确认后将备份现有版本至历史并覆盖恢复。";
-                    throw LocalConchException.trashRestoreConflict(message, conch, conflict);
+            synchronized (ConchFileLocks.of(conch)) {
+                DeleteResult displaced = null;
+                Path displacedDir = null;
+                if (exists) {
+                    byte[] previous = readIfRegular(conch);
+                    String currentSha = previous == null ? "" : sha256(previous);
+                    ConchDoc before = baseline(conch, previous);
+                    boolean localBroken = broken.containsKey(conch) || (previous != null && before == null);
+                    if (!confirm) {
+                        ConchDestinations.Boundary boundary = boundaryBetween(before, parsed.doc());
+                        boolean widened = !boundary.sameBoundary()
+                                || (before != null && ConchDestinations.authOriginsWidened(before, parsed.doc()));
+                        boolean authChanged = before != null
+                                && (boundary.authChanged() || !Objects.equals(before.auth(), parsed.doc().auth()));
+                        boolean boundIdentity = boundToIdentity.test(conch);
+                        boolean willClearSessions = widened || boundIdentity;
+                        boolean willUnbindAuth = authUnbindCheck.wouldUnbind(conch, before, parsed.doc());
+                        boolean boundOfficialAuth = boundToOfficialAuth.test(conch);
+                        boolean upstreamHostChanged = dropUpstreamSecrets(before, parsed.doc(), previous != null);
+                        boolean sameContent = !currentSha.isEmpty() && currentSha.equals(sha256(loaded.yaml()));
+                        LinkedHashMap<String, Object> conflict = new LinkedHashMap<>();
+                        conflict.put("trashId", id);
+                        conflict.put("conch", conch);
+                        conflict.put("confirm", true);
+                        conflict.put("baseSha", currentSha);
+                        conflict.put("currentVersion", before == null ? null : before.version().toString());
+                        conflict.put("currentTitle", before == null ? null : blankToNull(before.title()));
+                        conflict.put("restoreVersion", parsed.doc().version().toString());
+                        conflict.put("restoreTitle", blankToNull(parsed.doc().title()));
+                        conflict.put("localBroken", localBroken);
+                        conflict.put("sameContent", sameContent);
+                        conflict.put("officialExists", officialVersion != null);
+                        conflict.put("officialVersion", officialVersion);
+                        conflict.put("addedDestinations", boundary.addedDestinations());
+                        conflict.put("undetermined", boundary.undetermined());
+                        conflict.put("widened", widened);
+                        conflict.put("willClearSessions", willClearSessions);
+                        conflict.put("authChanged", authChanged);
+                        conflict.put("boundIdentity", boundIdentity);
+                        conflict.put("willUnbindAuth", willUnbindAuth);
+                        conflict.put("boundOfficialAuth", boundOfficialAuth);
+                        conflict.put("upstreamHostChanged", upstreamHostChanged);
+                        conflict.put("trashHasIcon", loaded.iconBytes() != null);
+                        conflict.put("currentHasIcon", hasIconCheck.test(conch));
+                        String message = localBroken
+                                ? "本机已存在同名损坏本地文件 " + conch + "，请选择保留当前文件或恢复回收站版本（当前文件将移入回收站保留 3 天）。"
+                                : "本机已存在同名本地规则包 " + conch + "（当前 v" + before.version()
+                                        + "），请选择保留当前版本或恢复回收站版本（当前版本将移入回收站保留 3 天）。";
+                        throw LocalConchException.trashRestoreConflict(message, conch, conflict);
+                    }
+                    if (normalizedExpectedSha != null && !normalizedExpectedSha.equals(currentSha)) {
+                        throw LocalConchException.stale();
+                    }
+                    Path currentFile = yamlPath(conch);
+                    if (Files.isSymbolicLink(currentFile)) {
+                        throw LocalConchException.invalid("local conch path is a symlink");
+                    }
+                    displaced = archiveToTrash(conch, before, localBroken, currentFile, checked);
+                    if (displaced.trashId() != null) {
+                        displacedDir = trashEntryDir(displaced.trashId());
+                    }
+                    grants.remove(conch);
                 }
-                grants.remove(conch);
-            }
-            ImportResult imported = writeUnlocked(
-                    loaded.yaml(),
-                    checked,
-                    exists && confirm,
-                    new ReplaceOptions(normalizedExpectedSha, null, AuditKind.LOCAL_CONCH_TRASH_RESTORED));
-            boolean iconRestored = false;
-            if (loaded.iconBytes() != null) {
+                ImportResult imported;
                 try {
-                    iconWriter.accept(conch, loaded.iconBytes());
-                    iconRestored = true;
+                    imported = writeUnlocked(
+                            loaded.yaml(),
+                            checked,
+                            exists && confirm,
+                            new ReplaceOptions(
+                                    normalizedExpectedSha,
+                                    null,
+                                    AuditKind.LOCAL_CONCH_TRASH_RESTORED,
+                                    false,
+                                    null,
+                                    exists && confirm));
                 } catch (RuntimeException ex) {
-                    LOG.warning("local conch icon was not restored from trash: " + ex.getClass().getName());
+                    deleteDirectoryQuietly(displacedDir);
+                    throw ex;
                 }
+                boolean iconRestored = false;
+                if (loaded.iconBytes() != null) {
+                    try {
+                        iconWriter.accept(conch, loaded.iconBytes());
+                        iconRestored = true;
+                    } catch (RuntimeException ex) {
+                        LOG.warning("local conch icon was not restored from trash: " + ex.getClass().getName());
+                    }
+                } else if (exists) {
+                    try {
+                        iconDeleter.accept(conch);
+                    } catch (RuntimeException ex) {
+                        LOG.warning("local conch previous icon was not cleared after trash swap: " + ex.getClass().getName());
+                    }
+                }
+                deleteDirectoryQuietly(loaded.dir());
+                pruneTrashUnlocked();
+                Origin activeOrigin = registry.installed(conch)
+                        .map(ConchRegistry.Active::origin)
+                        .orElse(Origin.LOCAL);
+                return new TrashRestoreResult(
+                        imported,
+                        id,
+                        iconRestored,
+                        displaced == null ? null : displaced.trashId(),
+                        displaced == null ? null : displaced.expiresAt(),
+                        officialVersion != null,
+                        officialVersion,
+                        activeOrigin.name());
             }
-            deleteDirectoryQuietly(loaded.dir());
-            Origin activeOrigin = registry.installed(conch)
-                    .map(ConchRegistry.Active::origin)
-                    .orElse(Origin.LOCAL);
-            return new TrashRestoreResult(
-                    imported,
-                    id,
-                    iconRestored,
-                    officialVersion != null,
-                    officialVersion,
-                    activeOrigin.name());
         }
     }
 
@@ -1448,7 +1502,7 @@ public final class LocalConches {
             ConchDoc before = baseline(doc.conch(), previous);
             ConchDestinations.Boundary boundary = boundaryBetween(before, doc);
             String backupId = null;
-            if (previous != null && !Arrays.equals(previous, raw)) {
+            if (!options.skipHistoryBackup() && previous != null && !Arrays.equals(previous, raw)) {
                 String version = before != null && ConchFiles.safeSegment(before.version().toString())
                         ? before.version().toString()
                         : "unknown";
@@ -2235,10 +2289,21 @@ public final class LocalConches {
             String keyName,
             AuditKind auditKind,
             boolean autoApproved,
-            String grantedBy
+            String grantedBy,
+            boolean skipHistoryBackup
     ) {
         public ReplaceOptions(String expectedBaseSha, String keyName, AuditKind auditKind) {
-            this(expectedBaseSha, keyName, auditKind, false, null);
+            this(expectedBaseSha, keyName, auditKind, false, null, false);
+        }
+
+        public ReplaceOptions(
+                String expectedBaseSha,
+                String keyName,
+                AuditKind auditKind,
+                boolean autoApproved,
+                String grantedBy
+        ) {
+            this(expectedBaseSha, keyName, auditKind, autoApproved, grantedBy, false);
         }
 
         public static ReplaceOptions none() {
@@ -2246,7 +2311,7 @@ public final class LocalConches {
         }
 
         public static ReplaceOptions autoApproved(String keyName, String grantedBy) {
-            return new ReplaceOptions(null, keyName, AuditKind.LOCAL_CONCH_AUTO_APPROVED, true, grantedBy);
+            return new ReplaceOptions(null, keyName, AuditKind.LOCAL_CONCH_AUTO_APPROVED, true, grantedBy, false);
         }
     }
 
@@ -2398,6 +2463,8 @@ public final class LocalConches {
             ImportResult imported,
             String trashId,
             boolean iconRestored,
+            String replacedTrashId,
+            Instant replacedExpiresAt,
             boolean coexistsWithOfficial,
             String officialVersion,
             String activeSource

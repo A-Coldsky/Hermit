@@ -875,11 +875,14 @@ public final class CrabCommand {
             LocalConches.TrashRestoreResult restored = runtime.localConches().restoreFromTrash(
                     targetId, Actors.CLI, confirmed);
             LocalConches.ImportResult imported = restored.imported();
+            String movedHint = restored.replacedTrashId() != null
+                    ? "（原本地版本已移入回收站 " + restored.replacedTrashId() + "）"
+                    : "";
             String suffix = restored.coexistsWithOfficial()
                     ? "（本机已有同名正式包，当前仍以 " + restored.activeSource() + " 生效）"
                     : "";
             out.println(imported.conch() + " " + imported.version()
-                    + (imported.replaced() ? " 已覆盖恢复" : " 已恢复") + suffix);
+                    + " 已恢复" + movedHint + suffix);
             for (ValidationIssue issue : imported.warnings()) {
                 printIssue(err, issue);
             }

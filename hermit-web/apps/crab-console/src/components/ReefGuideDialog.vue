@@ -120,7 +120,7 @@ function onDialogClose() {
       <div class="guide-head">
         <div class="guide-head-copy">
           <div class="guide-title">连接 Reef，同步团队规则包</div>
-          <p class="guide-sub">当前 Crab 尚未连接 Reef，按以下两步复制参数并导入即可完成连接，无需重启。</p>
+          <p class="guide-sub">两步导入初始化 JSON 即可完成连接，无需重启。</p>
         </div>
         <HermitDuet variant="scene" :size="62" status="disconnected" class="guide-art" />
       </div>
@@ -131,13 +131,12 @@ function onDialogClose() {
         <li class="guide-step">
           <span class="step-num" aria-hidden="true">1</span>
           <div class="step-content">
-            <div class="step-title">在 Reef 管理页生成并复制接入参数</div>
+            <div class="step-title">在 Reef 生成并复制初始化 JSON</div>
             <p class="step-desc">
-              打开 Reef 管理端，进入左侧菜单<strong>「我的令牌」</strong>→ 点击<strong>「生成令牌」</strong>→
-              确认弹窗中的访问地址后，点击<strong>「复制 JSON」</strong>（或<strong>「下载初始化 JSON」</strong>）。
+              进入 Reef <strong>「我的令牌」</strong>→ 点<strong>「生成令牌」</strong>→ 点<strong>「复制 JSON」</strong>或<strong>「下载初始化 JSON」</strong>。
             </p>
             <p class="step-tip">
-              若 Crab 通过不同域名或内网端口访问 Reef，请在 Reef 弹窗里先修改「Crab 访问 Reef 用的地址」再复制。
+              内网访问地址不同时，先在 Reef 弹窗里改好访问地址再复制。
             </p>
           </div>
         </li>
@@ -146,7 +145,7 @@ function onDialogClose() {
           <span class="step-num" aria-hidden="true">2</span>
           <div class="step-content">
             <div class="step-title-row">
-              <span class="step-title">将初始化 JSON 粘贴到下方完成连接</span>
+              <span class="step-title">粘贴 JSON 并连接</span>
               <el-button size="small" :icon="FolderOpened" data-test="reef-guide-pick-file" @click="pickFile">
                 选择 JSON 文件
               </el-button>
@@ -163,7 +162,7 @@ function onDialogClose() {
               v-model="text"
               type="textarea"
               :rows="5"
-              placeholder="把 Reef「我的令牌」里复制的初始化 JSON 整份粘贴到这里，或点右上角「选择 JSON 文件」"
+              placeholder="粘贴初始化 JSON，或点右上角「选择 JSON 文件」"
               class="mono guide-textarea"
               data-test="reef-guide-text"
             />
@@ -176,7 +175,7 @@ function onDialogClose() {
               <dt>令牌名称</dt>
               <dd>{{ parsed.preview.tokenName }}</dd>
             </dl>
-            <p class="step-tip">导入时 Crab 会先用令牌验证连通一次 Reef，通过才保存并立即生效。</p>
+            <p class="step-tip">导入时会先验证连通性，通过后立即生效。</p>
           </div>
         </li>
       </ol>
@@ -185,7 +184,7 @@ function onDialogClose() {
         <el-icon class="reentry-icon" :size="16"><InfoFilled /></el-icon>
         <div class="reentry-copy">
           <span>
-            现在不连接也没关系，本机规则包仍可正常使用。之后想随时手动连接或更换 Reef，请点击左侧导航栏的<strong>「系统设置 → 连接 Reef」</strong>操作。
+            暂不连接也不影响本地规则包；之后可在左侧导航栏<strong>「系统设置 → 连接 Reef」</strong>操作。
           </span>
           <el-button
             link
@@ -195,7 +194,7 @@ function onDialogClose() {
             data-test="reef-guide-goto"
             @click="goToReefPage"
           >
-            前往「系统设置 → 连接 Reef」
+            前往设置
             <el-icon class="reentry-arrow"><ArrowRight /></el-icon>
           </el-button>
         </div>

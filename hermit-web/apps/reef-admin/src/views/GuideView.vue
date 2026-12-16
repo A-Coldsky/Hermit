@@ -56,25 +56,25 @@ const tabs: { key: TabKey; badge: string; title: string; subtitle: string }[] = 
     key: 'quickstart',
     badge: '必读 · 6 步通关',
     title: '新手手把手操作手册',
-    subtitle: '下载 Crab → Reef 建令牌 → 启动连 Reef → 订阅配账号 → 建 API Key → 接入 Agent',
+    subtitle: '从下载 Crab、配令牌到接入 Agent 一次走通',
   },
   {
     key: 'subscribe',
     badge: '速查',
-    title: 'Key 权限搭配与多客户端速查',
-    subtitle: '日常/写操作/开发三种 Key 方案、在线改权限与缓存友好实践',
+    title: 'Key 权限搭配与缓存实践',
+    subtitle: '日常 / 写操作 / 开发三种 Key 方案与在线改权限',
   },
   {
     key: 'authoring',
     badge: '进阶',
     title: '编写本地规则与审批发布',
-    subtitle: '浏览器录制（支持按字段放行脱敏）→ 本地调试 → 提交 Reef 审批签发',
+    subtitle: '浏览器录制、本地调试与提交 Reef 审批',
   },
   {
     key: 'intranet',
     badge: '内网',
     title: '企业内网进阶场景速查',
-    subtitle: 'SSO 跳转、自签证书、多包共享身份/授权器与会话失效识别',
+    subtitle: 'SSO 跳转、自签证书、共享身份与会话失效识别',
   },
 ]
 
@@ -269,7 +269,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
   <div>
     <PageHeader
       title="使用教程 · 新手操作手册"
-      description="按顺序照着做完 6 步：在 Reef 下载 Crab 并生成接入令牌 → 本机启动 Crab 连接 Reef → 订阅配账号 → 在 Crab 创建 API Key → 接入 AI / Agent"
+      description="从下载 Crab 到接入 AI Agent 的完整操作指引"
     >
       <el-button :icon="Download" @click="$router.push('/crab')">1. 下载 Crab</el-button>
       <el-button :icon="Tickets" @click="$router.push('/tokens')">2. 我的令牌</el-button>
@@ -297,38 +297,37 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
 
     <!-- 场景 1：完整 6 步新手手把手操作手册 -->
     <section v-show="activeTab === 'quickstart'" class="guide-section" data-test="guide-panel-quickstart">
-      <!-- 开始前先看懂：架构 + 两把 Key 区别 + 6 步快速跳转 -->
+      <!-- 开始前先看懂：两把 Key 区别 + 6 步快速跳转 + 架构图 -->
       <div class="hm-card">
         <div class="hm-card-title">
-          <span>开始前 30 秒：分清整个流程里的「两把钥匙」</span>
+          <span>开始前 30 秒：分清「两把钥匙」</span>
           <el-tag type="success" effect="plain">账号密码永不出本机</el-tag>
         </div>
         <p class="lead">
-          Hermit 由团队共用的中心站 <strong>Reef</strong> 与运行在你自己电脑上的轻量客户端 <strong>Crab</strong> 组成（无需 Docker，有 JDK 17 就能跑）。
-          新手第一次配置只需记住<strong>全流程共有两把不同的钥匙</strong>，按下面顺序配就不会混：
+          全流程只用两把钥匙，按顺序配置即可：
         </p>
 
         <div class="two-keys-grid" data-test="guide-two-keys">
           <div class="key-card key-reef">
             <div class="key-card-head">
-              <span class="key-pill reef">钥匙 ① · 第 2–3 步使用</span>
+              <span class="key-pill reef">钥匙 ① · 第 2–3 步</span>
               <strong>Reef 接入令牌（初始化 JSON）</strong>
             </div>
             <ul class="key-meta">
-              <li><span>在哪里生成：</span>Reef 左侧 <strong>「我的令牌」</strong>（前缀 <code class="mono">hat_</code>）</li>
-              <li><span>填到哪里去：</span>本机 Crab <strong>「连接 Reef」</strong>（整份 JSON 导入）</li>
-              <li><span>起什么作用：</span>让本机 Crab 连上 Reef、信任签名公钥、拉取规则包目录</li>
+              <li><span>生成位置：</span>Reef <strong>「我的令牌」</strong>（前缀 <code class="mono">hat_</code>）</li>
+              <li><span>填写位置：</span>本机 Crab <strong>「连接 Reef」</strong>（整份导入）</li>
+              <li><span>用途：</span>连接 Reef、信任签名公钥、拉取规则包</li>
             </ul>
           </div>
           <div class="key-card key-crab">
             <div class="key-card-head">
-              <span class="key-pill crab">钥匙 ② · 第 5–6 步使用</span>
+              <span class="key-pill crab">钥匙 ② · 第 5–6 步</span>
               <strong>Crab API Key</strong>
             </div>
             <ul class="key-meta">
-              <li><span>在哪里创建：</span>本机 Crab 左侧 <strong>「API Key」</strong>（前缀 <code class="mono">hk_</code>）</li>
-              <li><span>填到哪里去：</span>AI 客户端 / Agent（Claude Code、Cursor、OpenCode 等）</li>
-              <li><span>起什么作用：</span>授权 AI 通过 MCP / HTTP 调用本机能力，且接触不到真实密码</li>
+              <li><span>生成位置：</span>本机 Crab <strong>「API Key」</strong>（前缀 <code class="mono">hk_</code>）</li>
+              <li><span>填写位置：</span>AI 客户端 / Agent（Claude Code、Cursor、OpenCode 等）</li>
+              <li><span>用途：</span>授权 AI 通过 MCP / HTTP 调用本机能力</li>
             </ul>
           </div>
         </div>
@@ -405,21 +404,18 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
         <article id="handbook-step-1" class="hm-card step-block" data-test="handbook-step-1">
           <div class="step-header">
             <span class="step-index">步骤 1 / 6</span>
-            <h3>在 Reef 下载对应的 Crab 客户端（并确认 JDK 17）</h3>
+            <h3>在 Reef 下载 Crab 客户端（确认 JDK 17）</h3>
             <el-button class="step-jump" size="small" type="primary" plain :icon="Download" @click="$router.push('/crab')">
               前往「下载 Crab」
             </el-button>
           </div>
           <ol class="action-list">
             <li>
-              点击 Reef 左侧菜单 <strong>「下载 Crab」</strong>，点击卡片右侧绿色按钮
-              <strong>「下载可执行 JAR 包」</strong>，将 <code class="mono">{{ jarName }}</code> 保存到一个固定目录（例如
-              <code class="mono">~/hermit/</code> 或 <code class="mono">D:\hermit\</code>）。
-              <span class="hm-muted">（Windows 浏览器如弹出安全提示，选「保留」即可；可顺手核对页面上的 SHA-256 校验和。）</span>
+              进入 Reef <strong>「下载 Crab」</strong>，点击 <strong>「下载可执行 JAR 包」</strong>，将
+              <code class="mono">{{ jarName }}</code> 保存到固定目录（如 <code class="mono">~/hermit/</code> 或 <code class="mono">D:\hermit\</code>）。
+              <span class="hm-muted">（Windows 如提示拦截，选「保留」并核对 SHA-256。）</span>
             </li>
-            <li>
-              打开本机终端（macOS 打开「终端」，Windows 打开「PowerShell」），运行下面命令检查 Java 版本：
-            </li>
+            <li>在终端 / PowerShell 运行以下命令确认 Java 版本：</li>
           </ol>
           <div class="cmd-box compact-cmd">
             <code class="mono">java -version</code>
@@ -428,8 +424,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
           <div class="callout ok">
             <el-icon><CircleCheck /></el-icon>
             <span>
-              <strong>验收标准：</strong>输出包含 <code class="mono">17</code> 或更高版本（如 <code class="mono">openjdk version "17.x"</code>）即可继续；
-              若提示找不到命令或低于 17，请先安装 JDK 17 LTS（如 Eclipse Temurin 17）。顺手也可在 Reef「概览」顶部看一眼「公共公告」了解团队通知。
+              <strong>验收：</strong>输出为 Java <code class="mono">17</code> 或更高版本即可；不足请先安装 JDK 17 LTS。
             </span>
           </div>
           <figure class="shot-card single">
@@ -442,7 +437,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
               alt="Reef 下载 Crab 客户端页面截图"
             />
             <figcaption>
-              <span>Reef「下载 Crab」页：点右上角「下载可执行 JAR 包」获取独立客户端（点击可放大）</span>
+              <span>Reef「下载 Crab」页：点「下载可执行 JAR 包」获取独立客户端</span>
               <el-icon><ZoomIn /></el-icon>
             </figcaption>
           </figure>
@@ -452,31 +447,23 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
         <article id="handbook-step-2" class="hm-card step-block" data-test="handbook-step-2">
           <div class="step-header">
             <span class="step-index">步骤 2 / 6</span>
-            <h3>在 Reef 创建接入令牌并保存「初始化 JSON」（钥匙 ①）</h3>
+            <h3>在 Reef 生成接入令牌与「初始化 JSON」（钥匙 ①）</h3>
             <el-button class="step-jump" size="small" type="primary" plain :icon="Tickets" @click="$router.push('/tokens')">
               前往「我的令牌」
             </el-button>
           </div>
-          <p class="step-text">
-            先把 <strong>Reef 侧的连接凭证</strong>准备好，下一步打开 Crab 后直接粘贴导入即可连通。
-          </p>
           <ol class="action-list">
-            <li>点击 Reef 左侧菜单 <strong>「我的令牌」</strong>，再点右上角 <strong>「生成令牌」</strong>。</li>
-            <li>填写一个能认出设备的<strong>名称</strong>（例如 <code class="mono">办公电脑-Mac</code> 或 <code class="mono">财务部PC</code>），点击 <strong>「生成」</strong>。</li>
+            <li>进入 Reef <strong>「我的令牌」</strong>，点右上角 <strong>「生成令牌」</strong>。</li>
+            <li>填写设备名称（如 <code class="mono">办公电脑-Mac</code>），点击 <strong>「生成」</strong>。</li>
+            <li>在弹窗中核对 <strong>「Crab 访问 Reef 用的地址」</strong>（内网地址不同时先修改）。</li>
             <li>
-              在弹出的 <strong>「令牌已生成」</strong> 窗口中，核对 <strong>「Crab 访问 Reef 用的地址」</strong>：
-              默认就是你当前打开 Reef 的网址；如果这台电脑要走内网 IP 或不同域名访问 Reef，先在这里改好。
-            </li>
-            <li>
-              点击底部的 <strong>「复制 JSON」</strong>（或 <strong>「下载初始化 JSON」</strong> 存成 <code class="mono">.json</code> 文件），
-              这份 JSON 已自动打包好 Reef 地址、你的个人连接令牌和 Ed25519 签名公钥。
+              点击 <strong>「复制 JSON」</strong>（或 <strong>「下载初始化 JSON」</strong>），JSON 已包含 Reef 地址、个人连接令牌与签名公钥。
             </li>
           </ol>
           <div class="callout warn">
             <el-icon><Warning /></el-icon>
             <span>
-              <strong>重要提示：</strong>这把 Reef 令牌只在弹窗里显示<strong>这一次</strong>，关闭弹窗后无法再次查看；
-              如果不小心关掉了没保存，直接在该行点「吊销」再重新生成一把即可。
+              <strong>提示：</strong>令牌只在弹窗显示<strong>一次</strong>，关闭后无法找回；遗漏可吊销后重建。
             </span>
           </div>
           <figure class="shot-card single">
@@ -489,7 +476,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
               alt="Reef 我的令牌生成初始化 JSON 弹窗截图"
             />
             <figcaption>
-              <span>Reef「我的令牌 → 令牌已生成」：核对访问地址后，点「复制 JSON」或「下载初始化 JSON」</span>
+              <span>Reef「我的令牌 → 令牌已生成」：核对地址后点「复制 JSON」或「下载初始化 JSON」</span>
               <el-icon><ZoomIn /></el-icon>
             </figcaption>
           </figure>
@@ -502,7 +489,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
             <h3>本机启动 Crab，并导入初始化 JSON 连接 Reef</h3>
           </div>
           <ol class="action-list">
-            <li>在终端进入第 1 步保存 JAR 的目录，执行对应系统的启动命令：</li>
+            <li>在终端进入 JAR 所在目录，执行启动命令：</li>
           </ol>
           <div class="cmd-grid">
             <div>
@@ -525,28 +512,23 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
           </p>
           <ol class="action-list" start="2">
             <li>
-              等待终端打印 <code class="mono">listening on 127.0.0.1:7777</code> 即启动成功。
-              <strong>请保持这个终端窗口开着</strong>（关掉窗口 Crab 会停止运行；数据默认保存在 <code class="mono">~/.hermit</code>，可用 <code class="mono">HERMIT_HOME</code> 指定其他目录，端口可在 <code class="mono">config.yml</code> 改 <code class="mono">server.port</code>）。
+              终端打印 <code class="mono">listening on 127.0.0.1:7777</code> 即启动成功，<strong>保持窗口运行</strong>（数据默认存于 <code class="mono">~/.hermit</code>）。
             </li>
             <li>
-              用浏览器打开本机 Crab 控制台地址：
+              浏览器打开本机控制台：
               <span class="inline-copy">
                 <code class="mono">{{ crabConsoleUrl }}</code>
                 <el-button text size="small" :icon="CopyDocument" @click="copyText(crabConsoleUrl, '控制台地址已复制')">复制</el-button>
               </span>
             </li>
             <li>
-              <strong>导入第 2 步的初始化 JSON</strong>（两个入口效果完全相同）：
-              <ul class="sub-list">
-                <li><strong>首次打开控制台</strong>：会自动弹出「连接 Reef，同步团队规则包」引导框，直接把 JSON 整份粘贴进去（或点「选择 JSON 文件」），核对预览里的 Reef 地址与用户名后点 <strong>「导入并连接」</strong>；</li>
-                <li><strong>后续重连或更换</strong>：随时点左侧 <strong>「系统设置 → 连接 Reef」</strong>，在下方「导入初始化 JSON」区粘贴或选择文件导入。</li>
-              </ul>
+              <strong>导入第 2 步的初始化 JSON</strong>：首次打开会在引导弹窗直接粘贴导入，后续可在左侧 <strong>「系统设置 → 连接 Reef」</strong> 导入或更换。
             </li>
           </ol>
           <div class="callout ok">
             <el-icon><CircleCheck /></el-icon>
             <span>
-              <strong>验收标准：</strong>页面顶部出现绿色 <strong>「已连接 Reef」</strong>，显示 Reef 地址、令牌前缀与<strong>签名公钥指纹</strong>，且开始自动同步团队规则包目录（受控模式下也会同时完成客户端激活）。
+              <strong>验收：</strong>页面显示 <strong>「已连接 Reef」</strong>、令牌前缀与<strong>签名公钥指纹</strong>，并开始同步规则包目录。
             </span>
           </div>
           <figure class="shot-card single">
@@ -559,7 +541,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
               alt="Crab 本机控制台系统设置连接 Reef 界面截图"
             />
             <figcaption>
-              <span>Crab「系统设置 → 连接 Reef」：导入初始化 JSON 后显示绿色「已连接 Reef」与签名公钥指纹</span>
+              <span>Crab「系统设置 → 连接 Reef」：导入后显示「已连接 Reef」与签名公钥指纹</span>
               <el-icon><ZoomIn /></el-icon>
             </figcaption>
           </figure>
@@ -569,22 +551,18 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
         <article id="handbook-step-4" class="hm-card step-block" data-test="handbook-step-4">
           <div class="step-header">
             <span class="step-index">步骤 4 / 6</span>
-            <h3>在 Crab 订阅规则包，并配置你的业务账号凭证</h3>
+            <h3>在 Crab 订阅规则包并配置业务账号</h3>
           </div>
-          <p class="step-text">
-            <strong>为什么要先做这一步？</strong>第 5 步创建最小权限 API Key 时需要勾选「允许的规则包」；如果还没订阅规则包，下拉框会是空的。
-          </p>
           <ol class="action-list">
-            <li>在 Crab 左侧点 <strong>「可订阅规则包」</strong>，找到你要用的内部系统（如 OA、报销、CRM），点击 <strong>「订阅」</strong>（Crab 会自动校验 Reef 签名并安装）。</li>
-            <li>切换到左侧 <strong>「规则包与账号」</strong>，点击刚订阅规则包卡片右下角的 <strong>「管理」</strong>。</li>
-            <li>点击 <strong>「新建账号」</strong>（给账号起个名字，比如 <code class="mono">work</code>），按表单提示填入你在该业务系统的登录用户名、密码或令牌并保存。</li>
-            <li>建议点击页面上的 <strong>「测试登录」</strong> 验证能否顺利登录老系统（遇到内网自签证书时，看「内网进阶场景速查」信任证书）。</li>
+            <li>在 Crab 进入 <strong>「可订阅规则包」</strong>，找到所需系统并点 <strong>「订阅」</strong>（自动验签安装）。</li>
+            <li>进入 <strong>「规则包与账号」</strong>，点击对应规则包卡片的 <strong>「管理」</strong>。</li>
+            <li>点 <strong>「新建账号」</strong>（如 <code class="mono">work</code>），填写业务系统用户名、密码或令牌并保存。</li>
+            <li>点击 <strong>「测试登录」</strong> 验证连通（遇内网自签证书见「企业内网进阶场景速查」）。</li>
           </ol>
           <div class="callout ok">
             <el-icon><CircleCheck /></el-icon>
             <span>
-              <strong>验收标准：</strong>返回「规则包与账号」列表，看到卡片状态条变为绿色
-              <strong>「可用：可以通过 OpenAPI 和 MCP 调用」</strong>即配置完成（所有业务密码仅加密存在你本机，永不上传 Reef，也不会发给 AI）。
+              <strong>验收：</strong>卡片状态变为 <strong>「可用：可以通过 OpenAPI 和 MCP 调用」</strong>，下一步创建 API Key 时即可勾选该规则包。
             </span>
           </div>
           <figure class="shot-card single">
@@ -597,7 +575,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
               alt="Crab 规则包与账号管理界面截图"
             />
             <figcaption>
-              <span>Crab「规则包与账号」：填好凭证后状态变为绿色「可用」，即可授权给 API Key 调用</span>
+              <span>Crab「规则包与账号」：填好凭证后状态变为「可用」</span>
               <el-icon><ZoomIn /></el-icon>
             </figcaption>
           </figure>
@@ -610,19 +588,18 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
             <h3>在 Crab 创建 API Key（钥匙 ②，供 Agent 使用）</h3>
           </div>
           <ol class="action-list">
-            <li>在 Crab 左侧菜单点 <strong>「API Key」</strong>，点击右上角绿色按钮 <strong>「创建 API Key」</strong>。</li>
+            <li>在 Crab 进入 <strong>「API Key」</strong>，点击 <strong>「创建 API Key」</strong>。</li>
             <li>
-              按以下新手推荐项逐个填写：
+              按推荐最小权限填写：
               <ul class="sub-list">
-                <li><strong>名称</strong>：写明用途和客户端，例如 <code class="mono">claude-code-日常</code> 或 <code class="mono">cursor-只读</code>；</li>
-                <li><strong>只允许调用只读能力</strong>：日常查数据强烈建议<strong>保持默认勾选</strong>（防止 AI 误点审批或删除）；确实需要让 AI 发起提交、审批等写操作时再取消勾选；</li>
-                <li><strong>范围</strong>：保持选中 <strong>「指定规则包、分组或能力」</strong>，在 <strong>「允许的规则包」</strong> 下拉框勾选第 4 步订阅的规则包（按最小权限开放；以后需要加包或改权限，直接在列表点 <strong>「编辑」</strong> 即可在线生效，不用换 Key）；</li>
-                <li><strong>开发者工具（写规则包用）</strong>：日常调用<strong>不要勾选</strong>；只有准备让 AI 帮你写/调本地规则包时，才另建一把专用 Key 勾选。</li>
+                <li><strong>名称</strong>：如 <code class="mono">claude-code-日常</code>；</li>
+                <li><strong>只允许调用只读能力</strong>：日常查数据建议保持勾选；需要提交/审批等写操作时再取消；</li>
+                <li><strong>范围</strong>：选 <strong>「指定规则包、分组或能力」</strong> 并勾选第 4 步订阅的包（后续随时可点 <strong>「编辑」</strong> 在线增减，不换 Key）；</li>
+                <li><strong>开发者工具（写规则包用）</strong>：日常不勾选，写本地规则包时另建专用 Key。</li>
               </ul>
             </li>
             <li>
-              点击 <strong>「创建」</strong> 后，弹窗会<strong>唯一一次</strong>展示完整的 API Key（以 <code class="mono">hk_</code> 开头）。
-              <strong>立刻点击复制保存好</strong>，下一步填入 AI 客户端后即可关闭弹窗。
+              点 <strong>「创建」</strong> 后，立即复制保存完整的 <code class="mono">hk_...</code> 明文（仅显示一次）。
             </li>
           </ol>
           <div class="shot-grid cols-2">
@@ -650,7 +627,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
                 alt="Crab API Key 列表与 Agent 接入提示词截图"
               />
               <figcaption>
-                <span>② API Key 页：顶部可一键复制「Agent 接入提示词」，列表支持随时「编辑」权限</span>
+                <span>② API Key 页：复制「Agent 接入提示词」，列表支持随时「编辑」权限</span>
                 <el-icon><ZoomIn /></el-icon>
               </figcaption>
             </figure>
@@ -666,21 +643,20 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
 
           <div class="method-box recommended">
             <div class="method-head">
-              <el-tag type="success" effect="dark" size="small">方式 A · 最省心（推荐）</el-tag>
-              <strong>复制「Agent 接入提示词」，让 AI 自己改配置文件</strong>
+              <el-tag type="success" effect="dark" size="small">方式 A · 推荐</el-tag>
+              <strong>复制「Agent 接入提示词」，让 AI 自动写入配置</strong>
             </div>
             <ol class="action-list">
-              <li>在 Crab <strong>「API Key」</strong> 页顶部的「Agent 接入提示词」卡片里点击 <strong>「复制」</strong>。</li>
-              <li>把这段提示词直接发给你正在用的 AI 客户端（Claude Code、Cursor、OpenCode、Codex 等）。</li>
-              <li>AI 会按它自己的原生格式把 <code class="mono">http://127.0.0.1:7777/mcp</code> 写进配置文件，并把 Key 留成 <code class="mono">&lt;API Key&gt;</code> 占位符，同时明确告诉你<strong>文件路径</strong>和<strong>要替换哪一行</strong>。</li>
-              <li>你自己打开那个配置文件，把 <code class="mono">&lt;API Key&gt;</code> 替换成第 5 步复制的 <code class="mono">hk_...</code> 并保存（<strong>切勿把 Key 明文直接发到聊天框里</strong>），按提示重启或刷新 MCP 即可。</li>
+              <li>在 Crab <strong>「API Key」</strong> 页顶部复制「Agent 接入提示词」发给 AI 客户端。</li>
+              <li>AI 会按客户端格式写入 <code class="mono">http://127.0.0.1:7777/mcp</code> 并预留 <code class="mono">&lt;API Key&gt;</code> 占位符。</li>
+              <li>手动打开该配置文件，将占位符替换为第 5 步的 <code class="mono">hk_...</code> 并保存（<strong>切勿把 Key 明文发进聊天框</strong>），重启或刷新 MCP。</li>
             </ol>
           </div>
 
           <div class="method-box">
             <div class="method-head">
               <el-tag type="info" effect="plain" size="small">方式 B · 手动配置</el-tag>
-              <strong>按你使用的客户端切换查看完整配置（直接复制，替换 <code class="mono">hk_...</code>）</strong>
+              <strong>按客户端复制配置并替换 <code class="mono">hk_...</code></strong>
             </div>
             <div class="client-tabs" role="tablist" data-test="guide-client-tabs">
               <button
@@ -738,7 +714,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
                 <el-button text size="small" :icon="CopyDocument" @click="copyText(verifyPrompt, '验收话术已复制')">复制</el-button>
               </div>
               <div class="hm-muted">
-                如果 AI 列出了你在第 4 步订阅的系统，且在 Crab 左侧 <strong>「调用记录」</strong> 中看到绿色成功记录，恭喜你，从 Reef 到 Agent 已全链路打通！
+                如果 AI 列出了你在第 4 步订阅的系统，且在 Crab 左侧 <strong>「调用记录」</strong> 中看到成功记录，恭喜你，从 Reef 到 Agent 已全链路打通！
               </div>
             </div>
           </div>
@@ -851,28 +827,8 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
         </div>
         <p class="step-text">
           Crab 默认采用<strong>恒定目录模式</strong>（<code class="mono">mcp.direct_limit: 0</code>，仅暴露 4–6 个固定工具），
-          之后你在控制台随时订阅、更新或停用规则包都不必重启 AI 客户端，也不会刷新工具列表导致大模型 Prompt Cache 失效（不建议调大 <code class="mono">direct_limit</code>）。
+          订阅、更新或停用规则包均无需重启 AI 客户端，也不会刷新工具列表导致 Prompt Cache 失效。
         </p>
-        <div class="code-grid">
-          <div class="code-card">
-            <div class="code-head">
-              <span>通用 MCP JSON（Streamable HTTP）</span>
-              <el-button text size="small" :icon="CopyDocument" @click="copyText(claudeJsonSnippet, 'MCP 配置已复制')">
-                复制
-              </el-button>
-            </div>
-            <pre class="code-pre mono">{{ claudeJsonSnippet }}</pre>
-          </div>
-          <div class="code-card">
-            <div class="code-head">
-              <span>普通脚本调用（HTTP / OpenAPI，bash）</span>
-              <el-button text size="small" :icon="CopyDocument" @click="copyText(curlSnippet, 'curl 示例已复制')">
-                复制
-              </el-button>
-            </div>
-            <pre class="code-pre mono">{{ curlSnippet }}</pre>
-          </div>
-        </div>
         <div class="inline-jump">
           <el-button type="primary" plain size="small" @click="activeTab = 'quickstart'; jumpToStep('handbook-step-6')">
             查看 Claude Code / OpenCode / Cursor / Codex 分客户端配置
@@ -940,13 +896,13 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
             <span class="step-index">步骤 1</span>
             <h3>录制抓包并一键交给 AI 生成规则（推荐，免手写 YAML）</h3>
           </div>
-          <p class="step-text">
-            在 Crab 概览打开「开发者模式」后，进入左侧「浏览器录制」：点「开始录制」会自动拉起独立空白 Chrome/Edge（不影响日常浏览器），
-            完成登录与业务点击后点「停止录制」并「生成脱敏快照」（Cookie 值与密码自动抹除，仅存内存；若业务字段如 <code class="mono">ticket</code>/<code class="mono">code</code> 被误伤，可点「核对脱敏字段后生成」选择性放行，强凭据红线仍强制锁死），最后点「复制给 AI」即可让已接入 MCP 的 AI 自动分析接口、编写并校验本地规则包。
-            无 Chrome 环境也可直接「导入本地 .har 文件」，或跳过录制参考步骤 2 手动编写 YAML。
-          </p>
+          <ul class="bullet-list">
+            <li>在 Crab 概览开启「开发者模式」后进入左侧 <strong>「浏览器录制」</strong>，点「开始录制」自动拉起独立空白 Chrome/Edge。</li>
+            <li>完成登录与业务操作后点「停止录制」并「生成脱敏快照」（Cookie 与密码自动抹除；若业务字段如 <code class="mono">ticket</code>/<code class="mono">code</code> 被误伤，可点「核对脱敏字段后生成」选择性放行）。</li>
+            <li>点「复制给 AI」即可让已接入 MCP 的 AI 分析接口、编写并校验本地规则包；无 Chrome 也可直接「导入本地 .har 文件」。</li>
+          </ul>
           <p class="step-tip">
-            注意：让 AI 读取抓包快照并保存本地规则包时，需使用开启了<strong>「开发者工具（写规则包用）」</strong>、权限为<strong>「全部权限」</strong>且<strong>未勾选「只允许调用只读能力」</strong>的本机 API Key（请与日常调用用的最小权限只读 Key 区分开）。
+            注意：AI 写本地规则包需使用开启了<strong>「开发者工具（写规则包用）」</strong>、<strong>「全部权限」</strong>且未勾选<strong>「只允许调用只读能力」</strong>的本机 API Key。
           </p>
           <figure class="shot-card single">
             <el-image
@@ -970,11 +926,10 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
             <h3>本机试跑与提交 / 导出 YAML（误删支持 3 天回收站恢复）</h3>
           </div>
           <p class="step-text">
-            无论是 AI 通过 MCP 保存还是在 Crab「规则包与账号」手动导入本地 YAML，都可以先配置本机测试账号并在开发者模式下试跑、查看每步请求与提取结果（若误删本地规则包，3 天内可在「规则包与账号 → 回收站」一键恢复，同名冲突时可直接选择保留哪一份）；
-            验证无误后可在规则包详情页直接点击「提交到 Reef 审批」（已连接 Reef 时），或点击「导出 YAML」手动上传。下面是一份可直接通过校验的最小示例模板：
+            在 Crab「规则包与账号」配置测试账号即可在开发者模式下试跑与查看追踪（误删本地包 3 天内可在「回收站」恢复）；验证无误后可点击「提交到 Reef 审批」或「导出 YAML」手动上传。
           </p>
           <p class="step-tip">
-            提示：「提交到 Reef 审批」要求 Crab 当前使用的是在 Reef「我的令牌」中生成的个人连接令牌；静态共享令牌没有归属用户，无法直接提交审批。
+            提示：「提交到 Reef 审批」需使用 Reef「我的令牌」生成的个人连接令牌（静态共享令牌无归属用户，无法直接提交）。
           </p>
           <div class="code-card">
             <div class="code-head">

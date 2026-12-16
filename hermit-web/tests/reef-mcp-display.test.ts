@@ -80,7 +80,7 @@ describe('Reef 原生 MCP 展示：目录', () => {
     await flushPromises()
 
     const badges = wrapper.findAll('[data-test="driver-badge"]').map((b) => b.text())
-    expect(badges).toEqual(['原生 MCP · 源站提供', 'HTTP 规则 · Hermit 编写'])
+    expect(badges).toEqual(['原生 MCP', 'HTTP 规则'])
     expect(wrapper.get('[data-test="upstream-host"]').text()).toBe('tracker.intra.example')
     expect(wrapper.text()).toContain('2 个工具')
   })
@@ -139,7 +139,7 @@ describe('Reef 原生 MCP 展示：详情', () => {
 
     expect(wrapper.find('[data-test="mcp-notice"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="mcp-upstream"]').exists()).toBe(false)
-    expect(wrapper.text()).toContain('HTTP 规则 · Hermit 编写')
+    expect(wrapper.text()).toContain('HTTP 规则')
     expect(wrapper.text()).toContain('老系统地址')
     expect(wrapper.find('[data-test="auth-origins"]').exists()).toBe(false)
   })

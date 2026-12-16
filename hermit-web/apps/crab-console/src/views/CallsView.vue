@@ -343,7 +343,7 @@ onMounted(async () => {
 
 <template>
   <div>
-    <PageHeader title="调用记录" description="本机最近的能力调用。日志里的凭证和会话 Cookie 已脱敏">
+    <PageHeader title="调用记录" description="本机最近的能力调用（凭证与 Cookie 已脱敏）">
       <el-button :icon="Refresh" @click="load">刷新</el-button>
     </PageHeader>
 

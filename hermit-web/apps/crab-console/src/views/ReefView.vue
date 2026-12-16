@@ -289,12 +289,12 @@ watch(reefConnectedSeq, (seq) => {
 <template>
   <div v-loading="loading">
     <div v-if="props.embedded" class="embedded-bar">
-      <p class="hm-muted">在 Reef 管理页「我的令牌」点击「生成令牌」，复制或下载初始化 JSON，然后在这里整份导入</p>
+      <p class="hm-muted">在 Reef「我的令牌」生成并复制初始化 JSON，在此整份导入</p>
       <div class="embedded-actions">
         <el-button :icon="Refresh" @click="load">刷新</el-button>
       </div>
     </div>
-    <PageHeader v-else title="连接 Reef" description="在 Reef 管理页「我的令牌」点击「生成令牌」，复制或下载初始化 JSON，然后在这里整份导入">
+    <PageHeader v-else title="连接 Reef" description="在 Reef「我的令牌」生成并复制初始化 JSON，在此整份导入">
       <el-button :icon="Refresh" @click="load">刷新</el-button>
     </PageHeader>
 
@@ -323,7 +323,7 @@ watch(reefConnectedSeq, (seq) => {
               <div>
                 <strong>{{ tokenRejected }}</strong>
                 <div class="hm-muted">
-                  最近一次同步被 Reef 拒绝，令牌可能已被吊销、作废或所属用户已被禁用。请在 Reef「我的令牌」重新生成令牌，在下面重新导入初始化 JSON。
+                  令牌可能已吊销或用户已禁用，请在 Reef「我的令牌」重新生成并在此重新导入。
                 </div>
               </div>
             </div>
@@ -355,15 +355,13 @@ watch(reefConnectedSeq, (seq) => {
                 <dd><TimeText :value="connection.importedAt" /></dd>
               </template>
             </dl>
-            <p class="hm-muted hint">Reef 用「令牌所属用户 + 本机实例号」识别这台 Crab。</p>
           </template>
           <div v-else-if="connection.explicitlyDisconnected" class="state warn" data-test="reef-disconnected-state">
             <el-icon :size="22"><WarningFilled /></el-icon>
             <div>
               <strong>已断开 Reef 连接</strong>
               <div class="hm-muted">
-                本机已安装的正式规则包仍可离线调用（暂不同步更新，也不上报 Tide）。可在下方重新连接已保存的配置，或导入新的初始化 JSON。本机实例号
-                <span class="mono">{{ connection.instanceId }}</span>
+                已安装的正式规则包仍可离线调用（暂不同步和上报）。本机实例号 <span class="mono">{{ connection.instanceId }}</span>
               </div>
             </div>
           </div>
@@ -371,7 +369,7 @@ watch(reefConnectedSeq, (seq) => {
             <el-icon :size="22"><WarningFilled /></el-icon>
             <div>
               <strong>还没有连接 Reef</strong>
-              <div class="hm-muted">本地规则包照常可用；导入初始化 JSON 后才能订阅 Reef 上的规则包和上报。本机实例号 <span class="mono">{{ connection.instanceId }}</span></div>
+              <div class="hm-muted">本地规则包照常可用；导入初始化 JSON 后可订阅团队规则包。本机实例号 <span class="mono">{{ connection.instanceId }}</span></div>
             </div>
           </div>
         </div>
@@ -384,7 +382,7 @@ watch(reefConnectedSeq, (seq) => {
     <div v-if="showSavedConnections" class="hm-card" data-test="reef-profiles-card">
       <div class="hm-card-title">
         <span>已保存的连接</span>
-        <span class="hm-muted count-note">切换时会先验证目标 Reef 连通性，失败则保持当前连接不变</span>
+        <span class="hm-muted count-note">切换前会验证连通性，失败保持原连接</span>
       </div>
       <div class="profile-list">
         <div

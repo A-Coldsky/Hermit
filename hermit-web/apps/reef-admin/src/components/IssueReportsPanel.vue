@@ -198,7 +198,7 @@ watch(
     </div>
 
     <p class="hm-muted privacy-hint">
-      以下反馈由 Crab 使用者在控制台主动确认后提交（独立于后台自动统计），仅含调用元信息、已脱敏错误摘要、步骤轨迹（不含查询串与正文）及用户手填说明，不包含凭证、Cookie 或账号信息。点击任意行可展开诊断详情。
+      用户主动提交的脱敏诊断（不含凭证、Cookie 与业务正文），点击行展开详情。
     </p>
 
     <el-table ref="tableRef" v-loading="loading" :data="items" row-key="id" row-class-name="clickable" @row-click="toggleExpand">

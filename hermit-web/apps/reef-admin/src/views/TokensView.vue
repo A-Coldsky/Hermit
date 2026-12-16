@@ -167,7 +167,7 @@ onMounted(load)
 
 <template>
   <div>
-    <PageHeader title="我的令牌" description="每台 Crab 用一把 Agent 令牌连接 Reef。生成后下载初始化 JSON，在 Crab 控制台「系统设置 → 连接 Reef」里导入">
+    <PageHeader title="我的令牌" description="为每台 Crab 生成接入令牌，在 Crab「连接 Reef」导入初始化 JSON">
       <el-button :icon="Refresh" @click="load">刷新</el-button>
       <el-button type="primary" :icon="Plus" data-test="create-token" @click="openCreate">生成令牌</el-button>
     </PageHeader>
@@ -189,7 +189,6 @@ onMounted(load)
         <span>Agent 令牌</span>
         <el-switch v-if="isAdmin" v-model="showAll" active-text="显示所有用户" data-test="show-all" />
       </div>
-      <p class="hm-scroll-hint">窄屏只显示名称、前缀、状态和操作；创建和最近使用时间在宽屏上查看。</p>
       <el-table v-loading="loading" :data="tokens">
         <template #empty>{{ loading || loadFailed ? '' : '还没有令牌。点「生成令牌」为一台 Crab 生成' }}</template>
         <el-table-column label="名称" :min-width="narrow ? 120 : 180">
@@ -242,7 +241,6 @@ onMounted(load)
 
     <div class="hm-card">
       <div class="hm-card-title"><span>{{ isAdmin ? '已连接的 Crab' : '我的 Crab' }}</span></div>
-      <p class="hm-scroll-hint">表格可以左右滑动。</p>
       <el-table v-loading="loading" :data="crabs">
         <template #empty>{{ loading || loadFailed ? '' : '还没有 Crab 用令牌连接过 Reef' }}</template>
         <el-table-column label="Crab" min-width="280">
@@ -271,7 +269,7 @@ onMounted(load)
           <el-input v-model="create.name" :disabled="create.saving" maxlength="64" show-word-limit placeholder="例如：财务部办公室电脑" data-test="token-name" />
         </el-form-item>
       </el-form>
-      <p class="hm-muted hint">令牌只在生成后显示一次。Reef 只保存它的摘要，忘了只能吊销重来。</p>
+      <p class="hm-muted hint">令牌仅显示一次，丢失只能吊销重建。</p>
       <template #footer>
         <el-button @click="create.open = false">取消</el-button>
         <el-button type="primary" :loading="create.saving" data-test="submit-token" @click="submitCreate">生成</el-button>

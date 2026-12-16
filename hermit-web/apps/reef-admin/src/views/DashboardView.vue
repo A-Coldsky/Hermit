@@ -190,7 +190,7 @@ onMounted(load)
 
 <template>
   <div v-loading="loading">
-    <PageHeader title="概览" description="最近 7 天的规则包发布与调用情况">
+    <PageHeader title="概览" description="近 7 天发布与调用概览">
       <el-button :icon="Refresh" @click="load">刷新</el-button>
       <el-button v-if="isAdmin" type="primary" :icon="Upload" @click="$router.push('/conches/upload')">上传规则包</el-button>
       <el-button v-else type="primary" :icon="Upload" @click="$router.push('/submissions')">提交规则包</el-button>
@@ -262,13 +262,13 @@ onMounted(load)
         </article>
       </div>
       <p v-else class="hm-muted notice-empty">
-        还没有公共公告。点击右上角「发布公告」，向所有登录用户同步版本更新、维护通知或使用说明。
+        暂无公共公告，点右上角「发布公告」通知全体成员。
       </p>
     </div>
 
     <div class="hm-grid cols-4">
       <StatCard label="规则包总数" :value="conches.length" :hint="`已发布 ${published} 个`" :icon="Box" to="/conches" />
-      <StatCard label="7 天调用" :value="week.calls" hint="来自各 Crab 的汇总上报" tone="ok" :icon="DataLine" to="/tide" />
+      <StatCard label="7 天调用" :value="week.calls" hint="各 Crab 汇总上报" tone="ok" :icon="DataLine" to="/tide" />
       <StatCard
         label="7 天失败率"
         :value="percent(week.rate)"
@@ -281,7 +281,7 @@ onMounted(load)
         label="未处理告警"
         :value="alerts.length"
         :tone="alerts.length ? 'danger' : 'default'"
-        hint="需要人工确认"
+        :hint="alerts.length ? '需要人工确认' : ''"
         :icon="Bell"
         to="/alerts"
       />

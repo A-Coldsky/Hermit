@@ -38,7 +38,7 @@ describe('Crab 开发者模式', () => {
     expect(wrapper.text()).toContain('开发者模式')
     expect(wrapper.text()).not.toContain('调试开关')
     expect(wrapper.text()).not.toContain('暂未生效')
-    expect(wrapper.text()).toContain('正式包不受影响，调用记录照常')
+    expect(wrapper.text()).toContain('正式规则包与调用记录不受影响')
     expect(wrapper.text()).not.toContain('调试模式')
     expect(wrapper.text()).not.toContain('调试日志')
   })

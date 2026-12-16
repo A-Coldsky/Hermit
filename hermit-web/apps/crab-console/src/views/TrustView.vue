@@ -327,7 +327,7 @@ watch(
 <template>
   <div v-loading="loading">
     <div v-if="props.embedded" class="embedded-bar">
-      <p class="hm-muted">公司内网的站点如果提示证书不受信任，可以在这里处理。电脑里已经有公司证书时，通常不用改任何东西。</p>
+      <p class="hm-muted">管理内网自签名证书与企业根证书信任</p>
       <div class="embedded-actions">
         <el-button :icon="Refresh" @click="load">刷新</el-button>
         <el-button type="primary" plain :icon="RefreshRight" :loading="reloading" data-test="reload-trust" @click="reloadTrust">
@@ -335,7 +335,7 @@ watch(
         </el-button>
       </div>
     </div>
-    <PageHeader v-else title="HTTPS 信任" description="公司内网的站点如果提示证书不受信任，可以在这里处理。电脑里已经有公司证书时，通常不用改任何东西。">
+    <PageHeader v-else title="HTTPS 信任" description="管理内网自签名证书与企业根证书信任">
       <el-button :icon="Refresh" @click="load">刷新</el-button>
       <el-button type="primary" plain :icon="RefreshRight" :loading="reloading" data-test="reload-trust" @click="reloadTrust">
         重新加载
@@ -359,7 +359,7 @@ watch(
 
     <section class="hm-card">
       <div class="hm-card-title"><span>最近的连接问题</span></div>
-      <p class="hm-muted intro">确认地址无误后再信任。技术细节在详情里。</p>
+      <p class="hm-muted intro">确认站点地址无误后再信任。</p>
       <el-empty v-if="!failures.length" :image-size="48" description="最近没有连接失败" />
       <article
         v-for="failure in failures"
@@ -436,7 +436,7 @@ watch(
 
     <section ref="importAnchor" class="hm-card">
       <div class="hm-card-title"><span>额外信任的证书</span></div>
-      <p class="hm-muted intro">把公司的根证书放在这里，以后由它签发的站点都可以直接访问。可以粘贴 PEM，也可以选择文件。</p>
+      <p class="hm-muted intro">导入企业根证书（PEM）后，其签发的站点均可直接访问。</p>
       <el-alert
         v-for="(error, index) in listedErrors"
         :key="`${error.file ?? ''}-${index}`"

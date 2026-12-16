@@ -205,7 +205,7 @@ onMounted(load)
 
 <template>
   <div>
-    <PageHeader title="用户管理" description="管理员可以管理后台；普通用户只能浏览，并生成自己的 Agent 令牌">
+    <PageHeader title="用户管理" description="管理账号与角色权限；普通用户可浏览目录、管理令牌并提交规则审批">
       <el-button :icon="Refresh" @click="load">刷新</el-button>
       <el-button type="primary" :icon="Plus" data-test="create-user" @click="openCreate">新建用户</el-button>
     </PageHeader>
@@ -223,7 +223,6 @@ onMounted(load)
     </el-alert>
 
     <div class="hm-card">
-      <p class="hm-scroll-hint">表格可以左右滑动，操作在最右侧。</p>
       <el-table v-loading="loading" :data="users">
         <template #empty>{{ loading || loadFailed ? '' : '没有用户' }}</template>
         <el-table-column label="用户名" min-width="160">
@@ -286,8 +285,8 @@ onMounted(load)
         </el-form-item>
         <el-form-item label="角色">
           <el-radio-group v-model="create.role">
-            <el-radio value="USER">普通用户：只能浏览，管理自己的令牌</el-radio>
-            <el-radio value="ADMIN">管理员：可以管理后台</el-radio>
+            <el-radio value="USER">普通用户：浏览目录、管理令牌与提交规则</el-radio>
+            <el-radio value="ADMIN">管理员：后台与发布审批权限</el-radio>
           </el-radio-group>
         </el-form-item>
       </el-form>

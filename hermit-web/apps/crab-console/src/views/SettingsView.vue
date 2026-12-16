@@ -27,10 +27,7 @@ function isActive(tab: SettingsTab): boolean {
 
 <template>
   <div class="settings-shell">
-    <PageHeader
-      title="系统设置"
-      description="集中管理运行参数、控制台口令、Reef 连接、HTTPS 证书信任与指标上报"
-    />
+    <PageHeader title="系统设置" />
 
     <nav class="settings-tabs" aria-label="系统设置分类" data-test="settings-tabs">
       <RouterLink

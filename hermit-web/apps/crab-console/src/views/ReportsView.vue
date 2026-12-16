@@ -110,13 +110,13 @@ watch(reefConnectedSeq, refresh)
 <template>
   <div v-loading="loading" class="reports">
     <div v-if="props.embedded" class="embedded-bar">
-      <p class="hm-muted">上报开关与下次发给 Reef 的内容。只包含计数、耗时和失败摘要，不包含请求参数、返回数据或凭证</p>
+      <p class="hm-muted">仅上报计数、耗时和失败摘要，不含参数、正文或凭证</p>
       <div class="embedded-actions">
         <el-button :icon="Refresh" @click="refresh">刷新</el-button>
         <el-button type="primary" :icon="Promotion" :loading="sending" :disabled="!configured || empty" @click="send">立即上报</el-button>
       </div>
     </div>
-    <PageHeader v-else title="指标上报" description="上报开关与下次发给 Reef 的内容。只包含计数、耗时和失败摘要，不包含请求参数、返回数据或凭证">
+    <PageHeader v-else title="指标上报" description="仅上报计数、耗时和失败摘要，不含参数、正文或凭证">
       <el-button :icon="Refresh" @click="refresh">刷新</el-button>
       <el-button type="primary" :icon="Promotion" :loading="sending" :disabled="!configured || empty" @click="send">立即上报</el-button>
     </PageHeader>
@@ -140,14 +140,13 @@ watch(reefConnectedSeq, refresh)
         <el-button type="primary" :disabled="!settingsChanged" :loading="savingSettings" data-test="report-save" @click="saveSettings">保存</el-button>
       </div>
       <p class="hm-muted hint">
-        关闭后不再记录也不发送，本机调用记录不受影响，立即生效。调用计数先在内存里累计、约 30 秒写一次本地库，Crab 异常退出可能丢最近 30 秒的计数。
+        关闭后停止记录与发送（不影响本机调用记录），立即生效。
       </p>
     </div>
 
     <div v-if="!configured" class="hm-card off">
       <template v-if="settings && !settings.enabled">
         <strong>上报已关闭</strong>
-        <span class="hm-muted">需要时在上面打开。</span>
       </template>
       <template v-else>
         <strong>还没有连接 Reef</strong>

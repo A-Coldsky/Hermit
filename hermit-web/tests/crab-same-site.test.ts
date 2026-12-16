@@ -88,9 +88,9 @@ describe('同网站的规则包', () => {
     expect(notice.text()).toContain('https://oa.corp.com:443')
     expect(notice.text()).toContain('各自登录')
     // 绑了身份的账号是共用的：这句话只说没绑的，并指到「身份」页。
-    expect(notice.text()).toContain('没绑到同一个身份的账号各自登录')
+    expect(notice.text()).toContain('未绑定账号各自登录')
     expect(notice.get('[data-test="identity-link"]').attributes('href')).toBe('/identities')
-    expect(notice.text()).not.toContain('轮流被对方的登录顶掉')
+    expect(notice.text()).not.toContain('交替互顶登录')
     const links = notice.findAll('[data-test="same-site-link"]')
     expect(links.map((link) => link.text())).toEqual(['oa_base', 'oa_hr'])
     expect(links[0].attributes('href')).toBe('/conches/oa_base')
@@ -101,8 +101,8 @@ describe('同网站的规则包', () => {
     const wrapper = await mountDetail()
     const notice = wrapper.get('[data-test="same-site"]')
     expect(notice.text()).toContain('可能在和同网站的规则包互相顶掉登录')
-    expect(notice.text()).toContain('最近 oa_base 和这个包轮流被对方的登录顶掉')
-    expect(notice.text()).toContain('使用不同的网站账号')
+    expect(notice.text()).toContain('最近与 oa_base 交替互顶登录')
+    expect(notice.text()).toContain('使用不同网站账号')
   })
 
   it('重新启用后当场提示同网站的包，停用不提示', async () => {
@@ -169,7 +169,7 @@ describe('同网站的规则包', () => {
     wrapper = await mountDetail()
     notice = wrapper.get('[data-test="same-auth"]')
     expect(notice.text()).toContain('可能在和经同一个认证地址登录的规则包互相顶掉登录')
-    expect(notice.text()).toContain('最近 erp_orders 和这个包轮流被对方的登录顶掉')
+    expect(notice.text()).toContain('最近与 erp_orders 交替互顶登录')
     expect(notice.findAll('[data-test="same-auth-link"]').map((link) => link.text())).toEqual(['erp_orders', 'hr_portal'])
     // 同网站那一条不把经认证地址顶掉的包算进去。
     const site = wrapper.get('[data-test="same-site"]')
@@ -182,7 +182,7 @@ describe('同网站的规则包', () => {
     let wrapper = await mountDetail()
     let notice = wrapper.get('[data-test="same-auth"]')
     expect(notice.text()).toContain('本机有规则包经这个网站登录')
-    expect(notice.text()).toContain('把它当门户或认证中心')
+    expect(notice.text()).toContain('门户/认证中心')
     expect(notice.text()).not.toContain('账号密码会提交到那里')
     expect(notice.findAll('[data-test="same-auth-link"]').map((link) => link.text())).toEqual(['erp_orders'])
 
@@ -190,7 +190,7 @@ describe('同网站的规则包', () => {
     wrapper = await mountDetail()
     notice = wrapper.get('[data-test="same-auth"]')
     expect(notice.text()).toContain('可能在和经同一个认证地址登录的规则包互相顶掉登录')
-    expect(notice.text()).toContain('最近 erp_orders 和这个包轮流被对方的登录顶掉')
+    expect(notice.text()).toContain('最近与 erp_orders 交替互顶登录')
   })
 
   it('启用和保存认证地址配置后提示经同一个认证地址登录的包', async () => {
@@ -287,8 +287,8 @@ describe('同网站的规则包', () => {
     const authNotice = wrapper.get('[data-test="same-auth"]').text()
     expect(authNotice).not.toContain('除了 ，')
     expect(authNotice).not.toContain('只访问 。')
-    expect(authNotice).toContain('这个规则包的登录步骤会访问 https://sso.corp.com:443')
-    expect(authNotice).toContain('配置好的站点地址')
+    expect(authNotice).toContain('登录时会访问 https://sso.corp.com:443')
+    expect(authNotice).toContain('配置的站点地址')
 
     // 修改 type: text 的 base_url 并保存：同时触发 sameAuth 提示、重新拉取 detail、并停留在配置标签
     const input = wrapper.get('#pane-config input')
@@ -308,8 +308,9 @@ describe('同网站的规则包', () => {
     crab.conch.mockResolvedValue(detail({ sameSite: ['oa_base'], contendingWith: ['oa_base'] }))
     const wrapper = await mountDetail()
     const notice = wrapper.get('[data-test="same-site"]').text()
-    expect(notice).toContain('可以在「授权与身份」里绑到一起共用 Cookie')
-    expect(notice).toContain('使用不同的网站账号')
+    expect(notice).toContain('授权与身份')
+    expect(notice).toContain('共用 Cookie')
+    expect(notice).toContain('使用不同网站账号')
   })
 
   it('F6: 只有一个输入框时回车提交，没改值或正在保存时不发写请求', async () => {

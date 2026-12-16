@@ -17,30 +17,26 @@ const open = defineModel<boolean>({ required: true })
         </div>
       </div>
 
-      <p class="intro">
-        无需改造原有系统源码，通过声明式规则将内网应用与业务接口封装为标准的 OpenAPI 与 AI 工具（MCP），兼顾统一治理与本地隐私隔离。
-      </p>
-
       <ul class="highlights">
         <li>
           <el-icon><Connection /></el-icon>
           <div>
-            <b>零改造接入 AI 与 API</b>
-            <span>快速对接老旧系统、复杂表单与多站点单点登录，对外提供统一工具与接口</span>
+            <b>零改造封装 MCP 与 OpenAPI</b>
+            <span>通过声明式规则对接老旧系统与多站单点登录</span>
           </div>
         </li>
         <li>
           <el-icon><Stamp /></el-icon>
           <div>
             <b>签名分发与本地托管</b>
-            <span>统一审核并数字签名发布，客户端验签后由使用者确认安装，账号凭证只保存在本地</span>
+            <span>统一审核签名发布、客户端验签安装，凭证只保存在本地</span>
           </div>
         </li>
         <li>
           <el-icon><DataLine /></el-icon>
           <div>
-            <b>轻量可观测与隐私隔离</b>
-            <span>聚合调用量、耗时与异常告警，持续定位故障，不采集任何业务请求内容与敏感数据</span>
+            <b>轻量可观测</b>
+            <span>仅聚合调用量、耗时与异常告警，不采集业务内容与敏感数据</span>
           </div>
         </li>
       </ul>

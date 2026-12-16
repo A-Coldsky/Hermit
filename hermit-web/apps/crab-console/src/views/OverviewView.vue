@@ -351,7 +351,7 @@ watch(reefConnectedSeq, () => {
 
 <template>
   <div v-loading="loading" class="overview">
-    <PageHeader title="概览" description="本机 Crab 的规则包、账号与最近调用">
+    <PageHeader title="概览">
       <el-button :icon="Refresh" @click="load">刷新</el-button>
       <el-button type="primary" :loading="syncing" :disabled="!syncConfigured" @click="syncNow">立即同步</el-button>
     </PageHeader>
@@ -430,7 +430,7 @@ watch(reefConnectedSeq, () => {
         </div>
         <ShellSwapLoader v-if="syncing" label="正在从 Reef 拉取规则包…" class="swap" />
         <p v-if="syncIntervalText" class="hm-muted small sync-interval" data-test="sync-interval">
-          {{ syncIntervalText }}。Reef 发布新版后，要等下次同步或点「立即同步」才看得到。
+          {{ syncIntervalText }}。Reef 发布新版后需等同步或点「立即同步」。
         </p>
         <template v-if="report">
           <el-alert
@@ -445,7 +445,7 @@ watch(reefConnectedSeq, () => {
             <el-icon :size="22"><WarningFilled /></el-icon>
             <div class="grow">
               <strong>{{ repairs.length }} 个规则包需要修复，暂时不能调用</strong>
-              <div class="hm-muted">本机文件或版本指针出了问题，同步不会自动重新下载。修复会先重新载入本机验过签的版本。</div>
+              <div class="hm-muted">本机文件或版本异常，点「修复」将重新载入本地已验签版本。</div>
               <ul class="repairs">
                 <li v-for="item in repairs" :key="item.conch">
                   <span class="mono">{{ item.conch }}{{ item.version ? ` v${item.version}` : '' }}</span>
@@ -470,7 +470,7 @@ watch(reefConnectedSeq, () => {
             <el-icon :size="22"><WarningFilled /></el-icon>
             <div>
               <strong>{{ disabledInSync.length }} 个规则包 Reef 已停用</strong>
-              <div class="hm-muted">本机保留的版本仍可调用，但不会再更新。上次同步时 Reef 没有新变化</div>
+              <div class="hm-muted">本机保留的版本仍可调用，但不会再更新。</div>
             </div>
           </div>
           <div v-else-if="report.notModified && !report.error && !updatable.length && !repairs.length" class="state ok">
@@ -509,15 +509,15 @@ watch(reefConnectedSeq, () => {
         <div v-else-if="!loading && !syncConfigured" class="state">
           <el-icon :size="22"><Connection /></el-icon>
           <div>
-            <strong>没有配置 Reef，只使用本地规则包。</strong>
-            <div class="hm-muted">在「<router-link to="/settings/reef">系统设置 → 连接 Reef</router-link>」导入 Reef 管理页生成的初始化 JSON，不用重启。</div>
+            <strong>未连接 Reef，仅使用本地规则包</strong>
+            <div class="hm-muted">在「<router-link to="/settings/reef">系统设置 → 连接 Reef</router-link>」导入初始化 JSON 即可连接，无需重启。</div>
           </div>
         </div>
         <div v-else-if="!loading" class="state">
           <el-icon :size="22"><Connection /></el-icon>
           <div>
-            <strong>本次启动后还没有同步过</strong>
-            <div class="hm-muted">点击右上角「立即同步」从 Reef 拉取最新规则包</div>
+            <strong>本次启动后尚未同步</strong>
+            <div class="hm-muted">点击右上角「立即同步」拉取规则包</div>
           </div>
         </div>
       </div>
@@ -531,13 +531,13 @@ watch(reefConnectedSeq, () => {
           <div class="connect-info">
             <div>MCP 地址：<span class="mono" data-test="connect-endpoint">{{ mcpEndpoint }}</span></div>
             <div v-if="loaded && !conches.length" class="hm-muted" data-test="connect-noconch">
-              第一步：本机还没有规则包。先<router-link to="/catalog">订阅规则包</router-link>（没连 Reef 时会带你去连接），或在<router-link to="/conches">规则包与账号</router-link>页导入本地规则包；有了规则包再创建 API Key。
+              先<router-link to="/catalog">订阅</router-link>或<router-link to="/conches">导入</router-link>规则包，再创建 API Key。
             </div>
             <div v-else-if="activeKeys === 0" class="hm-muted" data-test="connect-nokey">
               还没有 API Key，Agent 接不进来。<router-link to="/apikeys">去创建</router-link>
             </div>
             <div v-else class="hm-muted" data-test="connect-hint">
-              <template v-if="activeKeys != null">有 {{ activeKeys }} 把可用的 API Key。</template>把接入提示词发给 AI，它会自己配置好 MCP，并告诉你 API Key 该填在哪里；里面不含 Key。
+              <template v-if="activeKeys != null">有 {{ activeKeys }} 把可用的 API Key。</template>把提示词发给 AI 即可配置 MCP（不含 Key）。
             </div>
           </div>
           <div class="connect-actions">
@@ -609,10 +609,9 @@ watch(reefConnectedSeq, () => {
       </div>
       <div class="debug">
         <p class="hm-muted">
-          普通日常使用者无需开启（不影响已订阅正式规则包的正常使用）。打开后，只对本机本地规则包记录脱敏后的请求与响应，并允许试跑、刷新工具列表，以及用 MCP 写本地规则包。正式包不受影响，调用记录照常。开关开发者模式不改动 MCP 工具列表、不影响提示词缓存，需要写规则时直接在此启停即可，无需更换 Key。
+          普通日常使用者无需开启。开启后仅对本机本地规则包记录脱敏请求与响应，支持试跑、刷新工具及 MCP 写规则；正式规则包与调用记录不受影响。
         </p>
-        <p v-if="!debug.enabled" class="hm-muted small-hint" data-test="authoring-hint">打开开发者模式后，这里会出现可以发给 AI 的写规则包说明。</p>
-        <div v-else class="authoring" data-test="authoring-prompt">
+        <div v-if="debug.enabled" class="authoring" data-test="authoring-prompt">
           <div class="authoring-bar">
             <el-button
               type="primary"
@@ -625,7 +624,7 @@ watch(reefConnectedSeq, () => {
             </el-button>
             <router-link to="/recorder" class="recorder-link" data-test="open-recorder">前往浏览器录制（可选）</router-link>
           </div>
-          <p class="hm-muted small">把提示词发给 AI 即可开始写规则，不含 API Key 明文；需使用勾选了「开发者工具（写规则包用）」、全部权限且未勾选「只允许调用只读能力」的 Key。</p>
+          <p class="hm-muted small">发给 AI 即可开始写规则（不含 Key，需勾选「开发者工具」与非只读全部权限的 Key）。</p>
           <details class="authoring-details" data-test="authoring-details">
             <summary>查看提示词内容</summary>
             <pre>{{ authoringPrompt }}</pre>

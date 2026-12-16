@@ -378,7 +378,7 @@ onMounted(load)
   <div v-loading="loading" class="identities">
     <PageHeader
       title="授权与身份"
-      description="两个规则包访问同一个网站或同一个认证中心、用的又是同一个人的登录时，把它们的账号绑到一个身份：共用一份 Cookie，只登录一次，不再互相顶掉。不绑定的账号仍各用各的会话"
+      description="绑定同站或同 SSO 的同一人账号，共用 Cookie、避免登录互踢"
     >
       <el-button :icon="Refresh" @click="load">刷新</el-button>
     </PageHeader>
@@ -386,7 +386,7 @@ onMounted(load)
     <div v-if="authenticators.length" class="hm-card" data-test="authenticators">
       <div class="hm-card-title"><span>授权器</span></div>
       <p class="hm-muted hint">
-        授权器是只负责登录的规则包：密码只在授权器账号上填一次，引用它的业务包把账号绑上来，共用这份登录。绑定在各规则包的「账号」里做。绑了授权器的账号不能再加入身份。
+        授权器统一管理登录，业务包在「账号」页绑定使用；已绑授权器的账号不加入共享身份。
       </p>
       <el-table :data="authenticators" empty-text="没有授权器">
         <el-table-column label="授权器" min-width="200">
@@ -436,11 +436,9 @@ onMounted(load)
         </el-button>
       </div>
       <p v-if="newNameProblem" class="name-problem" role="alert" data-test="identity-name-problem">{{ newNameProblem }}</p>
-      <ul class="hm-muted hint">
-        <li>一个身份代表一个人。两个人的账号不要绑到同一个身份，否则会用错的人的登录去操作。</li>
-        <li>每个包仍用自己填的凭证和自己的登录步骤；凭证、登录返回的值、验证码各包分开保存。</li>
-        <li>同一个身份里的调用排队执行。修改或测试其中一个账号的凭证会清空这个身份的 Cookie，各账号下次调用重新登录。</li>
-      </ul>
+      <p class="hm-muted hint-line">
+        仅绑定同一人的账号，切勿混用；修改或测试任一账号凭证都会清空共用 Cookie。
+      </p>
     </div>
 
     <el-alert
@@ -474,9 +472,7 @@ onMounted(load)
         data-test="identity-cleared"
       >
         <template #title>
-          <TimeText :value="identity.lastCleared.at" />：{{ identity.lastCleared.conch }} 的账号
-          {{ identity.lastCleared.account }} 带着已有的 Cookie 登录没有成功，或登录后马上又被判为会话失效，这个身份的 Cookie 被清空，各账号重新登录了一次。
-          经常出现说明这个包的登录步骤只能从空白状态跑通，或者它把业务错误当成了会话失效，共用的好处有限。
+          <TimeText :value="identity.lastCleared.at" />：{{ identity.lastCleared.conch }} / {{ identity.lastCleared.account }} 携旧 Cookie 登录失败或会话失效，已清空共用 Cookie 并重登。频繁出现说明该包不适合共享会话。
         </template>
       </el-alert>
       <el-table :data="identity.members" empty-text="还没有账号。添加两个以上才有共用的效果">
@@ -616,10 +612,15 @@ onMounted(load)
 }
 
 .hint {
-  margin: 12px 0 0;
-  padding-left: 18px;
+  margin: 0 0 12px;
   font-size: 12.5px;
-  line-height: 1.7;
+  line-height: 1.6;
+}
+
+.hint-line {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  line-height: 1.6;
 }
 
 .empty {

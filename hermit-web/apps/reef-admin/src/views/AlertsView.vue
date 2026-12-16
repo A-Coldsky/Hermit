@@ -63,7 +63,7 @@ onMounted(() => load())
 
 <template>
   <div>
-    <PageHeader title="告警" description="Tide 汇总时发现的异常：新版本失败率上升、规则不匹配或老系统错误激增">
+    <PageHeader title="告警" description="调用失败率上升或规则异常告警">
       <el-radio-group v-model="status">
         <el-radio-button value="open">未处理</el-radio-button>
         <el-radio-button value="all">全部</el-radio-button>

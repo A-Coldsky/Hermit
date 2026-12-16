@@ -268,7 +268,7 @@ async function onIconFileSelected(event: Event) {
     if (detail.value) {
       detail.value = { ...detail.value, iconSha256: saved.iconSha256 }
     }
-    ElMessage.success('规则包图标已更新，各 Crab 下次同步时将自动获取新图标')
+    ElMessage.success('图标已更新')
   } catch (error) {
     notifyError(error)
   } finally {
@@ -293,7 +293,7 @@ async function removeIcon() {
     if (detail.value) {
       detail.value = { ...detail.value, iconSha256: null }
     }
-    ElMessage.success('已恢复默认字母图标')
+    ElMessage.success('已恢复默认图标')
   } catch (error) {
     notifyError(error)
   } finally {
@@ -322,10 +322,10 @@ async function saveAvailability() {
   try {
     if (disabling) {
       await api.disableConch(props.conch, reason)
-      ElMessage.success('已停用。各 Crab 下次同步时标记为「Reef 已停用」，已安装的版本仍可调用，但不会再更新')
+      ElMessage.success('规则包已停用')
     } else {
       await api.enableConch(props.conch, reason)
-      ElMessage.success('已启用。各 Crab 下次同步时取消停用标记；有更高版本时由使用者手动更新')
+      ElMessage.success('规则包已启用')
     }
     availability.open = false
     await load()
@@ -416,7 +416,7 @@ watch(
 
       <el-alert v-if="detail?.disabled" type="warning" :closable="false" show-icon class="notice" title="这个规则包已停用">
         <template #default>
-          <div>各 Crab 同步后把它标记为「Reef 已停用」：已安装的版本仍可调用，但不会再下载或更新。启用后，Crab 下次同步时取消停用标记，有更高版本时由使用者手动更新。停用期间可以上传新版本，但不能发布。</div>
+          <div>已安装版本仍可调用，但不再下载或更新；停用期间无法发布新版本。</div>
           <div class="reason">
             <template v-if="detail.disabledReason">原因：{{ detail.disabledReason }} · </template>
             {{ detail.disabledBy ?? '—' }} 于 {{ formatTime(detail.disabledAt) }} 停用
@@ -465,7 +465,7 @@ watch(
 
       <el-alert v-if="mcp" type="info" :closable="false" show-icon class="notice" data-test="mcp-notice" title="这是源站提供的原生 MCP">
         <template #default>
-          工具、参数和说明都来自源站的 MCP 服务，Hermit 只做权限管理和转发。下面的工具表是写进这个版本的快照，Reef 不会去连上游；源站新增或改了工具，要更新规则包里的工具列表，再上传新版本。
+          工具与参数均来自源站 MCP，Hermit 只做权限管理和转发；此处展示的是包内快照，源站变更后需更新规则包。
         </template>
       </el-alert>
 
@@ -485,7 +485,7 @@ watch(
                   <dt>授权器</dt>
                   <dd data-test="auth-use">
                     <router-link :to="`/conches/${encodeURIComponent(detail.authUse)}`" class="mono">{{ detail.authUse }}</router-link>
-                    <span class="hm-muted"> · 登录由它提供；它停用或删掉用到的导出变量前，要先更新或停用这个包</span>
+                    <span class="hm-muted"> · 登录由它提供</span>
                   </dd>
                 </template>
                 <template v-if="detail.authExports?.length">
@@ -609,7 +609,7 @@ watch(
             <div class="hm-card-title">
               <div>
                 <span>使用说明（Markdown）</span>
-                <span class="hm-muted small readme-sub">面向订阅者展示，绝不注入 MCP 或 Agent 上下文</span>
+                <span class="hm-muted small readme-sub">仅人工阅读，不注入 MCP</span>
               </div>
               <el-button
                 v-if="detail.canEditReadme && !readmeState.editing"
@@ -629,7 +629,7 @@ watch(
                   <el-radio-button value="write">编写</el-radio-button>
                   <el-radio-button value="preview">预览</el-radio-button>
                 </el-radio-group>
-                <span class="hm-muted small">支持标题、列表、代码块、表格与链接（上限 32,000 字符 / 64 KiB）</span>
+                <span class="hm-muted small">支持 Markdown（上限 32,000 字符）</span>
               </div>
               <el-input
                 v-if="readmeState.mode === 'write'"
@@ -673,7 +673,7 @@ watch(
             <template v-else>
               <MarkdownView
                 :markdown="readmeState.markdown"
-                empty-text="负责人暂未编写使用说明。补充前置条件、账号申请方式或注意事项后，订阅者在 Crab 商店与规则详情页即可查看。"
+                empty-text="暂未编写使用说明。"
               />
               <div v-if="readmeState.updatedAt" class="hm-muted small readme-meta">
                 最近更新：{{ readmeState.updatedBy ?? '—' }} · {{ formatTime(readmeState.updatedAt) }}
@@ -684,14 +684,14 @@ watch(
           <div v-if="detail" class="hm-card">
             <div class="hm-card-title">
               <span>凭证字段</span>
-              <span class="hm-muted small">由每个 Crab 账号各自填写，只保存在 Crab 本地</span>
+              <span class="hm-muted small">由各 Crab 账号填写，仅存本地</span>
             </div>
             <FieldTable :fields="detail.credentials" empty="不需要凭证" />
           </div>
           <div v-if="detail" class="hm-card">
             <div class="hm-card-title">
               <span>配置项</span>
-              <span class="hm-muted small">在 Crab 端按规则包填写，所有账号共用</span>
+              <span class="hm-muted small">在 Crab 端按包填写，所有账号共用</span>
             </div>
             <FieldTable :fields="detail.config" empty="没有配置项" with-default />
           </div>
@@ -726,7 +726,7 @@ watch(
 
     <el-dialog v-model="ownerTransfer.open" :title="`${detail?.ownerClaimed ? '转让' : '指定'}规则包负责人：${conch}`" width="460px" data-test="transfer-owner-dialog">
       <p class="hm-muted owner-dialog-hint">
-        归属变更后，仅新负责人可提交或覆盖更新该规则包（包括管理员直接上传），并同时拥有该包图标、使用说明与故障反馈的管理权限。原负责人将不再具备修改权。
+        变更后仅新负责人可更新此包并管理图标、说明与故障反馈。
       </p>
       <div class="required-label">新负责人 <span class="star">*</span></div>
       <el-select
@@ -753,9 +753,9 @@ watch(
     </el-dialog>
 
     <el-dialog v-model="availability.open" :title="detail?.disabled ? `启用 ${conch}` : `停用 ${conch}`" width="480px">
-      <p v-if="detail?.disabled" class="hm-muted">启用后，各 Crab 下次同步时取消停用标记。本机版本低于当前发布版本 v{{ detail.version }} 时，Crab 上显示「有新版本」，由使用者手动更新。</p>
+      <p v-if="detail?.disabled" class="hm-muted">启用后各 Crab 下次同步恢复更新，有新版时由使用者手动更新。</p>
       <p v-else class="hm-muted">
-        停用后，各 Crab 下次同步时把它标记为「Reef 已停用」。已安装的版本仍可调用，但 Crab 不会再下载新版本；还没安装的 Crab 也装不上。启用后恢复正常更新。
+        停用后已安装版本仍可调用，但不再更新，未安装的 Crab 也无法订阅。
       </p>
       <div class="required-label">原因 <span class="star">*</span><span class="hm-muted">必填，会记入审计日志</span></div>
       <el-input

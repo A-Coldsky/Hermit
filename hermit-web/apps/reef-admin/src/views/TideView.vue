@@ -107,7 +107,6 @@ watch([range, conch], load, { immediate: true })
     <div class="hm-card">
       <div class="hm-card-title">
         <span>按能力</span>
-        <span class="hm-muted small">P95 取各小时 P95 的最大值，是近似值</span>
       </div>
       <el-table :data="actions" max-height="420">
         <template #empty>{{ loading || loadFailed ? '' : '所选范围内没有调用' }}</template>
@@ -138,7 +137,7 @@ watch([range, conch], load, { immediate: true })
     <div class="hm-card">
       <div class="hm-card-title">
         <span>失败下钻</span>
-        <span class="hm-muted small">共 {{ failureTotal }} 条失败样本，按版本、能力、步骤、错误码和归属分组</span>
+        <span class="hm-muted small">共 {{ failureTotal }} 条失败样本</span>
       </div>
       <FailureGroups :groups="groups" :loading="loading || loadFailed" show-conch />
     </div>

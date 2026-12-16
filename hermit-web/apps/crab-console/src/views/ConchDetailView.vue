@@ -921,7 +921,7 @@ watch(reefConnectedSeq, () => {
         data-test="authenticator-note"
       >
         <template #default>
-          授权器只负责登录，没有能力，不出现在 API、MCP 和 API Key 的范围里。在「账号」里新建账号、填写凭证；引用它的业务包把账号绑到这里。
+          授权器只负责登录、不提供调用能力，在「账号」页填写凭证供业务包绑定。
         </template>
       </el-alert>
       <el-alert
@@ -934,12 +934,12 @@ watch(reefConnectedSeq, () => {
       >
         <template #default>
           <template v-if="detail.authUse.installed">
-            这个包用授权器
+            使用授权器
             <router-link :to="`/conches/${encodeURIComponent(detail.authUse.conch)}`">{{ detail.authUse.conch }}</router-link>
-            （{{ detail.authUse.version }}，{{ detail.authUse.source === 'LOCAL' ? '本地包' : '正式包' }}）登录。在「账号」里把每个账号绑到一个授权器账号后才能调用。
+            （{{ detail.authUse.version }}，{{ detail.authUse.source === 'LOCAL' ? '本地包' : '正式包' }}）登录，在「账号」页绑定后即可调用。
           </template>
           <template v-else>
-            这个包需要授权器 <span class="mono">{{ detail.authUse.conch }}</span><template v-if="detail.authUse.minVersion">（不低于 {{ detail.authUse.minVersion }}）</template>，本机还没有。订阅或导入它之前，这个包的调用会返回「待配置」（<span class="mono">NOT_CONFIGURED</span>）。
+            需要授权器 <span class="mono">{{ detail.authUse.conch }}</span><template v-if="detail.authUse.minVersion">（≥ {{ detail.authUse.minVersion }}）</template>，安装前调用会返回 <span class="mono">NOT_CONFIGURED</span>。
           </template>
         </template>
       </el-alert>
@@ -956,12 +956,12 @@ watch(reefConnectedSeq, () => {
             <template v-if="index > 0">、</template>
             <router-link :to="`/conches/${encodeURIComponent(name)}`" data-test="same-site-link">{{ name }}</router-link>
           </template>
-          也访问 {{ detail.site }}。没绑到同一个身份的账号各自登录、各存各的 Cookie，互不共用；同一个人的账号可以在<router-link to="/identities" data-test="identity-link">授权与身份</router-link>里绑到一起共用。
+          也访问 {{ detail.site }}。
           <template v-if="sameSiteContending.length">
-            最近 {{ sameSiteContending.join('、') }} 和这个包轮流被对方的登录顶掉、又重新登录。同一个网站账号只允许一个会话时会这样：如果两边是同一个人的账号，可以在「授权与身份」里绑到一起共用 Cookie；否则可以让两个包使用不同的网站账号，或只保留其中一个包。Crab 分不清两边是不是同一个人，所以这只是可能。
+            最近与 {{ sameSiteContending.join('、') }} 交替互顶登录；同一人账号可在<router-link to="/identities" data-test="identity-link">授权与身份</router-link>绑定共用 Cookie，否则请使用不同网站账号。
           </template>
           <template v-else>
-            如果网站同一账号只允许一个会话，轮流调用时会互相顶掉登录，表现为调用变慢或返回「会话已失效」。
+            未绑定账号各自登录，单会话站点可能互相顶掉；同一人账号可在<router-link to="/identities" data-test="identity-link">授权与身份</router-link>绑定共用 Cookie。
           </template>
         </template>
       </el-alert>
@@ -975,24 +975,21 @@ watch(reefConnectedSeq, () => {
       >
         <template #default>
           <template v-if="detail.authOrigins?.length">
-            <template v-if="detail.site">
-              这个规则包的登录步骤除了 {{ detail.site }}，还会访问 {{ detail.authOrigins.join('、') }}（门户或 SSO），账号密码会提交到那里。能力步骤只访问 {{ detail.site }}。
-            </template>
-            <template v-else>
-              这个规则包的登录步骤会访问 {{ detail.authOrigins.join('、') }}（门户或 SSO），账号密码会提交到那里。能力步骤只访问配置好的站点地址。
-            </template>
+            登录时会访问 {{ detail.authOrigins.join('、') }}（账号密码会提交到那里）；能力步骤仅访问 {{ detail.site || '配置的站点地址' }}。
           </template>
           <template v-if="detail.sameAuth?.length">
-            本机的
+            本机
             <template v-for="(name, index) in detail.sameAuth" :key="name">
               <template v-if="index > 0">、</template>
               <router-link :to="`/conches/${encodeURIComponent(name)}`" data-test="same-auth-link">{{ name }}</router-link>
             </template>
-            <template v-if="detail.authOrigins?.length">也经同一个认证地址登录。</template>
-            <template v-else>登录时也要访问 {{ detail.site || '这个网站' }}，把它当门户或认证中心。</template>
-            没绑到同一个身份的账号各自登录、各存各的 Cookie，互不共用；同一个人的账号可以在<router-link to="/identities" data-test="identity-link">授权与身份</router-link>里绑到一起共用。
+            <template v-if="detail.authOrigins?.length">也经同一认证地址登录。</template>
+            <template v-else>登录时也访问 {{ detail.site || '此站点' }}（门户/认证中心）。</template>
             <template v-if="sameAuthContending.length">
-              最近 {{ sameAuthContending.join('、') }} 和这个包轮流被对方的登录顶掉、又重新登录。认证中心同一账号只允许一个会话时会这样：如果两边是同一个人的账号，可以在「授权与身份」里绑到一起共用 Cookie；否则可改用不同账号或只保留其中一个包。Crab 分不清两边是不是同一个人，所以这只是可能。
+              最近与 {{ sameAuthContending.join('、') }} 交替互顶登录；同一人账号可在<router-link to="/identities" data-test="identity-link">授权与身份</router-link>绑定共用 Cookie，否则可改用不同账号。
+            </template>
+            <template v-else>
+              同一人账号可在<router-link to="/identities" data-test="identity-link">授权与身份</router-link>绑定共用 Cookie。
             </template>
           </template>
         </template>
@@ -1006,7 +1003,7 @@ watch(reefConnectedSeq, () => {
         data-test="switched-off"
       >
         <template #default>
-          所有能力都不能调用，也不出现在 MCP 工具列表和 OpenAPI 里，有权限的 API Key 也一样。账号、凭证和配置保持不变，点「启用规则包」即可恢复。
+          所有能力都不能调用，也不出现在 MCP 和 OpenAPI 里；账号和配置保留，点「启用规则包」即可恢复。
         </template>
       </el-alert>
       <el-alert
@@ -1018,8 +1015,8 @@ watch(reefConnectedSeq, () => {
         data-test="reef-disabled"
       >
         <template #default>
-          本机保留的 v{{ detail.version }} 仍可正常调用，但不能再更新。Reef 重新启用后，下次同步取消停用标记；有更高版本时可以在这里手动更新。
-          <template v-if="detail.reefDisabledAt">本机于 <TimeText :value="detail.reefDisabledAt" /> 发现停用。</template>
+          本机 v{{ detail.version }} 仍可正常调用，但不能再更新。
+          <template v-if="detail.reefDisabledAt">（<TimeText :value="detail.reefDisabledAt" /> 发现）</template>
         </template>
       </el-alert>
       <el-alert
@@ -1031,10 +1028,10 @@ watch(reefConnectedSeq, () => {
         data-test="update-available"
       >
         <template #default>
-          <div v-if="detail.ruleDisabled">当前版本已经停用，不能继续调用。更新到能通过校验的版本后才能再用。</div>
-          <div v-else>可以暂不更新，当前版本照常使用。更新后本机会留着现在这一版，不合适可在「版本」页签退回；只保留最近换下的一版。</div>
+          <div v-if="detail.ruleDisabled">当前版本已停用，更新后才能继续调用。</div>
+          <div v-else>当前版本仍可正常使用；更新后会自动保留上一版供「版本」页退回。</div>
           <div v-if="detail.newRequiredCredentials.length">
-            新版本需要这些凭证：<span class="mono">{{ detail.newRequiredCredentials.join('、') }}</span>。先切到下方「账号」页签在默认账号里填好，再点「更新到 v{{ detail.latestVersion }}」。
+            新版本新增必填凭证：<span class="mono">{{ detail.newRequiredCredentials.join('、') }}</span>，请先在「账号」页填写后再更新。
           </div>
           <div class="update-row">
             <el-button type="primary" class="update-btn" :loading="working" @click="update">更新到 v{{ detail.latestVersion }}</el-button>
@@ -1051,11 +1048,10 @@ watch(reefConnectedSeq, () => {
       >
         <template #default>
           <template v-if="detail.isAuthenticator">
-            授权器没有能力，不能被 API Key 调用；本机引用它的业务包把账号绑到它的账号后共用登录，不会上报 Reef。已连接 Reef 时可直接点上方「提交到 Reef 审批」，或导出 YAML 在 Reef「规则提交」/「规则审批」（管理员也可在「上传规则包」）上传。
+            不会上报 Reef；已连接 Reef 时可点上方「提交到 Reef 审批」，或导出 YAML 上传。
           </template>
           <template v-else>
-            <template v-if="!detail.switchedOff">全部权限的 Key 可以调用这个本地规则包。</template><template v-else>规则包启用时，全部权限的 Key 可以调用这个本地规则包。</template>在范围里点名了它的 Key 也可以调用。调用不会上报 Reef。
-            已连接 Reef 时可直接点上方「提交到 Reef 审批」，或导出 YAML 在 Reef「规则提交」/「规则审批」（管理员也可在「上传规则包」）上传，校验签名后发布给其他 Crab。
+            <template v-if="!detail.switchedOff">全部权限的 Key 可以调用这个本地规则包。</template><template v-else>启用后全部权限的 Key 可以调用这个本地规则包。</template>范围里点名了它的 Key 也可调用；不会上报 Reef，已连接 Reef 时可直接「提交到 Reef 审批」。
           </template>
         </template>
       </el-alert>
@@ -1107,7 +1103,7 @@ watch(reefConnectedSeq, () => {
           <div class="conch-readme-title">
             <el-icon><Document /></el-icon>
             <strong>使用说明</strong>
-            <span class="hm-muted small">仅面向使用人员展示，不注入 MCP</span>
+            <span class="hm-muted small">仅人工阅读，不注入 MCP</span>
           </div>
           <el-button link type="primary" size="small" data-test="toggle-conch-readme" @click="readmeState.expanded = !readmeState.expanded">
             {{ readmeState.expanded ? '收起' : '展开' }}
@@ -1235,7 +1231,7 @@ watch(reefConnectedSeq, () => {
         data-test="submit-reef-note"
       />
       <div class="submit-readme-head">
-        <span class="submit-field-label">使用说明（可选，Markdown，面向订阅者展示，不注入 MCP）</span>
+        <span class="submit-field-label">使用说明（可选，Markdown，不注入 MCP）</span>
         <el-radio-group v-model="submitDialog.readmeMode" size="small">
           <el-radio-button value="write">编写</el-radio-button>
           <el-radio-button value="preview">预览</el-radio-button>

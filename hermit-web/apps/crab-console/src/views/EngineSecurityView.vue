@@ -227,7 +227,7 @@ onMounted(loadAll)
       </div>
 
       <p class="hm-muted intro">
-        全局控制单个 HTTP 或 MCP 能力一次完整执行的时长上限（含登录、重试与多步请求）。保存后对之后的新调用立即生效，无需重启 Crab，并持久化保存到本机数据库；单步脚本沙箱仍固定上限 5 秒。
+        控制单个能力单次执行的时长上限（含登录与重试），保存后对新调用立即生效；单步脚本仍固定上限 5 秒。
       </p>
 
       <div v-if="engineSettings" class="timeout-body">
@@ -355,7 +355,7 @@ onMounted(loadAll)
 
       <template v-if="!consoleSession.required">
         <p class="hm-muted intro">
-          当前未设置控制台口令，本机回环地址可直接打开控制台。启用口令后，浏览器访问控制台页面与管理接口需先登录（连续输错 5 次锁定 15 分钟），仅保存 PBKDF2 哈希，不写入 config.yml；API Key 与 MCP 调用不受影响。
+          未设置口令时本机可直接访问控制台。启用后浏览器访问需登录（连续输错 5 次锁定 15 分钟），API Key 与 MCP 调用不受影响。
         </p>
 
         <el-form label-position="top" class="password-form" @submit.prevent="submitSetPassword">
@@ -404,7 +404,7 @@ onMounted(loadAll)
 
       <template v-else>
         <p class="hm-muted intro">
-          控制台已启用口令保护（单会话 12 小时有效）。修改口令后所有浏览器需使用新口令重新登录；如果忘记口令，可在宿主机执行 <code>crab console password</code> 重设。
+          已启用口令保护（会话 12 小时有效）；忘记口令可在宿主机执行 <code>crab console password</code> 重设。
         </p>
 
         <dl v-if="consoleSession.passwordUpdatedAt" class="hm-kv meta-kv password-meta">

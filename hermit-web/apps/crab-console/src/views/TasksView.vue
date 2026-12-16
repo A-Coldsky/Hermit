@@ -499,10 +499,7 @@ watch(reefConnectedSeq, () => {
 
 <template>
   <div v-loading="loading" class="tasks-page">
-    <PageHeader
-      title="待办事项"
-      description="集中处理等待输入的验证码、开发模式待确认覆盖、账号与规则异常，以及可选的规则包更新"
-    >
+    <PageHeader title="待办事项" description="集中处理需人工介入的验证、异常与待更新项">
       <el-button :icon="Refresh" :loading="loading" data-test="tasks-refresh" @click="load(false)">刷新</el-button>
     </PageHeader>
 
@@ -530,9 +527,6 @@ watch(reefConnectedSeq, () => {
     <div v-if="!loading && !loadFailed && !hasAnyTask" class="hm-card empty-state" data-test="tasks-empty">
       <el-icon :size="36" class="empty-icon"><CircleCheckFilled /></el-icon>
       <div class="empty-title">全部就绪，当前没有需要处理的事项</div>
-      <p class="hm-muted empty-sub">
-        待输入验证码、开发模式本地包覆盖确认、账号或授权器异常、登录互踢以及规则包更新都会自动汇聚在这里。
-      </p>
       <div class="empty-actions">
         <el-button @click="router.push('/')">返回概览</el-button>
         <el-button type="primary" plain @click="router.push('/conches')">查看规则包与账号</el-button>
@@ -551,7 +545,6 @@ watch(reefConnectedSeq, () => {
           <h2>实时等待</h2>
           <el-tag type="danger" effect="dark" size="small" round>{{ counts.realtime }}</el-tag>
         </div>
-        <span class="hm-muted section-hint">有调用或本地修改正在等待你立即响应</span>
       </div>
 
       <div class="task-list">
@@ -701,7 +694,6 @@ watch(reefConnectedSeq, () => {
           <h2>异常与待配置</h2>
           <el-tag type="warning" effect="dark" size="small" round>{{ counts.attention }}</el-tag>
         </div>
-        <span class="hm-muted section-hint">影响正常调用的账号、授权器、规则包与登录冲突</span>
       </div>
 
       <div class="task-list">
@@ -858,7 +850,7 @@ watch(reefConnectedSeq, () => {
           <h2>可选更新</h2>
           <el-tag type="info" effect="plain" size="small" round>{{ counts.updates }}</el-tag>
         </div>
-        <span class="hm-muted section-hint">Reef 上有新版本待你确认后手动更新（不计入侧栏红点）</span>
+        <span class="hm-muted section-hint">不计入侧栏红点</span>
       </div>
 
       <div class="task-list">

@@ -896,7 +896,7 @@ onBeforeUnmount(() => {
   <div v-loading="loading" class="recorder">
     <PageHeader
       title="浏览器录制"
-      description="录制目标网站操作或导入本地 .har 文件，自动去噪脱敏后生成快照，一键交给 AI 生成规则（可选项）"
+      description="录制操作或导入 .har，脱敏后生成快照交给 AI 写规则"
     >
       <el-button :icon="Refresh" @click="load">刷新</el-button>
     </PageHeader>
@@ -911,7 +911,7 @@ onBeforeUnmount(() => {
       class="block-gap"
     >
       <p class="alert-body">
-        浏览器录制与抓包快照只在开发者模式下启用，所有抓包仅保存在本机内存中，绝不写入数据库或上传 Reef；关闭开发者模式或 24 小时到期后自动终止录制浏览器并清空全部快照。
+        仅在开发者模式下可用；抓包仅存内存，关闭或到期自动清空。
       </p>
       <el-button type="primary" size="small" data-test="goto-overview" @click="router.push('/')">
         前往概览打开开发者模式
@@ -940,7 +940,7 @@ onBeforeUnmount(() => {
           data-test="dropped-entries-alert"
           class="block-gap"
         >
-          静态资源不计入业务请求上限；如需保留更多业务请求，请在「高级选项」中调高单次采集上限（最高 5000 条）后重新录制或导入。
+          静态资源不占上限；可在「高级选项」调高上限（最高 5000 条）后重新录制。
         </el-alert>
 
         <el-alert
@@ -961,13 +961,13 @@ onBeforeUnmount(() => {
           data-test="no-browser-notice"
           class="block-gap"
         >
-          浏览器录制为可选项，不影响开发者模式正常使用。可直接点击下方「导入本地 .har 文件」，或在「高级选项」中手填浏览器路径。
+          浏览器录制为可选项，可直接导入本地 .har 文件，或在「高级选项」手填浏览器路径。
         </el-alert>
 
         <div class="primary-bar">
           <label class="field primary-url">
             <span class="hm-muted">
-              {{ form.mode === 'launch' ? '要录制的网站地址（可选，留空开空白页）' : '连接后自动打开地址（可选）' }}
+              {{ form.mode === 'launch' ? '起始网址（可选）' : '连接后自动打开地址（可选）' }}
             </span>
             <el-input
               v-model="form.startUrl"
@@ -1035,7 +1035,7 @@ onBeforeUnmount(() => {
               data-test="toggle-advanced-recorder"
               @click="showAdvanced = !showAdvanced"
             >
-              {{ showAdvanced ? '收起高级选项' : `高级选项（上限 ${form.maxEntries} 条 / 切换浏览器）` }}
+              {{ showAdvanced ? '收起高级选项' : '高级选项' }}
             </el-button>
           </div>
         </div>
@@ -1094,7 +1094,7 @@ onBeforeUnmount(() => {
 
           <div class="form-grid advanced-extra">
             <label class="field">
-              <span class="hm-muted">单次业务请求上限（静态资源独立计额，不挤占此上限）</span>
+              <span class="hm-muted">单次业务请求上限（静态资源不占上限）</span>
               <el-select v-model="form.maxEntries" :disabled="isRecording" data-test="max-entries-select">
                 <el-option
                   v-for="option in MAX_ENTRIES_OPTIONS"
@@ -1117,7 +1117,7 @@ onBeforeUnmount(() => {
         </div>
 
         <p class="hm-muted small">
-          会打开独立窗口，不影响日常浏览器的标签页和登录态；已自动放宽弹窗跳转、跨站 Cookie、混合内容与多文件下载限制，并支持多标签页与跨源 iframe 抓包；捕获瞬间即抹除 Cookie 值与登录认证头（仅保留 Cookie 名称用于生成规则）。
+          独立窗口录制，不影响日常浏览器；捕获时自动抹除 Cookie 值与认证头（仅保留 Cookie 名称）。
         </p>
       </div>
 
@@ -1134,7 +1134,7 @@ onBeforeUnmount(() => {
             正在录制中 · 已捕获 <strong>{{ status?.businessEntries ?? 0 }}</strong> / {{ effectiveMaxEntries }} 条业务请求（总计 {{ status?.totalEntries ?? 0 }} 条）
           </div>
           <p class="hm-muted small">
-            录制过程中不自动刷表，避免请求较多时页面卡顿。请在浏览器完成操作后点击上方「停止录制」，再分页筛选与勾选。
+            录制中不自动刷表；操作完成后点击「停止录制」即可筛选勾选。
           </p>
           <el-button size="small" :icon="Refresh" data-test="preview-recording-entries" @click="previewRecordingEntries">
             手动加载当前列表预览
@@ -1244,7 +1244,7 @@ onBeforeUnmount(() => {
                 v-model="snapshotForm.extraSecretsText"
                 type="textarea"
                 :rows="2"
-                placeholder="如刚才在网页里手输了密码或验证码，可每行贴一个，确保彻底打码（绝不保存）"
+                placeholder="每行一个需额外打码的明文（如手输密码或验证码，绝不保存）"
                 data-test="extra-secrets"
               />
             </label>
@@ -1258,7 +1258,7 @@ onBeforeUnmount(() => {
                   :value="option.value"
                 />
               </el-select>
-              <span class="hm-muted">超出的请求体、响应体在快照里截断；页面很大、快照生成失败时调小</span>
+              <span class="hm-muted">超出部分截断；页面很大时可调小</span>
             </label>
           </div>
           <div class="builder-actions">
@@ -1280,7 +1280,6 @@ onBeforeUnmount(() => {
             >
               {{ unmaskKeys.length > 0 ? `核对脱敏字段后生成（已放行 ${unmaskKeys.length} 项）` : '核对脱敏字段后生成' }}
             </el-button>
-            <span class="hm-muted small">默认按全部规则脱敏；如有业务字段被误脱，可点「核对脱敏字段后生成」取消勾选。</span>
           </div>
           <div v-if="unmaskKeys.length > 0" class="active-unmask-bar" data-test="active-unmask-bar">
             <span class="hm-muted small">本次待放行字段（保留原文）：</span>
@@ -1299,7 +1298,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-if="snapshots.length === 0" class="empty-snaps hm-muted">
-          还没有生成脱敏快照。完成录制或导入 HAR 并勾选请求后，点击「生成脱敏快照」即可在这里一键复制给 AI 或下载脱敏 HAR。
+          暂无快照。勾选请求并生成后可在此复制给 AI 或下载脱敏 HAR。
         </div>
 
         <div v-else class="snap-list">

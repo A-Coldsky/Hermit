@@ -739,7 +739,7 @@ watch(reefConnectedSeq, () => {
 
 <template>
   <div>
-    <PageHeader title="规则包与账号" description="已安装到本机的规则包。为每个规则包建账号、填凭证和配置后即可调用">
+    <PageHeader title="规则包与账号" description="管理已安装的规则包与账号凭证">
       <el-button :icon="Refresh" @click="load">刷新</el-button>
       <el-button
         v-if="supportsTrash"
@@ -879,7 +879,7 @@ watch(reefConnectedSeq, () => {
     </div>
 
     <p v-if="kind === 'auth'" class="hm-muted tab-hint">
-      授权器只负责登录，没有能力，不能被调用。引用它的业务包把账号绑到授权器账号上，共用一份登录；账号之间的绑定在「授权与身份」里看。
+      授权器只负责统一登录，无调用能力，供业务包绑定使用。
     </p>
 
     <div v-if="loading && !conches.length && !broken.length" class="cards">
@@ -944,7 +944,7 @@ watch(reefConnectedSeq, () => {
             </p>
             <p v-if="row.reefDisabled" class="reef-off-note">Reef 已停用：本机版本仍可调用，但不会再更新</p>
             <p v-else-if="row.updateAvailable" class="update-note">
-              可以更新到 v{{ row.latestVersion }}<template v-if="row.newRequiredCredentials.length">，新版本需要凭证 {{ row.newRequiredCredentials.join('、') }}</template>。可点下方「更新」或进入详情查看
+              可更新到 v{{ row.latestVersion }}<template v-if="row.newRequiredCredentials.length">（新增凭证：{{ row.newRequiredCredentials.join('、') }}）</template>
             </p>
             <p v-if="row.updatedAt" class="updated-meta hm-muted" data-test="conch-updated-at">
               <el-icon><Clock /></el-icon>
@@ -1201,7 +1201,7 @@ watch(reefConnectedSeq, () => {
       <div v-loading="trashLoading" class="trash-drawer">
         <div class="trash-intro-row">
           <p class="hm-muted trash-intro">
-            已删除的本地规则包保留 <strong>{{ trashRetentionDays }} 天</strong>（72 小时），到期后自动清理；关联的账号、凭证和配置仍保留在本机，恢复后可直接继续使用。
+            已删除的本地规则包保留 <strong>{{ trashRetentionDays }} 天</strong>，到期自动清理；账号、凭证和配置仍保留。
           </p>
           <el-button
             v-if="trashItems.length"
@@ -1215,7 +1215,7 @@ watch(reefConnectedSeq, () => {
         </div>
 
         <div v-if="!trashLoading && trashItems.length === 0" class="trash-empty hm-muted" data-test="trash-empty">
-          回收站是空的。删除本地规则包后会先移到这里保留 {{ trashRetentionDays }} 天。
+          回收站是空的。
         </div>
 
         <div v-else class="trash-list" data-test="trash-list">
@@ -1374,7 +1374,7 @@ watch(reefConnectedSeq, () => {
           data-test="trash-conflict-confirm"
           @click="confirmTrashConflict"
         >
-          恢复回收站版本（当前移入回收站）
+          恢复此版本
         </el-button>
       </template>
     </el-dialog>

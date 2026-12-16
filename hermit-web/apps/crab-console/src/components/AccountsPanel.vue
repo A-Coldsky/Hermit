@@ -735,20 +735,19 @@ async function disconnect(account: Account) {
       <el-button type="primary" plain :icon="Plus" @click="creating.open = true">新建账号</el-button>
     </div>
     <p v-if="isAuthenticator" class="hm-muted hint" data-test="authenticator-hint">
-      这是授权器：账号在这里填凭证、测试登录、输入验证码。引用它的业务包把自己的账号绑到这里的账号上，共用这份登录。授权器不能被 API Key 或 AI 调用。
+      在此填写凭证、测试登录或输入验证码，供业务包绑定使用。
     </p>
     <p v-else-if="authUse" class="hm-muted hint" data-test="auth-use-hint">
-      调用时用请求头 <code>X-Hermit-Account</code> 选择账号，不带时使用默认账号。这个包的登录由授权器
+      用请求头 <code>X-Hermit-Account</code> 选账号（默认使用默认账号）；登录由授权器
       <router-link :to="`/conches/${encodeURIComponent(authUse.conch)}`">{{ authUse.conch }}</router-link>
-      提供：账号不填凭证，绑定一个授权器账号后才能调用。
+      提供，绑定后即可调用。
     </p>
     <p v-else-if="driver === 'mcp'" class="hm-muted hint" data-test="mcp-account-hint">
-      调用时用请求头 <code>X-Hermit-Account</code> 选择账号，不带时使用默认账号。每个账号各自保存上游凭证或 OAuth 连接令牌。
+      用请求头 <code>X-Hermit-Account</code> 选账号（不带时用默认账号），各自保存上游凭证或 OAuth 令牌。
     </p>
     <p v-else class="hm-muted hint">
-      调用时用请求头 <code>X-Hermit-Account</code> 选择账号，不带时使用默认账号。每个账号有自己的凭证和登录会话。
+      用请求头 <code>X-Hermit-Account</code> 选账号（不带时用默认账号），各自保存凭证与会话。
     </p>
-    <p class="hm-scroll-hint">表格可以左右滑动，操作在最右侧。</p>
     <el-table :data="accounts" empty-text="还没有账号，新建一个后填写凭证">
       <el-table-column label="账号" min-width="160">
         <template #default="{ row }">

@@ -83,8 +83,8 @@ describe('Crab 开发者模式', () => {
     expect(wrapper.get('[data-test="dev-audience-tag"]').text()).toContain('仅限规则包开发者')
     expect(wrapper.text()).toContain('普通日常使用者无需开启')
     expect(wrapper.get('[data-test="debug-switch"]').classes()).not.toContain('is-disabled')
-    expect(wrapper.text()).toContain('只对本机本地规则包记录脱敏后的请求与响应')
-    expect(wrapper.get('[data-test="authoring-hint"]').text()).toContain('打开开发者模式')
+    expect(wrapper.text()).toContain('仅对本机本地规则包记录脱敏请求与响应')
+    expect(wrapper.find('[data-test="authoring-hint"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('调试开关')
     expect(wrapper.text()).not.toContain('打开调试')
     expect(wrapper.find('[data-test="authoring-prompt"]').exists()).toBe(false)
@@ -255,7 +255,7 @@ describe('Crab 开发者模式', () => {
     expect(note?.textContent).toContain('req-9')
     // 「请求编号」只出现一次，说清楚为什么查不到，并能复制。
     expect(note?.textContent?.split('请求编号').length).toBe(2)
-    expect(note?.textContent).toContain('执行前就被拒绝了，没有追踪可查')
+    expect(note?.textContent).toContain('执行前被拒绝，无追踪记录')
     expect(note?.querySelector('[aria-label="复制请求编号"]')).not.toBeNull()
     expect(note?.querySelector('a')).toBeNull()
     page.unmount()
@@ -318,7 +318,7 @@ describe('Crab 开发者模式', () => {
     expect(crab.refreshLocalMcp).toHaveBeenCalledWith('local_echo', 'alice')
     expect(document.body.textContent).toContain('+ search')
     expect(document.body.textContent).toContain('~ echo')
-    expect(document.body.textContent).toContain('没有对应的调用记录')
+    expect(document.body.textContent).toContain('无调用记录')
     wrapper.unmount()
   })
 

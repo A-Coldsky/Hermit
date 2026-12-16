@@ -108,13 +108,9 @@ async function submit() {
           </div>
           <div class="brand-title-wrap">
             <h1>Hermit <span class="accent">Reef</span></h1>
-            <div class="brand-sub">让存量业务系统以零改造方式安全接入 AI 与 OpenAPI</div>
+            <div class="brand-sub">让存量业务系统零改造接入 AI 与 OpenAPI</div>
           </div>
         </div>
-
-        <p class="summary">
-          无需改造老系统源码，即可将内网应用与业务接口封装为标准 OpenAPI 与 AI 工具（MCP），在这里统一审核、签名发布并观测运行健康度。
-        </p>
 
         <!-- 能力桥接图：静态矢量连线 + 仅走 GPU 合成线程的 transform/opacity 微光点，零主线程重绘 -->
         <div class="flow-card" aria-hidden="true">
@@ -154,22 +150,22 @@ async function submit() {
           <li>
             <span class="point-icon"><el-icon><Connection /></el-icon></span>
             <span>
-              <b>零改造接入 AI 与 API</b>
-              声明式编排即可对接老旧内网与多站点单点登录，对外输出标准 MCP 与 OpenAPI 能力
+              <b>声明式封装 MCP 与 OpenAPI</b>
+              无需改动原系统源码，快速对接老旧内网与多站单点登录
             </span>
           </li>
           <li>
             <span class="point-icon"><el-icon><Stamp /></el-icon></span>
             <span>
-              <b>签名分发与本地托管</b>
-              每个版本经数字签名发布并在客户端验签安装，新版本由使用者确认后手动更新；账号凭证仅存于本地
+              <b>签名分发与本地凭证隔离</b>
+              版本经数字签名发布、客户端验签并由使用者手动更新，账号密码只存本地
             </span>
           </li>
           <li>
             <span class="point-icon"><el-icon><DataLine /></el-icon></span>
             <span>
-              <b>轻量可观测与隐私隔离</b>
-              按小时汇总调用量、耗时与异常告警，仅回收运行指标，不采集业务请求内容与敏感数据
+              <b>轻量可观测</b>
+              仅回收调用量、耗时与异常告警，不采集业务正文与敏感数据
             </span>
           </li>
         </ul>
@@ -192,10 +188,10 @@ async function submit() {
           <el-form class="form" label-position="top" size="large" @submit.prevent="submit">
             <div class="form-badge">
               <HermitMark variant="reef" :size="18" :tile="false" />
-              <span>Reef 中心管理端 · 账号密码登录</span>
+              <span>Reef 中心管理端</span>
             </div>
             <h2>登录管理端</h2>
-            <p class="lead">请先登录。使用部署时配置的管理员账号</p>
+            <p class="lead">请输入你的 Reef 账号和密码</p>
             <el-form-item label="用户名">
               <el-input v-model="form.username" :prefix-icon="User" autocomplete="username" autofocus />
             </el-form-item>

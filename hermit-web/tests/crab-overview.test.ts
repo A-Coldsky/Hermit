@@ -202,7 +202,7 @@ describe('Crab 概览', () => {
 
     expect(wrapper.text()).not.toContain('暂未生效')
     expect(wrapper.get('[data-test="debug-switch"]').classes()).not.toContain('is-disabled')
-    expect(wrapper.text()).toContain('只对本机本地规则包记录脱敏后的请求与响应')
+    expect(wrapper.text()).toContain('仅对本机本地规则包记录脱敏请求与响应')
   })
 
   it('需要修复时不显示「已是最新」，列出原因和修复按钮', async () => {
@@ -308,7 +308,7 @@ describe('Crab 概览', () => {
     expect(text).not.toContain('已是最新')
     expect(text).not.toContain('自动同步一次')
     expect(text).not.toContain('9.9.9')
-    expect(text).toContain('没有配置 Reef')
+    expect(text).toContain('未连接 Reef')
     wrapper.unmount()
   })
 })

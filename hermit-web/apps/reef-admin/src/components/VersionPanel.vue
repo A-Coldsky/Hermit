@@ -136,7 +136,6 @@ async function runDiff() {
 
 <template>
   <div class="hm-card">
-    <p class="hm-scroll-hint">表格可以左右滑动查看上传和发布记录。</p>
     <el-table :data="versions">
       <template #empty>{{ loading ? '' : '还没有版本' }}</template>
       <el-table-column label="版本" width="150">

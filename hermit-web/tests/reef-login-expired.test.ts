@@ -15,7 +15,7 @@ import { mountPage } from './helpers'
 
 const PAST = '2000-01-01T00:00:00.000Z'
 const FUTURE = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString()
-const SIGNED_OUT = '请先登录。使用部署时配置的管理员账号'
+const SIGNED_OUT = '请输入你的 Reef 账号和密码'
 const EXPIRED = '会话已过期'
 
 function storageEntries(): string[] {

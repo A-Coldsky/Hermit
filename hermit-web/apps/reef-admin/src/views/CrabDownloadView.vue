@@ -206,7 +206,7 @@ onMounted(load)
   <div v-loading="loading">
     <PageHeader
       title="下载 Crab 客户端"
-      description="独立可执行 JAR 包，本机安装 JDK 17 即可直接启动，无需 Docker 或额外依赖"
+      description="独立可执行 JAR，本机装有 JDK 17 即可运行"
     >
       <el-button :icon="Refresh" @click="load">刷新</el-button>
       <el-button :icon="Tickets" @click="$router.push('/tokens')">获取接入令牌</el-button>
@@ -233,14 +233,14 @@ onMounted(load)
               <div class="hero-badges">
                 <el-tag type="success" effect="dark">可直接下载</el-tag>
                 <el-tag :type="sourceTagType" effect="plain" data-test="jar-source-tag">{{ sourceLabel }}</el-tag>
-                <el-tag type="info" effect="plain">独立可执行 JAR · JDK 17+</el-tag>
+                <el-tag type="info" effect="plain">JDK 17+</el-tag>
                 <el-tag v-if="info.latestCrabVersion" type="primary" effect="plain" class="mono">
                   推荐版本 v{{ info.latestCrabVersion }}
                 </el-tag>
               </div>
               <h2 class="hero-file mono" data-test="jar-filename">{{ info.fileName }}</h2>
               <p class="hm-muted hero-desc">
-                内含 Crab 规则引擎、本地 H2 存储、MCP 服务端与本机控制台界面，下载后一条命令即可运行。
+                内含规则引擎、本地存储、MCP 服务与控制台，一条命令即可启动。
               </p>
             </div>
           </div>
@@ -329,8 +329,8 @@ onMounted(load)
               <p class="hm-muted">
                 {{
                   isAdmin
-                    ? '可直接通过下方管理区上传 hermit-crab-*-all.jar，或将其放入 Reef 数据目录下的 downloads/ 子目录中（无需重启 Reef）。'
-                    : '请联系管理员在管理台上传 Crab 独立可执行 JAR，或将其放入 Reef 数据目录的 downloads/ 目录中。'
+                    ? '可在下方上传 hermit-crab-*-all.jar，或放入 Reef 数据目录 downloads/ 中。'
+                    : '请联系管理员上传 Crab 独立可执行 JAR。'
                 }}
               </p>
             </div>
@@ -362,8 +362,8 @@ onMounted(load)
               </el-button>
             </div>
             <p class="hm-muted small-note">
-              正式打包的 <code class="mono">hermit-reef</code> JAR 已内置默认 Crab 客户端，无需手工拷贝即可直接使用；也可通过环境变量
-              <code class="mono">HERMIT_REEF_CRAB_JAR_FILE</code> 固定指定文件名。
+              正式打包的 <code class="mono">hermit-reef</code> 已内置默认客户端；也可用环境变量
+              <code class="mono">HERMIT_REEF_CRAB_JAR_FILE</code> 固定文件名。
             </p>
           </div>
         </div>
@@ -373,7 +373,7 @@ onMounted(load)
     <div v-if="isAdmin && info" class="hm-card row" data-test="crab-admin-manage">
       <div class="hm-card-title">
         <span>客户端版本管理（仅管理员）</span>
-        <span class="hm-muted small-title-note">自动保留当前版本与上一个上传版本，立即生效</span>
+        <span class="hm-muted small-title-note">保留最近两版，上传后立即生效</span>
       </div>
 
       <el-alert
@@ -407,7 +407,7 @@ onMounted(load)
         </el-button>
       </div>
       <p class="hm-muted small-note">
-        请上传带 <code class="mono">-all</code> 后缀的独立可执行包（如 <code class="mono">hermit-crab-0.1.0-all.jar</code>，上限 64 MB）。重复上传新版本时仅保留最新两版，更早的上传文件会自动清理。上传新版后，可前往 <router-link to="/settings">系统设置</router-link> 更新「客户端最新版本提示」。
+        请上传带 <code class="mono">-all</code> 后缀的独立包（上限 64 MB）。上传新版后可在 <router-link to="/settings">系统设置</router-link> 更新推荐版本。
       </p>
 
       <div v-if="info.previousUpload || info.bundledAvailable" class="version-slots">
@@ -501,16 +501,19 @@ onMounted(load)
             <code class="mono">{{ windowsCommand }}</code>
             <el-button text size="small" :icon="CopyDocument" @click="copyText(windowsCommand, '命令已复制')" />
           </div>
-          <p class="hm-muted sub-gap">如需指定独立数据目录（端口可在 <code class="mono">config.yml</code> 中修改 <code class="mono">server.port</code>，路径不要含分号）：</p>
-          <div class="cmd-box">
-            <code class="mono">{{ customCommand }}</code>
-            <el-button text size="small" :icon="CopyDocument" @click="copyText(customCommand, '命令已复制')" />
-          </div>
-          <p class="hm-muted sub-gap">Windows PowerShell 指定独立数据目录：</p>
-          <div class="cmd-box">
-            <code class="mono">{{ windowsCustomCommand }}</code>
-            <el-button text size="small" :icon="CopyDocument" @click="copyText(windowsCustomCommand, '命令已复制')" />
-          </div>
+          <details class="custom-dir-details">
+            <summary>自定义数据目录（可选，路径勿含分号）</summary>
+            <p class="hm-muted sub-gap">macOS / Linux：</p>
+            <div class="cmd-box">
+              <code class="mono">{{ customCommand }}</code>
+              <el-button text size="small" :icon="CopyDocument" @click="copyText(customCommand, '命令已复制')" />
+            </div>
+            <p class="hm-muted sub-gap">Windows PowerShell：</p>
+            <div class="cmd-box">
+              <code class="mono">{{ windowsCustomCommand }}</code>
+              <el-button text size="small" :icon="CopyDocument" @click="copyText(windowsCustomCommand, '命令已复制')" />
+            </div>
+          </details>
         </div>
 
         <div class="step-card">
@@ -789,5 +792,16 @@ onMounted(load)
   gap: 8px;
   margin-top: auto;
   padding-top: 8px;
+}
+
+.custom-dir-details {
+  margin-top: 8px;
+  font-size: 12.5px;
+  color: var(--hm-muted);
+}
+
+.custom-dir-details summary {
+  cursor: pointer;
+  color: var(--el-color-primary);
 }
 </style>

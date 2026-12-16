@@ -311,7 +311,7 @@ async function refreshTools() {
 
     <div v-if="isMcp" class="block" data-test="refresh">
       <h4>刷新工具列表</h4>
-      <p class="hm-muted hint">从上游 tools/list 重写这个本地规则包的工具快照，版本号不变。写回 YAML 会丢掉注释。</p>
+      <p class="hm-muted hint">从上游 tools/list 重写工具快照（版本号不变，YAML 注释不保留）。</p>
       <div class="row">
         <el-select
           v-if="accounts.length"
@@ -348,7 +348,7 @@ async function refreshTools() {
     <p v-else-if="trialResult.requestId" class="hm-muted trace" data-test="trial-request">
       请求编号 <span class="mono">{{ trialResult.requestId }}</span>
       <el-button link :icon="CopyDocument" aria-label="复制请求编号" @click="copyText(trialResult.requestId, '请求编号已复制')" />
-      执行前就被拒绝了，没有追踪可查。
+      执行前被拒绝，无追踪记录。
     </p>
   </el-dialog>
 
@@ -364,12 +364,12 @@ async function refreshTools() {
         </li>
       </ul>
       <p v-if="refresh.result.traceId" class="hm-muted">
-        JSON-RPC 追踪
+        开发追踪
         <router-link :to="{ path: '/calls', query: { trace: refresh.result.traceId } }" class="mono">
           {{ refresh.result.traceId }}
         </router-link>
         <el-button link :icon="CopyDocument" aria-label="复制追踪编号" @click="copyText(refresh.result.traceId, '追踪编号已复制')" />
-        已记下，刷新没有对应的调用记录，可点击查看或交给 AI 用 <code class="mono">hermit_dev__debug_trace</code> 排查。
+        （无调用记录，可点击查看或交给 AI 排查）
       </p>
     </template>
   </el-dialog>

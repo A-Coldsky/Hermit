@@ -74,8 +74,8 @@ const actionBusy = ref(false)
 const pageTitle = computed(() => (isAdmin.value ? '规则审批' : '规则提交'))
 const pageDesc = computed(() =>
   isAdmin.value
-    ? '审核成员提交的规则包（YAML / ZIP），查看警告与差异后可一键批准并签名发布，或填写原因驳回'
-    : '提交本地调试好的规则包（YAML / ZIP）供管理员审批；待审批的提案不会占用正式版本号',
+    ? '审核成员提交的规则包，批准后签名发布'
+    : '提交本地规则包供管理员审批，待审不占版本号',
 )
 
 function statusTagType(status: SubmissionStatus): 'warning' | 'success' | 'danger' | 'info' {
@@ -488,10 +488,6 @@ onMounted(load)
 
     <!-- 提交规则包弹窗 -->
     <el-dialog v-model="submitOpen" title="提交规则包审批" width="min(680px, 94vw)" destroy-on-close>
-      <p class="hm-muted dialog-hint">
-        支持上传在 Crab 控制台调试并导出的 <code class="mono">.yaml</code> / <code class="mono">.yml</code> 或
-        <code class="mono">.zip</code> 文件（不超过 1 MB）。Reef 会执行完整语法与安全校验，校验通过后进入管理员审批队列。
-      </p>
       <el-upload
         drag
         :auto-upload="false"
@@ -505,7 +501,7 @@ onMounted(load)
         <template #tip>
           <div class="el-upload__tip">
             <span v-if="selectedFileName">已选择：<strong class="mono">{{ selectedFileName }}</strong></span>
-            <span v-else>支持 .yaml / .yml / .zip，单个文件不超过 1 MB</span>
+            <span v-else>支持 .yaml / .yml / .zip（≤ 1 MB），校验通过后进入审批队列</span>
           </div>
         </template>
       </el-upload>
@@ -520,7 +516,7 @@ onMounted(load)
           <div class="icon-picker-title">规则包图标（可选）</div>
           <div class="hm-muted small">
             <span v-if="selectedIconName" class="mono">已选择：{{ selectedIconName }}</span>
-            <span v-else>支持 PNG / WebP / JPEG，不超过 64 KiB、256×256；留空则沿用现有图标或默认字母</span>
+            <span v-else>PNG / WebP / JPEG（≤ 64 KiB，256×256），留空保持现有图标</span>
           </div>
         </div>
         <input
@@ -548,18 +544,18 @@ onMounted(load)
       </div>
 
       <el-form label-position="top" class="note-form">
-        <el-form-item label="提交说明（可选，帮助管理员了解本次变更）">
+        <el-form-item label="提交说明（可选）">
           <el-input
             v-model="submitNote"
             type="textarea"
             :rows="2"
             maxlength="500"
             show-word-limit
-            placeholder="例如：新增采购审批查询能力，已在本机 Crab 开发者模式验证通过"
+            placeholder="例如：新增采购审批查询能力，已在本机验证通过"
             data-test="submit-note-input"
           />
         </el-form-item>
-        <el-form-item label="使用说明（可选，Markdown，面向订阅者展示，绝不注入 MCP；留空则保持线上原说明不变）">
+        <el-form-item label="使用说明（可选，Markdown，不注入 MCP）">
           <div class="submit-readme-bar">
             <el-radio-group v-model="submitReadmeMode" size="small">
               <el-radio-button value="write">编写</el-radio-button>
@@ -573,11 +569,11 @@ onMounted(load)
             :rows="5"
             maxlength="32000"
             show-word-limit
-            placeholder="例如：&#10;## 使用前准备&#10;- 先连接公司内网 VPN&#10;- 凭证使用工号登录"
+            placeholder="留空保持线上原说明不变；可写前置条件、账号申请方式等"
             data-test="submit-readme-input"
           />
           <div v-else class="submit-readme-preview">
-            <MarkdownView :markdown="submitReadme" empty-text="暂未填写使用说明（留空则沿用线上已有说明）" />
+            <MarkdownView :markdown="submitReadme" empty-text="暂未填写使用说明（留空沿用线上说明）" />
           </div>
         </el-form-item>
       </el-form>
@@ -652,49 +648,37 @@ onMounted(load)
             :title="`版本冲突：正式目录已有同版本或更高版本（当前已发布 ${detail.currentPublishedVersion ? 'v' + detail.currentPublishedVersion : '无'}），需先处理已有版本或驳回此提交`"
           />
 
-          <div class="icon-review-card gap" data-test="submission-icon-preview">
-            <template v-if="detail.iconSha256">
-              <div class="icon-compare">
-                <div class="icon-slot">
-                  <ConchAvatar
-                    :name="detail.conch"
-                    :title="detail.title"
-                    :size="44"
-                    :icon-path="conchIconPath(detail.conch)"
-                    :icon-hash="detail.currentIconSha256"
-                  />
-                  <span class="hm-muted small">当前正式图标</span>
-                </div>
-                <span class="hm-muted icon-arrow">→</span>
-                <div class="icon-slot">
-                  <ConchAvatar
-                    :name="detail.conch"
-                    :title="detail.title"
-                    :size="44"
-                    :icon-path="submissionIconPath(detail.id)"
-                    :icon-hash="detail.iconSha256"
-                  />
-                  <span class="small">本次提交图标</span>
-                </div>
+          <div v-if="detail.iconSha256" class="icon-review-card gap" data-test="submission-icon-preview">
+            <div class="icon-compare">
+              <div class="icon-slot">
+                <ConchAvatar
+                  :name="detail.conch"
+                  :title="detail.title"
+                  :size="44"
+                  :icon-path="conchIconPath(detail.conch)"
+                  :icon-hash="detail.currentIconSha256"
+                />
+                <span class="hm-muted small">当前正式图标</span>
               </div>
-              <span class="hm-muted small icon-review-hint">
-                {{
-                  detail.status === 'APPROVED'
-                    ? '已随本次审批同步更新为正式包图标'
-                    : '批准发布后将同步更新正式包图标'
-                }}
-              </span>
-            </template>
-            <template v-else>
-              <ConchAvatar
-                :name="detail.conch"
-                :title="detail.title"
-                :size="40"
-                :icon-path="conchIconPath(detail.conch)"
-                :icon-hash="detail.currentIconSha256"
-              />
-              <span class="hm-muted small">本次提交未附带自定义图标，批准后保持现有图标不变</span>
-            </template>
+              <span class="hm-muted icon-arrow">→</span>
+              <div class="icon-slot">
+                <ConchAvatar
+                  :name="detail.conch"
+                  :title="detail.title"
+                  :size="44"
+                  :icon-path="submissionIconPath(detail.id)"
+                  :icon-hash="detail.iconSha256"
+                />
+                <span class="small">本次提交图标</span>
+              </div>
+            </div>
+            <span class="hm-muted small icon-review-hint">
+              {{
+                detail.status === 'APPROVED'
+                  ? '已随本次审批同步更新为正式包图标'
+                  : '批准发布后将同步更新正式包图标'
+              }}
+            </span>
           </div>
 
           <el-descriptions :column="2" border class="gap">
@@ -740,9 +724,6 @@ onMounted(load)
             </div>
             <MarkdownView :markdown="submissionReadmeText" empty-text="说明加载中…" />
           </div>
-          <p v-else-if="detail.currentReadmeSha256" class="hm-muted small gap">
-            本次提交未附带新的使用说明，批准后保留线上现有使用说明不变。
-          </p>
 
           <template v-if="detail.warnings.length">
             <h4>校验与安全警告（{{ detail.warnings.length }}）</h4>
@@ -813,7 +794,7 @@ onMounted(load)
             </template>
             <template v-else-if="canWithdraw(detail)">
               <div class="review-actions">
-                <span class="hm-muted">等待管理员审批中，如需修改可先撤回后重新提交。</span>
+                <span class="hm-muted">等待管理员审批，修改前可先撤回。</span>
                 <el-button
                   type="danger"
                   plain

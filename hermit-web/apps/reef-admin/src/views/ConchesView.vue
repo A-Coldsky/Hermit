@@ -105,7 +105,7 @@ onMounted(load)
 
 <template>
   <div>
-    <PageHeader title="规则包目录" description="每个规则包描述一个老系统的登录方式与可调用能力">
+    <PageHeader title="规则包目录" description="团队共享的规则包与授权器目录">
       <el-button :icon="Refresh" @click="load">刷新</el-button>
       <el-button v-if="isAdmin" type="primary" :icon="Upload" @click="router.push('/conches/upload')">上传规则包</el-button>
       <el-button v-else type="primary" :icon="Upload" data-test="user-submit-btn" @click="router.push('/submissions')">提交规则包</el-button>

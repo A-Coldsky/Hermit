@@ -113,7 +113,6 @@ onMounted(load)
     <div class="hm-card">
       <div class="hm-card-title">
         <span>按能力</span>
-        <span class="hm-muted small">P95 取各小时 P95 的最大值，是近似值</span>
       </div>
       <el-table :data="actions">
         <template #empty>{{ loading || loadFailed ? '' : '所选范围内没有调用' }}</template>

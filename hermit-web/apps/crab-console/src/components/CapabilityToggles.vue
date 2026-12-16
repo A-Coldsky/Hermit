@@ -145,10 +145,10 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
       </el-button>
     </div>
     <p v-if="ruleDisabled" class="hm-muted hint" data-test="toggles-disabled">
-      这版已停用，下面的能力暂时都不能调用，开关先不能用。
+      当前版本已停用，能力开关暂不可用。
     </p>
     <p v-else class="hm-muted hint">
-      停用后这个能力不再出现在 OpenAPI 文档和 MCP 工具列表里，调用会被拒绝。<template v-if="grouped.hasGroups">可以按分组整批启停，也可以单独调整某个能力。</template>
+      停用后的能力将从 OpenAPI / MCP 隐藏并拒绝调用。<template v-if="grouped.hasGroups">支持按分组或单个能力开关。</template>
     </p>
 
     <CapabilityToggleTable

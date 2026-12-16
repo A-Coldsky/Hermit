@@ -282,14 +282,14 @@ watch(reefConnectedSeq, () => {
 
 <template>
   <div>
-    <PageHeader title="可订阅规则包" description="Reef 上已发布的规则包和授权器。订阅后本机才会下载安装；取消订阅会卸载，但保留账号和凭证">
+    <PageHeader title="可订阅规则包" description="订阅 Reef 上已发布的规则包与授权器；取消订阅时保留本机账号凭证">
       <el-button :icon="Refresh" :loading="syncing" :disabled="catalog?.configured === false" @click="refreshFromReef">从 Reef 刷新</el-button>
     </PageHeader>
 
     <el-result
       v-if="catalog && !catalog.configured"
       title="还没有连接 Reef"
-      sub-title="在「系统设置 → 连接 Reef」导入初始化 JSON 后才能看到可订阅的规则包。本地规则包不受影响"
+      sub-title="在「系统设置 → 连接 Reef」导入初始化 JSON 后即可查看；本地规则包不受影响"
     >
       <template #icon>
         <HermitDuet variant="scene" :size="96" status="disconnected" />
@@ -316,7 +316,7 @@ watch(reefConnectedSeq, () => {
         <el-radio-button value="authenticators">授权器 {{ authenticators.length }}</el-radio-button>
       </el-radio-group>
       <p v-if="catalog && tab === 'authenticators'" class="hm-muted tab-hint">
-        授权器只负责登录，没有能力，不能被调用。引用它的业务包把账号绑到授权器账号上，共用一份登录。
+        授权器只负责统一登录，无调用能力，供业务包绑定使用。
       </p>
       <div v-if="catalog" class="meta hm-muted">
         <span>共 <b class="num">{{ rows.length }}</b> 个，已订阅 <b class="num">{{ subscribedCount }}</b> 个</span>
@@ -324,7 +324,6 @@ watch(reefConnectedSeq, () => {
         <span v-else>还没有从 Reef 取到目录</span>
       </div>
       <ShellSwapLoader v-if="syncing" label="正在从 Reef 拉取目录…" class="swap" />
-      <p class="hm-scroll-hint">表格可以左右滑动，「订阅」在最右侧。</p>
       <el-table v-loading="loading" :data="rows">
         <template #empty>
           {{
@@ -385,7 +384,7 @@ watch(reefConnectedSeq, () => {
                 已安装 v{{ row.installedVersion }}
               </el-tag>
               <span v-if="row.otherReefConflict" class="conflict-hint" data-test="other-reef-conflict-hint">
-                本机已安装其他 Reef 的同名包，请先在「规则包与账号」进入该包详情点击「取消订阅」后再订阅此包
+                本机已安装其他 Reef 的同名包，请先取消订阅后再订阅此包
               </span>
               <span v-if="row.message" class="damage" data-test="repair-message">{{ row.message }}</span>
               <span v-if="row.fixHint" class="damage" data-test="fix-hint">{{ row.fixHint }}</span>
@@ -469,13 +468,7 @@ watch(reefConnectedSeq, () => {
           >订阅</el-button>
         </div>
 
-        <el-alert
-          type="info"
-          :closable="false"
-          show-icon
-          class="readme-drawer-note"
-          title="以下说明由规则负责人面向订阅者编写，仅用于人工阅读参考，不会注入 MCP 或 Agent 上下文。"
-        />
+        <p class="hm-muted small readme-drawer-note">仅人工阅读，不注入 MCP。</p>
 
         <el-alert
           v-if="readmeDrawer.failed"

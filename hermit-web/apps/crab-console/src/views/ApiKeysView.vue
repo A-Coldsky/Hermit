@@ -420,7 +420,7 @@ onMounted(load)
 
 <template>
   <div>
-    <PageHeader title="API Key" description="调用本机 OpenAPI 和 MCP 时用 Authorization: Bearer <key> 认证">
+    <PageHeader title="API Key" description="调用本机 OpenAPI / MCP 的访问凭证">
       <el-checkbox v-model="showRevoked">显示已吊销</el-checkbox>
       <el-button :icon="Refresh" @click="load">刷新</el-button>
       <el-button type="primary" :icon="Plus" @click="openCreate">创建 API Key</el-button>
@@ -431,7 +431,7 @@ onMounted(load)
       <div class="connect-bar">
         <el-button :icon="CopyDocument" data-test="copy-connect" @click="copyText(connectText, '已复制接入提示词')">复制</el-button>
         <el-button link type="primary" data-test="toggle-connect" @click="promptOpen = !promptOpen">{{ promptOpen ? '收起全文' : '查看全文' }}</el-button>
-        <p class="hm-muted">把下面这段发给 AI，它会自己把 Crab 加进 MCP 配置，并告诉你 API Key 该填在哪里。里面不含 API Key；在本页创建 Key 后，按它说的位置填进去。</p>
+        <p class="hm-muted">复制发给 AI 即可自动配置 MCP（不含 Key）。</p>
       </div>
       <pre v-show="promptOpen" class="prompt">{{ connectText }}</pre>
     </div>
@@ -448,7 +448,6 @@ onMounted(load)
       >
         <el-button size="small" :loading="loading" @click="load">重试</el-button>
       </el-alert>
-      <p class="hm-scroll-hint">表格可以左右滑动，「编辑 / 吊销」在最右侧。</p>
       <el-table v-loading="loading" :data="visible">
         <template #empty>{{ loading ? '' : loadFailed ? '没有读到 API Key 列表' : '还没有 API Key' }}</template>
         <el-table-column label="名称" min-width="160">
@@ -511,7 +510,7 @@ onMounted(load)
         type="info"
         :closable="false"
         show-icon
-        title="创建后完整的 Key 只显示一次，请准备好立即复制保存。"
+        title="创建后完整的 Key 只显示一次，请立即复制保存。"
         class="once"
       />
       <el-alert
@@ -519,7 +518,7 @@ onMounted(load)
         type="info"
         :closable="false"
         show-icon
-        :title="`修改名称或权限范围后立即生效，不会更改原有 Key 密文（前缀 ${editingKey?.prefix}…）。`"
+        :title="`保存后立即生效，不改变原有密文（前缀 ${editingKey?.prefix}…）。`"
         class="once"
         data-test="edit-key-hint"
       />
@@ -530,11 +529,11 @@ onMounted(load)
         show-icon
         class="once"
         data-test="stale-scope-warning"
-        :title="`以下 ${staleItems.length} 项原范围不在当前可选项内（可能已卸载、停用或与只读限制冲突），请核对并移除后再调整：${staleItems.join('、')}`"
+        :title="`以下 ${staleItems.length} 项原范围已失效或与只读冲突，请移除后保存：${staleItems.join('、')}`"
       />
       <el-form label-position="top" @submit.prevent="submitForm">
         <el-form-item label="名称" required>
-          <el-input v-model="form.name" placeholder="用途说明，例如 claude-desktop 或 ops-script" />
+          <el-input v-model="form.name" placeholder="用途说明，如 claude-desktop / ops-script" />
         </el-form-item>
         <el-form-item>
           <el-checkbox v-model="form.readOnly">只允许调用只读能力</el-checkbox>
@@ -546,10 +545,9 @@ onMounted(load)
           </el-radio-group>
         </el-form-item>
         <el-alert v-if="form.all" type="error" :closable="false" show-icon title="全部权限风险较高" class="risk" data-test="scope-all-risk">
-          <div>这把 Key 可以调用本机全部规则包的全部能力，包括本地规则包；以后新订阅的规则包和新导入的本地规则包也自动包含。</div>
+          <div>可调用本机全部规则包（包括本地规则包及后续新增）；泄露影响面最大，能指定范围时尽量指定。</div>
           <div v-if="form.readOnly"><strong>这把 Key 不能保存本地规则包。</strong></div>
-          <div v-else><strong>没有勾选「只允许调用只读能力」，会修改数据的能力也能调用。</strong></div>
-          <div>Key 泄露时影响面最大。只给信任的调用方，能指定范围时尽量指定。</div>
+          <div v-else><strong>未勾选「只允许调用只读能力」，会修改数据的能力也能调用。</strong></div>
         </el-alert>
         <el-form-item v-if="!form.all" label="允许的规则包">
           <el-alert
@@ -558,12 +556,12 @@ onMounted(load)
             show-icon
             :closable="false"
             class="no-conches"
-            title="本机还没有规则包，现在没有可选的范围"
+            title="本机还没有规则包"
             data-test="no-conches"
           >
-            先<router-link to="/catalog">订阅规则包</router-link>，或在<router-link to="/conches">规则包与账号</router-link>页导入本地规则包，再回来创建 Key。不建议为了跳过这一步改选「全部权限」。
+            先<router-link to="/catalog">订阅</router-link>或<router-link to="/conches">导入</router-link>规则包再创建 Key，不建议直接选「全部权限」。
           </el-alert>
-          <el-select v-model="form.conches" multiple clearable placeholder="不选表示按下面的分组或能力限定" class="full" data-test="select-conches">
+          <el-select v-model="form.conches" multiple clearable placeholder="不选表示按下方分组或能力限定" class="full" data-test="select-conches">
             <el-option v-for="s in conchDetails" :key="s.conch" :label="conchLabel(s)" :value="s.conch">
               <span>{{ conchLabel(s) }}</span>
               <el-tag v-if="s.groups?.length" size="small" effect="plain" class="tag">{{ s.groups.length }} 个分组</el-tag>
@@ -575,7 +573,7 @@ onMounted(load)
             </el-option>
           </el-select>
           <p v-if="localNames.length && !form.conches.length" class="hint" data-test="local-hint">
-            本地规则包（{{ localNames.join('、') }}）要在这里明确选中才能调用。
+            本地规则包（{{ localNames.join('、') }}）需在此明确选中才能调用。
           </p>
           <el-alert
             v-if="missingLocalConches.length"
@@ -584,7 +582,7 @@ onMounted(load)
             :closable="false"
             class="missing-local"
             data-test="missing-local-alert"
-            :title="`已选分组或能力涉及本地规则包（${missingLocalConches.join('、')}），需同时在「允许的规则包」中选中才能调用`"
+            :title="`已选分组或能力涉及本地规则包（${missingLocalConches.join('、')}），需同时在「允许的规则包」中选中`"
           >
             <el-button size="small" type="warning" plain data-test="add-missing-locals" @click="includeMissingLocals">
               加入允许的规则包
@@ -597,7 +595,7 @@ onMounted(load)
             multiple
             clearable
             filterable
-            placeholder="可选。按一级或二级分组授权（选中一级分组自动包含其二级子组）"
+            placeholder="可选，选中一级分组自动包含子组"
             class="full"
             data-test="select-groups"
           >
@@ -624,7 +622,7 @@ onMounted(load)
               </el-option>
             </el-option-group>
           </el-select>
-          <p class="field-tip">按分组授权时，以后该分组新增的能力会自动包含；也可在下方额外点选顶层未分组能力或其他单个能力。</p>
+          <p class="field-tip">按分组授权会自动包含该分组后续新增能力。</p>
         </el-form-item>
         <el-form-item v-if="!form.all" label="允许的能力">
           <el-select
@@ -632,7 +630,7 @@ onMounted(load)
             multiple
             clearable
             filterable
-            :placeholder="form.groups.length ? '可选。在已选分组之外，额外点选单个能力（如顶层未分组能力）' : '不选表示所选规则包的全部能力'"
+            :placeholder="form.groups.length ? '可选，额外点选单个能力' : '不选表示所选规则包的全部能力'"
             class="full"
             data-test="select-actions"
           >
@@ -659,11 +657,10 @@ onMounted(load)
               <el-tag v-else type="info" effect="plain" size="small" data-test="dev-tools-audience-tag">高级 · 仅限规则包开发者</el-tag>
             </div>
             <div class="hm-muted dev-hint">
-              普通日常使用者无需勾选（不影响已订阅正式规则包的正常调用）。勾选后，这把 Key 在工具目录里固定可见内置的 <span class="mono">hermit_dev</span> 工具包，在本机开启开发者模式后即可调用（校验、保存本地规则包、试跑、读开发追踪）。
-              需要写规则时只需在客户端配好这一把 Key，日常直接在概览开关开发者模式即可，无需来回换 Key 或重连（不影响提示词缓存）。「全部权限」不包含它；只用来调用能力的 Key 不要勾选。
+              普通日常使用者无需勾选。勾选后在工具目录固定可见内置 <span class="mono">hermit_dev</span>（校验、保存本地包、试跑、追踪），开启开发者模式即可调用；「全部权限」不含此项。
             </div>
             <div v-if="form.devTools && form.readOnly" class="hm-muted dev-hint dev-readonly-hint" data-test="scope-dev-readonly-hint">
-              同时勾选只读时，只能使用只读开发工具（编写指南、读 YAML、授权器清单、离线试炼、校验语法、开发追踪列表/详情及只读能力试跑；全部权限时还可读抓包快照；点名本地包时可看对应只读能力的控制台试跑追踪），<strong>不能保存本地规则包、测试登录、刷新/配置 MCP 或生成测试文件，也不能读取本机全部权限控制台调试追踪</strong>。
+              同时勾选只读时仅开放只读开发工具与只读试跑，<strong>不能保存本地规则包、测试登录、刷新/配置 MCP 或生成测试文件</strong>。
             </div>
           </div>
         </el-form-item>
@@ -684,9 +681,12 @@ onMounted(load)
       </div>
       <p class="hint">MCP 客户端配置（接入地址 <span class="mono">{{ endpoint }}</span>）</p>
       <pre class="example" data-test="key-example">{{ clientExample }}</pre>
-      <p class="hint" data-test="key-example-hint">
-        <strong>Claude Code</strong> 请保留 <code>"type": "http"</code>；<strong>Cursor</strong> 在 <code>mcp.json</code> 保留 <code>url</code> 与 <code>headers</code>；<strong>OpenCode</strong>（<code>opencode.json</code> / <code>opencode.jsonc</code>）外层不是 <code>mcpServers</code>，请写在 <code>mcp.servers.hermit</code>（v1 为 <code>mcp.hermit</code>）、改写为 <code>"type": "remote"</code> 并加上 <code>"oauth": false</code>；<strong>Codex</strong> 请在 <code>~/.codex/config.toml</code> 配 <code>[mcp_servers.hermit]</code>。
-      </p>
+      <details class="client-diff" data-test="key-example-hint">
+        <summary>各客户端配置差异（Claude Code / Cursor / OpenCode / Codex）</summary>
+        <p class="hint">
+          <strong>Claude Code</strong> 请保留 <code>"type": "http"</code>；<strong>Cursor</strong> 在 <code>mcp.json</code> 保留 <code>url</code> 与 <code>headers</code>；<strong>OpenCode</strong>（<code>opencode.json</code> / <code>opencode.jsonc</code>）外层不是 <code>mcpServers</code>，请写在 <code>mcp.servers.hermit</code>（v1 为 <code>mcp.hermit</code>）、改写为 <code>"type": "remote"</code> 并加上 <code>"oauth": false</code>；<strong>Codex</strong> 请在 <code>~/.codex/config.toml</code> 配 <code>[mcp_servers.hermit]</code>。
+        </p>
+      </details>
       <p class="hint">OpenAPI 调用</p>
       <pre class="example" data-test="key-openapi-example">{{ openapiExample }}</pre>
       <template #footer>
@@ -845,5 +845,22 @@ onMounted(load)
   color: #a7f3d0;
   border: 1px solid var(--hm-border);
   word-break: break-all;
+}
+
+.client-diff {
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  color: var(--hm-muted);
+}
+
+.client-diff summary {
+  cursor: pointer;
+  color: var(--el-color-primary);
+}
+
+.client-diff .hint {
+  margin: 6px 0 0;
+  color: var(--hm-muted);
+  line-height: 1.6;
 }
 </style>

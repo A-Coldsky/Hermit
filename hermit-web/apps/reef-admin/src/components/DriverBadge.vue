@@ -15,6 +15,6 @@ const auth = computed(() => props.driver === 'auth')
     :title="mcp ? '工具由源站 MCP 服务提供，Hermit 只做权限管理和转发' : auth ? '只负责登录，没有能力；别的规则包用 auth.use 引用它' : '能力由 Hermit 规则包按步骤调用老系统'"
     data-test="driver-badge"
   >
-    {{ mcp ? '原生 MCP · 源站提供' : auth ? '授权器 · 只负责登录' : 'HTTP 规则 · Hermit 编写' }}
+    {{ mcp ? '原生 MCP' : auth ? '授权器' : 'HTTP 规则' }}
   </KindBadge>
 </template>

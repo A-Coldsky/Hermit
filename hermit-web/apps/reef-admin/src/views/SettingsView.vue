@@ -267,8 +267,8 @@ onMounted(load)
       :title="isAdmin ? '系统设置' : '签名公钥'"
       :description="
         isAdmin
-          ? '管理站点署名、客户端升级策略与受控租约宽限期，查看用于规则包验签的 Ed25519 公钥'
-          : 'Reef 用 Ed25519 私钥为每个发布的规则包签名，Crab 用这把公钥验签'
+          ? '站点署名、客户端版本与租约策略，以及验签公钥'
+          : 'Reef 规则包签名验签公钥'
       "
     >
       <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
@@ -307,7 +307,7 @@ onMounted(load)
             data-test="author-input"
           />
           <div class="field-hint">
-            展示在登录页、侧边栏底部与右上角「关于 Hermit」弹窗中；留空并保存即隐藏，立即生效无需重启。
+            展示在登录页、侧栏底部与「关于 Hermit」，留空即隐藏。
           </div>
         </el-form-item>
 
@@ -321,7 +321,7 @@ onMounted(load)
             data-test="latest-version-input"
           />
           <div class="field-hint">
-            填写语义化版本号（如 <code class="mono">1.18.0</code> 或 <code class="mono">1.18.0-alpha.1</code>），高于本机版本时在 Crab 控制台提示升级，「下载 Crab」页也会显示推荐版本；留空并保存即关闭提示。
+            如 <code class="mono">1.18.0</code> 或 <code class="mono">1.18.0-alpha.1</code>，高于本机时提示升级，留空关闭。
           </div>
         </el-form-item>
 
@@ -335,7 +335,7 @@ onMounted(load)
             data-test="min-version-input"
           />
           <div class="field-hint">
-            受控模式下的 Crab 若低于此版本，将自动停用业务调用与本地开发能力，并引导前往「下载 Crab」页面更新替换；若同时填写了上方最新版本，不能高于推荐版本。
+            受控 Crab 低于此版本将停用业务调用与本地开发，不可高于推荐版本。
           </div>
 
           <div
@@ -475,7 +475,7 @@ onMounted(load)
             data-test="offline-grace-input"
           />
           <div class="field-hint">
-            受控模式下的 Crab 若超过该时长无法连上 Reef 续期签名租约（默认 8 小时，范围 1–720 小时），将自动停用业务调用与本地开发能力，重新连上 Reef 后自动恢复。
+            受控 Crab 离线超时（1–720 小时，默认 8 小时）将自动停用，重连 Reef 后恢复。
           </div>
         </el-form-item>
 
@@ -514,15 +514,14 @@ onMounted(load)
         </div>
       </div>
       <pre class="hm-pre">{{ publicKey }}</pre>
-    </div>
-
-    <div class="hm-card">
-      <div class="hm-card-title"><span>在 Crab 上使用</span></div>
-      <ol class="steps">
-        <li>把公钥保存到 Crab 机器的 <code>HERMIT_HOME</code> 下，例如 <code>~/.hermit/reef.pub</code>。公钥应走带外渠道分发，Crab 不会从 Reef 自动拉取。</li>
-        <li>在 <code>~/.hermit/config.yml</code> 里设置 <code>reef.url</code> 和 <code>reef.public_key: reef.pub</code>（也可以直接写 PEM 文本）。</li>
-        <li>Crab 同步时会拒绝签名不匹配的规则包，并继续使用本地已安装的版本。</li>
-      </ol>
+      <details class="legacy-pem">
+        <summary>手工在 Crab config.yml 中配置公钥（不使用初始化 JSON 时）</summary>
+        <ol class="steps">
+          <li>将公钥保存到 Crab 机器的 <code>~/.hermit/reef.pub</code>（通过带外渠道分发）。</li>
+          <li>在 <code>~/.hermit/config.yml</code> 配置 <code>reef.url</code> 与 <code>reef.public_key: reef.pub</code>。</li>
+          <li>同步时签名不匹配的规则包会被拒绝，本地已安装版本不受影响。</li>
+        </ol>
+      </details>
     </div>
   </div>
 </template>
@@ -631,9 +630,20 @@ onMounted(load)
   margin-top: 4px;
 }
 
+.legacy-pem {
+  margin-top: 12px;
+  font-size: 12.5px;
+  color: var(--hm-muted);
+}
+
+.legacy-pem summary {
+  cursor: pointer;
+  color: var(--el-color-primary);
+}
+
 .steps {
-  margin: 0;
+  margin: 8px 0 0;
   padding-left: 20px;
-  line-height: 2;
+  line-height: 1.9;
 }
 </style>

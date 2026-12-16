@@ -57,7 +57,7 @@ const blockedNote = computed(() => (!isLocal.value ? previousBlockedNote(props.d
         <div class="version-info">
           <span class="mono version-pill warn">v{{ detail.latestVersion }}</span>
           <div class="version-desc">
-            <span>Reef 已发布更新版本，更新前会自动保留当前版以便退回。</span>
+            <span>更新前会自动保留当前版以便退回。</span>
             <span v-if="detail.newRequiredCredentials.length" class="hm-muted">
               新版本需要凭证：<span class="mono">{{ detail.newRequiredCredentials.join('、') }}</span>
             </span>
@@ -100,14 +100,14 @@ const blockedNote = computed(() => (!isLocal.value ? previousBlockedNote(props.d
         data-test="previous-note"
       />
       <p v-else class="hm-muted empty-note" data-test="official-rollback-empty">
-        暂无可退回的上一版本。下次从 Reef 更新规则包后，Crab 会自动保留最近换下的一版。
+        暂无可退回版本；下次更新后会自动保留上一版。
       </p>
     </div>
 
     <div v-else class="section" data-test="local-history-section">
       <div class="section-head">
         <div class="section-title">本地历史备份</div>
-        <span class="hm-muted section-hint">覆盖或保存本地规则包后自动保留最近 2 份</span>
+        <span class="hm-muted section-hint">自动保留最近 2 份</span>
       </div>
       <div v-if="historyLoading" class="history-skeleton">
         <el-skeleton :rows="2" animated />

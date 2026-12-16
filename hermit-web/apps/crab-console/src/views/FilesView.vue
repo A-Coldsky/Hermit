@@ -137,7 +137,7 @@ onMounted(load)
   <div v-loading="loading" class="files">
     <PageHeader
       title="文件暂存区"
-      description="能力下载的文件和准备上传给老系统的文件临时放在这里。文件存在本机数据目录，到期自动删除，Crab 重启时清空"
+      description="能力下载或待上传的临时文件；到期自动删除，重启清空"
     >
       <el-button :icon="Refresh" @click="load">刷新</el-button>
       <el-button type="primary" :icon="Upload" :loading="uploading" data-test="file-upload" @click="fileInput?.click()">
@@ -175,8 +175,7 @@ onMounted(load)
         <el-button type="primary" :disabled="!changed" :loading="saving" data-test="file-save" @click="save">保存</el-button>
       </div>
       <p class="hm-muted hint">
-        新的有效期只对之后存入的文件生效。下载链接自带随机令牌，有效期内不需要 API Key 就能打开，拿到链接的人都能下载。
-        文件内容不经过输出脱敏，调用记录和上报里只有文件名、大小、类型和 SHA-256。
+        新有效期仅对之后存入的文件生效。下载链接自带令牌，有效期内免 API Key 可下载；文件内容不脱敏，记录仅留元信息。
       </p>
     </div>
 
@@ -187,7 +186,6 @@ onMounted(load)
           {{ view.usage.files }} 个，共 {{ size(view.usage.bytes) }} / {{ size(view.settings.maxTotalBytes) }}
         </span>
       </div>
-      <p class="hm-scroll-hint">表格可以左右滑动，下载和删除按钮固定在最右侧。</p>
       <el-table :data="view?.files ?? []">
         <template #empty>{{ loading ? '' : loadFailed ? '没有读到文件列表' : '暂存区是空的' }}</template>
         <el-table-column label="文件名" min-width="180">

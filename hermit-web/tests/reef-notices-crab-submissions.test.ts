@@ -444,7 +444,7 @@ describe('SubmissionsView 规则提交与审批', () => {
 })
 
 describe('GuideView 图文使用教程', () => {
-  it('展示 4 个场景切换、内联 SVG 架构图、脱敏截图与 JDK 17 启动命令', async () => {
+  it('默认页展示完整 6 步新手手把手手册、两把钥匙对照、客户端配置切换与 JDK 17 启动命令', async () => {
     reef.crabDownloadInfo.mockResolvedValue({
       available: true,
       source: 'BUNDLED',
@@ -455,14 +455,31 @@ describe('GuideView 图文使用教程', () => {
 
     expect(wrap.findAll('[data-test="guide-tabs"] button')).toHaveLength(4)
     expect(wrap.find('[data-test="guide-panel-quickstart"] svg').exists()).toBe(true)
-    expect(wrap.text()).toContain('java -jar hermit-crab-0.1.0-all.jar serve')
-    expect(wrap.text()).toContain('签名公钥指纹')
+    expect(wrap.get('[data-test="guide-two-keys"]').text()).toContain('Reef 接入令牌')
+    expect(wrap.get('[data-test="guide-two-keys"]').text()).toContain('Crab API Key')
+    expect(wrap.findAll('[data-test="guide-roadmap"] button')).toHaveLength(6)
+    for (let i = 1; i <= 6; i++) {
+      expect(wrap.find(`[data-test="handbook-step-${i}"]`).exists()).toBe(true)
+    }
+    expect(wrap.get('[data-test="handbook-step-1"]').text()).toContain('下载可执行 JAR 包')
+    expect(wrap.get('[data-test="handbook-step-2"]').text()).toContain('生成令牌')
+    expect(wrap.get('[data-test="handbook-step-2"]').text()).toContain('复制 JSON')
+    expect(wrap.get('[data-test="handbook-step-3"]').text()).toContain('java -jar hermit-crab-0.1.0-all.jar serve')
+    expect(wrap.get('[data-test="handbook-step-3"]').text()).toContain('签名公钥指纹')
+    expect(wrap.get('[data-test="handbook-step-4"]').text()).toContain('可订阅规则包')
+    expect(wrap.get('[data-test="handbook-step-5"]').text()).toContain('创建 API Key')
+    expect(wrap.get('[data-test="handbook-step-6"]').text()).toContain('Agent 接入提示词')
     expect(wrap.text()).not.toContain('证书指纹')
     expect(wrap.text()).toContain('Claude Code')
     expect(wrap.text()).toContain('mcp.servers.hermit')
     expect(wrap.text()).toContain('外层不是 mcpServers')
     expect(wrap.text()).toContain('"oauth": false')
     expect(wrap.text()).toContain('[mcp_servers.hermit]')
+
+    await wrap.get('[data-test="guide-client-opencode"]').trigger('click')
+    expect(wrap.get('[data-test="guide-client-panel-opencode"]').isVisible()).toBe(true)
+    await wrap.get('[data-test="guide-client-codex"]').trigger('click')
+    expect(wrap.get('[data-test="guide-client-panel-codex"]').isVisible()).toBe(true)
 
     await wrap.get('[data-test="guide-tab-authoring"]').trigger('click')
     expect(wrap.get('[data-test="guide-panel-authoring"]').isVisible()).toBe(true)

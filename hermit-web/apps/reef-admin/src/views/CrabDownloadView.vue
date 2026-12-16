@@ -474,8 +474,8 @@ onMounted(load)
 
     <div class="hm-card row">
       <div class="hm-card-title">
-        <span>3 步启动本机 Crab（无需 Docker）</span>
-        <router-link to="/guide" class="more">完整图文教程 →</router-link>
+        <span>快速启动预览（无需 Docker）</span>
+        <router-link to="/guide" class="more">查看 6 步手把手操作手册 →</router-link>
       </div>
       <div class="steps-grid">
         <div class="step-card">
@@ -515,17 +515,18 @@ onMounted(load)
 
         <div class="step-card">
           <div class="step-num">03</div>
-          <h4>打开本机控制台并接入 Reef</h4>
+          <h4>配 Reef 令牌、建本机 Key 并接入 Agent</h4>
           <p class="hm-muted">
-            浏览器访问 <code class="mono">http://127.0.0.1:7777/console/</code>，进入「系统设置 → 连接 Reef」，粘贴在 Reef
-            「我的令牌」页面生成的初始化 JSON，即可自动导入签名公钥与同步令牌。
+            先去 Reef「我的令牌」生成接入令牌并复制初始化 JSON，再打开本机
+            <code class="mono">http://127.0.0.1:7777/console/</code> 导入连接 Reef；之后在 Crab
+            订阅规则包、配置业务账号并创建 <code class="mono">hk_</code> API Key 即可接入 Claude Code / Cursor / OpenCode 等 Agent。
           </p>
           <div class="step-links">
             <el-button size="small" type="primary" plain :icon="Tickets" @click="$router.push('/tokens')">
-              去生成接入令牌
+              第 2 步：去生成 Reef 令牌
             </el-button>
             <el-button size="small" :icon="Reading" @click="$router.push('/guide')">
-              查看详细步骤
+              查看 6 步手把手手册
             </el-button>
           </div>
         </div>

@@ -17,6 +17,7 @@ import { useRouter } from 'vue-router'
 import PageHeader from '@shared/components/PageHeader.vue'
 import TimeText from '@shared/components/TimeText.vue'
 import { copyText, notifyError } from '@shared/format'
+import { useNarrow } from '@shared/narrow'
 import {
   api,
   type RecorderEntriesPage,
@@ -33,6 +34,7 @@ import {
 const CUSTOM_BROWSER = '__custom__'
 
 const router = useRouter()
+const narrow = useNarrow()
 const loading = ref(true)
 const entriesLoading = ref(false)
 const selectingAll = ref(false)
@@ -330,6 +332,7 @@ function syncBrowserDefault(next: RecorderStatus) {
 /** 卸载后不再起轮询；pollSeq 在开始、停止、清空、导入、切换过滤、重新读取时递增，晚到的结果不再写回。 */
 let unmounted = false
 let pollSeq = 0
+let pollInFlight = false
 let loadSeq = 0
 let entriesSeq = 0
 let detailSeq = 0
@@ -338,8 +341,16 @@ function startPolling() {
   stopPolling()
   if (unmounted) return
   pollTimer = setInterval(() => {
-    void refreshQuietly()
+    if (!document.hidden) {
+      void refreshQuietly()
+    }
   }, 2000)
+}
+
+function handleVisibility() {
+  if (!unmounted && document.visibilityState === 'visible' && pollTimer != null) {
+    void refreshQuietly()
+  }
 }
 
 function stopPolling() {
@@ -357,6 +368,8 @@ function clearKeywordTimer() {
 }
 
 async function refreshQuietly() {
+  if (pollInFlight) return
+  pollInFlight = true
   const seq = pollSeq
   const wasRecording = status.value?.state === 'RECORDING'
   const stale = () => unmounted || seq !== pollSeq
@@ -384,6 +397,8 @@ async function refreshQuietly() {
     }
   } catch {
     // 后台轮询失败不弹窗打扰
+  } finally {
+    pollInFlight = false
   }
 }
 
@@ -884,9 +899,13 @@ watch(keyword, () => {
   }, 250)
 })
 
-onMounted(load)
+onMounted(() => {
+  void load()
+  document.addEventListener('visibilitychange', handleVisibility)
+})
 onBeforeUnmount(() => {
   unmounted = true
+  document.removeEventListener('visibilitychange', handleVisibility)
   stopPolling()
   clearKeywordTimer()
 })
@@ -1210,7 +1229,7 @@ onBeforeUnmount(() => {
             <el-table-column label="大小" width="90">
               <template #default="{ row }">{{ formatBytes(row.responseBytes) }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="82" fixed="right">
+            <el-table-column label="操作" width="82" :fixed="narrow ? false : 'right'">
               <template #default="{ row }">
                 <el-button link type="primary" size="small" :icon="View" @click="openDetail(row)">详情</el-button>
               </template>
@@ -1221,7 +1240,7 @@ onBeforeUnmount(() => {
             <el-pagination
               background
               size="small"
-              layout="total, sizes, prev, pager, next, jumper"
+              :layout="narrow ? 'prev, pager, next' : 'total, sizes, prev, pager, next, jumper'"
               :current-page="page"
               :page-size="pageSize"
               :page-sizes="[20, 50, 100]"
@@ -1238,16 +1257,6 @@ onBeforeUnmount(() => {
               <span class="hm-muted">快照名称（可选）</span>
               <el-input v-model="snapshotForm.title" placeholder="例如：OA 登录与待办查询" data-test="snapshot-title" />
             </label>
-            <label class="field wide">
-              <span class="hm-muted">额外脱敏词（可选）</span>
-              <el-input
-                v-model="snapshotForm.extraSecretsText"
-                type="textarea"
-                :rows="2"
-                placeholder="每行一个需额外打码的明文（如手输密码或验证码，绝不保存）"
-                data-test="extra-secrets"
-              />
-            </label>
             <label class="field">
               <span class="hm-muted">单条正文保留</span>
               <el-select v-model="snapshotForm.maxBodyChars" data-test="snapshot-body-chars">
@@ -1258,7 +1267,17 @@ onBeforeUnmount(() => {
                   :value="option.value"
                 />
               </el-select>
-              <span class="hm-muted">超出部分截断；页面很大时可调小</span>
+              <span class="hm-muted tiny">超出部分截断；页面很大时可调小</span>
+            </label>
+            <label class="field wide">
+              <span class="hm-muted">额外脱敏词（可选）</span>
+              <el-input
+                v-model="snapshotForm.extraSecretsText"
+                type="textarea"
+                :rows="2"
+                placeholder="每行一个需额外打码的明文（如手输密码或验证码，绝不保存）"
+                data-test="extra-secrets"
+              />
             </label>
           </div>
           <div class="builder-actions">
@@ -1363,7 +1382,7 @@ onBeforeUnmount(() => {
       </div>
     </template>
 
-    <el-drawer v-model="detailOpen" title="脱敏后的请求详情" size="56%">
+    <el-drawer v-model="detailOpen" title="脱敏后的请求详情" size="min(720px, 96vw)" @closed="detail = null">
       <div v-loading="detailLoading" class="detail-body">
         <template v-if="detail">
           <div class="detail-meta">
@@ -1436,7 +1455,7 @@ onBeforeUnmount(() => {
 
           <h4>请求头（已脱敏）</h4>
           <el-table :data="detail.requestHeaders" size="small" class="hdr-table">
-            <el-table-column label="名称" prop="name" width="200" />
+            <el-table-column label="名称" prop="name" :width="narrow ? 120 : 190" />
             <el-table-column label="值" prop="value" />
           </el-table>
 
@@ -1447,7 +1466,7 @@ onBeforeUnmount(() => {
 
           <h4>响应头（已脱敏）</h4>
           <el-table :data="detail.responseHeaders" size="small" class="hdr-table">
-            <el-table-column label="名称" prop="name" width="200" />
+            <el-table-column label="名称" prop="name" :width="narrow ? 120 : 190" />
             <el-table-column label="值" prop="value" />
           </el-table>
 
@@ -1462,7 +1481,7 @@ onBeforeUnmount(() => {
     <el-dialog
       v-model="redactionDialogOpen"
       title="核对脱敏字段"
-      width="680px"
+      width="min(680px, 94vw)"
       destroy-on-close
       data-test="redaction-review-dialog"
     >
@@ -1606,6 +1625,13 @@ onBeforeUnmount(() => {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  max-width: 100%;
+}
+
+.advanced-trigger :deep(.el-tag) {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .advanced-panel {
@@ -1751,7 +1777,7 @@ onBeforeUnmount(() => {
 
 .builder-row {
   display: grid;
-  grid-template-columns: 1fr 2fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 12px;
 }
@@ -1839,10 +1865,12 @@ onBeforeUnmount(() => {
 }
 
 .code-box {
-  background: var(--el-fill-color-light);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 6px;
-  padding: 10px;
+  background: var(--hm-code-bg);
+  color: var(--hm-code-text);
+  font-family: var(--hm-mono);
+  border: 1px solid var(--hm-border);
+  border-radius: 8px;
+  padding: 10px 12px;
   font-size: 12px;
   max-height: 280px;
   overflow: auto;
@@ -1968,6 +1996,10 @@ onBeforeUnmount(() => {
 .mandatory-chip {
   display: inline-flex;
   align-items: center;
+  height: auto;
+  white-space: normal;
+  padding-top: 3px;
+  padding-bottom: 3px;
 }
 
 .lock-icon {

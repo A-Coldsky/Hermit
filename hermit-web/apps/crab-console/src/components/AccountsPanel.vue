@@ -384,6 +384,13 @@ function ensureClock() {
   }, 1000)
 }
 
+function stopClock() {
+  if (clock !== undefined) {
+    clearInterval(clock)
+    clock = undefined
+  }
+}
+
 function resendSeconds(): number {
   return Math.max(0, Math.ceil((loginInput.resendReadyAt - loginInput.now) / 1000))
 }
@@ -548,6 +555,7 @@ watch(
 
 function onLoginInputClosed() {
   if (loginInput.open) return
+  stopClock()
   loginInput.ticket += 1
   const name = loginInput.account
   revokeImage()
@@ -673,7 +681,7 @@ async function abandonLoginInput() {
 
 onBeforeUnmount(() => {
   window.removeEventListener('focus', refreshOnReturn)
-  if (clock !== undefined) clearInterval(clock)
+  stopClock()
   revokeImage()
 })
 
@@ -748,16 +756,18 @@ async function disconnect(account: Account) {
     <p v-else class="hm-muted hint">
       用请求头 <code>X-Hermit-Account</code> 选账号（不带时用默认账号），各自保存凭证与会话。
     </p>
-    <el-table :data="accounts" empty-text="还没有账号，新建一个后填写凭证">
+    <el-table :data="accounts" row-key="name" empty-text="还没有账号，新建一个后填写凭证">
       <el-table-column label="账号" min-width="160">
         <template #default="{ row }">
-          <span class="mono strong">{{ row.name }}</span>
-          <el-tag v-if="row.default" size="small" class="tag">默认</el-tag>
-          <router-link v-if="row.identity" to="/identities" class="identity" data-test="account-identity">
-            <el-tag size="small" type="info" effect="plain" class="tag" :title="`和身份「${row.identity.name}」里的其它账号共用 Cookie`">
-              身份：{{ row.identity.name }}
-            </el-tag>
-          </router-link>
+          <div class="account-cell">
+            <span class="mono strong">{{ row.name }}</span>
+            <el-tag v-if="row.default" size="small" class="tag">默认</el-tag>
+            <router-link v-if="row.identity" to="/identities" class="identity" data-test="account-identity">
+              <el-tag size="small" type="info" effect="plain" class="tag" :title="`和身份「${row.identity.name}」里的其它账号共用 Cookie`">
+                身份：{{ row.identity.name }}
+              </el-tag>
+            </router-link>
+          </div>
         </template>
       </el-table-column>
       <el-table-column v-if="authUse" label="授权器账号" min-width="240">
@@ -863,7 +873,7 @@ async function disconnect(account: Account) {
           </template>
         </template>
       </el-table-column>
-      <el-table-column label="操作" :width="narrow ? 96 : usesOAuth ? 420 : 300" align="right" fixed="right">
+      <el-table-column label="操作" :width="narrow ? 104 : usesOAuth ? 420 : 300" align="right" :fixed="narrow ? false : 'right'">
         <template #default="{ row }">
           <div class="ops" :class="{ stacked: narrow }">
             <template v-if="row.oauth">
@@ -1100,7 +1110,7 @@ async function disconnect(account: Account) {
     </template>
   </el-dialog>
 
-  <el-dialog v-model="testResult.open" :title="`测试登录 · ${testResult.account}`" width="560px">
+  <el-dialog v-model="testResult.open" :title="`测试登录 · ${testResult.account}`" width="min(560px, 94vw)">
     <el-result
       v-if="testResult.success"
       icon="success"
@@ -1157,6 +1167,17 @@ async function disconnect(account: Account) {
   font-size: 13px;
 }
 
+.account-cell {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.account-cell .tag {
+  margin-left: 0;
+}
+
 .strong {
   font-weight: 600;
 }
@@ -1174,6 +1195,7 @@ async function disconnect(account: Account) {
   margin-left: 6px;
   font-size: 12px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 div.note {
@@ -1202,9 +1224,10 @@ div.note {
   max-width: 100%;
   max-height: 200px;
   margin: 0 0 12px;
+  padding: 6px;
   border: 1px solid var(--hm-border);
   border-radius: 8px;
-  background: var(--hm-surface-2);
+  background: #ffffff;
 }
 
 .trace-line {

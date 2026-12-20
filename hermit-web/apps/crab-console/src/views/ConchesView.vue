@@ -9,6 +9,7 @@ import {
   FolderOpened,
   Refresh,
   RefreshLeft,
+  Search,
   Upload,
   User,
   WarningFilled,
@@ -56,6 +57,7 @@ const broken = ref<LocalConchEntry[]>([])
 const tab = ref<'reef' | 'local'>('reef')
 /** 第二层筛选：三种类型。 */
 const kind = ref<'all' | 'http' | 'mcp' | 'auth'>('all')
+const keyword = ref('')
 const authenticators = ref<AuthenticatorView[]>([])
 /** 第一次读到数据时，订阅是空的而本地有内容就直接落在「本地」。之后不替使用者切换。 */
 let tabChosen = false
@@ -70,26 +72,74 @@ const driverOf = (row: ConchSummary) => (row.driver === 'mcp' ? 'mcp' : 'http')
 const tabConches = computed(() => conches.value.filter((row) => inTab(row, tab.value)))
 const tabAuthenticators = computed(() => authenticators.value.filter((row) => authInTab(row, tab.value)))
 const tabBroken = computed(() => (tab.value === 'local' ? broken.value : []))
+const normalizedKeyword = computed(() => keyword.value.trim().toLowerCase())
+const matchesKeyword = (conch: string, title?: string | null, extra?: string | null) => {
+  const q = normalizedKeyword.value
+  if (!q) return true
+  return (
+    conch.toLowerCase().includes(q) ||
+    (title ?? '').toLowerCase().includes(q) ||
+    (extra ?? '').toLowerCase().includes(q)
+  )
+}
 const shownConches = computed(() =>
-  kind.value === 'auth' ? [] : tabConches.value.filter((row) => kind.value === 'all' || driverOf(row) === kind.value))
+  kind.value === 'auth'
+    ? []
+    : tabConches.value.filter(
+        (row) => (kind.value === 'all' || driverOf(row) === kind.value) && matchesKeyword(row.conch, row.title),
+      ),
+)
 const shownAuthenticators = computed(() =>
-  kind.value === 'all' || kind.value === 'auth' ? tabAuthenticators.value : [])
+  kind.value === 'all' || kind.value === 'auth'
+    ? tabAuthenticators.value.filter((row) => matchesKeyword(row.conch, row.title))
+    : [],
+)
 /** 解析失败读不出类型的坏包只在「全部」里；能读出类型的校验停用本地包也归入对应类型页签。 */
 const shownBroken = computed(() =>
-  tabBroken.value.filter((row) => kind.value === 'all' || (Boolean(row.driver) && row.driver === kind.value)))
+  tabBroken.value.filter(
+    (row) =>
+      (kind.value === 'all' || (Boolean(row.driver) && row.driver === kind.value)) &&
+      matchesKeyword(row.conch, null, row.file),
+  ),
+)
 const shownCount = computed(() =>
   shownConches.value.length + shownAuthenticators.value.length + shownBroken.value.length)
-const sourceCount = (source: 'reef' | 'local') =>
-  conches.value.filter((row) => inTab(row, source)).length
-  + authenticators.value.filter((row) => authInTab(row, source)).length
-  + (source === 'local' ? broken.value.length : 0)
-const kindCount = (value: 'http' | 'mcp') =>
-  tabConches.value.filter((row) => driverOf(row) === value).length
-  + tabBroken.value.filter((row) => row.driver === value).length
-const authKindCount = computed(() =>
-  tabAuthenticators.value.length + tabBroken.value.filter((row) => row.driver === 'auth').length)
-const updateDot = (source: 'reef' | 'local') =>
-  authenticators.value.some((row) => row.updateAvailable && authInTab(row, source))
+const sourceCounts = computed(() => {
+  let reef = 0
+  let local = broken.value.length
+  for (const row of conches.value) {
+    if (inTab(row, 'reef')) reef += 1
+    if (inTab(row, 'local')) local += 1
+  }
+  for (const row of authenticators.value) {
+    if (authInTab(row, 'reef')) reef += 1
+    if (authInTab(row, 'local')) local += 1
+  }
+  return { reef, local }
+})
+const sourceCount = (source: 'reef' | 'local') => sourceCounts.value[source]
+const kindCounts = computed(() => {
+  let http = 0
+  let mcp = 0
+  let auth = tabAuthenticators.value.length
+  for (const row of tabConches.value) {
+    if (driverOf(row) === 'mcp') mcp += 1
+    else http += 1
+  }
+  for (const row of tabBroken.value) {
+    if (row.driver === 'http') http += 1
+    else if (row.driver === 'mcp') mcp += 1
+    else if (row.driver === 'auth') auth += 1
+  }
+  return { http, mcp, auth }
+})
+const kindCount = (value: 'http' | 'mcp') => kindCounts.value[value]
+const authKindCount = computed(() => kindCounts.value.auth)
+const updateDots = computed(() => ({
+  reef: authenticators.value.some((row) => row.updateAvailable && authInTab(row, 'reef')),
+  local: authenticators.value.some((row) => row.updateAvailable && authInTab(row, 'local')),
+}))
+const updateDot = (source: 'reef' | 'local') => updateDots.value[source]
 const deleting = ref<string | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
 const importing = ref(false)
@@ -546,7 +596,8 @@ async function load() {
     const nextBroken = local ? local.conches.filter((row) => row.broken) : []
     const nextPending = Array.isArray(pendingResult?.pending) ? pendingResult.pending : []
     grants.value = Array.isArray(grantResult?.grants) ? grantResult.grants : []
-    await Promise.all([loadHistories(brokenNames(nextBroken)), loadTrash(true)])
+    await loadHistories(brokenNames(nextBroken))
+    void loadTrash(true)
     conches.value = nextConches
     if (authResult) authenticators.value = nextAuth
     broken.value = nextBroken
@@ -674,12 +725,21 @@ async function restoreHistory(conch: string, entry: LocalConchHistoryEntry) {
   }
 }
 
-function consumerCount(row: AuthenticatorView): number {
-  return new Set(row.accounts.flatMap((a) => a.consumers.map((c) => c.conch))).size
-}
+const authConsumersMap = computed(() => {
+  const map = new Map<string, string[]>()
+  for (const row of authenticators.value) {
+    const key = `${row.source}/${row.conch}`
+    map.set(key, [...new Set(row.accounts.flatMap((a) => a.consumers.map((c) => c.conch)))].sort())
+  }
+  return map
+})
 
 function consumerNames(row: AuthenticatorView): string[] {
-  return [...new Set(row.accounts.flatMap((a) => a.consumers.map((c) => c.conch)))].sort()
+  return authConsumersMap.value.get(`${row.source}/${row.conch}`) ?? []
+}
+
+function consumerCount(row: AuthenticatorView): number {
+  return consumerNames(row).length
 }
 
 async function updateAuthenticator(row: AuthenticatorView) {
@@ -876,6 +936,14 @@ watch(reefConnectedSeq, () => {
         <el-radio-button value="mcp">原生 MCP {{ kindCount('mcp') }}</el-radio-button>
         <el-radio-button value="auth">授权器 {{ authKindCount }}</el-radio-button>
       </el-radio-group>
+      <el-input
+        v-model="keyword"
+        clearable
+        :prefix-icon="Search"
+        placeholder="搜索规则包或标识…"
+        class="search-input"
+        data-test="conches-search"
+      />
     </div>
 
     <p v-if="kind === 'auth'" class="hm-muted tab-hint">
@@ -1115,6 +1183,10 @@ watch(reefConnectedSeq, () => {
         </div>
       </div>
     </div>
+    <div v-else-if="!loading && !loadFailed && normalizedKeyword" class="hm-card empty" data-test="conches-search-empty">
+      <HermitMark variant="crab" :size="52" :tile="false" class="empty-mark" />
+      <span>没有匹配「{{ keyword.trim() }}」的规则包</span>
+    </div>
     <div v-else-if="!loading && kind === 'auth'" class="hm-card empty" data-test="authenticators-empty">
       <KindShell kind="auth" :size="56" class="empty-mark" />
       <span v-if="tab === 'reef'">还没有订阅授权器。到<router-link to="/catalog">可订阅规则包</router-link>的「授权器」页签订阅</span>
@@ -1142,7 +1214,7 @@ watch(reefConnectedSeq, () => {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="report.open" :title="report.title" width="600px">
+    <el-dialog v-model="report.open" :title="report.title" width="min(600px, 94vw)">
       <p v-if="report.summary" class="summary">{{ report.summary }}</p>
       <h4 v-if="report.errors.length" class="issue-title">错误</h4>
       <ul v-if="report.errors.length" class="issues bad">
@@ -1407,6 +1479,24 @@ watch(reefConnectedSeq, () => {
   margin-bottom: 14px;
 }
 
+.kinds {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.search-input {
+  width: 220px;
+  max-width: 100%;
+  margin-left: auto;
+}
+
+@media (max-width: 720px) {
+  .search-input {
+    margin-left: 0;
+    width: 100%;
+  }
+}
+
 .filters :deep(.el-radio-button__inner) {
   display: inline-flex;
   align-items: center;
@@ -1524,6 +1614,10 @@ watch(reefConnectedSeq, () => {
   color: var(--el-color-danger-dark-2);
 }
 
+.conch.warn {
+  border-color: var(--el-color-warning-light-5);
+}
+
 .broken {
   border-color: var(--el-color-danger-light-7);
 }
@@ -1544,7 +1638,8 @@ watch(reefConnectedSeq, () => {
 .foot {
   display: flex;
   align-items: center;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 8px 14px;
   padding-top: 12px;
   border-top: 1px solid var(--hm-border);
   font-size: 12.5px;
@@ -1591,6 +1686,7 @@ watch(reefConnectedSeq, () => {
 .grant {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 12px;
 }
@@ -1599,6 +1695,8 @@ watch(reefConnectedSeq, () => {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .remember {
@@ -1606,7 +1704,9 @@ watch(reefConnectedSeq, () => {
   margin: 0;
 }
 
-.pending-list > .hm-card + .hm-card {
+.grant-list > .hm-card + .hm-card,
+.pending-list > .hm-card + .hm-card,
+.trash-list > .hm-card + .hm-card {
   margin-top: 0;
 }
 

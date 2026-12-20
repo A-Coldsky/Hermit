@@ -267,6 +267,8 @@ class AuthoringGuideTest {
                 dev.hermit.common.validate.ValidationCodes.DUPLICATE_KEY,
                 dev.hermit.common.validate.ValidationCodes.INPUT_SCHEMA,
                 dev.hermit.common.validate.ValidationCodes.MISSING_TITLE,
+                dev.hermit.common.validate.ValidationCodes.MISSING_MANUAL,
+                dev.hermit.common.validate.ValidationCodes.ACTION_MANUAL,
                 dev.hermit.common.validate.ValidationCodes.MISSING_CREDENTIALS,
                 dev.hermit.common.validate.ValidationCodes.MISSING_OUTPUT,
                 dev.hermit.common.validate.ValidationCodes.MISSING_EXAMPLES,

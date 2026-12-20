@@ -33,10 +33,10 @@ const rules: FormRules = {
 }
 
 watch(open, (value) => {
+  form.oldPassword = ''
+  form.newPassword = ''
+  form.confirm = ''
   if (value) {
-    form.oldPassword = ''
-    form.newPassword = ''
-    form.confirm = ''
     formRef.value?.clearValidate()
   }
 })

@@ -1153,7 +1153,7 @@ final class McpCatalog {
                     false,
                     true));
             tools.add(tool(MCP_CONFIGURE,
-                    "在原地修改本地 driver: mcp 规则包的 groups、tools 过滤、批量权限规则（defaults）及单个能力的 title/description/group/readOnly/destructive/notes/related，自动原样保留完整的 input_schema、output_schema、schema_sha256 与 snapshot，无需读写巨型 schema YAML。",
+                    "在原地修改本地 driver: mcp 规则包的 groups、tools 过滤、批量权限规则（defaults）及单个能力的 title/description/manual/group/readOnly/destructive/notes/related，自动原样保留完整的 input_schema、output_schema、schema_sha256 与 snapshot，无需读写巨型 schema YAML。",
                     mcpConfigureSchema(),
                     issues,
                     false,
@@ -1321,7 +1321,7 @@ final class McpCatalog {
                 "description", "可选。按通配符批量设置能力权限与分组（单个对象或数组）：[{ match: 'list_*', readOnly: true, destructive: false, group: 'query' }]"));
         properties.put("actions", Map.of(
                 "type", "object",
-                "description", "可选。按本地能力名精细覆盖：{ 能力名: { title?, description?, group?, expose?, readOnly?, destructive?, notes?, related? } }"));
+                "description", "可选。按本地能力名精细覆盖：{ 能力名: { title?, description?, manual?, group?, expose?, readOnly?, destructive?, notes?, related? } }（manual 为面向人类在页面查看的 Markdown 说明，不注入 MCP）"));
         LinkedHashMap<String, Object> schema = objectSchema(properties);
         schema.put("required", List.of("conch"));
         schema.put("additionalProperties", false);

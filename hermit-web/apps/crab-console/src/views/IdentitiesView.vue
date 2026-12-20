@@ -6,9 +6,11 @@ import PageHeader from '@shared/components/PageHeader.vue'
 import TimeText from '@shared/components/TimeText.vue'
 import { notifyError } from '@shared/format'
 import { ApiError } from '@shared/http'
+import { useNarrow } from '@shared/narrow'
 import { api, type Account, type AuthenticatorView, type ConchSummary, type Identity, type IdentityCheck, type IdentityMember } from '../api'
 import { originLabels } from '../labels'
 
+const narrow = useNarrow()
 const loading = ref(true)
 /** 读取失败和「一个身份都没有」要分开：失败时不能让人以为身份丢了。 */
 const loadFailed = ref(false)
@@ -388,7 +390,7 @@ onMounted(load)
       <p class="hm-muted hint">
         授权器统一管理登录，业务包在「账号」页绑定使用；已绑授权器的账号不加入共享身份。
       </p>
-      <el-table :data="authenticators" empty-text="没有授权器">
+      <el-table :data="authenticators" :row-key="(row: AuthenticatorView) => `${row.source}/${row.conch}`" empty-text="没有授权器">
         <el-table-column label="授权器" min-width="200">
           <template #default="{ row }">
             <router-link :to="`/conches/${encodeURIComponent(row.conch)}`" class="mono" data-test="authenticator-link">{{ row.conch }}</router-link>
@@ -398,7 +400,7 @@ onMounted(load)
         </el-table-column>
         <el-table-column label="认证地址" min-width="220">
           <template #default="{ row }">
-            <div v-for="origin in row.origins" :key="origin" class="mono">{{ origin }}</div>
+            <div v-for="origin in row.origins" :key="origin" class="mono address">{{ origin }}</div>
             <div v-if="row.allowHosts.length" class="hm-muted">只允许用在：{{ row.allowHosts.join('、') }}</div>
           </template>
         </el-table-column>
@@ -452,7 +454,10 @@ onMounted(load)
       <el-button size="small" :loading="loading" @click="load">重试</el-button>
     </el-alert>
 
-    <p v-if="!loading && !loadFailed && !identities.length" class="hm-muted empty" data-test="identity-empty">还没有身份。</p>
+    <div v-if="!loading && !loadFailed && !identities.length" class="hm-card empty-card" data-test="identity-empty">
+      <p class="hm-muted empty">还没有身份。</p>
+      <p class="hm-muted empty-sub">在上方输入名字新建身份，把同站点或同 SSO 的同一人账号绑在一起共用 Cookie。</p>
+    </div>
 
     <div v-for="identity in identities" :key="identity.id" class="hm-card" data-test="identity-card">
       <div class="hm-card-title">
@@ -475,7 +480,11 @@ onMounted(load)
           <TimeText :value="identity.lastCleared.at" />：{{ identity.lastCleared.conch }} / {{ identity.lastCleared.account }} 携旧 Cookie 登录失败或会话失效，已清空共用 Cookie 并重登。频繁出现说明该包不适合共享会话。
         </template>
       </el-alert>
-      <el-table :data="identity.members" empty-text="还没有账号。添加两个以上才有共用的效果">
+      <el-table
+        :data="identity.members"
+        :row-key="(row: IdentityMember) => `${row.origin}/${row.conch}/${row.account}`"
+        empty-text="还没有账号。添加两个以上才有共用的效果"
+      >
         <el-table-column label="规则包" min-width="200">
           <template #default="{ row }">
             <router-link v-if="row.installed" :to="`/conches/${encodeURIComponent(row.conch)}`" class="mono">{{ row.conch }}</router-link>
@@ -495,7 +504,7 @@ onMounted(load)
             <span v-if="!row.addresses.length" class="hm-muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="" width="90" align="right" fixed="right">
+        <el-table-column label="" width="90" align="right" :fixed="narrow ? false : 'right'">
           <template #default="{ row }">
             <el-button link type="danger" :disabled="mutating" data-test="identity-unbind" @click="unbind(identity, row)">解除</el-button>
           </template>
@@ -503,7 +512,7 @@ onMounted(load)
       </el-table>
     </div>
 
-    <el-dialog v-model="adding.open" :title="`添加账号到「${adding.identity?.name ?? ''}」`" width="560px">
+    <el-dialog v-model="adding.open" :title="`添加账号到「${adding.identity?.name ?? ''}」`" width="min(560px, 94vw)">
       <div class="add-form">
         <label class="field">
           <span class="hm-muted">规则包</span>
@@ -538,8 +547,8 @@ onMounted(load)
               <el-tag v-if="peer.origin === 'LOCAL'" size="small" effect="plain" class="tag" data-test="peer-local-tag">
                 {{ originLabels.LOCAL ?? '本地' }}
               </el-tag>
-              <el-tag size="small" effect="plain" :type="credentialText[peer.credentials].type" class="tag">
-                {{ credentialText[peer.credentials].text }}
+              <el-tag size="small" effect="plain" :type="(credentialText[peer.credentials] ?? credentialText.UNKNOWN).type" class="tag">
+                {{ (credentialText[peer.credentials] ?? credentialText.UNKNOWN).text }}
               </el-tag>
               <div class="hm-muted note">
                 {{ peer.addresses.length ? `相同的地址：${peer.addresses.join('、')}` : '通过身份里的其他成员间接关联' }}
@@ -623,8 +632,21 @@ onMounted(load)
   line-height: 1.6;
 }
 
+.empty-card {
+  text-align: center;
+  padding: 36px 20px;
+}
+
 .empty {
   margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--hm-text);
+}
+
+.empty-sub {
+  margin: 6px 0 0;
+  font-size: 12.5px;
 }
 
 .actions {

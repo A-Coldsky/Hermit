@@ -7,7 +7,7 @@ defineProps<{ groups: FailureGroup[]; showConch?: boolean; loading?: boolean }>(
 </script>
 
 <template>
-  <el-table :data="groups">
+  <el-table :data="groups" :row-key="(row: FailureGroup) => `${row.conch}:${row.conchVersion}:${row.action}:${row.stepIndex ?? ''}:${row.errorCode}`">
     <template #empty>{{ loading ? '' : '所选范围内没有失败上报' }}</template>
     <el-table-column type="expand">
       <template #default="{ row }">
@@ -68,8 +68,9 @@ defineProps<{ groups: FailureGroup[]; showConch?: boolean; loading?: boolean }>(
 .recent li {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 0;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 5px 0;
 }
 
 .hint {

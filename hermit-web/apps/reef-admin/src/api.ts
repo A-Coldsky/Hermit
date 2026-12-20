@@ -263,6 +263,8 @@ export interface Capability {
   name: string
   title: string
   description: string
+  /** 面向人类在页面查看的轻量 Markdown 使用说明（仅人工阅读，不注入 MCP）；存量未填写为 null。 */
+  manual?: string | null
   group?: string | null
   effectiveMethod: string
   inputJsonSchema: Record<string, unknown>

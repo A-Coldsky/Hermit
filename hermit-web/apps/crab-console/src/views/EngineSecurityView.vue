@@ -494,9 +494,10 @@ onMounted(loadAll)
     <el-dialog
       v-model="clearDialogOpen"
       title="关闭控制台口令保护"
-      width="420px"
+      width="min(420px, 94vw)"
       append-to-body
       data-test="clear-password-dialog"
+      @closed="clearCurrent = ''; clearError = ''"
     >
       <el-form label-position="top" @submit.prevent="submitClearPassword">
         <p class="dialog-lead">
@@ -517,6 +518,7 @@ onMounted(loadAll)
             show-password
             autocomplete="current-password"
             data-test="clear-password-current"
+            @keyup.enter="submitClearPassword"
           />
         </el-form-item>
         <el-alert
@@ -548,6 +550,10 @@ onMounted(loadAll)
   display: flex;
   flex-direction: column;
   gap: 18px;
+}
+
+.general-settings > .hm-card + .hm-card {
+  margin-top: 0;
 }
 
 .card-heading {
@@ -628,6 +634,10 @@ onMounted(loadAll)
   background: var(--el-color-primary-light-9);
   color: var(--el-color-primary);
   font-weight: 600;
+}
+
+:global(html.dark) .preset-chip.active {
+  color: var(--hm-brand-soft);
 }
 
 .meta-kv {

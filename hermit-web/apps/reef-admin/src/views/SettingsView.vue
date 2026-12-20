@@ -37,6 +37,7 @@ const impactFailed = ref(false)
 const impactDays = ref<7 | 30>(7)
 let impactSeq = 0
 let impactTimer: ReturnType<typeof setTimeout> | null = null
+let suppressNextImpactWatch = false
 
 const supportsVersionImpact = computed(() => typeof api.crabVersionImpact === 'function')
 const trimmedMinInput = computed(() => form.minCrabVersion.trim())
@@ -118,7 +119,10 @@ async function loadSettings() {
     savedSettings.offlineGraceHours = typeof data.offlineGraceHours === 'number' ? data.offlineGraceHours : 8
     form.author = savedSettings.author
     form.latestCrabVersion = savedSettings.latestCrabVersion
-    form.minCrabVersion = savedSettings.minCrabVersion
+    if (form.minCrabVersion !== savedSettings.minCrabVersion) {
+      suppressNextImpactWatch = true
+      form.minCrabVersion = savedSettings.minCrabVersion
+    }
     form.offlineGraceHours = savedSettings.offlineGraceHours
     setSiteMetaAuthor(data.author)
     settingsLoaded.value = true
@@ -230,8 +234,10 @@ function download() {
   const link = document.createElement('a')
   link.href = url
   link.download = 'reef-signing-public.pem'
+  document.body.appendChild(link)
   link.click()
-  URL.revokeObjectURL(url)
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
 function shortInstance(id: string): string {
@@ -241,6 +247,10 @@ function shortInstance(id: string): string {
 watch(
   () => form.minCrabVersion,
   () => {
+    if (suppressNextImpactWatch) {
+      suppressNextImpactWatch = false
+      return
+    }
     scheduleImpactRefresh()
   },
 )
@@ -296,6 +306,7 @@ onMounted(load)
         :disabled="settingsLoadFailed"
         @submit.prevent="saveSettings"
       >
+        <div class="setting-section-head">站点展示</div>
         <el-form-item label="作者署名">
           <el-input
             v-model="form.author"
@@ -311,6 +322,7 @@ onMounted(load)
           </div>
         </el-form-item>
 
+        <div class="setting-section-head divided">客户端版本与租约管控</div>
         <el-form-item label="客户端最新版本提示">
           <el-input
             v-model="form.latestCrabVersion"
@@ -508,7 +520,7 @@ onMounted(load)
     <div v-loading="loading" class="hm-card">
       <div class="hm-card-title">
         <span>签名公钥（PEM）</span>
-        <div>
+        <div class="key-actions">
           <el-button :icon="CopyDocument" :disabled="!publicKey" @click="copyText(publicKey, '公钥已复制')">复制</el-button>
           <el-button :icon="Download" :disabled="!publicKey" @click="download">下载</el-button>
         </div>
@@ -532,7 +544,31 @@ onMounted(load)
 }
 
 .settings-form {
-  max-width: 660px;
+  max-width: 680px;
+}
+
+.setting-section-head {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--el-color-primary);
+  margin-bottom: 12px;
+}
+
+.setting-section-head.divided {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--hm-border);
+}
+
+.key-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.key-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 .setting-input {

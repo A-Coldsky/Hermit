@@ -92,7 +92,7 @@ async function load() {
     openIssues.value = issues.items
     openIssueTotal.value = issues.openCount ?? issues.total
     loadFailed.value = false
-    void refreshOpenAlerts()
+    void refreshOpenAlerts(a.alerts.length)
     void refreshPendingSubmissions()
   } catch (error) {
     loadFailed.value = true
@@ -355,7 +355,7 @@ onMounted(load)
 
     <div class="hm-card row">
       <div class="hm-card-title"><span>最近的版本切换</span></div>
-      <el-table :data="rollbacks.slice(0, 10)">
+      <el-table :data="rollbacks.slice(0, 10)" row-key="occurredAt">
         <template #empty>{{ loading || loadFailed ? '' : '7 天内没有 Crab 切换版本' }}</template>
         <el-table-column label="规则包" min-width="160">
           <template #default="{ row }">
@@ -474,11 +474,14 @@ onMounted(load)
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
+  flex: 1 1 200px;
 }
 
 .notice-title {
   font-size: 14px;
   color: var(--hm-text);
+  overflow-wrap: anywhere;
 }
 
 .notice-meta {
@@ -530,9 +533,21 @@ onMounted(load)
 .list li {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 9px 0;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 10px 6px;
+  border-radius: 8px;
   border-bottom: 1px solid var(--hm-border);
+  transition: background-color 0.14s var(--hm-ease);
+}
+
+.list li:hover {
+  background: var(--hm-row-hover);
+}
+
+.list li > a {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .list li:last-child {
@@ -556,7 +571,7 @@ onMounted(load)
 .ok-icon {
   color: var(--hm-success);
   margin-bottom: 4px;
-  filter: drop-shadow(0 6px 12px rgba(22, 163, 74, 0.25));
+  filter: drop-shadow(0 6px 14px color-mix(in srgb, var(--hm-success) 32%, transparent));
 }
 
 .issue-card-title {
@@ -579,17 +594,19 @@ onMounted(load)
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 10px 12px;
-  border-radius: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
   border: 1px solid var(--hm-border);
   background: var(--hm-subtle);
   color: inherit;
   text-decoration: none;
-  transition: border-color 0.15s, background-color 0.15s;
+  transition: border-color 0.16s var(--hm-ease), background-color 0.16s var(--hm-ease), transform 0.16s var(--hm-ease);
 }
 
 .issue-link:hover {
-  border-color: var(--el-color-primary);
+  border-color: var(--el-color-primary-light-5);
+  background: var(--hm-row-hover);
+  transform: translateY(-1px);
 }
 
 .issue-main {
@@ -607,6 +624,7 @@ onMounted(load)
 .issue-head .strong {
   font-weight: 600;
   color: var(--hm-text);
+  overflow-wrap: anywhere;
 }
 
 .issue-summary {
@@ -624,6 +642,21 @@ onMounted(load)
   align-items: flex-end;
   gap: 4px;
   flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+  .issue-link {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .issue-meta {
+    width: 100%;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
 }
 
 .issue-go {

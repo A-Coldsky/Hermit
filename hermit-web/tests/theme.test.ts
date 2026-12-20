@@ -152,4 +152,15 @@ describe('暗色语义色', () => {
   it('暗色 plain 标签边框跟随文字色', () => {
     expect(css).toMatch(/html\.dark \.el-tag--plain \{\s*--el-tag-border-color: currentColor;/)
   })
+
+  it('暗色实底警告/成功按钮与语义 dark 标签使用高对比度前景', () => {
+    expect(css).toMatch(/html\.dark \.el-button--warning:not\(\.is-plain\)/)
+    expect(css).toMatch(/html\.dark \.el-tag--dark\.el-tag--warning/)
+    expect(css).toMatch(/html\.dark \.el-tag--dark\.el-tag--danger/)
+  })
+
+  it('.hm-kv 第二列使用 minmax(0, 1fr) 并允许长内容折行，防止撑爆容器', () => {
+    expect(css).toMatch(/\.hm-kv\s*\{[^}]*grid-template-columns:\s*140px minmax\(0,\s*1fr\);/)
+    expect(css).toMatch(/\.hm-kv dd\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/)
+  })
 })

@@ -329,7 +329,7 @@ async function refreshTools() {
     </div>
   </div>
 
-  <el-dialog v-model="trialResult.open" title="试跑结果" width="560px" data-test="trial-result">
+  <el-dialog v-model="trialResult.open" title="试跑结果" width="min(560px, 94vw)" data-test="trial-result">
     <el-result v-if="trialResult.success" icon="success" title="试跑成功">
       <template v-if="trialResult.data" #extra>
         <JsonBlock :value="trialResult.data" class="data" />
@@ -352,7 +352,7 @@ async function refreshTools() {
     </p>
   </el-dialog>
 
-  <el-dialog v-model="refresh.open" title="工具列表已刷新" width="520px" data-test="refresh-result">
+  <el-dialog v-model="refresh.open" title="工具列表已刷新" width="min(520px, 94vw)" data-test="refresh-result">
     <template v-if="refresh.result">
       <p>版本仍是 <span class="mono">v{{ refresh.result.version }}</span>。</p>
       <ul class="diff">
@@ -435,7 +435,8 @@ h4 {
 
 .data {
   text-align: left;
-  max-width: 480px;
+  width: 100%;
+  max-width: 100%;
 }
 
 .trace {
@@ -446,7 +447,8 @@ h4 {
   list-style: none;
   margin: 8px 0;
   padding: 0;
-  font-family: var(--el-font-family);
+  font-family: var(--hm-mono);
+  font-size: 12.5px;
 }
 
 .diff li {

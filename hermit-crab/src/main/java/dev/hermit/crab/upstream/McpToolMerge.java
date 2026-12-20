@@ -186,7 +186,7 @@ public final class McpToolMerge {
 
     /**
      * 在原地修改本地 {@code driver: mcp} 规则包的分组、过滤与能力元数据（{@code title}、{@code description}、
-     * {@code group}、{@code mcp}、{@code notes}、{@code related}），
+     * {@code manual}、{@code group}、{@code mcp}、{@code notes}、{@code related}），
      * 原样保留 {@code input_schema}、{@code output_schema}、{@code upstream_annotations}、
      * {@code schema_sha256} 与 {@code snapshot}，避免 AI 为多工具 MCP 包回传整份巨型 YAML。
      */
@@ -292,27 +292,38 @@ public final class McpToolMerge {
             }
         }
 
-        // 检查是否有任意 action 声明了 group 或顶层存在非空 groups：若有则确保 min_crab_version >= 1.10.0。
+        // 检查是否有任意 action 声明了 group/manual 或顶层存在非空 groups：按需要自动抬高 min_crab_version。
         if (!usesGroups && root.get("groups") instanceof ObjectNode g && !g.isEmpty()) {
             usesGroups = true;
         }
-        if (!usesGroups) {
-            var it = actions.fields();
-            while (it.hasNext()) {
-                if (it.next().getValue() instanceof ObjectNode a && text(a.get("group")) != null) {
+        boolean usesManual = false;
+        var it = actions.fields();
+        while (it.hasNext()) {
+            if (it.next().getValue() instanceof ObjectNode a) {
+                if (!usesGroups && text(a.get("group")) != null) {
                     usesGroups = true;
-                    break;
+                }
+                if (!usesManual && a.has("manual")) {
+                    usesManual = true;
                 }
             }
         }
+        dev.hermit.common.version.SemVer requiredMin = null;
         if (usesGroups) {
+            requiredMin = dev.hermit.common.model.CapabilityGroups.MIN_CRAB_VERSION;
+        }
+        if (usesManual && (requiredMin == null
+                || requiredMin.compareTo(dev.hermit.common.validate.V119Checks.MIN_CRAB_VERSION) < 0)) {
+            requiredMin = dev.hermit.common.validate.V119Checks.MIN_CRAB_VERSION;
+        }
+        if (requiredMin != null) {
             String curMin = text(root.get("min_crab_version"));
             try {
                 dev.hermit.common.version.SemVer minVer = curMin == null
                         ? dev.hermit.common.version.SemVer.parse("1.0.0")
                         : dev.hermit.common.version.SemVer.parse(curMin);
-                if (minVer.compareTo(dev.hermit.common.model.CapabilityGroups.MIN_CRAB_VERSION) < 0) {
-                    root.put("min_crab_version", dev.hermit.common.model.CapabilityGroups.MIN_CRAB_VERSION.toString());
+                if (minVer.compareTo(requiredMin) < 0) {
+                    root.put("min_crab_version", requiredMin.toString());
                 }
             } catch (IllegalArgumentException ignored) {
                 // 留给后续 ConchValidator 给出规范报错。
@@ -360,7 +371,7 @@ public final class McpToolMerge {
     private static void applyActionPatch(ObjectNode action, Map<?, ?> patch, boolean isBulkDefault) {
         Set<String> allowed = isBulkDefault
                 ? Set.of("match", "group", "expose", "readOnly", "read_only", "destructive")
-                : Set.of("title", "description", "group", "expose", "readOnly", "read_only", "destructive",
+                : Set.of("title", "description", "manual", "group", "expose", "readOnly", "read_only", "destructive",
                         "notes", "related", "mcp");
         if (patch.containsKey("confirm")) {
             throw new Rejected(ErrorCode.INVALID_INPUT, ConchParser.CONFIRM_REMOVED);
@@ -384,6 +395,16 @@ public final class McpToolMerge {
                     throw new Rejected(ErrorCode.INVALID_INPUT, "description 必须是非空字符串。");
                 }
                 action.put("description", s.trim());
+            }
+            if (patch.containsKey("manual")) {
+                Object m = patch.get("manual");
+                if (m == null || (m instanceof String s && s.isBlank())) {
+                    action.remove("manual");
+                } else if (m instanceof String s) {
+                    action.put("manual", s.trim());
+                } else {
+                    throw new Rejected(ErrorCode.INVALID_INPUT, "manual 必须是字符串或 null。");
+                }
             }
             if (patch.containsKey("notes")) {
                 Object n = patch.get("notes");

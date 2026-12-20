@@ -24,6 +24,8 @@ const diffDialog = reactive({
   loading: false,
   result: null as ConchDiff | null,
 })
+let yamlSeq = 0
+let diffSeq = 0
 
 async function confirm(message: string, title: string, button: string): Promise<boolean> {
   try {
@@ -90,13 +92,17 @@ function showWarnings(row: ConchVersion) {
 }
 
 async function showYaml(row: ConchVersion) {
+  const seq = ++yamlSeq
   Object.assign(yamlDialog, { open: true, version: row.version, loading: true, text: '' })
   try {
-    yamlDialog.text = await api.yaml(props.conch, row.version)
+    const text = await api.yaml(props.conch, row.version)
+    if (seq !== yamlSeq) return
+    yamlDialog.text = text
   } catch (error) {
+    if (seq !== yamlSeq) return
     notifyError(error)
   } finally {
-    yamlDialog.loading = false
+    if (seq === yamlSeq) yamlDialog.loading = false
   }
 }
 
@@ -122,21 +128,25 @@ async function runDiff() {
   if (!diffDialog.from || !diffDialog.to) {
     return
   }
+  const seq = ++diffSeq
   diffDialog.loading = true
   try {
-    diffDialog.result = await api.diff(props.conch, diffDialog.from, diffDialog.to)
+    const result = await api.diff(props.conch, diffDialog.from, diffDialog.to)
+    if (seq !== diffSeq) return
+    diffDialog.result = result
   } catch (error) {
+    if (seq !== diffSeq) return
     diffDialog.result = null
     notifyError(error)
   } finally {
-    diffDialog.loading = false
+    if (seq === diffSeq) diffDialog.loading = false
   }
 }
 </script>
 
 <template>
   <div class="hm-card">
-    <el-table :data="versions">
+    <el-table :data="versions" row-key="version" :row-class-name="({ row }: { row: ConchVersion }) => (row.current ? 'current-row-accent' : '')">
       <template #empty>{{ loading ? '' : '还没有版本' }}</template>
       <el-table-column label="版本" width="150">
         <template #default="{ row }">
@@ -212,7 +222,7 @@ async function runDiff() {
     </el-table>
   </div>
 
-  <el-dialog v-model="yamlDialog.open" :title="`${conch} v${yamlDialog.version}`" width="860px" top="6vh">
+  <el-dialog v-model="yamlDialog.open" :title="`${conch} v${yamlDialog.version}`" width="min(860px, 94vw)" top="6vh">
     <div v-loading="yamlDialog.loading">
       <pre class="hm-pre yaml">{{ yamlDialog.text }}</pre>
     </div>
@@ -222,14 +232,14 @@ async function runDiff() {
     </template>
   </el-dialog>
 
-  <el-dialog v-model="warningDialog.open" :title="`v${warningDialog.row?.version ?? ''} 的校验警告`" width="640px">
+  <el-dialog v-model="warningDialog.open" :title="`v${warningDialog.row?.version ?? ''} 的校验警告`" width="min(640px, 94vw)">
     <p class="hm-muted hint" data-test="warning-summary">
       有 {{ warningDialog.row?.warnings.length ?? 0 }} 条校验警告。警告不会阻止发布，发布前请逐条确认。
     </p>
     <IssueList v-if="warningDialog.row" :issues="warningDialog.row.warnings" tone="warning" />
   </el-dialog>
 
-  <el-dialog v-model="diffDialog.open" title="版本对比" width="720px">
+  <el-dialog v-model="diffDialog.open" title="版本对比" width="min(720px, 94vw)">
     <div class="hm-toolbar">
       <el-select v-model="diffDialog.from" placeholder="旧版本" class="pick" @change="runDiff">
         <el-option v-for="v in versions" :key="v.version" :label="`v${v.version}`" :value="v.version" />
@@ -273,7 +283,12 @@ async function runDiff() {
 }
 
 .pick {
-  width: 160px;
+  flex: 1 1 140px;
+  max-width: 180px;
+}
+
+:deep(.current-row-accent td:first-child) {
+  box-shadow: inset 3px 0 0 var(--el-color-primary);
 }
 
 .diff-body {

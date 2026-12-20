@@ -86,6 +86,13 @@ final class AuthoringGuide {
               list_items:
                 title: 查询列表
                 description: 分页查询当前账号的业务列表。
+                manual: |
+                  帮你按分类分页查看当前账号下的业务单据列表。
+
+                  - **适用场景**：浏览、核对某个分类下的已有记录。
+                  - **操作影响**：只读查询，不会修改系统里的任何数据。
+                  - **需要提供**：分类编码（必填），可选指定页码。
+                  - **返回结果**：当前页的业务条目列表。
                 # 这个 method 是调用方调这个能力用的方法，只能写 GET 或 POST；上游接口用什么方法（含 DELETE、PUT）写在下面 request 里
                 method: GET
                 idempotent: true
@@ -179,6 +186,13 @@ final class AuthoringGuide {
               list_todos:
                 title: 查询待办事项
                 description: 分页查询当前登录人在协同办公系统中的待办审批事项列表。
+                manual: |
+                  帮你查询当前账号在协同办公系统里的待办审批列表，方便快速了解有哪些单据等待处理。
+
+                  - **适用场景**：查看待审批的请假、采购或报销等流程清单。
+                  - **操作影响**：只读查询，不会审批或改动任何单据。
+                  - **需要提供**：待办分类编码（必填），可选指定页码。
+                  - **返回结果**：待办单据的编号与标题列表。
                 # 这个 method 是调用方调这个能力用的方法，只能写 GET 或 POST；上游接口用什么方法（含 DELETE、PUT）写在下面 request 里
                 method: GET
                 idempotent: true
@@ -241,7 +255,7 @@ final class AuthoringGuide {
                     + "改它的分组、标题和类别用 hermit_dev__mcp_configure 在原地改。",
             "4. 复制本次返回的 starterTemplate（授权器、引用授权器、MCP 包按 section 取 starter_auth / starter_auth_use / starter_mcp）按确认过的业务功能编写能力"
                     + "（不必严格一接口一能力：同一 base_url 下的固定多步联动用 steps 串联，需中途人工选择、读写安全级别不同或跨站点时拆成多个能力/包并用 related 与 notes 衔接，详见 section=from_har），对照 pitfalls；"
-                    + "拿不准的语法用 section 或 query 查对应章节。每个能力写清 title 和 description，并标类别："
+                    + "拿不准的语法用 section 或 query 查对应章节。每个能力写清 title、description 与面向人类阅读的 manual（仅页面展示、不注入 MCP，用通俗中文写清做什么、适用场景、会不会改数据和需要准备什么信息），并标类别："
                     + "不改数据写 mcp.read_only: true；撤不回、涉及钱、影响别人或一次影响很多条的写 mcp.destructive: true；其余写操作 driver: http 的包两个都不写，"
                     + "driver: mcp 的包要明确写 mcp.destructive: false（刷新出的工具默认是敏感）。",
             "5. 用 hermit_dev__validate 校验到没有错误，失败按 fixHints 和 suggestedSections 修正。"
@@ -249,7 +263,7 @@ final class AuthoringGuide {
             "6. 用 hermit_dev__save_local 保存成本地规则包。改已有包沿用原包名；覆盖已有包需要确认时，Crab 会向用户发起确认，由用户决定。",
             "7. 请用户在 Crab 控制台建账号并填凭证（或绑定授权器账号、连接 MCP OAuth）。不要向用户索要口令、Cookie 或令牌，也不要写进 YAML。",
             "8. HTTP 包和授权器用 hermit_dev__test_login 验证登录和导出变量；MCP 包用 hermit_dev__mcp_refresh 拉取上游工具，"
-                    + "再用 hermit_dev__mcp_configure 整理分组、只读和敏感。",
+                    + "再用 hermit_dev__mcp_configure 整理分组、只读、敏感以及面向人类查看的 manual 说明。",
             "9. 用 hermit_dev__trial_run 试跑每个能力；要测文件上传（multipart / body_file / input_files）先用 hermit_dev__stage_text_file 生成 fileId。"
                     + "试跑会真实调用上游：会修改数据的能力先告诉用户，敏感能力先取得用户同意。"
                     + "目录模式下按被试跑能力的类别选调用工具：只读用 call_capability，普通写用 call_write_capability，"
@@ -265,7 +279,7 @@ final class AuthoringGuide {
             "❌ 在 if/until/assert 的 equals/not_equals/present/not_present 里写 {{var}}（如 present: \"{{next}}\"） → ✅ 变量判断键直接写变量名，不加双花括号：present: next、equals: {code: \"0\"}；repeat 的 collect 也写变量名：collect: {all_rows: rows}。",
             "❌ 用点号读带连字符的响应头（{{response.headers.content-type}}）或在 credential/login/auth/input/input_files 后写方括号 → ✅ 带连字符用引号下标：{{response.headers['content-type']}}（[ 前不加点号）；credential/login/auth/config/input/input_files/now 一律用点号。",
             "❌ 同一 request 同时写 json 和 body/form/multipart/body_file，GBK 老系统错写 charset: GBK，或需 302 跳转时漏写 follow_redirects: true → ✅ body/form/json/multipart/body_file 五选一互斥；字符集写 encoding: GBK；需跟随跳转写 follow_redirects: true；两步上传需要文件名/大小/SHA-256 时直接读 {{input_files.<参数名>.name/size/mime/sha256}}。",
-            "❌ HTTP 规则包漏写 actions.<name>.examples、output，省略 related 产生警告，或 output 省略 value 却未在前置步骤声明同名变量 → ✅ 每个 HTTP 能力必须写 title、description、output、examples 与 related: []（min_crab_version >= " + V118Checks.MIN_CRAB_VERSION + " 下，步骤中没有无 into 脚本时，省略 value 的隐式 output 字段要求前面步骤已声明同名变量，否则显式写 value: \"{{变量名}}\"）；只读查询标 idempotent: true 与 mcp: {expose: true, read_only: true}，会修改数据但影响小、能撤回的（保存草稿、提交审查、打卡）标 mcp: {expose: true}（read_only 和 destructive 都不写），敏感操作（撤不回、涉及钱、影响别人或一次影响很多条）标 mcp: {expose: true, destructive: true}。能力上不能写 confirm。",
+            "❌ HTTP 规则包漏写 actions.<name>.examples、output，省略 manual/related 产生警告，或 output 省略 value 却未在前置步骤声明同名变量 → ✅ 每个 HTTP 能力必须写 title、description、output、examples、related: [] 与面向人类阅读的 manual（仅页面展示、不注入 MCP，用大白话写清做什么、适用场景和操作影响，MCP 包同样可用 hermit_dev__mcp_configure 补齐；min_crab_version >= " + V118Checks.MIN_CRAB_VERSION + " 下，步骤中没有无 into 脚本时，省略 value 的隐式 output 字段要求前面步骤已声明同名变量，否则显式写 value: \"{{变量名}}\"）；只读查询标 idempotent: true 与 mcp: {expose: true, read_only: true}，会修改数据但影响小、能撤回的（保存草稿、提交审查、打卡）标 mcp: {expose: true}（read_only 和 destructive 都不写），敏感操作（撤不回、涉及钱、影响别人或一次影响很多条）标 mcp: {expose: true, destructive: true}。能力上不能写 confirm。",
             "❌ 在 script 里不写 credential: true 就读 vars.credential/vars.login/vars.auth，手写百行 RSA/AES/DES，或直接 return Uint8Array/Date → ✅ 读凭证/登录/授权器变量加 credential: true；md5/sha1/sha256/sha512/hmacSha1/hmacSha256/aesEncrypt/aesDecrypt/desEncrypt/desDecrypt/des3Encrypt/des3Decrypt/rsaEncrypt/gbk 均返回 Uint8Array，返回前必须包一层 hermit.hex(...)、hermit.base64(...)、hermit.fromUtf8(...) 或 hermit.fromGbk(...)。",
             "❌ 上游用 HTTP 200 加业务码表示掉线或拒绝操作时，只靠默认的 401/403 和普通 assert（或 download 把 200 JSON 报错误存成坏文件、把 JSON 里的 Base64 文件硬塞进 output） → ✅ 表示掉线的业务码或登录页写 auth.expired_when（如 json_equals: {\"$.code\": 40100}）；裸流下载易吐 200 报错文本时写 download.fallback_text_types: [application/json, text/html]，JSON 字段里包 Base64/Data URI 导出时直接用 download.from_json 流式落进暂存区；其余业务拒绝先 extract 再写 assert: {equals: {code: \"0\"}, on_fail: business_error, message: \"{{msg}}\"}。完整规则见 section=session_expiry 及「上传和下载文件」「上传下载：规则示例」「上传下载：规则编写与选型边界」。",
             "❌ 使用 YAML 锚点/别名（&/*/<<）或在同一映射里写重复键 → ✅ min_crab_version >= " + V118Checks.MIN_CRAB_VERSION + " 禁止 YAML 锚点/别名（PARSE）与重复键（DUPLICATE_KEY），请直接展开字段并删除重复键。",
@@ -810,7 +824,7 @@ final class AuthoringGuide {
         sb.append("1. **鉴权选择**：请求头令牌写 `upstream.auth: {type: headers}` 并在 `upstream.headers` 写请求头模板，同时在顶层 `credentials` 声明秘密字段；OAuth 2.1 PKCE 写 `credentials: {}` 与 `upstream.auth: {type: oauth, client_id: \"...\"}`（端点支持 RFC 9728/8414 自动发现或显式填写）。无需鉴权时写 `credentials: {}` 与 `upstream.auth: {type: headers}`。\n");
         sb.append("2. **过滤工具（可选）**：可在顶层加 `tools: {include: [\"search_*\"], exclude: [\"admin_*\"]}` 控制刷新保留哪些上游工具。\n");
         sb.append("3. **保存与建号**：校验通过后调用 `hermit_dev__save_local` 保存，让用户在 Crab 控制台为该包新建账号（填写凭证，或 OAuth 点「连接上游」完成浏览器授权）。\n");
-        sb.append("4. **刷新快照、整理权限与试跑**：调用 `hermit_dev__mcp_refresh`（或用户在控制台点「刷新工具列表」）将上游 `tools/list` 写入本地 YAML 的 `actions` 与 `snapshot`。新加入的工具默认按保守策略设为 `read_only: false`、`destructive: true`（敏感，不直接采信上游注解）；请先用 `hermit_dev__read_yaml(conch=..., omitSchemas=true)` 轻量查看能力清单，再用 `hermit_dev__mcp_configure` 在原地批量整理分组与 `readOnly`/`destructive` 标志（无需手改整份巨型 schema YAML），最后用 `hermit_dev__trial_run` 试跑验证。注意：必须在刷新出至少一个工具后才能关闭开发者模式或导出发布到 Reef。\n");
+        sb.append("4. **刷新快照、整理权限与试跑**：调用 `hermit_dev__mcp_refresh`（或用户在控制台点「刷新工具列表」）将上游 `tools/list` 写入本地 YAML 的 `actions` 与 `snapshot`。新加入的工具默认按保守策略设为 `read_only: false`、`destructive: true`（敏感，不直接采信上游注解）；请先用 `hermit_dev__read_yaml(conch=..., omitSchemas=true)` 轻量查看能力清单，再用 `hermit_dev__mcp_configure` 在原地批量整理分组、`readOnly`/`destructive` 标志，并为每个工具补充面向人类在页面查看的 `manual` 说明（无需手改整份巨型 schema YAML，且后续刷新工具列表会自动保留已有 `manual`），最后用 `hermit_dev__trial_run` 试跑验证。注意：必须在刷新出至少一个工具后才能关闭开发者模式或导出发布到 Reef。\n");
         sb.append("5. **协议兼容与排障**：Crab 仅支持 `transport: streamable_http`（不支持 `stdio` 与旧版纯 SSE `GET /sse` 端点），会自动处理协议版本协商与向旧版回退（`initialize` 不带 `MCP-Protocol-Version` 头，优先提 `2025-11-25`，遇老服务端拒绝版本时自动降序回退至 `2025-06-18`/`2025-03-26`/`2024-11-05`）、有状态与无状态（无 `Mcp-Session-Id`）上游、`200`/`202`/`204` 通知响应、受限 `gzip`/`deflate` 解压、显式非 UTF-8 字符集及 SSE 响应；**不要**在 `upstream.headers` 中手写 `Mcp-Session-Id`、`MCP-Protocol-Version`、`Accept`、`Content-Type`（会被校验拒绝）。若 `hermit_dev__mcp_refresh` 或 `hermit_dev__trial_run` 报 `上游返回 HTTP 4xx/5xx`，对外报错不会透出原始正文，请用报错里的 `traceId`（或 `hermit_dev__debug_trace_list(action=\"mcp_refresh\")`）调用 `hermit_dev__debug_trace`，在脱敏后的 `error.body` 与 `error.protocolHeader` 中查看上游实际报错原因；完整细节见 `hermit_dev__guide(section=\"mcp_upstream\")`。\n");
         return sb.toString().stripTrailing();
     }

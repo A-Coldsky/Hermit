@@ -27,8 +27,10 @@ public final class CrabVersion {
      * 1.18.0 起可以载入 {@code extract.parse: xml}、{@code extract.from} 点路径、{@code ask.from} 变量验证码图、
      * {@code repeat.delay_ms}、{@code retry.on: 429}、模板过滤器布尔字面量与惰性 {@code default}、
      * 以及脚本 {@code hermit.desEncrypt}/{@code desDecrypt}/{@code des3Encrypt}/{@code des3Decrypt} 与 {@code AES/CBC/NoPadding}、{@code AES/ECB/NoPadding}。
+     * 1.19.0 起可载入能力级人工使用说明 {@code actions.<name>.manual}（仅页面向人类展示，绝不注入 MCP 或 OpenAPI；
+     * {@code driver: http} 与 {@code driver: mcp} 均支持，{@code min_crab_version >= 1.19.0} 缺失时给出不阻断警告）。
      */
-    public static final SemVer CURRENT = SemVer.parse("1.18.0");
+    public static final SemVer CURRENT = SemVer.parse("1.19.0");
 
     private CrabVersion() {
     }

@@ -142,6 +142,7 @@ record CapabilityView(
         String name,
         String title,
         String description,
+        String manual,
         String group,
         String effectiveMethod,
         Map<String, Object> inputJsonSchema,
@@ -152,14 +153,19 @@ record CapabilityView(
         McpView mcp) {
 
     static CapabilityView from(Action action) {
+        String manual = action.manual() == null || action.manual().isBlank() ? null : action.manual().strip();
+        Map<String, Object> outputSchema = action.tool() != null && action.tool().outputSchema() != null
+                ? action.tool().outputSchema()
+                : action.outputJsonSchema();
         return new CapabilityView(
                 action.name(),
                 action.title(),
                 action.description(),
+                manual,
                 action.group(),
                 action.effectiveMethod().name(),
                 action.inputJsonSchema(),
-                action.outputJsonSchema(),
+                outputSchema,
                 action.examples().stream().map(ExampleView::from).toList(),
                 action.notes(),
                 // 省略和 null 在详情里仍是空数组，页面按 string[] 读取。

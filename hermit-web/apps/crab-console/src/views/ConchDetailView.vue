@@ -55,7 +55,7 @@ const historyError = ref<string | null>(null)
 const restoringId = ref<string | null>(null)
 const iconInputRef = ref<HTMLInputElement | null>(null)
 const iconBusy = ref(false)
-const readmeState = reactive({ loading: false, expanded: true, markdown: '' })
+const readmeState = reactive({ loading: false, failed: false, expanded: true, markdown: '' })
 
 const missingConfig = computed(() => Object.entries(config.value).filter(([, f]) => f.missing).map(([name]) => name))
 const incompleteAccounts = computed(() =>
@@ -330,10 +330,12 @@ async function reloadDetailAndParts() {
 async function loadConchReadme(target: string, source: 'LOCAL' | 'REEF', sha: string | null | undefined, seq: number) {
   if (!sha || source === 'LOCAL') {
     readmeState.markdown = ''
+    readmeState.failed = false
     readmeState.loading = false
     return
   }
   readmeState.loading = true
+  readmeState.failed = false
   try {
     const res = await api.conchReadme(target, source)
     if (unmounted || seq !== loadSeq) return
@@ -341,6 +343,7 @@ async function loadConchReadme(target: string, source: 'LOCAL' | 'REEF', sha: st
   } catch {
     if (unmounted || seq !== loadSeq) return
     readmeState.markdown = ''
+    readmeState.failed = true
   } finally {
     if (!unmounted && seq === loadSeq) {
       readmeState.loading = false
@@ -360,6 +363,8 @@ async function load() {
     if (unmounted || seq !== loadSeq) return
     detail.value = null
     readmeState.markdown = ''
+    readmeState.failed = false
+    readmeState.loading = false
     localHistory.value = []
     historyError.value = null
     if (error instanceof ApiError && error.status === 404) {
@@ -382,6 +387,16 @@ async function load() {
     loading.value = false
     return
   }
+  void loadConchReadme(target, next.source, next.readmeSha256, seq)
+  if (next.source === 'LOCAL') {
+    void loadDebug()
+    void loadLocalHistory(target, seq)
+  } else {
+    debug.value = { enabled: false, expiresAt: null }
+    localHistory.value = []
+    historyError.value = null
+    historyLoading.value = false
+  }
   try {
     const [nextAccounts, nextConfig] = await fetchParts(target)
     if (unmounted || seq !== loadSeq) return
@@ -397,14 +412,6 @@ async function load() {
   detail.value = next
   settleTabs()
   loading.value = false
-  void loadConchReadme(target, next.source, next.readmeSha256, seq)
-  if (next.source === 'LOCAL') {
-    void loadLocalHistory(target, seq)
-  } else {
-    localHistory.value = []
-    historyError.value = null
-    historyLoading.value = false
-  }
 }
 
 const local = computed(() => detail.value?.source === 'LOCAL')
@@ -730,6 +737,9 @@ watch(
     accounts.value = []
     config.value = {}
     partsFailed.value = false
+    readmeState.markdown = ''
+    readmeState.failed = false
+    readmeState.loading = false
     localHistory.value = []
     historyError.value = null
     historyLoading.value = false
@@ -738,7 +748,6 @@ watch(
     toLocal.open = false
     submitDialog.open = false
     void load()
-    void loadDebug()
   },
   { immediate: true },
 )
@@ -1110,7 +1119,21 @@ watch(reefConnectedSeq, () => {
           </el-button>
         </div>
         <div v-if="readmeState.expanded" class="conch-readme-body">
-          <MarkdownView :markdown="readmeState.markdown" empty-text="说明加载中…" />
+          <el-alert
+            v-if="readmeState.failed"
+            type="error"
+            :closable="false"
+            show-icon
+            title="使用说明读取失败"
+            data-test="conch-readme-failed"
+          >
+            <el-button
+              size="small"
+              :loading="readmeState.loading"
+              @click="detail && loadConchReadme(conch, detail.source, detail.readmeSha256, loadSeq)"
+            >重试</el-button>
+          </el-alert>
+          <MarkdownView v-else :markdown="readmeState.markdown" :empty-text="readmeState.loading ? '说明加载中…' : '暂无使用说明'" />
         </div>
       </div>
 
@@ -1260,7 +1283,7 @@ watch(reefConnectedSeq, () => {
 
 <style scoped>
 .conch-readme-card {
-  margin-bottom: 14px;
+  margin-bottom: 0;
 }
 
 .conch-readme-head {
@@ -1405,8 +1428,9 @@ watch(reefConnectedSeq, () => {
 .update-row {
   display: flex;
   align-items: center;
-  gap: 14px;
-  height: 32px;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  min-height: 32px;
   margin-top: 8px;
 }
 

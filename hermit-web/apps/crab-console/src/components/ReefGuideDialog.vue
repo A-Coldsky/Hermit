@@ -299,6 +299,10 @@ function onDialogClose() {
   margin-top: 1px;
 }
 
+:global(html.dark) .step-num {
+  color: #0b1620;
+}
+
 .step-content {
   flex: 1;
   min-width: 0;

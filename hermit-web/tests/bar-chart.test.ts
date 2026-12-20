@@ -22,4 +22,23 @@ describe('柱状图刻度', () => {
     expect(wrapper.text()).toContain('所选范围内没有调用数据')
     expect(wrapper.find('svg').exists()).toBe(false)
   })
+
+  it('大数值自适应加宽 Y 轴留白，首尾悬停提示向内收拢不裁切', async () => {
+    const points = Array.from({ length: 10 }, (_, i) => ({
+      label: `12-${String(i + 1).padStart(2, '0')}`,
+      success: i === 0 ? 18_500 : 1200,
+      failure: i === 9 ? 500 : 10,
+    }))
+    const wrapper = mount(BarChart, { props: { points } })
+    const chartStyle = wrapper.get('.chart').attributes('style') ?? ''
+    expect(chartStyle).toContain('--y-axis: 49px')
+
+    const cols = wrapper.findAll('.col')
+    await cols[0].trigger('mouseenter')
+    expect(wrapper.get('.tip').attributes('style')).toContain('translate(0, -100%)')
+    expect(wrapper.get('.tip').text()).toContain('合计')
+
+    await cols[9].trigger('mouseenter')
+    expect(wrapper.get('.tip').attributes('style')).toContain('translate(-100%, -100%)')
+  })
 })

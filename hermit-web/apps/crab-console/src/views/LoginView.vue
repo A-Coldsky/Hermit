@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { Lock } from '@element-plus/icons-vue'
+import { CopyDocument, Lock, Moon, Sunny } from '@element-plus/icons-vue'
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { errorText } from '@shared/format'
+import { colorMode, toggleColorMode } from '@shared/color-mode'
+import { copyText, errorText } from '@shared/format'
 import { ApiError } from '@shared/http'
 import HermitMark from '@shared/components/HermitMark.vue'
 import { api } from '../api'
@@ -45,8 +46,23 @@ async function submit() {
 
 <template>
   <div class="login">
+    <button
+      type="button"
+      class="theme-btn"
+      :title="colorMode === 'dark' ? '切到浅色' : '切到深色'"
+      @click="toggleColorMode"
+    >
+      <el-icon :size="15">
+        <Sunny v-if="colorMode === 'dark'" />
+        <Moon v-else />
+      </el-icon>
+    </button>
+
     <el-form class="form" label-position="top" size="large" @submit.prevent="submit">
-      <HermitMark variant="crab" :size="52" intro class="mark" />
+      <div class="form-head">
+        <HermitMark variant="crab" :size="52" intro class="mark" />
+        <span class="loopback-pill">仅限本机访问</span>
+      </div>
       <h2>Crab 本地控制台</h2>
       <p class="lead">这台 Crab 设置了控制台口令，输入后才能继续</p>
       <el-form-item label="控制台口令">
@@ -63,13 +79,14 @@ async function submit() {
       <el-alert v-if="failure" :title="failure" type="error" :closable="false" show-icon class="failure" data-test="failure" />
       <el-button type="primary" native-type="submit" :loading="loading" class="submit" data-test="submit">进入控制台</el-button>
       <div class="foot-row">
+        <span class="local-hint">凭证仅保存于本机加密库</span>
         <button type="button" class="forgot-link" data-test="forgot-password" @click="forgotOpen = true">
           忘了口令？
         </button>
       </div>
     </el-form>
 
-    <el-dialog v-model="forgotOpen" title="重新配置控制台口令" width="460px" append-to-body>
+    <el-dialog v-model="forgotOpen" title="重新配置控制台口令" width="min(460px, 94vw)" append-to-body>
       <div class="forgot-body" data-test="forgot-dialog">
         <p class="forgot-lead">
           控制台口令仅以不可逆哈希保存在本机数据目录中，无法直接找回；可按以下步骤在本机重设新口令（无需旧口令）：
@@ -78,7 +95,18 @@ async function submit() {
           <li>先停止当前正在运行的 Crab 进程。</li>
           <li>
             在本机终端执行重设命令，按提示输入 8–256 位新口令覆盖原口令：
-            <pre class="cmd">crab console password</pre>
+            <div class="cmd-wrap">
+              <pre class="cmd">crab console password</pre>
+              <el-button
+                text
+                size="small"
+                class="cmd-copy"
+                :icon="CopyDocument"
+                @click="copyText('crab console password', '命令已复制')"
+              >
+                复制
+              </el-button>
+            </div>
             <div class="cmd-alt">
               独立 JAR 运行时可执行：<code>java -jar hermit-crab-*-all.jar console password</code>；无交互终端或容器环境可加 <code>--from-env VAR</code> 从环境变量读入。
             </div>
@@ -98,39 +126,97 @@ async function submit() {
 
 <style scoped>
 .login {
+  position: relative;
   min-height: 100vh;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 48px 16px;
   background:
-    radial-gradient(circle at 100% 0%, rgba(15, 118, 110, 0.06), transparent 40%),
+    radial-gradient(640px 380px at 88% 8%, rgba(20, 184, 166, 0.14), transparent 62%),
+    radial-gradient(520px 340px at 12% 92%, rgba(245, 158, 11, 0.08), transparent 60%),
     var(--hm-bg);
 }
 
+.theme-btn {
+  position: fixed;
+  top: 18px;
+  right: 18px;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid var(--hm-border);
+  background: var(--hm-surface);
+  color: var(--hm-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: var(--hm-shadow);
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.theme-btn:hover {
+  color: var(--hm-text);
+  border-color: var(--hm-hover-border);
+  background: var(--hm-surface-2);
+}
+
 .form {
+  position: relative;
+  overflow: hidden;
   width: 100%;
-  max-width: 380px;
+  max-width: 400px;
   background: var(--hm-surface);
   border: 1px solid var(--hm-border);
   border-radius: 18px;
-  padding: 36px 32px 26px;
-  box-shadow: var(--hm-shadow-lg);
+  padding: 34px 32px 26px;
+  box-shadow: var(--hm-shadow-lg), var(--hm-card-highlight);
+}
+
+.form::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: linear-gradient(90deg, var(--el-color-primary), var(--hm-brand));
+}
+
+.form-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
 }
 
 .mark {
-  margin-bottom: 16px;
+  margin-bottom: 0;
+}
+
+.loopback-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--hm-muted);
+  background: var(--hm-subtle);
+  border: 1px solid var(--hm-border);
 }
 
 .form h2 {
   margin: 0;
   font-size: 22px;
+  letter-spacing: -0.02em;
 }
 
 .lead {
-  margin: 6px 0 24px;
+  margin: 6px 0 22px;
   color: var(--hm-muted);
   font-size: 13px;
+  line-height: 1.55;
 }
 
 .failure {
@@ -139,37 +225,48 @@ async function submit() {
 
 .submit {
   width: 100%;
-  height: 40px;
+  height: 42px;
   margin-top: 4px;
+  font-weight: 600;
 }
 
 .foot-row {
-  margin-top: 14px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hm-border);
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.local-hint {
+  font-size: 12px;
+  color: var(--hm-muted);
 }
 
 .forgot-link {
   padding: 2px 0;
   border: none;
   background: transparent;
-  color: #2563eb;
+  color: var(--el-color-primary);
   font-size: 12.5px;
+  font-weight: 500;
   cursor: pointer;
   transition: color 0.15s;
 }
 
 .forgot-link:hover {
-  color: #1d4ed8;
+  color: var(--el-color-primary-dark-2);
   text-decoration: underline;
 }
 
 :global(html.dark) .forgot-link {
-  color: #60a5fa;
+  color: var(--hm-brand-soft);
 }
 
 :global(html.dark) .forgot-link:hover {
-  color: #93c5fd;
+  color: var(--el-color-primary-dark-2);
 }
 
 .forgot-body {
@@ -191,15 +288,37 @@ async function submit() {
   gap: 10px;
 }
 
-.cmd {
+.cmd-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   margin: 8px 0 6px;
-  padding: 9px 12px;
+  padding: 8px 10px 8px 12px;
   border-radius: 8px;
   background: var(--hm-code-bg);
+  border: 1px solid var(--hm-border);
+}
+
+.cmd {
+  margin: 0;
+  padding: 0;
+  background: transparent;
   color: var(--hm-code-text);
   font-family: var(--hm-mono);
   font-size: 12.5px;
   overflow-x: auto;
+  min-width: 0;
+}
+
+.cmd-copy {
+  color: var(--hm-code-text);
+  flex-shrink: 0;
+}
+
+.cmd-copy:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.12);
 }
 
 .cmd-alt {

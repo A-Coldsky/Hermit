@@ -15,9 +15,7 @@ import {
   User,
 } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import AboutDialog from './components/AboutDialog.vue'
-import PasswordDialog from './components/PasswordDialog.vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppLayout, { type NavItem } from '@shared/components/AppLayout.vue'
 import { api } from './api'
@@ -26,34 +24,44 @@ import { openAlerts, refreshOpenAlerts } from './alerts'
 import { loadSiteMeta, siteMeta } from './meta'
 import { pendingSubmissions, refreshPendingSubmissions } from './submissions'
 
+const AboutDialog = defineAsyncComponent(() => import('./components/AboutDialog.vue'))
+const PasswordDialog = defineAsyncComponent(() => import('./components/PasswordDialog.vue'))
+
 const router = useRouter()
 const timer = ref<number>()
 let mounted = true
+let lastBadgeRefreshAt = 0
 
 const passwordOpen = ref(false)
 const aboutOpen = ref(false)
 
 const items = computed<NavItem[]>(() => [
-  { to: '/', label: '概览', icon: House },
-  { to: '/conches', label: '规则包目录', icon: Box },
+  { to: '/', label: '概览', icon: House, section: '工作台' },
+  { to: '/conches', label: '规则包目录', icon: Box, section: '工作台' },
   {
     to: '/submissions',
     label: isAdmin.value ? '规则审批' : '规则提交',
     icon: Checked,
     badge: pendingSubmissions.value,
+    section: '工作台',
   },
-  { to: '/tide', label: 'Tide 统计', icon: DataLine },
-  { to: '/alerts', label: '告警', icon: Bell, badge: openAlerts.value },
-  { to: '/tokens', label: '我的令牌', icon: Tickets },
-  { to: '/crab', label: '下载 Crab', icon: Download },
-  { to: '/guide', label: '使用教程', icon: Reading },
+  { to: '/tide', label: 'Tide 统计', icon: DataLine, section: '观测与接入' },
+  { to: '/alerts', label: '告警', icon: Bell, badge: openAlerts.value, section: '观测与接入' },
+  { to: '/tokens', label: '我的令牌', icon: Tickets, section: '观测与接入' },
+  { to: '/crab', label: '下载 Crab', icon: Download, section: '客户端与文档' },
+  { to: '/guide', label: '使用教程', icon: Reading, section: '客户端与文档' },
   ...(isAdmin.value
     ? [
-        { to: '/users', label: '用户管理', icon: User },
-        { to: '/audit', label: '审计日志', icon: Document },
+        { to: '/users', label: '用户管理', icon: User, section: '平台管理' },
+        { to: '/audit', label: '审计日志', icon: Document, section: '平台管理' },
       ]
     : []),
-  { to: '/settings', label: isAdmin.value ? '系统设置' : '签名公钥', icon: isAdmin.value ? Setting : Key },
+  {
+    to: '/settings',
+    label: isAdmin.value ? '系统设置' : '签名公钥',
+    icon: isAdmin.value ? Setting : Key,
+    section: '平台管理',
+  },
 ])
 
 const roleLabel = computed(() => (session.role === 'ADMIN' ? '管理员' : session.role === 'USER' ? '普通用户' : ''))
@@ -65,8 +73,15 @@ function onCommand(command: string) {
 }
 
 function refreshBadges() {
+  lastBadgeRefreshAt = Date.now()
   void refreshOpenAlerts()
   void refreshPendingSubmissions()
+}
+
+function onVisibilityChange() {
+  if (mounted && !document.hidden && Date.now() - lastBadgeRefreshAt >= 60_000) {
+    refreshBadges()
+  }
 }
 
 onMounted(async () => {
@@ -89,11 +104,15 @@ onMounted(async () => {
     return
   }
   refreshBadges()
-  timer.value = window.setInterval(() => refreshBadges(), 60_000)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  timer.value = window.setInterval(() => {
+    if (!document.hidden) refreshBadges()
+  }, 60_000)
 })
 
 onBeforeUnmount(() => {
   mounted = false
+  document.removeEventListener('visibilitychange', onVisibilityChange)
   window.clearInterval(timer.value)
 })
 
@@ -107,8 +126,8 @@ function logout() {
   <AppLayout product="Reef" mark="reef" subtitle="Hermit 管理端" :items="items">
     <template #topbar>
       <el-dropdown trigger="click" @command="onCommand">
-        <el-button text data-test="account-menu">
-          {{ session.user }}
+        <el-button text class="account-btn" data-test="account-menu">
+          <span class="account-name" :title="session.user ?? undefined">{{ session.user }}</span>
           <el-tag v-if="roleLabel" size="small" effect="plain" :type="isAdmin ? 'primary' : 'info'" class="role">{{ roleLabel }}</el-tag>
           <el-icon class="el-icon--right"><ArrowDown /></el-icon>
         </el-button>
@@ -120,8 +139,8 @@ function logout() {
           </el-dropdown-menu>
         </template>
       </el-dropdown>
-      <PasswordDialog v-model="passwordOpen" />
-      <AboutDialog v-model="aboutOpen" />
+      <PasswordDialog v-if="passwordOpen" v-model="passwordOpen" />
+      <AboutDialog v-if="aboutOpen" v-model="aboutOpen" />
     </template>
     <template #sidebar-foot>
       <div class="foot">
@@ -133,8 +152,30 @@ function logout() {
 </template>
 
 <style scoped>
+.account-btn {
+  max-width: 240px;
+}
+
+.account-name {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .role {
   margin-left: 6px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+  .account-name {
+    max-width: 76px;
+  }
+
+  .role {
+    display: none;
+  }
 }
 
 .foot {

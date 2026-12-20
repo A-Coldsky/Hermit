@@ -4,9 +4,11 @@ import { Refresh, Search } from '@element-plus/icons-vue'
 import { onMounted, reactive, ref } from 'vue'
 import PageHeader from '@shared/components/PageHeader.vue'
 import { notifyError } from '@shared/format'
+import { useNarrow } from '@shared/narrow'
 import { api, type AuditPage } from '../api'
 import { auditActionLabels } from '../labels'
 
+const narrow = useNarrow()
 const loading = ref(true)
 const loadFailed = ref(false)
 const query = reactive({ conch: '', page: 1, size: 20 })
@@ -19,6 +21,24 @@ const actionTone: Record<string, 'success' | 'danger' | 'warning' | 'info' | 'pr
   UPLOAD: 'primary',
   PUBLISH: 'success',
   ROLLBACK: 'warning',
+  DISABLE: 'warning',
+  ENABLE: 'success',
+  DISCARD: 'warning',
+  USER_CREATED: 'primary',
+  USER_UPDATED: 'info',
+  USER_DISABLED: 'warning',
+  USER_ENABLED: 'success',
+  USER_PASSWORD_RESET: 'warning',
+  USER_PASSWORD_CHANGED: 'info',
+  AGENT_TOKEN_CREATED: 'primary',
+  AGENT_TOKEN_REVOKED: 'warning',
+  CONFIG_TOKEN_VOIDED: 'danger',
+  ALERT_ACK: 'success',
+  CONCH_ICON_UPDATED: 'info',
+  CONCH_ICON_DELETED: 'info',
+  CONCH_README_UPDATED: 'info',
+  CONCH_OWNER_TRANSFERRED: 'warning',
+  ISSUE_REPORT_UPDATED: 'primary',
   ANNOUNCEMENT_CREATED: 'primary',
   ANNOUNCEMENT_UPDATED: 'info',
   ANNOUNCEMENT_DELETED: 'warning',
@@ -96,7 +116,7 @@ onMounted(load)
           </template>
         </el-input>
       </div>
-      <el-table v-loading="loading" :data="result.items">
+      <el-table v-loading="loading" :data="result.items" :row-key="(row: any) => `${row.at}:${row.actor}:${row.action}:${row.conch ?? ''}:${row.version ?? ''}`">
         <template #empty>{{ loading || loadFailed ? '' : '没有记录' }}</template>
         <el-table-column label="时间" width="230">
           <template #default="{ row }"><TimeText :value="row.at" /></template>
@@ -125,7 +145,8 @@ onMounted(load)
       <div class="pager">
         <el-pagination
           background
-          layout="total, sizes, prev, pager, next"
+          :layout="narrow ? 'prev, pager, next' : 'total, sizes, prev, pager, next'"
+          :pager-count="narrow ? 5 : 7"
           :total="result.total"
           :current-page="query.page"
           :page-size="query.size"
@@ -144,12 +165,14 @@ onMounted(load)
 }
 
 .search {
+  width: 100%;
   max-width: 320px;
 }
 
 .pager {
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
   margin-top: 16px;
 }
 </style>

@@ -43,6 +43,7 @@ defineProps<{ chain: TlsCertificate[] }>()
   border-radius: 8px;
   background: var(--hm-subtle);
   line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 
 .mono {

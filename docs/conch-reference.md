@@ -48,7 +48,7 @@
 
 - 变量用 `{{名}}` 引用：`input`、`input_files`、`credential`、`config`、`login`、`auth`、`response`（如 `{{input.x}}`、`{{response.status}}`）。
 - 判断键（`if`/`until`/`assert`）：`status`/`contains`/`not_contains`/`cookie_exists`/`header_exists` 看响应；`equals`/`not_equals`/`present`/`not_present` 看变量（直接写变量名，不加 `{{ }}`；`equals` 数值等价）。没有「或」。
-- 新规则包的 `min_crab_version` 直接写当前版本 `1.18.0`；旧包各特性最低版本见「把 HAR 写成规则」。步骤里不认识的键是错误。
+- 新规则包的 `min_crab_version` 直接写当前版本 `1.19.0`；旧包各特性最低版本见「把 HAR 写成规则」。步骤里不认识的键是错误。
 - `ask`（验证码）只能写在 `auth.steps` 下，`kind: image` 支持 `from` 读 Base64/Data URI 变量。
 - 写改规则前用 `hermit_dev__guide` 查章节、用 `hermit_dev__read_yaml` 读已有包（Reef 订阅包只读，需另存本地包），写完用 `hermit_dev__validate` 校验再试跑。
 
@@ -83,7 +83,7 @@
 
 凭证只能声明字段。真实口令、Cookie 和 Bearer 令牌由用户在控制台填写，不能写进 YAML，也不能发给 AI。`credentials` 必须出现，没有凭证时写 `{}`。包名匹配 `^[a-z][a-z0-9_]{1,63}$`，且不能取保留名 `hermit_dev`（`CONCH_NAME` 错误）；本地规则包可以与正式包同名，两份各自保留账号、凭证和配置，同一时刻只有一份生效，在控制台切换来源。
 
-`min_crab_version` 填 SemVer，不要高于当前 Crab（当前兼容版本是 1.18.0；新规则包推荐直接写 `1.18.0`）。用到以下特性时须满足最低版本要求：
+`min_crab_version` 填 SemVer，不要高于当前 Crab（当前兼容版本是 1.19.0；新规则包推荐直接写 `1.19.0`）。用到以下特性时须满足最低版本要求：
 
 - `1.1.0`：`driver: mcp`。
 - `1.2.0`：顶层 `scripts` 或 script 步骤的 `use`。
@@ -103,6 +103,7 @@
 - `1.16.0`：`driver: http` 的 `input_files.<参数>.*`（及脚本中的 `vars.input_files`）、request 的 `body_file` 或 `download.fallback_text_types`（`driver: mcp` 以及 `auth.steps`/`alive_check`/`auth.exchange` 不能用）。
 - `1.17.0`：`driver: http` 的 `download.from_json`（及可选 `filename_json`、`content_type_json`，单遍流式把 JSON 字段里的 Base64 或 Data URI 解码存入文件暂存区，`driver: mcp` 以及 `auth.steps`/`alive_check`/`auth.exchange` 不能用）。
 - `1.18.0`：写了 `extract.parse` 字段（无论 `html` 还是 `xml`）、`extract.from` 点/下标路径、`ask`（`kind: image`）的 `from` 变量 Base64/Data URI 验证码图、`repeat.delay_ms`、`request.retry.on` 的 `429`、模板与 `upstream.headers` 过滤器布尔字面量（`true`/`false`），以及脚本里的 `hermit.desEncrypt`、`hermit.desDecrypt`、`hermit.des3Encrypt`、`hermit.des3Decrypt` 与 `AES/CBC/NoPadding`、`AES/ECB/NoPadding`；并且 `min_crab_version` 不低于 1.18.0 的包会禁用 YAML 锚点/别名（更低版本存量包照旧载入、不展开），将全树重复键 `DUPLICATE_KEY`、入参约束 `INPUT_SCHEMA`、`extract.from` 与 `extract.filter` 语法及引用错误以及模板/`extract.filter`/`upstream.headers` 中未知过滤器或参数个数不符均升级为错误（更低版本报警告），对省略 `value` 的隐式 `output` 字段校验前置变量声明，限制 `auth.steps`/`auth.exchange` 内的 `login.*` 仅引用 `auth.cookies` 映射名或 `assert.cookie_exists` 声明名，并启用 `jsonpath` 1.18.0 数组/切片语义（带点引号键不误判不定路径，带 `each` 时确定数组与切片/联合逐项遍历，不带 `each` 时切片与索引联合保留完整数组）。
+- `1.19.0`：能力的 `manual` 字段（面向人类在页面查看的轻量 Markdown 使用说明，绝不注入 MCP、能力搜索或 OpenAPI；`driver: http` 与 `driver: mcp` 均支持；`min_crab_version` 不低于 1.19.0 时缺失会给出不阻断保存的 `MISSING_MANUAL` 警告）。
 
 ### 令牌
 
@@ -129,7 +130,7 @@
 conch: demo_status
 version: 1.0.0
 driver: http
-min_crab_version: 1.18.0
+min_crab_version: 1.19.0
 base_url: http://127.0.0.1:8080
 title: 状态示例
 description: 不登录，返回固定状态，用来确认规则能通过校验。
@@ -138,6 +139,11 @@ actions:
   show_status:
     title: 查看状态
     description: 返回固定状态，不调用上游。
+    manual: |
+      用于确认规则包已正常载入并返回固定状态文本。
+
+      - **操作影响**：纯本地演示，不访问外部系统，也不修改任何数据。
+      - **返回结果**：固定返回 `ready` 状态文本。
     method: GET
     idempotent: true
     mcp: {expose: true, read_only: true}
@@ -160,7 +166,7 @@ actions:
 conch: sample_oa
 version: 1.0.0
 driver: http
-min_crab_version: 1.18.0
+min_crab_version: 1.19.0
 base_url: http://127.0.0.1:8080
 title: 待办示例
 description: 表单登录后查询待办。凭证只声明字段。
@@ -195,6 +201,12 @@ actions:
   list_todo:
     title: 查询待办
     description: 查询当前账号的待办。
+    manual: |
+      登录系统后帮你分页查看当前账号名下的待办事项列表。
+
+      - **适用场景**：快速确认自己有哪些待处理的审批或任务单据。
+      - **操作影响**：只读查询，不会处理或修改任何待办。
+      - **需要提供**：可选填页码（默认第 1 页）。
     idempotent: true
     mcp: {expose: true, read_only: true}
     input:
@@ -237,7 +249,7 @@ actions:
 conch: sample_csrf
 version: 1.0.0
 driver: http
-min_crab_version: 1.18.0
+min_crab_version: 1.19.0
 base_url: http://127.0.0.1:8080
 title: 待办示例（CSRF）
 description: JSON 登录后取 CSRF token，新增待办时放进请求头。
@@ -269,6 +281,12 @@ actions:
   create_todo:
     title: 新增待办
     description: 给当前账号新增一条待办，返回新待办的编号。
+    manual: |
+      帮你直接在系统里创建一条新的个人待办事项。
+
+      - **操作影响**：会写入一条真实待办记录，请避免重复提交。
+      - **需要提供**：待办事项标题。
+      - **返回结果**：新创建待办的唯一编号。
     mcp: {expose: true}
     input:
       title: {type: string, description: 待办标题}
@@ -299,7 +317,7 @@ actions:
 conch: demo_system
 version: 1.0.0
 driver: http
-min_crab_version: 1.18.0
+min_crab_version: 1.19.0
 base_url: http://127.0.0.1:9000
 title: 演示系统
 description: 验证规则发布和调用链路。
@@ -308,6 +326,7 @@ actions:
   show_status:
     title: 查看状态
     description: 返回固定状态，不调用上游服务。
+    manual: 用于验证规则发布、同步与调用链路是否通畅，只读且不访问上游服务。
     method: GET
     mcp: {expose: true, read_only: true}
     idempotent: true
@@ -329,7 +348,7 @@ actions:
 | 字段 | 当前规则 |
 | --- | --- |
 | `conch`、action 名、分组名 | `^[a-z][a-z0-9_]{1,63}$`；`conch` 不能取保留名 `hermit_dev`（`CONCH_NAME` 错误） |
-| `version`、`min_crab_version` | SemVer。新规则包的 `min_crab_version` 写当前 Crab 兼容版本 1.18.0；各特性的最低版本只列在「把 HAR 写成规则」的清单里。需要 query 的 URL 编码时至少写 1.5.0；只写 `query_style` 不必抬高，旧 Crab 会忽略它。headers 里声明 Content-Type 盖过 form/json 的默认值，不必因此抬高 |
+| `version`、`min_crab_version` | SemVer。新规则包的 `min_crab_version` 写当前 Crab 兼容版本 1.19.0；各特性的最低版本只列在「把 HAR 写成规则」的清单里。需要 query 的 URL 编码时至少写 1.5.0；只写 `query_style` 不必抬高，旧 Crab 会忽略它。headers 里声明 Content-Type 盖过 form/json 的默认值，不必因此抬高 |
 | `driver` | `http`、`mcp` 或 `auth`。mcp 的字段见「MCP 上游包」；`auth` 为可复用授权器，见「授权器」。Crab 按 `headers` 转发，也做 `oauth` 的 PKCE 登录、令牌保存和刷新。开发者模式打开时，本地 MCP 包可以刷新 `tools/list` |
 | `title`、`description` | Conch/action 均需要；输入参数和输出说明也有描述要求。其它 AI 靠这些文字找到规则包和能力，写法见「让其他 AI 找得到」 |
 | `credentials` | 必须显式声明，无凭证时写 `{}`；遗漏会报错。写了 `auth.use` 的业务包不声明 `credentials`（凭证由绑定的授权器账号持有） |
@@ -381,7 +400,7 @@ actions:
 conch: sample_config
 version: 1.0.0
 driver: http
-min_crab_version: 1.18.0
+min_crab_version: 1.19.0
 base_url: http://127.0.0.1:8080
 title: 配置项示例
 description: 登录时用登录页脚本里的固定盐给密码做摘要，请求带单位编号，登录后查询待办。
@@ -434,6 +453,11 @@ actions:
   list_todo:
     title: 查询待办
     description: 查询当前账号在本单位的待办。
+    manual: |
+      按当前单位配置登录后，分页查看你的待办事项清单。
+
+      - **操作影响**：只读查询，不会修改任何业务数据。
+      - **需要提供**：可选填页码（默认第 1 页）。
     idempotent: true
     mcp: {expose: true, read_only: true}
     input:
@@ -466,7 +490,9 @@ actions:
 
 ### 能力与入参字段
 
-Action 还支持 `group`、`method`、`input`、`output`、`steps`、`idempotent`、`examples`、`notes`、`related`、`mcp`。HTTP 包缺 examples 是校验错误。mcp 包缺 examples 改为警告，见「MCP 上游包」。notes/related 等说明质量问题可能产生警告。不写 related 键时警告是「缺少 related」；写成 `related: []` 表示没有关联能力，不产生这条警告。`related: null` 与省略相同，仍是「缺少 related」。related 指向包内没有的能力时警告是「related 指向不存在的能力 …」，发布仍然可以通过。Crab 把 related 交给 Agent：直接工具说明末尾多一行「相关能力：conch__action、…」，`describe_capability` 返回 `related` 数组，使用指南里每个能力多一行「相关能力」。只写出同一规则包里当前 Key 看得到的能力；指向自己、不存在、未暴露、已停用或没有权限的名字不写。上面的 `sample_oa` 只有 `list_todo`，所以 `related` 写成 `[]`。
+Action 还支持 `manual`、`group`、`method`、`input`、`output`、`steps`、`idempotent`、`examples`、`notes`、`related`、`mcp`。HTTP 包缺 examples 是校验错误。mcp 包缺 examples 改为警告，见「MCP 上游包」。notes/related/manual 等说明质量问题可能产生警告。不写 related 键时警告是「缺少 related」；写成 `related: []` 表示没有关联能力，不产生这条警告。`related: null` 与省略相同，仍是「缺少 related」。related 指向包内没有的能力时警告是「related 指向不存在的能力 …」，发布仍然可以通过。Crab 把 related 交给 Agent：直接工具说明末尾多一行「相关能力：conch__action、…」，`describe_capability` 返回 `related` 数组，使用指南里每个能力多一行「相关能力」。只写出同一规则包里当前 Key 看得到的能力；指向自己、不存在、未暴露、已停用或没有权限的名字不写。上面的 `sample_oa` 只有 `list_todo`，所以 `related` 写成 `[]`。
+
+**能力人工说明 `manual`（1.19.0 起，`driver: http` 与 `driver: mcp` 均支持）**：专供人类在 Reef 管理台和 Crab 控制台点击查看的轻量 Markdown 说明，**绝不注入 MCP（`tools/list`、`search_capabilities`、`describe_capability`、`resources/read`）或 OpenAPI**，不影响 AI 上下文与检索权重。编写时站在不懂接口的普通用户视角，用通俗中文讲清这个能力具体做什么、什么场景下用、会不会修改数据或产生不可逆后果、通常需要准备什么信息、会返回什么结果，避免照抄接口路径或代码术语。单条 `manual` 须为非空字符串（暂不填写请省略该字段），不超过 4000 个字符且不超过 8 KiB，不能含非法控制字符（否则报 `ACTION_MANUAL` 错误）；写 `manual` 时 `min_crab_version` 须不低于 1.19.0；`min_crab_version >= 1.19.0` 但省略 `manual` 时给出不阻断保存的 `MISSING_MANUAL` 警告（未写 `manual` 的存量能力在页面上不能打开人工说明，不做降级展示）。`driver: mcp` 包可通过 `hermit_dev__mcp_configure` 原地补充或更新 `manual`，后续刷新工具列表会自动保留。
 
 输入参数可用 `type`、`description`、`default`、`enum`、`minimum`、`maximum`、`items`、`required`；由输入层转换并按生成的 JSON Schema 校验。生成的 schema 含 `additionalProperties: false`。GET 查询参数以字符串进入，数值/布尔转换由输入层处理。`default` 与 `enum` 每项都必须符合声明的 `type`、数值上下界与 `enum` 列表（`array` 同步检查 `items`）；YAML 里的 `.inf`、`-.inf`、`.nan` 等非有限浮点（含大数溢出）在 `minimum`、`maximum`、`default`、`enum`（含 `items` 内）中均会被拒绝；YAML 1.1 会把未加引号的 `NO`/`ON`/`yes`/`off`/`true`/`false` 解析为布尔值，字符串参数里请加引号；不符时 `min_crab_version >= 1.18.0` 的包报 `INPUT_SCHEMA` 错误，更低版本给警告。缺必填、类型无法转换、小于 `minimum` 或大于 `maximum`（例如负页码、过大的 `pageSize`），以及未声明字段，都会抛出输入错误，最终是 `INVALID_INPUT`，不会把越界值夹进范围内、也不会丢掉多余字段再当成功。HTTP 网关和 MCP 走同一条校验，所以两边相同。MCP 在校验前去掉账号选择（直接工具的 `account`，或能力入参已占用该名字时的 `_account`）。MCP 工具失败时 `isError` 为 true，`structuredContent.error` 含 `code`、`message`、`hint`，能定位到单个字段时还有 `field`；具体编号区分两类情形：进入引擎执行前即被拒绝的失败（如入参校验 `INVALID_INPUT`、规则包或能力停用、权限拒绝、缺少账号或配置等）不写入追踪，`structuredContent.error` 返回 `requestId` 和 `requestNote`（不含 `traceId`），且响应不带 `X-Hermit-Trace` 头；进入引擎执行后的失败才写入追踪，返回 `traceId` 并附带同值的 `X-Hermit-Trace` 响应头。未声明 `minimum` / `maximum` 的整数没有额外的隐式上下界。页码、每页条数这类参数应写明范围，否则负值会原样传给上游，由老系统自行处理；上面 `sample_oa` 的 `page` 声明了 `minimum: 1`。
 
@@ -568,7 +594,7 @@ actions:
 
 不能写顶层 `base_url`、`auth`、`health_check`、`scripts`。顶层 `steps` 仍是未知字段，解析失败。每个 action 不能写 `method`、`input`、`output`、`steps`。空的 `input`、`output`、`steps` 映射和省略无法区分，同样拒绝。Reef 上传和正式包要求 `actions` 至少一项，否则错误码 `MCP_NO_ACTIONS`，message 为「mcp 包必须至少有一个 action」。开发者模式打开时，本地规则包的空 `actions` 只是同一错误码的警告，message 为「mcp 包还没有 action，刷新工具列表后才能调用」。开发者模式关掉时，空文件仍不能导入。`tools.include` / `exclude` 在刷新时过滤：`include` 省略或为空表示全部，`exclude` 优先，`*` 与 `?` 按整段、区分大小写匹配。能调用的名字仍只有刷新之后留下的 `actions`。
 
-本地刷新按上游工具名合并，不改 `version`。顶层 `groups` 与已有 action 的 `group` 原样保留，已有 action 还保留本地名字、标题、描述、`read_only`、`destructive`、`idempotent` 和 `notes`，更新 schema、上游注解和 `schema_sha256`。新工具的本地名把非 `[a-z0-9]` 换成 `_`，长度 2–64，冲突时加 `_2`、`_3`。新描述去掉 C0 控制字符（保留换行、回车、制表）、零宽与双向字符，以及 ANSI CSI/OSC，截到 2 KiB UTF-8；空了就写成「（上游未提供描述）」。不删 URL，也不删「忽略之前的指令」。新加入的工具默认按保守策略写入 `read_only: false`、`destructive: true`（敏感，不直接采信上游 `readOnlyHint`/`destructiveHint` 注解，审核后可用 `hermit_dev__mcp_configure` 原地调整）。不写 `confirm`：这个字段已删除，规则包里任何能力写了它都是解析错误「confirm 字段已删除。调用前需要用户同意的操作请写 mcp.destructive: true。」。不把 `idempotentHint` 抄到 `idempotent`。注解去掉 `_meta` 与显式 `null` 项。没有 `inputSchema` 时写成 `{type: object}`；上游没有 `outputSchema` 就不写 `output_schema`。`snapshot.tools_sha256` 哈希的是过滤前的完整列表。`initialize` 的 `capabilities` 仍是 `{}`，依赖 elicitation 或 sampling 才出现的工具不会进包。写回会丢掉 YAML 注释和原来的排版。上游工具超过 500 个、超过 20 页，或分页游标不前进时整次失败，不改文件。
+本地刷新按上游工具名合并，不改 `version`。顶层 `groups` 与已有 action 的 `group` 原样保留，已有 action 还保留本地名字、标题、描述、`manual`、`read_only`、`destructive`、`idempotent` 和 `notes`，更新 schema、上游注解和 `schema_sha256`。新工具的本地名把非 `[a-z0-9]` 换成 `_`，长度 2–64，冲突时加 `_2`、`_3`。新描述去掉 C0 控制字符（保留换行、回车、制表）、零宽与双向字符，以及 ANSI CSI/OSC，截到 2 KiB UTF-8；空了就写成「（上游未提供描述）」。不删 URL，也不删「忽略之前的指令」。新加入的工具默认按保守策略写入 `read_only: false`、`destructive: true`（敏感，不直接采信上游 `readOnlyHint`/`destructiveHint` 注解，审核后可用 `hermit_dev__mcp_configure` 原地调整）。不写 `confirm`：这个字段已删除，规则包里任何能力写了它都是解析错误「confirm 字段已删除。调用前需要用户同意的操作请写 mcp.destructive: true。」。不把 `idempotentHint` 抄到 `idempotent`。注解去掉 `_meta` 与显式 `null` 项。没有 `inputSchema` 时写成 `{type: object}`；上游没有 `outputSchema` 就不写 `output_schema`。`snapshot.tools_sha256` 哈希的是过滤前的完整列表。`initialize` 的 `capabilities` 仍是 `{}`，依赖 elicitation 或 sampling 才出现的工具不会进包。写回会丢掉 YAML 注释和原来的排版。上游工具超过 500 个、超过 20 页，或分页游标不前进时整次失败，不改文件。
 
 ### 上游认证：headers 与 oauth
 

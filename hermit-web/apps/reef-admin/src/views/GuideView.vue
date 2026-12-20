@@ -14,7 +14,7 @@ import {
   Warning,
   ZoomIn,
 } from '@element-plus/icons-vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import MascotCrab from '@shared/components/MascotCrab.vue'
 import MascotReef from '@shared/components/MascotReef.vue'
 import MascotShell from '@shared/components/MascotShell.vue'
@@ -38,6 +38,17 @@ type AgentClientKey = 'claude' | 'opencode' | 'cursor' | 'codex' | 'curl'
 
 const activeTab = ref<TabKey>('quickstart')
 const activeClient = ref<AgentClientKey>('claude')
+const visitedTabs = reactive<Record<TabKey, boolean>>({
+  quickstart: true,
+  subscribe: false,
+  authoring: false,
+  intranet: false,
+})
+
+function selectTab(tab: TabKey) {
+  visitedTabs[tab] = true
+  activeTab.value = tab
+}
 
 const allScreenshots = [
   shotDownload,
@@ -87,7 +98,11 @@ const handbookSteps = [
   { id: 'handbook-step-6', num: '6', short: '接入 Agent 并验收' },
 ]
 
-function jumpToStep(id: string) {
+async function jumpToStep(id: string) {
+  if (activeTab.value !== 'quickstart') {
+    selectTab('quickstart')
+    await nextTick()
+  }
   document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
@@ -287,7 +302,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
         class="scenario-btn"
         :class="{ active: activeTab === tab.key }"
         :data-test="`guide-tab-${tab.key}`"
-        @click="activeTab = tab.key"
+        @click="selectTab(tab.key)"
       >
         <span class="scenario-badge">{{ tab.badge }}</span>
         <strong>{{ tab.title }}</strong>
@@ -433,6 +448,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
               :preview-src-list="allScreenshots"
               :initial-index="0"
               fit="cover"
+              lazy
               class="shot-img"
               alt="Reef 下载 Crab 客户端页面截图"
             />
@@ -472,6 +488,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
               :preview-src-list="allScreenshots"
               :initial-index="1"
               fit="cover"
+              lazy
               class="shot-img"
               alt="Reef 我的令牌生成初始化 JSON 弹窗截图"
             />
@@ -537,6 +554,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
               :preview-src-list="allScreenshots"
               :initial-index="2"
               fit="cover"
+              lazy
               class="shot-img"
               alt="Crab 本机控制台系统设置连接 Reef 界面截图"
             />
@@ -571,6 +589,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
               :preview-src-list="allScreenshots"
               :initial-index="3"
               fit="cover"
+              lazy
               class="shot-img"
               alt="Crab 规则包与账号管理界面截图"
             />
@@ -609,6 +628,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
                 :preview-src-list="allScreenshots"
                 :initial-index="4"
                 fit="cover"
+                lazy
                 class="shot-img"
                 alt="Crab 创建 API Key 弹窗截图"
               />
@@ -623,6 +643,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
                 :preview-src-list="allScreenshots"
                 :initial-index="5"
                 fit="cover"
+                lazy
                 class="shot-img"
                 alt="Crab API Key 列表与 Agent 接入提示词截图"
               />
@@ -732,7 +753,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
     </section>
 
     <!-- 场景 2：Key 权限搭配与客户端速查 -->
-    <section v-show="activeTab === 'subscribe'" class="guide-section" data-test="guide-panel-subscribe">
+    <section v-if="visitedTabs.subscribe" v-show="activeTab === 'subscribe'" class="guide-section" data-test="guide-panel-subscribe">
       <div class="hm-card">
         <div class="hm-card-title">
           <span>AI / 自动化脚本如何通过 Crab 安全调用老系统</span>
@@ -830,7 +851,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
           订阅、更新或停用规则包均无需重启 AI 客户端，也不会刷新工具列表导致 Prompt Cache 失效。
         </p>
         <div class="inline-jump">
-          <el-button type="primary" plain size="small" @click="activeTab = 'quickstart'; jumpToStep('handbook-step-6')">
+          <el-button type="primary" plain size="small" @click="jumpToStep('handbook-step-6')">
             查看 Claude Code / OpenCode / Cursor / Codex 分客户端配置
             <el-icon class="el-icon--right"><ArrowRight /></el-icon>
           </el-button>
@@ -839,7 +860,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
     </section>
 
     <!-- 场景 3：编写规则与审批发布 -->
-    <section v-show="activeTab === 'authoring'" class="guide-section" data-test="guide-panel-authoring">
+    <section v-if="visitedTabs.authoring" v-show="activeTab === 'authoring'" class="guide-section" data-test="guide-panel-authoring">
       <div class="hm-card">
         <div class="hm-card-title">
           <span>团队协作：本地开发 → 提交审批 → 签名发布</span>
@@ -910,7 +931,8 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
               :preview-src-list="allScreenshots"
               :initial-index="8"
               fit="contain"
-              class="shot-img shot-img-auto"
+              lazy
+              class="shot-img shot-img-recorder"
               alt="Crab 浏览器录制与脱敏快照截图"
             />
             <figcaption>
@@ -958,8 +980,9 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
                 :src="shotApproval"
                 :preview-src-list="allScreenshots"
                 :initial-index="7"
-                fit="cover"
-                class="shot-img"
+                fit="contain"
+                lazy
+                class="shot-img shot-img-approval"
                 alt="Reef 规则审批详情抽屉截图"
               />
               <figcaption>
@@ -973,6 +996,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
                 :preview-src-list="allScreenshots"
                 :initial-index="6"
                 fit="cover"
+                lazy
                 class="shot-img"
                 alt="Reef 概览页公共公告与概览截图"
               />
@@ -987,7 +1011,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
     </section>
 
     <!-- 场景 4：企业内网进阶场景速查 -->
-    <section v-show="activeTab === 'intranet'" class="guide-section" data-test="guide-panel-intranet">
+    <section v-if="visitedTabs.intranet" v-show="activeTab === 'intranet'" class="guide-section" data-test="guide-panel-intranet">
       <div class="tips-grid">
         <article class="hm-card tip-card">
           <div class="tip-icon"><el-icon :size="20"><Lock /></el-icon></div>
@@ -1111,7 +1135,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
 
 .two-keys-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   gap: 12px;
   margin-bottom: 14px;
 }
@@ -1299,7 +1323,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
   display: flex;
   flex-direction: column;
   gap: 12px;
-  scroll-margin-top: 18px;
+  scroll-margin-top: 72px;
 }
 
 .step-header {
@@ -1409,6 +1433,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
   flex-direction: column;
   gap: 8px;
   width: 100%;
+  min-width: 0;
 }
 
 .method-box {
@@ -1520,7 +1545,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
 
 .shot-grid.cols-2 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
   gap: 14px;
 }
 
@@ -1543,8 +1568,13 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
   cursor: zoom-in;
 }
 
-.shot-img-auto {
-  aspect-ratio: auto;
+.shot-img-recorder {
+  aspect-ratio: 1200 / 1411;
+  max-height: 760px;
+}
+
+.shot-img-approval {
+  aspect-ratio: 1200 / 856;
 }
 
 .shot-card figcaption {
@@ -1562,7 +1592,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
 .cmd-grid,
 .code-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   gap: 12px;
 }
 
@@ -1577,11 +1607,18 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
+  overflow-x: auto;
   padding: 9px 12px;
   border-radius: 8px;
   background: var(--hm-code-bg);
   color: var(--hm-code-text);
   font-size: 12.5px;
+}
+
+.cmd-box code {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .cmd-box :deep(.el-button) {
@@ -1629,7 +1666,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
 
 .tips-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
   gap: 16px;
 }
 
@@ -1665,5 +1702,21 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
 
 .bullet-list li + li {
   margin-top: 4px;
+}
+
+:global(html.dark) .roadmap-num {
+  color: #0b1620;
+}
+
+:global(html.dark) .scenario-btn.active .scenario-badge,
+:global(html.dark) .key-pill.reef,
+:global(html.dark) .step-index,
+:global(html.dark) .client-tab.active,
+:global(html.dark) .tip-icon {
+  color: var(--hm-brand-soft);
+}
+
+:global(html.dark) .svg-pill-text {
+  fill: var(--hm-brand-soft);
 }
 </style>

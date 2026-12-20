@@ -7,15 +7,15 @@ html:root {
   --el-color-primary-light-8: #b7ddd9;
   --el-color-primary-light-9: #e3f2f0;
   --el-color-primary-dark-2: #0c5e58;
-  --el-border-radius-base: 8px;
-  --el-font-family: 'Inter', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+  --el-border-radius-base: 9px;
+  --el-font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
 
-  --hm-bg: #f3f5f6;
+  --hm-bg: #f4f7f8;
   --hm-surface: #ffffff;
-  --hm-surface-2: #f7f9fa;
-  --hm-border: #e3e8eb;
-  --hm-text: #1a2529;
-  --hm-muted: #66757d;
+  --hm-surface-2: #f7fafb;
+  --hm-border: #e2e8ec;
+  --hm-text: #152226;
+  --hm-muted: #5f7078;
   --hm-sidebar: #0f2629;
   --hm-sidebar-text: #a9bec1;
   --hm-sidebar-hover: rgba(255, 255, 255, 0.06);
@@ -67,12 +67,12 @@ html:root {
   --el-color-danger-light-9: #f8e8e8;
   --el-color-danger-dark-2: #941616;
   --el-color-info: var(--hm-muted);
-  --el-color-info-light-3: #949ea4;
-  --el-color-info-light-5: #b3babe;
-  --el-color-info-light-7: #d1d6d8;
-  --el-color-info-light-8: #e0e3e5;
-  --el-color-info-light-9: #f0f1f2;
-  --el-color-info-dark-2: #525e64;
+  --el-color-info-light-3: #8f9ba1;
+  --el-color-info-light-5: #afb8bc;
+  --el-color-info-light-7: #cfd4d7;
+  --el-color-info-light-8: #dfe2e4;
+  --el-color-info-light-9: #eff1f2;
+  --el-color-info-dark-2: #4c5a60;
   --el-color-error: var(--el-color-danger);
   --el-color-error-light-3: var(--el-color-danger-light-3);
   --el-color-error-light-5: var(--el-color-danger-light-5);
@@ -82,17 +82,19 @@ html:root {
   --el-color-error-dark-2: var(--el-color-danger-dark-2);
   --el-bg-color-page: var(--hm-bg);
   --el-border-color-lighter: var(--hm-border);
-  --el-fill-color-light: #f4f7f8;
-  --hm-shadow: 0 1px 2px rgba(16, 39, 43, 0.05), 0 2px 8px -2px rgba(16, 39, 43, 0.06);
-  --hm-shadow-raised: 0 4px 16px rgba(16, 39, 43, 0.08), 0 1px 3px rgba(16, 39, 43, 0.05);
-  --hm-shadow-lg: 0 4px 10px -2px rgba(16, 39, 43, 0.08), 0 12px 28px -6px rgba(16, 39, 43, 0.12);
-  --hm-subtle: #f8fafb;
+  --el-fill-color-light: #f2f6f7;
+  --el-fill-color-lighter: #f7fafb;
+  --hm-shadow: 0 1px 2px rgba(15, 38, 41, 0.04), 0 3px 10px -3px rgba(15, 38, 41, 0.05);
+  --hm-shadow-raised: 0 6px 20px -4px rgba(15, 38, 41, 0.09), 0 1px 3px rgba(15, 38, 41, 0.05);
+  --hm-shadow-lg: 0 6px 14px -3px rgba(15, 38, 41, 0.08), 0 16px 34px -8px rgba(15, 38, 41, 0.12);
+  --hm-card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --hm-subtle: #f7fafb;
   --hm-teal-soft: #e3f2f0;
   --hm-ring: 0 0 0 3px rgba(15, 118, 110, 0.18);
   --hm-radius: 14px;
-  --hm-hover-border: #d5dde1;
-  --hm-row-hover: #f3f8f7;
-  --hm-bar-track: #edf1f3;
+  --hm-hover-border: #cbd7dc;
+  --hm-row-hover: #f2f8f7;
+  --hm-bar-track: #ebf0f2;
   --hm-scrollbar: #c7d0d4;
   --hm-tip-bg: #10272b;
   --hm-tip-text: #d9e6e8;
@@ -233,13 +235,15 @@ html.dark {
   --el-color-error-dark-2: var(--el-color-danger-dark-2);
   --el-bg-color: var(--hm-surface);
   --el-bg-color-page: var(--hm-bg);
-  --el-bg-color-overlay: #1c2428;
+  --el-bg-color-overlay: #1a2327;
   --el-fill-color-blank: var(--hm-surface);
   --el-border-color-lighter: var(--hm-border);
-  --el-fill-color-light: #1d2529;
-  --hm-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --hm-shadow-raised: 0 6px 20px rgba(0, 0, 0, 0.4);
-  --hm-shadow-lg: 0 8px 24px -6px rgba(0, 0, 0, 0.55);
+  --el-fill-color-light: #1c2529;
+  --el-fill-color-lighter: #182024;
+  --hm-shadow: 0 1px 2px rgba(0, 0, 0, 0.34), 0 4px 12px -4px rgba(0, 0, 0, 0.28);
+  --hm-shadow-raised: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --hm-shadow-lg: 0 10px 28px -6px rgba(0, 0, 0, 0.6);
+  --hm-card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.045);
   --hm-subtle: #182024;
   --hm-mark-tile: #0a1719;
   --hm-kind-http: #e6b98a;
@@ -292,6 +296,7 @@ body {
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 a {
@@ -358,21 +363,21 @@ pre,
   background: var(--hm-surface);
   border: 1px solid var(--hm-border);
   border-radius: var(--hm-radius);
-  box-shadow: var(--hm-shadow);
+  box-shadow: var(--hm-card-highlight), var(--hm-shadow);
   padding: 20px;
 }
 
 a.hm-card,
 .hm-card.clickable {
-  transition: box-shadow 0.18s, transform 0.18s, border-color 0.18s;
+  transition: box-shadow 0.2s var(--hm-ease), transform 0.2s var(--hm-ease), border-color 0.2s var(--hm-ease);
   cursor: pointer;
 }
 
 a.hm-card:hover,
 .hm-card.clickable:hover {
-  box-shadow: var(--hm-shadow-lg);
+  box-shadow: var(--hm-card-highlight), var(--hm-shadow-lg);
   border-color: var(--hm-hover-border);
-  transform: translateY(-1px);
+  transform: translateY(-2px);
 }
 
 .hm-card + .hm-card {
@@ -401,7 +406,13 @@ a.hm-card:hover,
 }
 
 .hm-grid.cols-4 {
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+@media (max-width: 1120px) {
+  .hm-grid.cols-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .hm-grid.cols-2 {
@@ -426,7 +437,7 @@ a.hm-card:hover,
 
 .hm-kv {
   display: grid;
-  grid-template-columns: 140px 1fr;
+  grid-template-columns: 140px minmax(0, 1fr);
   row-gap: 10px;
   column-gap: 16px;
   margin: 0;
@@ -438,7 +449,9 @@ a.hm-card:hover,
 
 .hm-kv dd {
   margin: 0;
-  word-break: break-all;
+  min-width: 0;
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .hm-pre {
@@ -465,6 +478,7 @@ html .el-table {
   --el-table-bg-color: var(--hm-surface);
   --el-table-tr-bg-color: var(--hm-surface);
   --el-table-expanded-cell-bg-color: var(--hm-surface);
+  border-radius: 10px;
 }
 
 html .el-table .cell {
@@ -473,8 +487,19 @@ html .el-table .cell {
 
 html .el-table th.el-table__cell {
   color: var(--hm-muted);
-  font-weight: 500;
-  font-size: 12.5px;
+  font-weight: 600;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  padding: 10px 0;
+}
+
+html .el-table td.el-table__cell {
+  padding: 11px 0;
+}
+
+html .el-table .el-table__inner-wrapper::before {
+  background-color: var(--hm-border);
+  opacity: 0.65;
 }
 
 html .el-table .el-table__row.clickable {
@@ -495,6 +520,109 @@ html .el-tabs__item {
   font-weight: 500;
 }
 
+html .el-button {
+  transition: background-color 0.16s var(--hm-ease), border-color 0.16s var(--hm-ease), color 0.16s var(--hm-ease), box-shadow 0.16s var(--hm-ease), transform 0.12s var(--hm-ease);
+}
+
+html .el-button:not(.is-disabled):not(.is-link):not(.is-text):active {
+  transform: scale(0.985);
+}
+
+html .el-button--primary:not(.is-plain):not(.is-text):not(.is-link) {
+  box-shadow: 0 1px 2px rgba(15, 118, 110, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+html .el-input__wrapper,
+html .el-select__wrapper {
+  border-radius: 9px;
+  transition: box-shadow 0.16s var(--hm-ease), background-color 0.16s var(--hm-ease);
+}
+
+html .el-input__wrapper.is-focus,
+html .el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 1px var(--el-color-primary) inset, var(--hm-ring);
+}
+
+html .el-textarea__inner {
+  border-radius: 9px;
+}
+
+html .el-textarea__inner:focus {
+  box-shadow: 0 0 0 1px var(--el-color-primary) inset, var(--hm-ring);
+}
+
+/* 现代分段式单选按钮组（Segmented Control 质感），保留原生 .el-radio-button 结构。 */
+html .el-radio-group:has(> .el-radio-button) {
+  background: var(--hm-subtle);
+  border: 1px solid var(--hm-border);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 2px;
+  display: inline-flex;
+  flex-wrap: nowrap;
+}
+
+html .el-radio-group > .el-radio-button .el-radio-button__inner {
+  border: none !important;
+  border-radius: 7px !important;
+  background: transparent;
+  box-shadow: none !important;
+  font-weight: 500;
+  color: var(--hm-muted);
+  transition: background-color 0.16s var(--hm-ease), color 0.16s var(--hm-ease), box-shadow 0.16s var(--hm-ease);
+}
+
+html .el-radio-group > .el-radio-button .el-radio-button__inner:hover {
+  color: var(--hm-text);
+}
+
+html .el-radio-group > .el-radio-button.is-active .el-radio-button__inner {
+  background: var(--el-color-primary);
+  color: var(--el-radio-button-checked-text-color, #ffffff);
+  box-shadow: 0 1px 3px rgba(15, 38, 41, 0.16) !important;
+}
+
+html .el-tabs__nav-wrap::after {
+  height: 1px;
+  background-color: var(--hm-border);
+}
+
+html .el-tabs__active-bar {
+  height: 2.5px;
+  border-radius: 999px;
+}
+
+html .el-tabs__item {
+  color: var(--hm-muted);
+  transition: color 0.15s var(--hm-ease);
+}
+
+html .el-tabs__item:hover,
+html .el-tabs__item.is-active {
+  color: var(--el-color-primary);
+}
+
+html .el-alert {
+  border-radius: 12px;
+  border: 1px solid var(--hm-border);
+}
+
+html .el-alert--info.is-light {
+  border-color: var(--el-color-info-light-7);
+}
+
+html .el-alert--success.is-light {
+  border-color: var(--el-color-success-light-7);
+}
+
+html .el-alert--warning.is-light {
+  border-color: var(--el-color-warning-light-7);
+}
+
+html .el-alert--error.is-light {
+  border-color: var(--el-color-danger-light-7);
+}
+
 html .el-empty__description p {
   color: var(--hm-muted);
 }
@@ -509,7 +637,8 @@ html.dark .el-tag--plain {
 }
 
 html .el-tag {
-  --el-tag-border-radius: 6px;
+  --el-tag-border-radius: 7px;
+  font-weight: 500;
 }
 
 html .el-button--danger:not(.is-plain):not(.is-text):not(.is-link) {
@@ -527,10 +656,45 @@ html .el-dialog {
   --el-dialog-border-radius: 16px;
   max-width: calc(100vw - 32px);
   box-shadow: 0 24px 60px -12px rgba(16, 39, 43, 0.28);
+  border: 1px solid var(--hm-border);
+}
+
+html.dark .el-dialog {
+  box-shadow: 0 28px 64px -12px rgba(0, 0, 0, 0.72);
+}
+
+html .el-dialog__header {
+  padding-bottom: 12px;
+}
+
+html .el-dialog__title {
+  font-weight: 650;
+  letter-spacing: -0.01em;
 }
 
 html .el-drawer {
   --el-dialog-border-radius: 16px;
+}
+
+html.dark .el-drawer {
+  border-left: 1px solid var(--hm-border);
+}
+
+html .el-drawer__header {
+  margin-bottom: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--hm-border);
+  font-weight: 650;
+  color: var(--hm-text);
+}
+
+html .el-dropdown-menu {
+  border-radius: 12px;
+  padding: 6px;
+}
+
+html .el-dropdown-menu__item {
+  border-radius: 8px;
 }
 
 /* 数字列和指标用等宽数字，刷新时不跳动。 */
@@ -594,6 +758,26 @@ html.dark .el-button--primary:not(.is-plain):not(.is-text):not(.is-link) {
 /* 暗色主色标签、单选按钮选中态和分页选中态：同样用深色字保证 #14a394 底上的对比度。 */
 html.dark .el-tag--dark.el-tag--primary {
   --el-tag-text-color: #0b1620;
+}
+
+/* 暗色实心 warning/success 按钮与 dark 语义标签：亮琥珀/亮绿/浅红底配白字不足 4.5:1，切深字或深红底保证可读性。 */
+html.dark .el-button--warning:not(.is-plain):not(.is-text):not(.is-link),
+html.dark .el-button--success:not(.is-plain):not(.is-text):not(.is-link) {
+  --el-button-text-color: #0b1620;
+  --el-button-hover-text-color: #0b1620;
+  --el-button-active-text-color: #0b1620;
+  --el-button-disabled-text-color: rgba(11, 22, 32, 0.6);
+}
+
+html.dark .el-tag--dark.el-tag--warning,
+html.dark .el-tag--dark.el-tag--success {
+  --el-tag-text-color: #0b1620;
+}
+
+html.dark .el-tag--dark.el-tag--danger {
+  --el-tag-bg-color: var(--hm-danger-solid);
+  --el-tag-border-color: var(--hm-danger-solid);
+  --el-tag-text-color: #ffffff;
 }
 
 html.dark .el-radio-button {

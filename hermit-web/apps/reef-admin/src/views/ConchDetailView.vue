@@ -2,7 +2,7 @@
 import { isAdmin } from '../auth'
 import { CircleClose, Delete, EditPen, Picture, Refresh, User, VideoPlay } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '@shared/components/PageHeader.vue'
 import ConchAvatar from '@shared/components/ConchAvatar.vue'
@@ -14,11 +14,12 @@ import { api, type AdminUser, type ConchDetail, type ConchVersion } from '../api
 import FieldTable from '../components/FieldTable.vue'
 import CapabilityList from '../components/CapabilityList.vue'
 import VersionPanel from '../components/VersionPanel.vue'
-import ConchStats from '../components/ConchStats.vue'
 import DriverBadge from '../components/DriverBadge.vue'
-import IssueReportsPanel from '../components/IssueReportsPanel.vue'
 import McpToolTable from '../components/McpToolTable.vue'
 import { authOriginLabel, conchHealth, isMcp, mcpAuthLabels, pullCountHint, pullInstanceCountHint, transportLabels } from '../labels'
+
+const ConchStats = defineAsyncComponent(() => import('../components/ConchStats.vue'))
+const IssueReportsPanel = defineAsyncComponent(() => import('../components/IssueReportsPanel.vue'))
 
 const props = defineProps<{ conch: string }>()
 const route = useRoute()
@@ -103,26 +104,14 @@ watch(tab, (value) => {
   }
 })
 
-async function loadReadme(seq: number) {
-  readmeState.loading = true
-  try {
-    const res = await api.conchReadme(props.conch)
-    if (seq !== loadSeq) return
-    readmeState.sha256 = res.sha256
-    readmeState.markdown = res.markdown ?? ''
-    readmeState.updatedBy = res.updatedBy
-    readmeState.updatedAt = res.updatedAt
-  } catch {
-    if (seq !== loadSeq) return
-    readmeState.sha256 = null
-    readmeState.markdown = ''
-    readmeState.updatedBy = null
-    readmeState.updatedAt = null
-  } finally {
-    if (seq === loadSeq) {
-      readmeState.loading = false
-    }
-  }
+function resetReadmeState() {
+  readmeState.loading = false
+  readmeState.editing = false
+  readmeState.sha256 = null
+  readmeState.markdown = ''
+  readmeState.draft = ''
+  readmeState.updatedBy = null
+  readmeState.updatedAt = null
 }
 
 function startEditReadme() {
@@ -208,16 +197,18 @@ async function load() {
   missing.value = false
   loadFailed.value = false
   readmeState.editing = false
+
   try {
-    const list = await api.versions(props.conch)
+    const versionList = await api.versions(props.conch)
     if (seq !== loadSeq) return
-    versions.value = list
+    versions.value = versionList
   } catch (error) {
     if (seq !== loadSeq) return
     if (error instanceof ApiError && error.status === 404) {
       missing.value = true
       versions.value = []
       detail.value = null
+      resetReadmeState()
     } else {
       loadFailed.value = true
       notifyError(error)
@@ -225,15 +216,33 @@ async function load() {
     loading.value = false
     return
   }
-  try {
-    const d = await api.conch(props.conch)
-    if (seq !== loadSeq) return
-    detail.value = d
-    void loadReadme(seq)
-  } catch (error) {
-    if (seq !== loadSeq) return
+
+  const hasReadmeApi = typeof api.conchReadme === 'function'
+  readmeState.loading = hasReadmeApi
+  const [detailRes, readmeRes] = await Promise.allSettled([
+    api.conch(props.conch),
+    hasReadmeApi ? api.conchReadme(props.conch) : Promise.resolve(null),
+  ])
+  if (seq !== loadSeq) return
+
+  if (detailRes.status === 'fulfilled') {
+    detail.value = detailRes.value
+    if (readmeRes.status === 'fulfilled' && readmeRes.value) {
+      readmeState.sha256 = readmeRes.value.sha256
+      readmeState.markdown = readmeRes.value.markdown ?? ''
+      readmeState.updatedBy = readmeRes.value.updatedBy
+      readmeState.updatedAt = readmeRes.value.updatedAt
+    } else {
+      readmeState.sha256 = null
+      readmeState.markdown = ''
+      readmeState.updatedBy = null
+      readmeState.updatedAt = null
+    }
+  } else {
+    const error = detailRes.reason
     if (error instanceof ApiError && error.status === 404) {
       detail.value = null
+      resetReadmeState()
       if (tab.value !== 'stats') {
         tab.value = 'versions'
       }
@@ -241,10 +250,20 @@ async function load() {
       loadFailed.value = true
       notifyError(error)
     }
-  } finally {
-    if (seq === loadSeq) {
-      loading.value = false
-    }
+  }
+  readmeState.loading = false
+  loading.value = false
+}
+
+/** 故障反馈处理后静默同步概况中的未处理计数，不触发整页重拉和闪烁。 */
+async function refreshDetailQuiet() {
+  const seq = loadSeq
+  try {
+    const d = await api.conch(props.conch)
+    if (seq !== loadSeq) return
+    detail.value = d
+  } catch {
+    // 静默同步失败不打扰用户
   }
 }
 
@@ -342,6 +361,9 @@ watch(
     if (prev !== undefined && next !== prev) {
       detail.value = null
       versions.value = []
+      resetReadmeState()
+      ownerTransfer.open = false
+      availability.open = false
     }
     void load()
   },
@@ -699,7 +721,7 @@ watch(
 
         <el-tab-pane :label="mcp ? `工具（${toolCount}）` : `能力（${capabilityCount}）`" name="capabilities" :disabled="!detail">
           <div v-if="detail && mcp" class="hm-card">
-            <McpToolTable :tools="detail.tools ?? []" :groups="detail.groups" />
+            <McpToolTable :tools="detail.tools ?? []" :groups="detail.groups" :actions="detail.actions" />
           </div>
           <CapabilityList v-else-if="detail" :actions="detail.actions" :groups="detail.groups" />
         </el-tab-pane>
@@ -719,7 +741,7 @@ watch(
           :disabled="!detail || neverPublished"
           lazy
         >
-          <IssueReportsPanel v-if="detail && !neverPublished" :conch="conch" :driver="detail.driver" :current-version="detail.version" @changed="load" />
+          <IssueReportsPanel v-if="detail && !neverPublished" :conch="conch" :driver="detail.driver" :current-version="detail.version" @changed="refreshDetailQuiet" />
         </el-tab-pane>
       </el-tabs>
     </template>
@@ -863,7 +885,7 @@ watch(
 }
 
 .tag {
-  margin-right: 4px;
+  margin: 2px 4px 2px 0;
 }
 
 .jump {
@@ -879,8 +901,8 @@ watch(
 
 .counts {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
-  gap: 14px 16px;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 10px;
   margin-top: 20px;
   padding-top: 16px;
   border-top: 1px solid var(--hm-border);
@@ -890,35 +912,42 @@ watch(
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--hm-subtle);
+  border: 1px solid var(--hm-border);
 }
 
 .metric strong {
-  font-size: 22px;
+  font-size: 21px;
   line-height: 1.25;
+  font-variant-numeric: tabular-nums;
 }
 
 .metric-btn {
-  padding: 6px 8px;
-  margin: -6px -8px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: transparent;
+  margin: 0;
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.15s, border-color 0.15s;
+  transition: background-color 0.16s var(--hm-ease), border-color 0.16s var(--hm-ease), transform 0.16s var(--hm-ease);
 }
 
 .metric-btn:hover:not(:disabled) {
-  background: var(--hm-subtle);
-  border-color: var(--hm-border);
+  background: var(--hm-row-hover);
+  border-color: var(--el-color-primary-light-5);
+  transform: translateY(-1px);
 }
 
 .metric-btn:disabled {
   cursor: default;
   opacity: 0.65;
+}
+
+.metric-warn {
+  border-color: var(--el-color-warning-light-7);
+  background: var(--el-color-warning-light-9);
 }
 
 .metric-warn strong {

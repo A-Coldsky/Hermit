@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { percent } from '../format'
 
 export interface BarPoint {
   label: string
@@ -11,7 +12,7 @@ const props = defineProps<{ points: BarPoint[]; height?: number; loading?: boole
 
 const hovered = ref<number | null>(null)
 const chartHeight = computed(() => props.height ?? 200)
-const plotHeight = computed(() => chartHeight.value - 44)
+const plotHeight = computed(() => Math.max(80, chartHeight.value - 48))
 
 function niceMax(value: number): number {
   const step = 10 ** Math.floor(Math.log10(value))
@@ -29,18 +30,34 @@ const grid = computed(() =>
   [1, 0.75, 0.5, 0.25].filter((f) => Number.isInteger(max.value * f)).map((f) => ({ f, value: max.value * f })),
 )
 
+/** Y 轴标签按最大刻度位数自适应留白，避免 10000+ 数值向左溢出。 */
+const yAxisWidth = computed(() => {
+  const digits = String(max.value).length
+  return Math.max(36, digits * 7 + 14)
+})
+
 const ticks = computed(() => {
   const n = props.points.length
   if (!n) {
     return new Set<number>()
   }
-  const every = Math.max(1, Math.ceil(n / 8))
-  const picks = new Set<number>()
+  const maxLabelLen = Math.max(...props.points.map((p) => p.label.length), 1)
+  const target = maxLabelLen > 8 ? 5 : 7
+  const every = Math.max(1, Math.ceil(n / target))
+  const picked: number[] = []
   for (let i = 0; i < n; i += every) {
-    picks.add(i)
+    picked.push(i)
   }
-  picks.add(n - 1)
-  return picks
+  const last = n - 1
+  if (picked[picked.length - 1] !== last) {
+    // 末位与倒数第二个刻度距离过近时替换倒数第二个，避免相邻长标签重叠
+    if (picked.length > 1 && last - picked[picked.length - 1] < Math.ceil(every * 0.65)) {
+      picked[picked.length - 1] = last
+    } else {
+      picked.push(last)
+    }
+  }
+  return new Set(picked)
 })
 
 const totals = computed(() =>
@@ -50,20 +67,31 @@ const totals = computed(() =>
   }),
 )
 
+const hoveredPoint = computed(() => (hovered.value !== null ? props.points[hovered.value] ?? null : null))
+const hoveredTotal = computed(() => (hoveredPoint.value ? hoveredPoint.value.success + hoveredPoint.value.failure : 0))
+
 function pct(value: number): string {
   return `${(value / max.value) * 100}%`
 }
 
-const tipLeft = computed(() => {
+const tipStyle = computed(() => {
   if (hovered.value === null || !props.points.length) {
-    return '0%'
+    return { left: '0%' }
   }
-  return `${((hovered.value + 0.5) / props.points.length) * 100}%`
+  const ratio = (hovered.value + 0.5) / props.points.length
+  // 首尾柱子防溢出：贴近左/右边缘时收拢定位偏移，避免提示框被容器裁切
+  if (ratio <= 0.16) {
+    return { left: `${Math.max(ratio * 100, 2)}%`, transform: 'translate(0, -100%)' }
+  }
+  if (ratio >= 0.84) {
+    return { left: `${Math.min(ratio * 100, 98)}%`, transform: 'translate(-100%, -100%)' }
+  }
+  return { left: `${ratio * 100}%`, transform: 'translate(-50%, -100%)' }
 })
 </script>
 
 <template>
-  <div class="chart" :style="{ height: `${chartHeight}px` }">
+  <div class="chart" :style="{ height: `${chartHeight}px`, '--y-axis': `${yAxisWidth}px` }">
     <div v-if="!points.length" class="empty hm-muted">{{ loading ? '' : '所选范围内没有调用数据' }}</div>
     <template v-else>
       <div class="legend">
@@ -80,7 +108,7 @@ const tipLeft = computed(() => {
         <div class="bars" @mouseleave="hovered = null">
           <div
             v-for="(point, index) in points"
-            :key="point.label"
+            :key="`${index}-${point.label}`"
             class="col"
             :class="{ dim: hovered !== null && hovered !== index, on: hovered === index }"
             @mouseenter="hovered = index"
@@ -92,14 +120,17 @@ const tipLeft = computed(() => {
             </div>
           </div>
         </div>
-        <div v-if="hovered !== null && points[hovered]" class="tip" :style="{ left: tipLeft }">
-          <strong>{{ points[hovered].label }}</strong>
-          <span><i class="sw ok" />成功 <b class="num">{{ points[hovered].success }}</b></span>
-          <span><i class="sw bad" />失败 <b class="num">{{ points[hovered].failure }}</b></span>
+        <div v-if="hoveredPoint" class="tip" :style="tipStyle">
+          <strong>{{ hoveredPoint.label }}</strong>
+          <span><i class="sw ok" />成功 <b class="num">{{ hoveredPoint.success }}</b></span>
+          <span><i class="sw bad" />失败 <b class="num">{{ hoveredPoint.failure }}</b></span>
+          <span v-if="hoveredTotal > 0" class="tip-foot">
+            合计 <b class="num">{{ hoveredTotal }}</b> · 失败率 <b class="num">{{ percent(hoveredPoint.failure / hoveredTotal) }}</b>
+          </span>
         </div>
       </div>
       <div class="axis hm-muted">
-        <span v-for="(point, index) in points" :key="point.label" class="tick">
+        <span v-for="(point, index) in points" :key="`${index}-${point.label}`" class="tick">
           {{ ticks.has(index) ? point.label : '' }}
         </span>
       </div>
@@ -149,7 +180,7 @@ const tipLeft = computed(() => {
 
 .plot {
   position: relative;
-  margin-left: 34px;
+  margin-left: var(--y-axis, 36px);
 }
 
 .grid {
@@ -172,12 +203,13 @@ const tipLeft = computed(() => {
 
 .y {
   position: absolute;
-  left: -34px;
-  width: 28px;
+  left: calc(var(--y-axis, 36px) * -1);
+  width: calc(var(--y-axis, 36px) - 6px);
   top: -8px;
   text-align: right;
   font-size: 11px;
   color: var(--hm-muted);
+  white-space: nowrap;
 }
 
 .bars {
@@ -194,16 +226,16 @@ const tipLeft = computed(() => {
   align-items: flex-end;
   justify-content: center;
   min-width: 0;
-  transition: opacity 0.12s;
+  transition: opacity 0.14s var(--hm-ease), background-color 0.14s var(--hm-ease);
 }
 
 .col.on {
-  background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--el-color-primary) 7%, transparent));
+  background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--el-color-primary) 9%, transparent));
   border-radius: 6px 6px 0 0;
 }
 
 .col.dim {
-  opacity: 0.45;
+  opacity: 0.42;
 }
 
 .stack {
@@ -214,6 +246,11 @@ const tipLeft = computed(() => {
   border-radius: 5px 5px 2px 2px;
   overflow: hidden;
   min-height: 3px;
+  transition: height 0.24s var(--hm-ease), filter 0.14s var(--hm-ease);
+}
+
+.col.on .stack {
+  filter: brightness(1.06);
 }
 
 .seg {
@@ -239,20 +276,19 @@ const tipLeft = computed(() => {
 .tip {
   position: absolute;
   top: -6px;
-  transform: translate(-50%, -100%);
   display: flex;
   flex-direction: column;
   gap: 3px;
   background: var(--hm-tip-bg);
   color: var(--hm-tip-text);
   border: 1px solid var(--hm-tip-border);
-  border-radius: 8px;
-  padding: 8px 10px;
+  border-radius: 9px;
+  padding: 8px 11px;
   font-size: 12px;
   white-space: nowrap;
   box-shadow: var(--hm-shadow-lg);
   pointer-events: none;
-  z-index: 2;
+  z-index: 4;
 }
 
 .tip strong {
@@ -264,12 +300,20 @@ const tipLeft = computed(() => {
   color: var(--hm-tip-strong);
 }
 
+.tip-foot {
+  margin-top: 2px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 11px;
+  opacity: 0.9;
+}
+
 .axis {
   display: flex;
-  margin-left: 34px;
+  margin-left: var(--y-axis, 36px);
   margin-top: 8px;
   font-size: 11.5px;
-  height: 14px;
+  height: 16px;
 }
 
 .tick {
@@ -285,5 +329,6 @@ const tipLeft = computed(() => {
   display: flex;
   align-items: center;
   justify-content: center;
+  font-size: 13px;
 }
 </style>

@@ -60,7 +60,7 @@ public final class ConchParser {
     private static final Set<String> ACTION_KEYS = Set.of(
             "title", "description", "method", "input", "output", "steps", "idempotent",
             "examples", "notes", "related", "mcp", "tool", "input_schema", "output_schema",
-            "upstream_annotations", "schema_sha256", "confirm", "group");
+            "upstream_annotations", "schema_sha256", "confirm", "group", "manual");
     private static final Set<String> GROUP_KEYS = Set.of("title", "description", "children");
     private static final Set<String> PARAM_KEYS = Set.of(
             "type", "description", "default", "enum", "minimum", "maximum", "items", "required");
@@ -458,7 +458,9 @@ public final class ConchParser {
                 mcp(obj.get("mcp"), child(path, "mcp")),
                 mcpTool(obj, path),
                 text(obj.get("group"), child(path, "group")),
-                obj.has("group"));
+                obj.has("group"),
+                text(obj.get("manual"), child(path, "manual")),
+                obj.has("manual"));
     }
 
     private static HttpMethod method(JsonNode node, String path) {

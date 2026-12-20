@@ -189,8 +189,13 @@ export interface CapabilityState {
   action: string
   title: string
   description: string
+  /** 面向人类在页面查看的轻量 Markdown 使用说明（仅人工阅读，不注入 MCP）；存量未填写为 null。 */
+  manual?: string | null
   method: string
   readOnly: boolean
+  /** 能力风险类别：read / write / sensitive。 */
+  kind?: 'read' | 'write' | 'sensitive'
+  destructive?: boolean
   disabled: boolean
   /** 所属分组路径（如 approval 或 approval/leave）；未分组为 null。 */
   group?: string | null

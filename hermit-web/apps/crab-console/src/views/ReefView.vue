@@ -641,14 +641,16 @@ watch(reefConnectedSeq, (seq) => {
 
 .profile-name {
   font-size: 14px;
+  overflow-wrap: anywhere;
 }
 
 .profile-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 6px 12px;
   margin-top: 4px;
   font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .profile-actions {

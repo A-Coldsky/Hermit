@@ -2152,6 +2152,11 @@ final class AuthoringCalls {
                     sections.add(AuthoringGuide.STARTER_SECTION);
                     sections.add("fields");
                 }
+                case ValidationCodes.ACTION_MANUAL, ValidationCodes.MISSING_MANUAL -> {
+                    hints.add("actions.<name>.manual 是仅在管理页面展示给人类看的轻量 Markdown 说明（绝不注入 MCP）：需为非空字符串、不超过 4000 字符且不超过 8 KiB、不能含非法控制字符；写清该能力做什么、适用场景、会不会改数据及需要准备的信息，暂不填写请省略该字段。");
+                    sections.add("能力与入参字段");
+                    sections.add(AuthoringGuide.STARTER_SECTION);
+                }
                 case ValidationCodes.MISSING_CREDENTIALS -> {
                     hints.add("顶层必须显式声明 credentials 字段；无需登录或凭证时请写 credentials: {}。");
                     sections.add(AuthoringGuide.STARTER_SECTION);

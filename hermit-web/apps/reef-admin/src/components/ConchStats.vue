@@ -5,7 +5,7 @@ import BarChart from '@shared/components/BarChart.vue'
 import StatCard from '@shared/components/StatCard.vue'
 import { millis, notifyError, percent } from '@shared/format'
 import { api, type FailureGroup, type ConchVersion, type TideSummary, type VersionStats } from '../api'
-import { rangePresets, rangeQuery } from '../range'
+import { presetOf, rangePresets, rangeQuery } from '../range'
 import { toBars, totals, totalsByAction } from '../tide'
 import FailureGroups from './FailureGroups.vue'
 
@@ -13,34 +13,78 @@ const props = defineProps<{ conch: string; versions: ConchVersion[] }>()
 
 const range = ref('7d')
 const loading = ref(true)
+const failuresLoading = ref(false)
 const loadFailed = ref(false)
 const summary = ref<TideSummary | null>(null)
 const groups = ref<FailureGroup[]>([])
 const compare = ref<VersionStats[]>([])
 const failureVersion = ref('')
 let loadSeq = 0
+let failuresSeq = 0
 
 const published = computed(() => props.versions.filter((v) => v.status === 'PUBLISHED').slice(0, 5))
-const bucket = computed(() => rangeQuery(range.value).bucket)
+const versionKey = computed(() => published.value.map((v) => v.version).join(','))
+const bucket = computed(() => presetOf(range.value).bucket)
 const bars = computed(() => toBars(summary.value?.series ?? [], bucket.value, summary.value?.from, summary.value?.to))
 const sum = computed(() => totals(summary.value?.series ?? []))
 const actions = computed(() => totalsByAction(summary.value?.series ?? []))
 
-async function load() {
+async function loadCompare() {
+  const list = versionKey.value
+  if (!list) {
+    compare.value = []
+    return
+  }
+  const c = await api.tideCompare(props.conch, list)
+  compare.value = c.versions
+}
+
+async function loadFailuresOnly() {
+  const seq = ++failuresSeq
+  failuresLoading.value = true
+  try {
+    const query = rangeQuery(range.value)
+    const f = await api.tideFailures({
+      conch: props.conch,
+      from: query.from,
+      version: failureVersion.value || undefined,
+    })
+    if (seq !== failuresSeq) return
+    groups.value = f.groups
+  } catch (error) {
+    if (seq !== failuresSeq) return
+    notifyError(error)
+  } finally {
+    if (seq === failuresSeq) {
+      failuresLoading.value = false
+    }
+  }
+}
+
+async function load(includeCompare = true) {
   const seq = ++loadSeq
+  const fSeq = ++failuresSeq
   loading.value = true
   try {
     const query = rangeQuery(range.value)
-    const versionList = published.value.map((v) => v.version).join(',')
+    const list = versionKey.value
     const [s, f, c] = await Promise.all([
       api.tideSummary({ conch: props.conch, ...query }),
       api.tideFailures({ conch: props.conch, from: query.from, version: failureVersion.value || undefined }),
-      versionList ? api.tideCompare(props.conch, versionList) : Promise.resolve({ conch: props.conch, versions: [] }),
+      includeCompare
+        ? list
+          ? api.tideCompare(props.conch, list)
+          : Promise.resolve({ conch: props.conch, versions: [] })
+        : Promise.resolve(null),
     ])
     if (seq !== loadSeq) return
     summary.value = s
-    groups.value = f.groups
-    compare.value = c.versions
+    if (fSeq === failuresSeq) {
+      groups.value = f.groups
+    }
+    if (c !== null) {
+      compare.value = c.versions
+    }
     loadFailed.value = false
   } catch (error) {
     if (seq !== loadSeq) return
@@ -53,9 +97,12 @@ async function load() {
   }
 }
 
-watch([range, failureVersion], load)
-watch(() => props.versions, load)
-onMounted(load)
+watch(range, () => load(false))
+watch(failureVersion, loadFailuresOnly)
+watch(versionKey, () => {
+  void loadCompare().catch((error) => notifyError(error))
+})
+onMounted(() => load(true))
 </script>
 
 <template>
@@ -74,7 +121,7 @@ onMounted(load)
       :title="summary ? '运行统计刷新失败，下面是上一次读到的内容' : '运行统计读取失败'"
       data-test="stats-load-failed"
     >
-      <el-button size="small" :loading="loading" @click="load">重试</el-button>
+      <el-button size="small" :loading="loading" @click="load(true)">重试</el-button>
     </el-alert>
 
     <div class="hm-grid cols-4">
@@ -94,7 +141,7 @@ onMounted(load)
           <span>版本对比</span>
           <span class="hm-muted small">全部历史累计，最近 5 个已发布版本</span>
         </div>
-        <el-table :data="compare">
+        <el-table :data="compare" row-key="version">
           <template #empty>{{ loading || loadFailed ? '' : '还没有已发布版本' }}</template>
           <el-table-column label="版本" min-width="100">
             <template #default="{ row }"><span class="mono">v{{ row.version }}</span></template>
@@ -114,7 +161,7 @@ onMounted(load)
       <div class="hm-card-title">
         <span>按能力</span>
       </div>
-      <el-table :data="actions">
+      <el-table :data="actions" row-key="action">
         <template #empty>{{ loading || loadFailed ? '' : '所选范围内没有调用' }}</template>
         <el-table-column label="能力" min-width="160">
           <template #default="{ row }"><span class="mono">{{ row.action }}</span></template>
@@ -140,7 +187,7 @@ onMounted(load)
           <el-option v-for="v in versions" :key="v.version" :label="`v${v.version}`" :value="v.version" />
         </el-select>
       </div>
-      <FailureGroups :groups="groups" :loading="loading || loadFailed" />
+      <FailureGroups :groups="groups" :loading="loading || failuresLoading || loadFailed" />
     </div>
   </div>
 </template>

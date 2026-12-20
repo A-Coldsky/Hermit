@@ -16,15 +16,23 @@ export function isSafeHttpLink(url: string | null | undefined): boolean {
   }
 }
 
+let leaseInflight: Promise<ClientLeaseStatus | null> | null = null
+
 export async function refreshLease(): Promise<ClientLeaseStatus | null> {
   if (typeof api.lease !== 'function') return null
-  try {
-    const status = await api.lease()
-    clientLeaseState.value = status
-    return status
-  } catch {
-    return null
-  }
+  if (leaseInflight) return leaseInflight
+  leaseInflight = (async () => {
+    try {
+      const status = await api.lease()
+      clientLeaseState.value = status
+      return status
+    } catch {
+      return null
+    } finally {
+      leaseInflight = null
+    }
+  })()
+  return leaseInflight
 }
 
 export async function recheckLease(): Promise<ClientLeaseStatus | null> {

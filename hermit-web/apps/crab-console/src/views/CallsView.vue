@@ -6,6 +6,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '@shared/components/PageHeader.vue'
 import { copyText, errorCodeLabels, errorText, formatTime, millis, notifyError } from '@shared/format'
+import { useNarrow } from '@shared/narrow'
 import { api, type CallDetail, type CallSummary, type ConchSummary, type IssueReportPreview } from '../api'
 import DevTracePanel from '../components/DevTracePanel.vue'
 import TrustJump from '../components/TrustJump.vue'
@@ -14,6 +15,7 @@ import { firstTlsTransport } from '../tls'
 
 const route = useRoute()
 const router = useRouter()
+const narrow = useNarrow()
 
 const loading = ref(true)
 const loadFailed = ref(false)
@@ -162,6 +164,7 @@ async function copyLocalDiagnostic(includeNote = false) {
 }
 
 const previewJson = computed(() => {
+  if (!reportDialog.open) return ''
   const payload = issuePreview.data?.payload
   if (!payload) return ''
   const body: Record<string, unknown> = { ...payload }
@@ -218,6 +221,7 @@ async function openTrace(traceId: string) {
     const result = await api.call(traceId)
     if (seq !== traceSeq) return
     drawer.call = result
+    drawer.loading = false
     if (!result.success && result.source === 'REEF' && typeof api.callIssuePreview === 'function') {
       issuePreview.loading = true
       try {
@@ -391,7 +395,7 @@ onMounted(async () => {
         <div><span class="hm-muted">P95</span><b class="num">{{ millis(summary.p95) }}</b></div>
       </div>
 
-      <el-table v-loading="loading" :data="paged" row-class-name="clickable" @row-click="onRow">
+      <el-table v-loading="loading" :data="paged" row-key="traceId" row-class-name="clickable" @row-click="onRow">
         <template #empty>
           <span v-if="loading" />
           <span v-else-if="loadFailed">没有读到调用记录</span>
@@ -449,15 +453,15 @@ onMounted(async () => {
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="错误" min-width="200" show-overflow-tooltip>
+        <el-table-column label="错误" min-width="200">
           <template #default="{ row }">
-            <template v-if="!row.success">
+            <div v-if="!row.success" class="err-cell">
               <span class="err">{{ errorCodeLabels[row.errorCode ?? ''] ?? row.errorCode }}</span>
-              <span v-if="row.errorMessage" class="hm-muted err-msg">{{ row.errorMessage }}</span>
+              <span v-if="row.errorMessage" class="hm-muted err-msg" :title="row.errorMessage">{{ row.errorMessage }}</span>
               <span class="err-jump" @click.stop>
                 <TrustJump :message="row.errorMessage" />
               </span>
-            </template>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -467,7 +471,7 @@ onMounted(async () => {
           v-model:page-size="page.size"
           :total="visible.length"
           :page-sizes="[20, 50, 100]"
-          layout="total, sizes, prev, pager, next"
+          :layout="narrow ? 'prev, pager, next' : 'total, sizes, prev, pager, next'"
           background
           size="small"
         />
@@ -711,6 +715,14 @@ onMounted(async () => {
   width: 140px;
 }
 
+@media (max-width: 640px) {
+  .pick,
+  .trace-pick,
+  .limit {
+    width: 100%;
+  }
+}
+
 .trace-cell {
   display: inline-flex;
   align-items: center;
@@ -733,6 +745,13 @@ onMounted(async () => {
   justify-content: center;
 }
 
+.err-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
 .err {
   color: var(--hm-danger);
 }
@@ -742,11 +761,14 @@ onMounted(async () => {
 }
 
 .err-msg {
-  margin-left: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
 }
 
 .err-jump {
-  margin-left: 8px;
+  display: inline-flex;
 }
 
 .notice {
@@ -780,6 +802,7 @@ onMounted(async () => {
 .dialog-footer {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   width: 100%;
 }
@@ -931,6 +954,7 @@ h4 {
 
 .dur .num {
   width: 56px;
+  flex-shrink: 0;
   text-align: right;
   font-size: 12.5px;
 }

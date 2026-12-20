@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { Plus, Refresh } from '@element-plus/icons-vue'
+import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import PageHeader from '@shared/components/PageHeader.vue'
 import TimeText from '@shared/components/TimeText.vue'
 import { ApiError } from '@shared/http'
@@ -17,7 +17,16 @@ const narrow = useNarrow()
 const loading = ref(true)
 const loadFailed = ref(false)
 const users = ref<AdminUser[]>([])
+const keyword = ref('')
 const busy = ref<string | null>(null)
+
+const adminCount = computed(() => users.value.filter((u) => u.role === 'ADMIN').length)
+const restrictedCount = computed(() => users.value.filter((u) => u.disabled || u.locked).length)
+const filteredUsers = computed(() => {
+  const q = keyword.value.trim().toLowerCase()
+  if (!q) return users.value
+  return users.value.filter((u) => u.username.toLowerCase().includes(q))
+})
 
 const createRef = ref<FormInstance>()
 const create = reactive({ open: false, saving: false, username: '', password: '', role: 'USER' as AdminRole })
@@ -116,7 +125,14 @@ async function toggleDisabled(user: AdminUser) {
     await update(user, { disabled: false }, `已启用 ${user.username}。禁用时吊销的令牌不会恢复，需要重新生成`)
     return
   }
-  const ownsConfig = await ownsConfigToken(user.username)
+  if (busy.value === user.username) return
+  busy.value = user.username
+  let ownsConfig = false
+  try {
+    ownsConfig = await ownsConfigToken(user.username)
+  } finally {
+    busy.value = null
+  }
   const config = ownsConfig
     ? '配置令牌 HERMIT_REEF_AGENT_TOKEN 也归他，会一起作废，只有在 Reef 配置里换一串新值才能恢复。'
     : ''
@@ -200,6 +216,26 @@ async function submitReset() {
   }
 }
 
+watch(
+  () => create.open,
+  (open) => {
+    if (!open) {
+      create.password = ''
+    }
+  },
+)
+
+watch(
+  () => reset.open,
+  (open) => {
+    if (!open) {
+      reset.password = ''
+      reset.confirm = ''
+      reset.error = ''
+    }
+  },
+)
+
 onMounted(load)
 </script>
 
@@ -223,8 +259,17 @@ onMounted(load)
     </el-alert>
 
     <div class="hm-card">
-      <el-table v-loading="loading" :data="users">
-        <template #empty>{{ loading || loadFailed ? '' : '没有用户' }}</template>
+      <div v-if="users.length" class="hm-toolbar user-bar">
+        <el-input v-model="keyword" :prefix-icon="Search" placeholder="按用户名筛选" clearable class="user-search" />
+        <span class="spacer" />
+        <div class="user-stats hm-muted">
+          <span>共 <b class="num">{{ users.length }}</b> 人</span>
+          <span>管理员 <b class="num">{{ adminCount }}</b></span>
+          <span v-if="restrictedCount" class="warn-count">禁用/锁定 <b class="num">{{ restrictedCount }}</b></span>
+        </div>
+      </div>
+      <el-table v-loading="loading" :data="filteredUsers" row-key="username">
+        <template #empty>{{ loading || loadFailed ? '' : keyword.trim() ? `没有匹配「${keyword}」的用户` : '没有用户' }}</template>
         <el-table-column label="用户名" min-width="160">
           <template #default="{ row }">
             <span class="mono">{{ row.username }}</span>
@@ -354,6 +399,31 @@ onMounted(load)
 
 .tag {
   margin-left: 6px;
+}
+
+.user-bar {
+  margin-bottom: 12px;
+}
+
+.user-search {
+  width: 100%;
+  max-width: 240px;
+}
+
+.user-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: 12.5px;
+}
+
+.user-stats b {
+  color: var(--hm-text);
+}
+
+.warn-count b {
+  color: var(--hm-warning);
 }
 
 .el-radio-group {

@@ -4,9 +4,11 @@ import { Refresh, Search } from '@element-plus/icons-vue'
 import { onMounted, reactive, ref } from 'vue'
 import PageHeader from '@shared/components/PageHeader.vue'
 import { notifyError } from '@shared/format'
+import { useNarrow } from '@shared/narrow'
 import { api, type ConfigAuditPage } from '../api'
 import { actorLabels, auditFieldText, configAuditLabels, originLabels } from '../labels'
 
+const narrow = useNarrow()
 const loading = ref(true)
 const loaded = ref(false)
 const query = reactive({ conch: '', account: '', page: 1, limit: 50 })
@@ -75,7 +77,7 @@ onMounted(load)
         <el-table-column label="来源" width="100">
           <template #default="{ row }">{{ actorLabels[row.actor] ?? row.actor }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="140">
+        <el-table-column label="操作" width="185">
           <template #default="{ row }">
             <el-tag :type="configAuditLabels[row.action]?.tone ?? 'info'" effect="plain" size="small">
               {{ configAuditLabels[row.action]?.text ?? row.action }}
@@ -104,7 +106,7 @@ onMounted(load)
       <div class="pager">
         <el-pagination
           background
-          layout="total, sizes, prev, pager, next"
+          :layout="narrow ? 'prev, pager, next' : 'total, sizes, prev, pager, next'"
           :total="result.total"
           :current-page="query.page"
           :page-size="query.limit"
@@ -120,6 +122,13 @@ onMounted(load)
 <style scoped>
 .search {
   max-width: 220px;
+}
+
+@media (max-width: 640px) {
+  .search {
+    max-width: none;
+    width: 100%;
+  }
 }
 
 .origin {

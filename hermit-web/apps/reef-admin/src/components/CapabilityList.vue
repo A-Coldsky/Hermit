@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { buildGroupTree, type GroupDef } from '@shared/groups'
+import { buildGroupTree, groupDisplayTitle, type GroupDef } from '@shared/groups'
+import CapabilityManualDrawer, { type CapabilityManualItem } from '@shared/components/CapabilityManualDrawer.vue'
 import type { Capability } from '../api'
 import CapabilityItems from './CapabilityItems.vue'
 
@@ -11,8 +12,29 @@ const props = defineProps<{
 
 const open = ref<string[]>([])
 const collapsed = ref<Record<string, boolean>>({})
+const activeManual = ref<CapabilityManualItem | null>(null)
+const manualOpen = computed({
+  get: () => activeManual.value !== null,
+  set: (v: boolean) => {
+    if (!v) activeManual.value = null
+  },
+})
 const list = computed(() => Object.values(props.actions))
 const grouped = computed(() => buildGroupTree(props.groups, list.value, (cap) => cap.group))
+
+function openManual(cap: Capability) {
+  if (!cap.manual || !cap.manual.trim()) {
+    return
+  }
+  const kind = cap.mcp.destructive ? 'sensitive' : cap.mcp.readOnly ? 'read' : 'write'
+  activeManual.value = {
+    name: cap.name,
+    title: cap.title,
+    groupTitle: cap.group ? groupDisplayTitle(props.groups, cap.group) : null,
+    kind,
+    manual: cap.manual,
+  }
+}
 
 function isOpen(path: string): boolean {
   return !collapsed.value[path]
@@ -46,6 +68,7 @@ function openRelated(name: string) {
     v-model:open="open"
     :items="list"
     @open-related="openRelated"
+    @open-manual="openManual"
   />
   <div v-else class="grouped-caps" data-test="reef-grouped-capabilities">
     <CapabilityItems
@@ -54,6 +77,7 @@ function openRelated(name: string) {
       :items="grouped.topLevel"
       data-test="reef-top-level"
       @open-related="openRelated"
+      @open-manual="openManual"
     />
 
     <section
@@ -77,6 +101,7 @@ function openRelated(name: string) {
             v-model:open="open"
             :items="group.direct"
             @open-related="openRelated"
+            @open-manual="openManual"
           />
           <div
             v-for="child in group.children"
@@ -98,6 +123,7 @@ function openRelated(name: string) {
                 v-model:open="open"
                 :items="child.all"
                 @open-related="openRelated"
+                @open-manual="openManual"
               />
             </div>
           </div>
@@ -105,6 +131,7 @@ function openRelated(name: string) {
       </div>
     </section>
   </div>
+  <CapabilityManualDrawer v-model="manualOpen" :item="activeManual" />
 </template>
 
 <style scoped>
@@ -116,9 +143,10 @@ function openRelated(name: string) {
 
 .group-box {
   border: 1px solid var(--hm-border);
-  border-radius: 8px;
+  border-radius: 12px;
   overflow: hidden;
   background: var(--hm-surface);
+  box-shadow: var(--hm-shadow);
 }
 
 .group-header {
@@ -126,15 +154,20 @@ function openRelated(name: string) {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 10px 14px;
-  background: var(--el-fill-color-light);
+  padding: 11px 15px;
+  background: var(--hm-subtle);
   cursor: pointer;
   user-select: none;
+  transition: background-color 0.14s var(--hm-ease);
+}
+
+.group-header:hover {
+  background: var(--hm-row-hover);
 }
 
 .subgroup-header {
-  background: var(--el-fill-color-lighter);
-  padding: 8px 12px;
+  background: var(--hm-surface-2);
+  padding: 9px 13px;
 }
 
 .caret {

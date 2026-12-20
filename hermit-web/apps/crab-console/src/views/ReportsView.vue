@@ -98,9 +98,8 @@ async function send() {
   }
 }
 
-function refresh() {
-  void load()
-  void loadSettings()
+async function refresh() {
+  await Promise.all([load(), loadSettings()])
 }
 
 onMounted(refresh)
@@ -183,12 +182,12 @@ watch(reefConnectedSeq, refresh)
               <span class="mono hm-muted"> v{{ row.conchVersion }}</span>
             </template>
           </el-table-column>
-          <el-table-column prop="success" label="成功" align="right" />
-          <el-table-column prop="failure" label="失败" align="right" />
-          <el-table-column label="平均" align="right">
+          <el-table-column prop="success" label="成功" width="84" align="right" />
+          <el-table-column prop="failure" label="失败" width="84" align="right" />
+          <el-table-column label="平均" width="96" align="right">
             <template #default="{ row }">{{ millis(row.avgMillis) }}</template>
           </el-table-column>
-          <el-table-column label="P95" align="right">
+          <el-table-column label="P95" width="96" align="right">
             <template #default="{ row }">{{ millis(row.p95Millis) }}</template>
           </el-table-column>
         </el-table>
@@ -256,7 +255,7 @@ watch(reefConnectedSeq, refresh)
   text-align: center;
 }
 .settings {
-  margin-bottom: 16px;
+  margin-bottom: 0;
 }
 
 .settings-row {

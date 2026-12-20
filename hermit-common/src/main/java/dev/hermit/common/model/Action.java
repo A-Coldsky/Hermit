@@ -12,7 +12,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 /**
  * {@code related == null} 表示能力没有 related 键，或该键写成了 null。
  * 空列表表示显式 {@code related: []}，即没有关联能力。
- * {@code groupDeclared} 仅用于区分「没写 group」和「显式写了 group: null」以便检查版本门槛，
+ * {@code groupDeclared} 与 {@code manualDeclared} 仅用于区分「没写该键」和「显式写了 null」以便检查版本门槛，
  * 不进规范 JSON，也不参与文档相等性。
  */
 public record Action(
@@ -30,7 +30,9 @@ public record Action(
         McpHints mcp,
         McpTool tool,
         String group,
-        @JsonIgnore boolean groupDeclared
+        @JsonIgnore boolean groupDeclared,
+        String manual,
+        @JsonIgnore boolean manualDeclared
 ) {
     public Action {
         if (name == null || name.isEmpty()) {
@@ -43,6 +45,29 @@ public record Action(
         related = related == null ? null : List.copyOf(related);
         mcp = mcp == null ? McpHints.defaults() : mcp;
         groupDeclared = groupDeclared || group != null;
+        manualDeclared = manualDeclared || manual != null;
+    }
+
+    public Action(
+            String name,
+            String title,
+            String description,
+            HttpMethod method,
+            Map<String, ParamSpec> input,
+            Map<String, Object> output,
+            List<Step> steps,
+            boolean idempotent,
+            List<Example> examples,
+            String notes,
+            List<String> related,
+            McpHints mcp,
+            McpTool tool,
+            String group,
+            boolean groupDeclared
+    ) {
+        this(
+                name, title, description, method, input, output, steps, idempotent,
+                examples, notes, related, mcp, tool, group, groupDeclared, null, false);
     }
 
     public Action(
@@ -63,13 +88,19 @@ public record Action(
     ) {
         this(
                 name, title, description, method, input, output, steps, idempotent,
-                examples, notes, related, mcp, tool, group, group != null);
+                examples, notes, related, mcp, tool, group, group != null, null, false);
     }
 
     @JsonIgnore
     @Override
     public boolean groupDeclared() {
         return groupDeclared;
+    }
+
+    @JsonIgnore
+    @Override
+    public boolean manualDeclared() {
+        return manualDeclared;
     }
 
     @Override
@@ -93,14 +124,15 @@ public record Action(
                 && Objects.equals(related, action.related)
                 && Objects.equals(mcp, action.mcp)
                 && Objects.equals(tool, action.tool)
-                && Objects.equals(group, action.group);
+                && Objects.equals(group, action.group)
+                && Objects.equals(manual, action.manual);
     }
 
     @Override
     public int hashCode() {
         return Objects.hash(
                 name, title, description, method, input, output, steps, idempotent,
-                examples, notes, related, mcp, tool, group);
+                examples, notes, related, mcp, tool, group, manual);
     }
 
     /** 显式 method 优先；否则 readOnly 或 idempotent 为 GET，其余 POST。MCP 工具固定 POST。 */

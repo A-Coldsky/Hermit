@@ -16,13 +16,11 @@ const failure = ref('')
 
 const isSetup = computed(() => props.mode === 'setup')
 
-watch(visible, (open) => {
-  if (open) {
-    form.current = ''
-    form.next = ''
-    form.repeat = ''
-    failure.value = ''
-  }
+watch(visible, () => {
+  form.current = ''
+  form.next = ''
+  form.repeat = ''
+  failure.value = ''
 })
 
 async function save() {
@@ -65,18 +63,18 @@ async function save() {
   <el-dialog
     v-model="visible"
     :title="isSetup ? '设置控制台口令' : '修改控制台口令'"
-    width="420px"
+    width="min(420px, 94vw)"
     data-test="password-dialog"
   >
     <el-form label-position="top" @submit.prevent="save">
       <el-form-item v-if="!isSetup" label="当前口令">
-        <el-input v-model="form.current" type="password" show-password autocomplete="current-password" data-test="current" />
+        <el-input v-model="form.current" type="password" show-password autocomplete="current-password" data-test="current" @keyup.enter="save" />
       </el-form-item>
       <el-form-item :label="isSetup ? '控制台口令' : '新口令'">
-        <el-input v-model="form.next" type="password" show-password autocomplete="new-password" data-test="next" />
+        <el-input v-model="form.next" type="password" show-password autocomplete="new-password" data-test="next" @keyup.enter="save" />
       </el-form-item>
       <el-form-item :label="isSetup ? '再输一次口令' : '再输一次新口令'">
-        <el-input v-model="form.repeat" type="password" show-password autocomplete="new-password" data-test="repeat" />
+        <el-input v-model="form.repeat" type="password" show-password autocomplete="new-password" data-test="repeat" @keyup.enter="save" />
       </el-form-item>
       <el-alert v-if="failure" :title="failure" type="error" :closable="false" show-icon data-test="password-failure" />
       <p class="hm-muted note">

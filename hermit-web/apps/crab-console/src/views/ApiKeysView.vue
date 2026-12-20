@@ -6,9 +6,11 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import PageHeader from '@shared/components/PageHeader.vue'
 import { copyText, notifyError, relativeTime } from '@shared/format'
 import { buildGroupTree, flattenGroups, groupMatches } from '@shared/groups'
+import { useNarrow } from '@shared/narrow'
 import { api, type ApiKey, type CreatedApiKey, type ConchDetail } from '../api'
 import { connectPrompt } from '../connect'
 
+const narrow = useNarrow()
 const loading = ref(true)
 /** 读取失败和「一把都没有」要分开：失败时不能让人以为 Key 没了。 */
 const loadFailed = ref(false)
@@ -17,6 +19,7 @@ const conchesLoaded = ref(false)
 const keys = ref<ApiKey[]>([])
 const showRevoked = ref(false)
 const conchDetails = ref<ConchDetail[]>([])
+const detailCache = new Map<string, { fingerprint: string; detail: ConchDetail }>()
 let conchesSeq = 0
 
 const form = reactive({
@@ -240,17 +243,34 @@ async function loadConches() {
   const seq = ++conchesSeq
   try {
     const list = (await api.conches()).conches.filter((s) => s.ruleDisabled !== true)
-    const results = await Promise.allSettled(list.map((s) => api.conch(s.conch)))
+    const toFetch = list.filter((s) => {
+      const fp = `${s.source}:${s.version}:${s.updatedAt ?? ''}:${s.capabilityCount}`
+      const cached = detailCache.get(s.conch)
+      return !cached || cached.fingerprint !== fp
+    })
+    const fetched = new Map<string, ConchDetail>()
+    let firstError: unknown = null
+    if (toFetch.length) {
+      const results = await Promise.allSettled(toFetch.map((s) => api.conch(s.conch)))
+      if (seq !== conchesSeq) return
+      for (let i = 0; i < results.length; i += 1) {
+        const result = results[i]
+        const summary = toFetch[i]
+        if (result.status === 'fulfilled') {
+          const fp = `${summary.source}:${summary.version}:${summary.updatedAt ?? ''}:${summary.capabilityCount}`
+          detailCache.set(summary.conch, { fingerprint: fp, detail: result.value })
+          fetched.set(summary.conch, result.value)
+        } else if (firstError === null) {
+          firstError = result.reason
+        }
+      }
+    }
     if (seq !== conchesSeq) return
     const loaded: ConchDetail[] = []
-    let firstError: unknown = null
-    for (const result of results) {
-      if (result.status === 'fulfilled') {
-        if (result.value.ruleDisabled !== true) {
-          loaded.push(result.value)
-        }
-      } else if (firstError === null) {
-        firstError = result.reason
+    for (const s of list) {
+      const detail = fetched.get(s.conch) ?? detailCache.get(s.conch)?.detail
+      if (detail && detail.ruleDisabled !== true) {
+        loaded.push(detail)
       }
     }
     conchDetails.value = loaded
@@ -448,7 +468,7 @@ onMounted(load)
       >
         <el-button size="small" :loading="loading" @click="load">重试</el-button>
       </el-alert>
-      <el-table v-loading="loading" :data="visible">
+      <el-table v-loading="loading" :data="visible" row-key="id">
         <template #empty>{{ loading ? '' : loadFailed ? '没有读到 API Key 列表' : '还没有 API Key' }}</template>
         <el-table-column label="名称" min-width="160">
           <template #default="{ row }">
@@ -487,7 +507,7 @@ onMounted(load)
         <el-table-column label="最近使用" width="120">
           <template #default="{ row }">{{ row.lastUsedAt ? relativeTime(row.lastUsedAt) : '从未' }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="136" align="right" fixed="right">
+        <el-table-column label="操作" width="136" align="right" :fixed="narrow ? false : 'right'">
           <template #default="{ row }">
             <template v-if="row?.id && !row.revokedAt">
               <el-button link type="primary" data-test="edit-key" @click="openEdit(row)">编辑</el-button>
@@ -501,7 +521,7 @@ onMounted(load)
     <el-dialog
       v-model="form.open"
       :title="isEditing ? '编辑 API Key 权限' : '创建 API Key'"
-      width="600px"
+      width="min(600px, 94vw)"
       top="6vh"
       @closed="editingKey = null"
     >
@@ -673,13 +693,13 @@ onMounted(load)
       </template>
     </el-dialog>
 
-    <el-dialog :model-value="!!created" title="API Key 已创建" width="560px" :close-on-click-modal="false" :before-close="confirmCloseCreated" data-test="created-dialog" @close="created = null">
+    <el-dialog :model-value="!!created" title="API Key 已创建" width="min(560px, 94vw)" :close-on-click-modal="false" :before-close="confirmCloseCreated" data-test="created-dialog" @close="created = null">
       <el-alert type="warning" :closable="false" show-icon title="完整的 Key 只显示这一次，关闭后无法再查看。请立即复制保存。" />
       <div v-if="created" class="plaintext">
         <code>{{ created.plaintext }}</code>
         <el-button :icon="CopyDocument" @click="copyText(created.plaintext, 'API Key 已复制')">复制</el-button>
       </div>
-      <p class="hint">MCP 客户端配置（接入地址 <span class="mono">{{ endpoint }}</span>）</p>
+      <p class="example-heading">MCP 客户端配置（接入地址 <span class="mono">{{ endpoint }}</span>）</p>
       <pre class="example" data-test="key-example">{{ clientExample }}</pre>
       <details class="client-diff" data-test="key-example-hint">
         <summary>各客户端配置差异（Claude Code / Cursor / OpenCode / Codex）</summary>
@@ -687,7 +707,7 @@ onMounted(load)
           <strong>Claude Code</strong> 请保留 <code>"type": "http"</code>；<strong>Cursor</strong> 在 <code>mcp.json</code> 保留 <code>url</code> 与 <code>headers</code>；<strong>OpenCode</strong>（<code>opencode.json</code> / <code>opencode.jsonc</code>）外层不是 <code>mcpServers</code>，请写在 <code>mcp.servers.hermit</code>（v1 为 <code>mcp.hermit</code>）、改写为 <code>"type": "remote"</code> 并加上 <code>"oauth": false</code>；<strong>Codex</strong> 请在 <code>~/.codex/config.toml</code> 配 <code>[mcp_servers.hermit]</code>。
         </p>
       </details>
-      <p class="hint">OpenAPI 调用</p>
+      <p class="example-heading">OpenAPI 调用</p>
       <pre class="example" data-test="key-openapi-example">{{ openapiExample }}</pre>
       <template #footer>
         <el-button type="primary" @click="created = null">我已保存</el-button>
@@ -753,11 +773,23 @@ onMounted(load)
 
 .prompt {
   margin: 8px 0 0;
-  padding: 12px;
+  padding: 12px 14px;
+  max-height: 280px;
+  overflow-y: auto;
+  font-size: 12.5px;
   white-space: pre-wrap;
   line-height: 1.6;
-  background: var(--el-fill-color-light);
-  border-radius: 6px;
+  background: var(--hm-code-bg);
+  color: var(--hm-code-text);
+  border: 1px solid var(--hm-border);
+  border-radius: 10px;
+}
+
+.example-heading {
+  margin: 14px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--hm-text);
 }
 
 /* 示例完整显示：换行而不是截断，带底色和等宽字。 */

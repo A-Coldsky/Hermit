@@ -9,7 +9,7 @@ import StatCard from '@shared/components/StatCard.vue'
 import { millis, notifyError, percent } from '@shared/format'
 import { api, type FailureGroup, type RollbackEvent, type ConchSummary, type TideSummary } from '../api'
 import FailureGroups from '../components/FailureGroups.vue'
-import { rangePresets, rangeQuery } from '../range'
+import { presetOf, rangePresets, rangeQuery } from '../range'
 import { toBars, totals, totalsByAction } from '../tide'
 
 const range = ref('7d')
@@ -22,7 +22,7 @@ const groups = ref<FailureGroup[]>([])
 const rollbacks = ref<RollbackEvent[]>([])
 let loadSeq = 0
 
-const bucket = computed(() => rangeQuery(range.value).bucket)
+const bucket = computed(() => presetOf(range.value).bucket)
 const bars = computed(() => toBars(summary.value?.series ?? [], bucket.value, summary.value?.from, summary.value?.to))
 const sum = computed(() => totals(summary.value?.series ?? []))
 const actions = computed(() => totalsByAction(summary.value?.series ?? []))
@@ -108,7 +108,7 @@ watch([range, conch], load, { immediate: true })
       <div class="hm-card-title">
         <span>按能力</span>
       </div>
-      <el-table :data="actions" max-height="420">
+      <el-table :data="actions" :row-key="(row: any) => `${row.conch}.${row.action}`" max-height="420">
         <template #empty>{{ loading || loadFailed ? '' : '所选范围内没有调用' }}</template>
         <el-table-column label="规则包" min-width="140">
           <template #default="{ row }">
@@ -144,7 +144,7 @@ watch([range, conch], load, { immediate: true })
 
     <div class="hm-card">
       <div class="hm-card-title"><span>版本切换记录</span></div>
-      <el-table :data="rollbacks">
+      <el-table :data="rollbacks" :row-key="(row: RollbackEvent) => `${row.occurredAt}:${row.conch}:${row.instanceId}`" max-height="420">
         <template #empty>{{ loading || loadFailed ? '' : '所选范围内没有 Crab 切换版本' }}</template>
         <el-table-column label="规则包" min-width="140">
           <template #default="{ row }"><span class="mono">{{ row.conch }}</span></template>

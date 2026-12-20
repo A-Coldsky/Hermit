@@ -342,7 +342,7 @@ watch(
       </el-button>
     </PageHeader>
 
-    <div class="hm-grid cols-4" data-test="trust-sources">
+    <div class="hm-grid cols-4 trust-sources" data-test="trust-sources">
       <div
         v-for="(source, index) in trust?.sources ?? []"
         :key="`${source.kind}-${index}`"
@@ -480,7 +480,7 @@ watch(
       </el-form>
     </section>
 
-    <el-dialog v-model="pin.open" title="信任这个站点" width="520px">
+    <el-dialog v-model="pin.open" title="信任这个站点" width="min(520px, 94vw)">
       <div v-loading="pin.loading" data-test="pin-dialog">
         <p v-if="pin.error" class="file-error">{{ pin.error }}</p>
         <template v-else-if="pin.probe">
@@ -536,12 +536,36 @@ watch(
 </template>
 
 <style scoped>
+.trust-sources {
+  margin-bottom: 16px;
+}
+
+.source {
+  position: relative;
+  overflow: hidden;
+}
+
+.source::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: var(--el-color-primary);
+  opacity: 0.72;
+}
+
+.source.bad::before {
+  background: var(--hm-danger);
+  opacity: 1;
+}
+
 .source .count {
   margin: 6px 0 2px;
   font-size: 30px;
   font-weight: 700;
   letter-spacing: -0.6px;
   line-height: 1.15;
+  font-variant-numeric: tabular-nums;
 }
 
 .source.bad .count,

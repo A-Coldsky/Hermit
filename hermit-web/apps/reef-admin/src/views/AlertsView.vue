@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { isAdmin } from '../auth'
-import { Check, Refresh } from '@element-plus/icons-vue'
+import { Check, CircleCheckFilled, Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { onMounted, ref, watch } from 'vue'
 import JsonBlock from '@shared/components/JsonBlock.vue'
@@ -14,27 +14,35 @@ const status = ref<'open' | 'all'>('open')
 const loading = ref(true)
 /** 只有最近一次加载成功时才说「没有告警」，失败时列表为空不代表没有告警。 */
 const loaded = ref(false)
+const loadFailed = ref(false)
 const alerts = ref<Alert[]>([])
 const acking = ref<number | null>(null)
+let loadSeq = 0
 
 async function load(quiet = false) {
+  const seq = ++loadSeq
   if (!quiet) {
     loading.value = true
   }
   const wanted = status.value
   try {
     const result = (await api.alerts(wanted)).alerts
-    if (wanted === status.value) {
-      alerts.value = result
-      loaded.value = true
+    if (seq !== loadSeq) return
+    alerts.value = result
+    loaded.value = true
+    loadFailed.value = false
+    if (wanted === 'open') {
+      void refreshOpenAlerts(result.length)
     }
   } catch (error) {
+    if (seq !== loadSeq) return
     if (!quiet) {
       loaded.value = false
+      loadFailed.value = true
     }
     notifyError(error)
   } finally {
-    if (wanted === status.value) {
+    if (seq === loadSeq) {
       loading.value = false
     }
   }
@@ -49,7 +57,11 @@ async function ack(alert: Alert) {
       status.value === 'open'
         ? alerts.value.filter((a) => a.id !== alert.id)
         : alerts.value.map((a) => (a.id === alert.id ? { ...a, ...updated } : a))
-    await Promise.all([load(true), refreshOpenAlerts()])
+    if (status.value === 'open') {
+      await load(true)
+    } else {
+      await Promise.all([load(true), refreshOpenAlerts()])
+    }
   } catch (error) {
     notifyError(error)
   } finally {
@@ -71,9 +83,26 @@ onMounted(() => load())
       <el-button :icon="Refresh" @click="load()">刷新</el-button>
     </PageHeader>
 
+    <el-alert
+      v-if="loadFailed"
+      type="error"
+      show-icon
+      :closable="false"
+      class="load-failed"
+      :title="alerts.length ? '告警列表刷新失败，下面是上一次读到的内容' : '告警列表读取失败'"
+      data-test="alerts-load-failed"
+    >
+      <el-button size="small" :loading="loading" @click="load()">重试</el-button>
+    </el-alert>
+
     <div class="hm-card">
-      <el-table v-loading="loading" :data="alerts">
-        <template #empty>{{ loading || !loaded ? '' : status === 'open' ? '没有未处理的告警' : '还没有告警' }}</template>
+      <el-table v-loading="loading" :data="alerts" row-key="id">
+        <template #empty>
+          <div v-if="!loading && loaded" class="clear-empty">
+            <el-icon v-if="status === 'open'" :size="34" class="ok-icon"><CircleCheckFilled /></el-icon>
+            <span>{{ status === 'open' ? '没有未处理的告警' : '还没有告警' }}</span>
+          </div>
+        </template>
         <el-table-column type="expand">
           <template #default="{ row }">
             <div class="detail">
@@ -115,7 +144,26 @@ onMounted(() => load())
 </template>
 
 <style scoped>
+.load-failed {
+  margin-bottom: 16px;
+}
+
 .detail {
-  padding: 0 24px;
+  padding: 4px 20px;
+}
+
+.clear-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 20px 0;
+  color: var(--hm-muted);
+}
+
+.ok-icon {
+  color: var(--hm-success);
+  filter: drop-shadow(0 6px 12px color-mix(in srgb, var(--hm-success) 28%, transparent));
 }
 </style>

@@ -182,6 +182,7 @@ public final class ConchValidator {
         SessionExpiryChecks.businessErrorVersion(doc, errors);
         AuthenticatorChecks.version(doc, errors);
         V118Checks.version(doc, errors);
+        V119Checks.check(doc, errors, warnings);
         checkGroups(doc, errors, warnings);
         if (doc.auth() != null && doc.auth().concurrentReads()
                 && doc.actions().values().stream().noneMatch(a -> a != null && a.mcp().readOnly())) {

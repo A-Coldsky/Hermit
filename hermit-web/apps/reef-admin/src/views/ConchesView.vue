@@ -21,17 +21,41 @@ const conches = ref<ConchSummary[]>([])
 const keyword = ref('')
 const kind = ref<'all' | 'mcp' | 'http'>('all')
 const sortBy = ref<'name' | 'pulls' | 'clients' | 'published'>('name')
-const mode = ref<'cards' | 'table'>(localStorage.getItem('hermit.reef.conchesView') === 'table' ? 'table' : 'cards')
-watch(mode, (value) => localStorage.setItem('hermit.reef.conchesView', value))
+function readViewMode(): 'cards' | 'table' {
+  try {
+    return localStorage.getItem('hermit.reef.conchesView') === 'table' ? 'table' : 'cards'
+  } catch {
+    return 'cards'
+  }
+}
+
+const mode = ref<'cards' | 'table'>(readViewMode())
+watch(mode, (value) => {
+  try {
+    localStorage.setItem('hermit.reef.conchesView', value)
+  } catch {
+    // 隐私模式写不进去只影响下次打开
+  }
+})
 
 /** 页签：可调用的规则包，或只负责登录的授权器。类型筛选只在规则包页签里。 */
 const tab = ref<'packages' | 'authenticators'>('packages')
 const isAuthenticator = (s: ConchSummary) => s.driver === 'auth'
 const packages = computed(() => conches.value.filter((s) => !isAuthenticator(s)))
 const authenticators = computed(() => conches.value.filter(isAuthenticator))
-/** 引用这个授权器的规则包。 */
+/** 引用每个授权器的规则包，预计算避免模板里 O(N²) 过滤。 */
+const consumersMap = computed(() => {
+  const map = new Map<string, string[]>()
+  for (const s of packages.value) {
+    if (!s.authUse) continue
+    const list = map.get(s.authUse)
+    if (list) list.push(s.conch)
+    else map.set(s.authUse, [s.conch])
+  }
+  return map
+})
 function consumersOf(name: string): string[] {
-  return packages.value.filter((s) => s.authUse === name).map((s) => s.conch)
+  return consumersMap.value.get(name) ?? []
 }
 
 const filtered = computed(() => {
@@ -118,20 +142,20 @@ onMounted(load)
 
     <div class="hm-toolbar bar">
       <el-input v-model="keyword" :prefix-icon="Search" placeholder="按名称、标题、负责人或标签筛选" clearable class="search" />
-      <el-radio-group v-if="tab === 'packages'" v-model="kind" size="small" data-test="kind-filter">
+      <el-radio-group v-if="tab === 'packages'" v-model="kind" data-test="kind-filter">
         <el-radio-button value="all">全部</el-radio-button>
         <el-radio-button value="mcp">原生 MCP</el-radio-button>
         <el-radio-button value="http">HTTP 规则</el-radio-button>
       </el-radio-group>
-      <el-select v-model="sortBy" size="small" class="sort-pick" data-test="sort-select" aria-label="排序方式">
+      <el-select v-model="sortBy" class="sort-pick" data-test="sort-select" aria-label="排序方式">
         <el-option value="name" label="按名称" />
         <el-option value="pulls" label="最多拉取" />
         <el-option value="clients" label="最多客户端" />
         <el-option value="published" label="最近发布" />
       </el-select>
       <span class="spacer" />
-      <span v-if="!loading && !(loadFailed && !conches.length)" class="hm-muted" data-test="conch-count">共 {{ filtered.length }} 个</span>
-      <el-radio-group v-model="mode" size="small">
+      <span v-if="!loading && !(loadFailed && !conches.length)" class="hm-muted count-pill" data-test="conch-count">共 {{ filtered.length }} 个</span>
+      <el-radio-group v-model="mode">
         <el-radio-button value="cards" aria-label="卡片视图"><el-icon><Grid /></el-icon></el-radio-button>
         <el-radio-button value="table" aria-label="列表视图"><el-icon><List /></el-icon></el-radio-button>
       </el-radio-group>
@@ -216,7 +240,7 @@ onMounted(load)
     </template>
 
     <div v-else class="hm-card">
-      <el-table v-loading="loading" :data="filtered" row-class-name="clickable" @row-click="open">
+      <el-table v-loading="loading" :data="filtered" row-key="conch" row-class-name="clickable" @row-click="open">
         <template #empty>{{ emptyText }}</template>
         <el-table-column label="规则包" min-width="220">
           <template #default="{ row }">
@@ -457,12 +481,14 @@ onMounted(load)
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
 }
 
 .name {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .name .mono {
@@ -470,7 +496,11 @@ onMounted(load)
 }
 
 .tag {
-  margin-right: 4px;
+  margin: 2px 4px 2px 0;
+}
+
+.count-pill {
+  font-size: 12.5px;
 }
 
 :deep(.clickable) {

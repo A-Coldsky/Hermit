@@ -28,13 +28,15 @@ defineProps<{
 
 <style scoped>
 .stat {
-  display: block;
+  display: flex;
+  flex-direction: column;
   color: inherit;
   --tone: var(--el-color-primary);
   --tone-soft: var(--hm-teal-soft);
   position: relative;
   overflow: hidden;
   padding: 18px 20px;
+  min-width: 0;
 }
 
 .stat.ok {
@@ -57,17 +59,37 @@ defineProps<{
   --tone-soft: var(--el-color-danger-light-9);
 }
 
+.stat::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: linear-gradient(90deg, var(--tone), transparent 72%);
+  opacity: 0.42;
+  pointer-events: none;
+  transition: opacity 0.2s var(--hm-ease);
+}
+
+.stat.clickable:hover::before {
+  opacity: 0.85;
+}
+
 .stat::after {
   content: '';
   position: absolute;
-  right: -28px;
-  top: -28px;
-  width: 96px;
-  height: 96px;
+  right: -30px;
+  top: -30px;
+  width: 112px;
+  height: 112px;
   border-radius: 50%;
-  background: radial-gradient(circle, var(--tone-soft) 0%, transparent 70%);
+  background: radial-gradient(circle, var(--tone-soft) 0%, transparent 72%);
   opacity: 0.9;
   pointer-events: none;
+  transition: transform 0.22s var(--hm-ease);
+}
+
+.stat.clickable:hover::after {
+  transform: scale(1.12);
 }
 
 .head {
@@ -77,23 +99,35 @@ defineProps<{
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
 }
 
 .label {
   color: var(--hm-muted);
   font-size: 13px;
+  font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chip {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
   color: var(--tone);
-  background: var(--hm-surface);
-  box-shadow: 0 0 0 1px var(--tone-soft), var(--hm-shadow);
+  background: var(--tone-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 18%, transparent);
+  transition: transform 0.2s var(--hm-ease);
+}
+
+.stat.clickable:hover .chip {
+  transform: scale(1.06);
 }
 
 .dot {
@@ -109,8 +143,11 @@ defineProps<{
   font-size: 30px;
   font-weight: 700;
   line-height: 1.15;
-  margin-top: 8px;
-  letter-spacing: -0.6px;
+  margin-top: 10px;
+  letter-spacing: -0.025em;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .stat.danger .value {
@@ -122,6 +159,19 @@ defineProps<{
   z-index: 1;
   color: var(--hm-muted);
   font-size: 12px;
-  margin-top: 4px;
+  margin-top: 6px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .stat {
+    padding: 14px 15px;
+  }
+
+  .value {
+    font-size: 24px;
+    margin-top: 8px;
+  }
 }
 </style>

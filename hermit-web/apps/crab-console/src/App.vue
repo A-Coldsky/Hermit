@@ -48,24 +48,34 @@ const route = useRoute()
 const router = useRouter()
 
 const items = computed<NavItem[]>(() => [
-  { to: '/', label: '概览', icon: House },
-  { to: '/tasks', label: '待办事项', icon: Bell, badge: pendingConches.value },
-  { to: '/catalog', label: '可订阅规则包', icon: Shop },
-  { to: '/conches', label: '规则包与账号', icon: Box },
-  { to: '/identities', label: '授权与身份', icon: User },
-  { to: '/apikeys', label: 'API Key', icon: Key },
-  { to: '/calls', label: '调用记录', icon: List },
-  { to: '/audit', label: '配置审计', icon: Document },
-  { to: '/files', label: '文件暂存区', icon: FolderOpened },
-  { to: '/recorder', label: '浏览器录制', icon: VideoCamera },
-  { to: '/settings', label: '系统设置', icon: Setting },
+  { to: '/', label: '概览', icon: House, section: '工作台' },
+  { to: '/tasks', label: '待办事项', icon: Bell, badge: pendingConches.value, section: '工作台' },
+  { to: '/catalog', label: '可订阅规则包', icon: Shop, section: '规则与身份' },
+  { to: '/conches', label: '规则包与账号', icon: Box, section: '规则与身份' },
+  { to: '/identities', label: '授权与身份', icon: User, section: '规则与身份' },
+  { to: '/apikeys', label: 'API Key', icon: Key, section: '调用与开发' },
+  { to: '/calls', label: '调用记录', icon: List, section: '调用与开发' },
+  { to: '/files', label: '文件暂存区', icon: FolderOpened, section: '调用与开发' },
+  { to: '/recorder', label: '浏览器录制', icon: VideoCamera, section: '调用与开发' },
+  { to: '/audit', label: '配置审计', icon: Document, section: '系统' },
+  { to: '/settings', label: '系统设置', icon: Setting, section: '系统' },
 ])
 const passwordOpen = ref(false)
+const passwordMounted = ref(false)
 const reefGuideOpen = ref(false)
+const reefGuideMounted = ref(false)
 const switchingReef = ref(false)
 const loggingOut = ref(false)
 let mounted = true
 let leaseTimer: ReturnType<typeof setInterval> | null = null
+let lastLeaseRefreshAt = 0
+
+watch(passwordOpen, (open) => {
+  if (open) passwordMounted.value = true
+})
+watch(reefGuideOpen, (open) => {
+  if (open) reefGuideMounted.value = true
+})
 
 const leaseLockedTitle = computed(() => {
   const s = clientLeaseState.value
@@ -163,6 +173,7 @@ async function checkReefStatus() {
     ) {
       return
     }
+    reefGuideMounted.value = true
     reefGuideOpen.value = true
   } catch {
     // 探测连接状态失败不打扰正常使用
@@ -190,8 +201,6 @@ async function handleTopbarReefCommand(command: string) {
       const next = await api.disconnectReef()
       updateReefStatus(next)
       notifyReefChanged()
-      void refreshPending()
-      void refreshLease()
       ElMessage.success('已断开 Reef 连接，已安装的正式规则包仍可离线调用')
     } catch (error) {
       notifyError(error)
@@ -207,8 +216,6 @@ async function handleTopbarReefCommand(command: string) {
       const next = await api.activateConfigReef()
       updateReefStatus(next)
       notifyReefConnected()
-      void refreshPending()
-      void refreshLease()
       ElMessage.success('已切换到配置文件（config.yml）')
     } catch (error) {
       const friendly = error instanceof ApiError ? reefImportErrorText(error.message) : null
@@ -228,8 +235,6 @@ async function handleTopbarReefCommand(command: string) {
       const next = await api.activateReefProfile(id)
       updateReefStatus(next)
       notifyReefConnected()
-      void refreshPending()
-      void refreshLease()
       ElMessage.success(`已切换到 ${next.activeProfileName || target.name}`)
     } catch (error) {
       const friendly = error instanceof ApiError ? reefImportErrorText(error.message) : null
@@ -241,31 +246,41 @@ async function handleTopbarReefCommand(command: string) {
   }
 }
 
-watch(reefConnectedSeq, () => {
+function pollLease() {
+  lastLeaseRefreshAt = Date.now()
   void refreshLease()
+}
+
+watch(reefConnectedSeq, () => {
+  pollLease()
   void refreshPending()
 })
 
 watch(
   () => route.path,
   (next, prev) => {
-    if (mounted && prev && next !== prev) void refreshPending()
+    if (!mounted || !prev || next === prev) return
+    if (next.startsWith('/settings') && prev.startsWith('/settings')) return
+    void refreshPending()
   },
 )
 
 function handleVisibilityChange() {
   if (mounted && document.visibilityState === 'visible') {
     void refreshPending()
+    if (Date.now() - lastLeaseRefreshAt >= 60_000) {
+      pollLease()
+    }
   }
 }
 
 onMounted(() => {
   void refreshPending()
   void checkReefStatus()
-  void refreshLease()
+  pollLease()
   document.addEventListener('visibilitychange', handleVisibilityChange)
   leaseTimer = setInterval(() => {
-    if (mounted) void refreshLease()
+    if (mounted && !document.hidden) pollLease()
   }, 60_000)
 })
 
@@ -481,8 +496,8 @@ onUnmounted(() => {
       <span>凭证只保存在本机，加密存储</span>
     </template>
   </AppLayout>
-  <PasswordDialog v-model="passwordOpen" :mode="consoleSession.required ? 'change' : 'setup'" />
-  <ReefGuideDialog v-model="reefGuideOpen" />
+  <PasswordDialog v-if="passwordMounted" v-model="passwordOpen" :mode="consoleSession.required ? 'change' : 'setup'" />
+  <ReefGuideDialog v-if="reefGuideMounted" v-model="reefGuideOpen" />
 </template>
 
 <style scoped>

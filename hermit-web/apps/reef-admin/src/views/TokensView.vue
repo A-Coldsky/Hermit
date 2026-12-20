@@ -13,6 +13,7 @@ import { bootstrapFileName, buildBootstrap, downloadJson, normalizeReefUrl } fro
 /** 窄屏只留辨认令牌要用的列，吊销按钮不再固定盖住前缀。 */
 const narrow = useNarrow()
 const loading = ref(true)
+const tokensLoading = ref(false)
 const loadFailed = ref(false)
 const showAll = ref(false)
 const tokens = ref<AgentToken[]>([])
@@ -20,6 +21,7 @@ const crabs = ref<CrabInstance[]>([])
 const revoking = ref<number | null>(null)
 const voidingConfig = ref(false)
 let loadSeq = 0
+let tokensSeq = 0
 
 const create = reactive({ open: false, name: '', saving: false })
 const issued = reactive({
@@ -55,7 +57,26 @@ async function load() {
   }
 }
 
-watch(showAll, load)
+async function loadTokensOnly() {
+  const seq = ++tokensSeq
+  tokensLoading.value = true
+  try {
+    const t = await api.tokens(isAdmin.value && showAll.value)
+    if (seq !== tokensSeq) return
+    tokens.value = t
+    loadFailed.value = false
+  } catch (error) {
+    if (seq !== tokensSeq) return
+    loadFailed.value = true
+    notifyError(error)
+  } finally {
+    if (seq === tokensSeq) {
+      tokensLoading.value = false
+    }
+  }
+}
+
+watch(showAll, loadTokensOnly)
 
 function openCreate() {
   create.name = ''
@@ -189,7 +210,7 @@ onMounted(load)
         <span>Agent 令牌</span>
         <el-switch v-if="isAdmin" v-model="showAll" active-text="显示所有用户" data-test="show-all" />
       </div>
-      <el-table v-loading="loading" :data="tokens">
+      <el-table v-loading="loading || tokensLoading" :data="tokens" :row-key="(row: AgentToken) => row.id ?? `cfg:${row.name}`">
         <template #empty>{{ loading || loadFailed ? '' : '还没有令牌。点「生成令牌」为一台 Crab 生成' }}</template>
         <el-table-column label="名称" :min-width="narrow ? 120 : 180">
           <template #default="{ row }">
@@ -241,7 +262,7 @@ onMounted(load)
 
     <div class="hm-card">
       <div class="hm-card-title"><span>{{ isAdmin ? '已连接的 Crab' : '我的 Crab' }}</span></div>
-      <el-table v-loading="loading" :data="crabs">
+      <el-table v-loading="loading" :data="crabs" row-key="instanceId">
         <template #empty>{{ loading || loadFailed ? '' : '还没有 Crab 用令牌连接过 Reef' }}</template>
         <el-table-column label="Crab" min-width="280">
           <template #default="{ row }">
@@ -263,7 +284,7 @@ onMounted(load)
       </el-table>
     </div>
 
-    <el-dialog v-model="create.open" title="生成令牌" width="440px">
+    <el-dialog v-model="create.open" title="生成令牌" width="min(440px, 94vw)">
       <el-form label-position="top" @submit.prevent="submitCreate">
         <el-form-item label="名称">
           <el-input v-model="create.name" :disabled="create.saving" maxlength="64" show-word-limit placeholder="例如：财务部办公室电脑" data-test="token-name" />
@@ -279,7 +300,7 @@ onMounted(load)
     <el-dialog
       v-model="issued.open"
       title="令牌已生成"
-      width="620px"
+      width="min(620px, 94vw)"
       :close-on-click-modal="false"
       :before-close="closeIssued"
     >

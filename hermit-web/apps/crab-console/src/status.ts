@@ -14,18 +14,32 @@ export function applyTaskCounts(counts: TaskCounts | null | undefined): void {
   pendingConches.value = counts.badge
 }
 
-export async function refreshPending(): Promise<void> {
-  try {
-    if (typeof api.tasks === 'function') {
-      const result = await api.tasks()
-      if (result?.counts) {
-        applyTaskCounts(result.counts)
-        return
-      }
-    }
-    const result = await api.conches()
-    pendingConches.value = result.conches.filter((s) => s.needsConfiguration && !s.switchedOff).length
-  } catch {
-    // 角标是附加信息，失败不打扰用户
+let inflight: Promise<void> | null = null
+
+export async function refreshPending(knownCounts?: TaskCounts | null): Promise<void> {
+  if (knownCounts) {
+    applyTaskCounts(knownCounts)
+    return
   }
+  if (inflight) {
+    return inflight
+  }
+  inflight = (async () => {
+    try {
+      if (typeof api.tasks === 'function') {
+        const result = await api.tasks()
+        if (result?.counts) {
+          applyTaskCounts(result.counts)
+          return
+        }
+      }
+      const result = await api.conches()
+      pendingConches.value = result.conches.filter((s) => s.needsConfiguration && !s.switchedOff).length
+    } catch {
+      // 角标是附加信息，失败不打扰用户
+    } finally {
+      inflight = null
+    }
+  })()
+  return inflight
 }

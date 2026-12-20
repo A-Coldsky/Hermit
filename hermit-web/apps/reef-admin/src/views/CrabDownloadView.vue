@@ -17,10 +17,13 @@ import HermitMark from '@shared/components/HermitMark.vue'
 import PageHeader from '@shared/components/PageHeader.vue'
 import TimeText from '@shared/components/TimeText.vue'
 import { copyText, notifyError } from '@shared/format'
+import { useNarrow } from '@shared/narrow'
 import { api, type CrabDownloadInfo } from '../api'
 import { isAdmin } from '../auth'
 
 const MAX_UPLOAD_BYTES = 64 * 1024 * 1024
+
+const narrow = useNarrow()
 
 const loading = ref(true)
 const loadFailed = ref(false)
@@ -31,6 +34,7 @@ const resetting = ref(false)
 const info = ref<CrabDownloadInfo | null>(null)
 const selectedFile = ref<File | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
+const dragOver = ref(false)
 
 const isDirectDownload = computed(() => {
   const src = info.value?.source
@@ -116,6 +120,18 @@ async function downloadJar() {
 function onFileChange(event: Event) {
   const input = event.target as HTMLInputElement
   selectedFile.value = input.files?.[0] ?? null
+}
+
+function triggerFilePick() {
+  if (uploading.value || info.value?.pinnedByConfig) return
+  fileInput.value?.click()
+}
+
+function onFileDrop(event: DragEvent) {
+  dragOver.value = false
+  if (uploading.value || info.value?.pinnedByConfig) return
+  const file = event.dataTransfer?.files?.[0]
+  if (file) selectedFile.value = file
 }
 
 function clearFileInput() {
@@ -267,7 +283,7 @@ onMounted(load)
           </div>
         </div>
 
-        <el-descriptions :column="2" border class="meta-table">
+        <el-descriptions :column="narrow ? 1 : 2" border class="meta-table">
           <el-descriptions-item label="文件大小">{{ formatBytes(info.sizeBytes) }}</el-descriptions-item>
           <el-descriptions-item :label="info.source === 'BUNDLED' ? '构建时间' : '更新时间'">
             <TimeText v-if="info.updatedAt" :value="info.updatedAt" />
@@ -386,15 +402,36 @@ onMounted(load)
       />
 
       <div class="upload-bar">
-        <input
-          ref="fileInput"
-          type="file"
-          accept=".jar"
-          class="file-input"
-          data-test="crab-file-input"
-          :disabled="uploading || !!info.pinnedByConfig"
-          @change="onFileChange"
-        />
+        <div
+          class="drop-zone"
+          :class="{ active: dragOver, disabled: uploading || !!info.pinnedByConfig }"
+          role="button"
+          tabindex="0"
+          @click="triggerFilePick"
+          @keydown.enter.prevent="triggerFilePick"
+          @keydown.space.prevent="triggerFilePick"
+          @dragover.prevent="dragOver = true"
+          @dragleave="dragOver = false"
+          @drop.prevent="onFileDrop"
+        >
+          <input
+            ref="fileInput"
+            type="file"
+            accept=".jar"
+            class="file-input-hidden"
+            data-test="crab-file-input"
+            :disabled="uploading || !!info.pinnedByConfig"
+            @change="onFileChange"
+          />
+          <el-icon class="drop-icon"><Upload /></el-icon>
+          <div class="drop-copy">
+            <strong v-if="selectedFile" class="mono drop-filename">{{ selectedFile.name }}</strong>
+            <strong v-else>点击选择或拖拽 <span class="mono">hermit-crab-*-all.jar</span> 到此处</strong>
+            <span class="hm-muted small">
+              {{ selectedFile ? `${formatBytes(selectedFile.size)} · 点击可重新选择` : '支持 .jar 文件，上限 64 MB' }}
+            </span>
+          </div>
+        </div>
         <el-button
           type="primary"
           :icon="Upload"
@@ -563,6 +600,11 @@ onMounted(load)
   min-width: 0;
 }
 
+.hero-lead > div {
+  flex: 1;
+  min-width: 0;
+}
+
 .hero-mark {
   margin-top: 2px;
 }
@@ -590,6 +632,13 @@ onMounted(load)
   flex-direction: column;
   align-items: flex-end;
   gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .hero-actions {
+    width: 100%;
+    align-items: stretch;
+  }
 }
 
 .ext-link {
@@ -620,19 +669,66 @@ onMounted(load)
 .upload-bar {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: stretch;
   gap: 12px;
 }
 
-.file-input {
-  flex: 1 1 260px;
+.drop-zone {
+  position: relative;
+  flex: 1 1 280px;
   min-width: 0;
-  padding: 6px 10px;
-  border-radius: 8px;
-  border: 1px dashed var(--hm-border);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1.5px dashed var(--hm-hover-border);
   background: var(--hm-subtle);
-  color: inherit;
+  cursor: pointer;
+  transition: border-color 0.16s var(--hm-ease), background-color 0.16s var(--hm-ease);
+}
+
+.drop-zone:hover:not(.disabled),
+.drop-zone.active:not(.disabled) {
+  border-color: var(--el-color-primary);
+  background: var(--hm-teal-soft);
+}
+
+.drop-zone.disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.file-input-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.drop-icon {
+  font-size: 22px;
+  color: var(--el-color-primary);
+  flex-shrink: 0;
+}
+
+.drop-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
   font-size: 13px;
+}
+
+.drop-filename {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drop-copy .small {
+  font-size: 12px;
 }
 
 .version-slots {
@@ -729,8 +825,21 @@ onMounted(load)
   border-radius: 8px;
   background: var(--hm-code-bg);
   color: var(--hm-code-text);
+  border: 1px solid var(--hm-border);
   font-size: 12.5px;
   overflow-x: auto;
+}
+
+.cmd-box :deep(.el-button) {
+  color: var(--hm-code-text);
+  opacity: 0.9;
+  flex-shrink: 0;
+}
+
+.cmd-box :deep(.el-button:hover) {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.14);
+  opacity: 1;
 }
 
 .cmd-box code {
@@ -750,7 +859,7 @@ onMounted(load)
 
 .steps-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
   gap: 14px;
 }
 

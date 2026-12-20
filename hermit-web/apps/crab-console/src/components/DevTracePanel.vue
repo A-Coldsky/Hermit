@@ -97,7 +97,7 @@ function exchangeTitle(item: DevTraceExchange, index: number): string {
       <el-collapse v-else v-model="open">
         <el-collapse-item v-for="(step, position) in trace.steps" :key="position" :name="position">
           <template #title>
-            <span>{{ stepHeading(step) }}</span>
+            <span class="step-heading" :title="stepHeading(step)">{{ stepHeading(step) }}</span>
             <el-tag v-if="step.status != null" size="small" :type="step.status >= 400 ? 'danger' : 'success'" effect="plain">
               HTTP {{ step.status }}
             </el-tag>
@@ -221,7 +221,7 @@ function exchangeTitle(item: DevTraceExchange, index: number): string {
           :name="index"
         >
           <template #title>
-            <span>{{ exchangeTitle(item, index) }}</span>
+            <span class="step-heading" :title="exchangeTitle(item, index)">{{ exchangeTitle(item, index) }}</span>
             <el-tag v-if="item.httpStatus != null" size="small" effect="plain">HTTP {{ item.httpStatus }}</el-tag>
             <span v-if="item.durationMs != null" class="hm-muted">{{ millis(item.durationMs) }}</span>
             <el-tag v-if="exchangeTransport(item)" size="small" type="danger" effect="plain">连接失败</el-tag>
@@ -293,6 +293,13 @@ h4 {
 
 :deep(.el-collapse-item__header) {
   gap: 8px;
+}
+
+.step-heading {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .variables {

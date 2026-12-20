@@ -44,15 +44,15 @@ const changes = computed(() => {
 
 watch(open, async (value) => {
   const seq = ++loadSeq
+  for (const field of props.fields) {
+    values[field.name] = ''
+    cleared[field.name] = false
+  }
   if (!value) {
     loading.value = false
     return
   }
   stored.value = []
-  for (const field of props.fields) {
-    values[field.name] = ''
-    cleared[field.name] = false
-  }
   loading.value = true
   try {
     const result = await api.credentialNames(props.conch, props.account)
@@ -109,7 +109,7 @@ async function save() {
 </script>
 
 <template>
-  <el-dialog v-model="open" :title="`填写凭证 · ${account}`" width="560px">
+  <el-dialog v-model="open" :title="`填写凭证 · ${account}`" width="min(560px, 94vw)">
     <el-alert
       v-if="unreadable"
       type="error"
@@ -138,10 +138,12 @@ async function save() {
     <el-form v-loading="loading" label-position="top" @submit.prevent="save">
       <el-form-item v-for="field in fields" :key="field.name" :required="field.required || (!!unreadable && mustRefill(field))">
         <template #label>
-          <span>{{ shownField(field) }}</span>
-          <el-tag v-if="unreadable && mustRefill(field)" size="small" type="danger" effect="plain">需重填</el-tag>
-          <el-tag v-else-if="!unreadable && stored.includes(field.name) && !cleared[field.name]" size="small" type="success" effect="plain">已保存</el-tag>
-          <el-tag v-else-if="cleared[field.name]" size="small" type="danger" effect="plain">将清除</el-tag>
+          <span class="field-label-wrap">
+            <span>{{ shownField(field) }}</span>
+            <el-tag v-if="unreadable && mustRefill(field)" size="small" type="danger" effect="plain">需重填</el-tag>
+            <el-tag v-else-if="!unreadable && stored.includes(field.name) && !cleared[field.name]" size="small" type="success" effect="plain">已保存</el-tag>
+            <el-tag v-else-if="cleared[field.name]" size="small" type="danger" effect="plain">将清除</el-tag>
+          </span>
         </template>
         <div class="row">
           <FieldInput
@@ -166,6 +168,13 @@ async function save() {
 <style scoped>
 .notice {
   margin-bottom: 16px;
+}
+
+.field-label-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .name {

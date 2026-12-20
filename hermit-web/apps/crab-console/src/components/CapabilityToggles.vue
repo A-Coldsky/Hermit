@@ -2,7 +2,8 @@
 import { ElMessage } from 'element-plus'
 import { computed, ref, watch } from 'vue'
 import { notifyError } from '@shared/format'
-import { buildGroupTree, type GroupDef, type GroupTreeNode } from '@shared/groups'
+import { buildGroupTree, groupDisplayTitle, type GroupDef, type GroupTreeNode } from '@shared/groups'
+import CapabilityManualDrawer, { type CapabilityManualItem } from '@shared/components/CapabilityManualDrawer.vue'
 import { api, type CapabilityState } from '../api'
 import CapabilityToggleTable from './CapabilityToggleTable.vue'
 
@@ -23,13 +24,39 @@ const grouped = computed(() =>
 )
 
 const collapsed = ref<Record<string, boolean>>({})
+const activeManual = ref<CapabilityManualItem | null>(null)
+const manualOpen = computed({
+  get: () => activeManual.value !== null,
+  set: (v: boolean) => {
+    if (!v) activeManual.value = null
+  },
+})
+
+const hasAnyManual = computed(() =>
+  props.capabilities.some((cap) => Boolean(cap.manual && cap.manual.trim())),
+)
 
 watch(
   () => props.conch,
   () => {
     collapsed.value = {}
+    activeManual.value = null
   },
 )
+
+function inspect(cap: CapabilityState) {
+  if (!cap.manual || !cap.manual.trim()) {
+    return
+  }
+  const kind = cap.kind ?? (cap.destructive ? 'sensitive' : cap.readOnly ? 'read' : 'write')
+  activeManual.value = {
+    name: cap.action,
+    title: cap.title,
+    groupTitle: cap.group ? groupDisplayTitle(props.groups, cap.group) : null,
+    kind,
+    manual: cap.manual,
+  }
+}
 
 function isOpen(path: string): boolean {
   return !collapsed.value[path]
@@ -148,7 +175,7 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
       当前版本已停用，能力开关暂不可用。
     </p>
     <p v-else class="hm-muted hint">
-      停用后的能力将从 OpenAPI / MCP 隐藏并拒绝调用。<template v-if="grouped.hasGroups">支持按分组或单个能力开关。</template>
+      停用后的能力将从 OpenAPI / MCP 隐藏并拒绝调用。<template v-if="grouped.hasGroups">支持按分组或单个能力开关。</template><template v-if="hasAnyManual">点击带「查看说明」的能力可阅读人工使用说明。</template>
     </p>
 
     <CapabilityToggleTable
@@ -160,6 +187,7 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
       :busy-action="busyAction"
       :busy-group="busyGroup"
       @toggle="toggle"
+      @inspect="inspect"
     />
 
     <div v-else class="grouped-root" data-test="grouped-capabilities">
@@ -171,6 +199,7 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
           :busy-action="busyAction"
           :busy-group="busyGroup"
           @toggle="toggle"
+          @inspect="inspect"
         />
       </div>
 
@@ -202,7 +231,7 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
           </div>
         </header>
 
-        <div v-show="isOpen(group.path)" class="group-body">
+        <div v-if="isOpen(group.path)" class="group-body">
           <p v-if="!group.all.length" class="hm-muted empty-group">该分组下没有能力</p>
           <template v-else>
             <CapabilityToggleTable
@@ -213,6 +242,7 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
               :busy-action="busyAction"
               :busy-group="busyGroup"
               @toggle="toggle"
+              @inspect="inspect"
             />
             <div
               v-for="child in group.children"
@@ -241,7 +271,7 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
                   />
                 </div>
               </header>
-              <div v-show="isOpen(child.path)" class="subgroup-body">
+              <div v-if="isOpen(child.path)" class="subgroup-body">
                 <p v-if="!child.all.length" class="hm-muted empty-group">该子分组下没有能力</p>
                 <CapabilityToggleTable
                   v-else
@@ -251,6 +281,7 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
                   :busy-action="busyAction"
                   :busy-group="busyGroup"
                   @toggle="toggle"
+                  @inspect="inspect"
                 />
               </div>
             </div>
@@ -258,6 +289,8 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
         </div>
       </section>
     </div>
+
+    <CapabilityManualDrawer v-model="manualOpen" :item="activeManual" />
   </div>
 </template>
 

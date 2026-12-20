@@ -1,6 +1,6 @@
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
-import { sharedDir, webPlugins } from '../../vite.shared.ts'
+import { sharedDir, webBuild, webPlugins } from '../../vite.shared.ts'
 
 export default defineConfig({
   root: fileURLToPath(new URL('.', import.meta.url)),
@@ -9,10 +9,7 @@ export default defineConfig({
   resolve: {
     alias: { '@shared': sharedDir },
   },
-  build: {
-    outDir: fileURLToPath(new URL('../../dist/reef-admin', import.meta.url)),
-    emptyOutDir: true,
-  },
+  build: webBuild(fileURLToPath(new URL('../../dist/reef-admin', import.meta.url))),
   server: {
     port: 5173,
     proxy: {

@@ -602,8 +602,12 @@ final class ConsoleApi {
             row.put("action", action.name());
             row.put("title", text(action.title()));
             row.put("description", text(action.description()));
+            String manual = action.manual() == null || action.manual().isBlank() ? null : action.manual().strip();
+            row.put("manual", manual);
             row.put("method", CapabilityHttp.method(action).name());
             row.put("readOnly", CapabilityHttp.readOnly(action));
+            row.put("kind", action.kind().wire());
+            row.put("destructive", action.effectiveDestructive());
             row.put("disabled", runtime.capabilityDisabled(doc.conch(), action.name()));
             row.put("group", action.group());
             row.put("input", actionInputs(action));

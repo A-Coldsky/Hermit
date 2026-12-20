@@ -549,6 +549,19 @@ async function submit() {
   gap: 14px;
 }
 
+/* 深色曜石页内告警条统一深色语义底，避免浅色系统下发白刺眼 */
+.panel-stack :deep(.el-alert--warning.is-light) {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #fde68a;
+}
+
+.panel-stack :deep(.el-alert--error.is-light) {
+  background: rgba(239, 68, 68, 0.15);
+  border-color: rgba(248, 113, 113, 0.38);
+  color: #fecaca;
+}
+
 .form {
   position: relative;
   overflow: hidden;
@@ -654,6 +667,10 @@ async function submit() {
   font-size: 14.5px;
   font-weight: 600;
   letter-spacing: 0.8px;
+  --el-button-text-color: #ffffff;
+  --el-button-hover-text-color: #ffffff;
+  --el-button-active-text-color: #ffffff;
+  --el-button-disabled-text-color: rgba(255, 255, 255, 0.72);
   color: #ffffff;
   background: linear-gradient(125deg, #0f766e 0%, #0d9488 52%, #0284c7 100%);
   box-shadow:
@@ -763,6 +780,23 @@ async function submit() {
   .points li,
   .submit {
     transition: none;
+  }
+}
+
+@media (max-width: 1120px) {
+  .stage-shell {
+    gap: 36px;
+    padding: 36px 32px;
+  }
+
+  .flow-card {
+    grid-template-columns: auto minmax(90px, 1fr) auto;
+  }
+
+  .flow-track,
+  .flow-wires {
+    width: 100%;
+    max-width: 160px;
   }
 }
 

@@ -63,6 +63,7 @@ const callableCapabilities = computed(() =>
   conches.value.filter((s) => !s.ruleDisabled && !s.switchedOff).reduce((n, s) => n + s.capabilityCount, 0),
 )
 const failures = computed(() => calls.value.filter((c) => !c.success).length)
+const recentFailures = computed(() => calls.value.filter((c) => !c.success).slice(0, 8))
 const repairs = computed(() => report.value?.conches.filter((s) => s.kind === 'REPAIR_REQUIRED') ?? [])
 const repairing = ref<string | null>(null)
 const debugBusy = ref(false)
@@ -210,6 +211,9 @@ async function loadTasksSummary() {
   }
   try {
     tasksData.value = await api.tasks()
+    if (tasksData.value?.counts) {
+      void refreshPending(tasksData.value.counts)
+    }
   } catch {
     // 汇总接口失败时回退到 conches / contention / repairs 计算，不影响概览主体展示
     tasksData.value = null
@@ -264,7 +268,9 @@ async function syncNow() {
     } else {
       ElMessage.success(message)
     }
-    void refreshPending()
+    if (!tasksData.value?.counts) {
+      void refreshPending()
+    }
   } catch (error) {
     notifyError(error)
     try {
@@ -457,9 +463,9 @@ watch(reefConnectedSeq, () => {
           </div>
           <div v-if="!report.error && updatable.length" class="state warn" data-test="updatable">
             <el-icon :size="22"><WarningFilled /></el-icon>
-            <div>
+            <div class="grow">
               <strong>{{ updatable.length }} 个规则包有新版本，需要手动更新</strong>
-              <div>
+              <div class="pending-list">
                 <router-link v-for="s in updatable" :key="s.conch" :to="`/conches/${encodeURIComponent(s.conch)}`" class="mono pending">
                   {{ s.conch }} v{{ s.latestVersion }}
                 </router-link>
@@ -559,7 +565,8 @@ watch(reefConnectedSeq, () => {
         <router-link to="/calls" class="small">全部调用</router-link>
       </div>
       <el-table
-        :data="calls.filter((c) => !c.success).slice(0, 8)"
+        :data="recentFailures"
+        row-key="traceId"
         row-class-name="clickable"
         @row-click="(row: CallSummary) => router.push({ path: '/calls', query: { trace: row.traceId } })"
       >
@@ -570,7 +577,7 @@ watch(reefConnectedSeq, () => {
         <el-table-column label="能力" min-width="200">
           <template #default="{ row }"><span class="mono">{{ row.conch }}.{{ row.action }}</span></template>
         </el-table-column>
-        <el-table-column label="错误" width="200">
+        <el-table-column label="错误" width="150">
           <template #default="{ row }">
             <el-tag type="danger" size="small" effect="light" round :title="row.errorCode ?? ''">
               {{ errorCodeLabels[row.errorCode ?? ''] ?? '调用失败' }}
@@ -661,6 +668,10 @@ watch(reefConnectedSeq, () => {
   margin: 0;
 }
 
+.notice :deep(a) {
+  overflow-wrap: anywhere;
+}
+
 .realtime-banner-row {
   display: flex;
   align-items: center;
@@ -669,8 +680,28 @@ watch(reefConnectedSeq, () => {
   gap: 10px;
 }
 
+.pending-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
 .pending {
-  margin-left: 6px;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  background: var(--hm-surface);
+  border: 1px solid var(--hm-border);
+  color: var(--el-color-primary);
+  text-decoration: none;
+  transition: border-color 0.15s;
+}
+
+.pending:hover {
+  border-color: var(--el-color-primary);
 }
 
 .sync-interval {
@@ -696,13 +727,14 @@ watch(reefConnectedSeq, () => {
 .outcomes li {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 6px 0;
 }
 
 .state {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
   padding: 14px 16px;
   border-radius: 10px;
@@ -710,6 +742,11 @@ watch(reefConnectedSeq, () => {
   border: 1px solid var(--hm-border);
   color: var(--hm-muted);
   line-height: 1.6;
+}
+
+.state > .el-icon {
+  margin-top: 2px;
+  flex-shrink: 0;
 }
 
 .state strong {
@@ -802,14 +839,16 @@ watch(reefConnectedSeq, () => {
 
 .connect-details pre {
   margin: 8px 0 0;
-  padding: 12px;
+  padding: 12px 14px;
   max-height: 260px;
   overflow-y: auto;
   font-size: 12.5px;
   white-space: pre-wrap;
   line-height: 1.6;
-  background: var(--el-fill-color-light);
-  border-radius: 6px;
+  background: var(--hm-code-bg);
+  color: var(--hm-code-text);
+  border: 1px solid var(--hm-border);
+  border-radius: 10px;
 }
 
 .dev-card {
@@ -841,6 +880,7 @@ watch(reefConnectedSeq, () => {
 .debug-badge {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
@@ -905,11 +945,15 @@ watch(reefConnectedSeq, () => {
 
 .authoring pre {
   margin: 8px 0 0;
-  padding: 12px;
+  padding: 12px 14px;
+  max-height: 280px;
+  overflow-y: auto;
   font-size: 12.5px;
   white-space: pre-wrap;
   line-height: 1.6;
-  background: var(--el-fill-color-light);
-  border-radius: 6px;
+  background: var(--hm-code-bg);
+  color: var(--hm-code-text);
+  border: 1px solid var(--hm-border);
+  border-radius: 10px;
 }
 </style>

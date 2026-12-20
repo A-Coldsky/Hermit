@@ -25,6 +25,7 @@ import {
 } from '@shared/conch-icon'
 import { copyText, errorText, notifyError, relativeTime } from '@shared/format'
 import { ApiError } from '@shared/http'
+import { useNarrow } from '@shared/narrow'
 import {
   api,
   type SubmissionDetail,
@@ -39,10 +40,14 @@ import IssueList from '../components/IssueList.vue'
 import { submissionStatusLabels } from '../labels'
 import { refreshPendingSubmissions } from '../submissions'
 
+const narrow = useNarrow()
 const loading = ref(true)
 const loadFailed = ref(false)
 const filter = ref<'ALL' | SubmissionStatus>('ALL')
 const items = ref<SubmissionSummary[]>([])
+let listSeq = 0
+let detailSeq = 0
+let yamlSeq = 0
 
 // 提交弹窗状态
 const submitOpen = ref(false)
@@ -124,16 +129,20 @@ onBeforeUnmount(() => {
 })
 
 async function load() {
+  const seq = ++listSeq
   loading.value = true
   try {
-    items.value = await api.submissions(filter.value)
+    const rows = await api.submissions(filter.value)
+    if (seq !== listSeq) return
+    items.value = rows
     loadFailed.value = false
     void refreshPendingSubmissions()
   } catch (error) {
+    if (seq !== listSeq) return
     loadFailed.value = true
     notifyError(error)
   } finally {
-    loading.value = false
+    if (seq === listSeq) loading.value = false
   }
 }
 
@@ -235,6 +244,8 @@ async function loadSubmissionReadme(sub: SubmissionDetail) {
 }
 
 function openDetailFromValue(value: SubmissionDetail) {
+  detailSeq += 1
+  yamlSeq += 1
   detail.value = value
   yamlVisible.value = false
   yamlContent.value = ''
@@ -245,6 +256,8 @@ function openDetailFromValue(value: SubmissionDetail) {
 }
 
 async function openDetail(id: number) {
+  const seq = ++detailSeq
+  yamlSeq += 1
   drawerOpen.value = true
   detailLoading.value = true
   detail.value = null
@@ -255,13 +268,15 @@ async function openDetail(id: number) {
   reviewError.value = ''
   try {
     const loaded = await api.submission(id)
+    if (seq !== detailSeq) return
     detail.value = loaded
     void loadSubmissionReadme(loaded)
   } catch (error) {
+    if (seq !== detailSeq) return
     notifyError(error)
     drawerOpen.value = false
   } finally {
-    detailLoading.value = false
+    if (seq === detailSeq) detailLoading.value = false
   }
 }
 
@@ -273,14 +288,19 @@ async function loadYaml() {
   }
   yamlVisible.value = true
   if (yamlContent.value) return
+  const seq = ++yamlSeq
+  const targetId = detail.value.id
   yamlLoading.value = true
   try {
-    yamlContent.value = await api.submissionYaml(detail.value.id)
+    const text = await api.submissionYaml(targetId)
+    if (seq !== yamlSeq || detail.value?.id !== targetId) return
+    yamlContent.value = text
   } catch (error) {
+    if (seq !== yamlSeq) return
     notifyError(error)
     yamlVisible.value = false
   } finally {
-    yamlLoading.value = false
+    if (seq === yamlSeq) yamlLoading.value = false
   }
 }
 
@@ -406,7 +426,7 @@ onMounted(load)
         <span class="hm-muted">共 {{ items.length }} 条</span>
       </div>
 
-      <el-table v-loading="loading" :data="items" data-test="submissions-table">
+      <el-table v-loading="loading" :data="items" row-key="id" data-test="submissions-table">
         <template #empty>
           {{
             loading || loadFailed
@@ -681,7 +701,7 @@ onMounted(load)
             </span>
           </div>
 
-          <el-descriptions :column="2" border class="gap">
+          <el-descriptions :column="narrow ? 1 : 2" border class="gap">
             <el-descriptions-item label="规则标题" :span="2">{{ detail.title }}</el-descriptions-item>
             <el-descriptions-item label="提交人">{{ detail.submittedBy }}</el-descriptions-item>
             <el-descriptions-item label="提交时间"><TimeText :value="detail.submittedAt" /></el-descriptions-item>
@@ -858,6 +878,11 @@ onMounted(load)
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+}
+
+.sub-conch-row > div {
+  min-width: 0;
 }
 
 .conch-cell {
@@ -874,6 +899,7 @@ onMounted(load)
   border: 1px solid var(--hm-border);
   background: var(--hm-subtle);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
 }
@@ -971,8 +997,10 @@ onMounted(load)
 
 .yaml-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
 }
 
 .yaml-code {
@@ -981,6 +1009,7 @@ onMounted(load)
   border-radius: 10px;
   background: var(--hm-code-bg);
   color: var(--hm-code-text);
+  border: 1px solid var(--hm-border);
   font-size: 12px;
   line-height: 1.55;
   max-height: 360px;
@@ -996,6 +1025,7 @@ onMounted(load)
 .review-actions {
   margin-top: 12px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;

@@ -468,27 +468,46 @@ async function applyUpdate(row: TaskUpdate) {
   }
 }
 
+function stopClockTimer() {
+  if (clockTimer !== null) {
+    clearInterval(clockTimer)
+    clockTimer = null
+  }
+}
+
+function syncClockTimer() {
+  const needsClock = mounted && !document.hidden && (loginInputs.value.length > 0 || captcha.open)
+  if (needsClock) {
+    now.value = Date.now()
+    if (clockTimer === null) {
+      clockTimer = setInterval(() => {
+        now.value = Date.now()
+      }, 1000)
+    }
+  } else {
+    stopClockTimer()
+  }
+}
+
 function handleVisibility() {
+  syncClockTimer()
   if (mounted && document.visibilityState === 'visible') {
     void load(true)
   }
 }
 
+watch([() => loginInputs.value.length, () => captcha.open], syncClockTimer)
+
 onMounted(() => {
   void load()
-  clockTimer = setInterval(() => {
-    now.value = Date.now()
-  }, 1000)
+  syncClockTimer()
   document.addEventListener('visibilitychange', handleVisibility)
 })
 
 onUnmounted(() => {
   mounted = false
   revokeCaptchaImage()
-  if (clockTimer !== null) {
-    clearInterval(clockTimer)
-    clockTimer = null
-  }
+  stopClockTimer()
   document.removeEventListener('visibilitychange', handleVisibility)
 })
 
@@ -816,14 +835,15 @@ watch(reefConnectedSeq, () => {
               </div>
               <div class="task-detail">
                 规则包
-                <router-link
-                  v-for="name in pair.conches"
-                  :key="name"
-                  :to="`/conches/${encodeURIComponent(name)}`"
-                  class="mono conch-link"
-                >
-                  {{ name }}
-                </router-link>
+                <template v-for="(name, idx) in pair.conches" :key="name">
+                  <span v-if="idx > 0">、</span>
+                  <router-link
+                    :to="`/conches/${encodeURIComponent(name)}`"
+                    class="mono conch-link"
+                  >
+                    {{ name }}
+                  </router-link>
+                </template>
                 均访问 <span class="mono">{{ pair.site }}</span>，近期轮流互顶登录；若是同一人账号可绑定为共享身份共用 Cookie。
               </div>
             </div>
@@ -905,7 +925,7 @@ watch(reefConnectedSeq, () => {
     <el-dialog
       v-model="captcha.open"
       :title="`输入登录验证码 · ${captcha.title}`"
-      width="440px"
+      width="min(440px, 94vw)"
       destroy-on-close
       data-test="login-input-dialog"
       @closed="onCaptchaClosed"
@@ -1250,10 +1270,15 @@ watch(reefConnectedSeq, () => {
 
 .captcha-img-box {
   text-align: center;
-  padding: 12px;
+  padding: 10px 12px;
   border-radius: 8px;
-  background: var(--hm-subtle);
+  background: #ffffff;
+  color: #475569;
   border: 1px solid var(--hm-border);
+}
+
+.captcha-img-box .hm-muted {
+  color: #475569;
 }
 
 .captcha-img {

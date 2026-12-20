@@ -6,8 +6,10 @@ import PageHeader from '@shared/components/PageHeader.vue'
 import TimeText from '@shared/components/TimeText.vue'
 import { ApiError } from '@shared/http'
 import { copyText, notifyError } from '@shared/format'
+import { useNarrow } from '@shared/narrow'
 import { api, type FileStageSettings, type FileStageView, type StagedFile } from '../api'
 
+const narrow = useNarrow()
 const MIB = 1024 * 1024
 const loading = ref(true)
 const loadFailed = ref(false)
@@ -26,6 +28,12 @@ const changed = computed(() => {
     || saved.maxFileBytes !== draft.maxFileMib * MIB
     || saved.maxTotalBytes !== draft.maxTotalMib * MIB
   )
+})
+
+const usagePercent = computed(() => {
+  const v = view.value
+  if (!v || !v.settings.maxTotalBytes) return 0
+  return Math.min(100, Math.round((v.usage.bytes / v.settings.maxTotalBytes) * 100))
 })
 
 function size(bytes: number): string {
@@ -186,7 +194,14 @@ onMounted(load)
           {{ view.usage.files }} 个，共 {{ size(view.usage.bytes) }} / {{ size(view.settings.maxTotalBytes) }}
         </span>
       </div>
-      <el-table :data="view?.files ?? []">
+      <div v-if="view" class="usage-bar-track" :title="`已使用 ${usagePercent}%`">
+        <div
+          class="usage-bar-fill"
+          :class="{ warn: usagePercent >= 80, danger: usagePercent >= 95 }"
+          :style="{ width: `${usagePercent}%` }"
+        />
+      </div>
+      <el-table :data="view?.files ?? []" row-key="fileId">
         <template #empty>{{ loading ? '' : loadFailed ? '没有读到文件列表' : '暂存区是空的' }}</template>
         <el-table-column label="文件名" min-width="180">
           <template #default="{ row }"><span class="file-name" :title="row.name">{{ row.name }}</span></template>
@@ -206,10 +221,10 @@ onMounted(load)
             {{ row.shared ? '所有 API Key' : row.apiKeyId === '__console_trial__' ? '控制台试跑（仅控制台）' : '创建它的 Key' }}
           </template>
         </el-table-column>
-        <el-table-column label="到期" width="200">
+        <el-table-column label="到期" width="230">
           <template #default="{ row }"><TimeText :value="row.expiresAt" /></template>
         </el-table-column>
-        <el-table-column label="操作" width="108" align="right" fixed="right">
+        <el-table-column label="操作" width="108" align="right" :fixed="narrow ? false : 'right'">
           <template #default="{ row }">
             <div class="row-actions">
               <el-button
@@ -281,6 +296,29 @@ onMounted(load)
 .usage {
   font-weight: 400;
   font-size: 12.5px;
+}
+
+.usage-bar-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--hm-bar-track);
+  overflow: hidden;
+  margin-bottom: 14px;
+}
+
+.usage-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--el-color-primary);
+  transition: width 0.25s var(--hm-ease);
+}
+
+.usage-bar-fill.warn {
+  background: var(--hm-accent);
+}
+
+.usage-bar-fill.danger {
+  background: var(--hm-danger);
 }
 
 .id {

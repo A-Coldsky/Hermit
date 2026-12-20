@@ -46,6 +46,10 @@ public final class ValidationCodes {
     public static final String MIN_CRAB_VERSION = "MIN_CRAB_VERSION";
     public static final String TEMPLATE_SYNTAX = "TEMPLATE_SYNTAX";
     public static final String MISSING_NOTES = "MISSING_NOTES";
+    /** 1.19.0 及以上规则包的能力未填写面向人类阅读的 {@code manual} 说明（仅页面展示，不注入 MCP）。警告，不阻止保存。 */
+    public static final String MISSING_MANUAL = "MISSING_MANUAL";
+    /** 能力的 {@code manual} 人工说明为空字符串、超长或含非法控制字符。错误，阻止保存。 */
+    public static final String ACTION_MANUAL = "ACTION_MANUAL";
     public static final String MISSING_RELATED = "MISSING_RELATED";
     /**
      * 规则包或能力的 description 和 title 相同，或不足 {@link ConchValidator#MIN_DESCRIPTION_CHARS} 个字。

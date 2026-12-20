@@ -461,14 +461,14 @@ watch(
 .note-box {
   padding: 10px 12px;
   border-radius: 8px;
-  background: var(--hm-card-bg, var(--el-bg-color));
+  background: var(--hm-surface);
   border: 1px solid var(--hm-border);
 }
 
 .resolve-box {
   padding: 10px 12px;
   border-radius: 8px;
-  background: var(--hm-card-bg, var(--el-bg-color));
+  background: var(--hm-surface);
   border: 1px solid var(--hm-border);
 }
 

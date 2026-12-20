@@ -39,7 +39,15 @@ final class LiteralCredentialWarnings {
             scanSteps(auth.steps(), "auth.steps", found, 0);
         }
         for (Map.Entry<String, Action> entry : doc.actions().entrySet()) {
-            scanSteps(entry.getValue().steps(), "actions." + entry.getKey() + ".steps", found, 0);
+            Action action = entry.getValue();
+            scanSteps(action.steps(), "actions." + entry.getKey() + ".steps", found, 0);
+            String manual = action.manual();
+            if (manual != null && !manual.isBlank() && !manual.contains("{{") && BEARER.matcher(manual).find()) {
+                found.add(new ValidationIssue(
+                        CODE,
+                        "actions." + entry.getKey() + ".manual",
+                        "疑似把 Bearer 令牌写进了 YAML。只声明凭证字段，到控制台填写真实值。"));
+            }
         }
         McpUpstream upstream = doc.upstream();
         if (upstream != null) {

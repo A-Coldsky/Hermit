@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Document, Refresh } from '@element-plus/icons-vue'
+import { Document, Refresh, Search } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -86,12 +86,35 @@ function repairReason(row: CatalogConch): string | null {
 
 /** 页签：可调用的规则包，或只负责登录的授权器。 */
 const tab = ref<'packages' | 'authenticators'>('packages')
+const keyword = ref('')
 const all = computed(() => catalog.value?.conches ?? [])
 const isAuthenticator = (row: CatalogConch) => row.driver === 'auth'
 const packages = computed(() => all.value.filter((r) => !isAuthenticator(r)))
 const authenticators = computed(() => all.value.filter(isAuthenticator))
 const rows = computed(() => (tab.value === 'authenticators' ? authenticators.value : packages.value))
+const filteredRows = computed(() => {
+  const q = keyword.value.trim().toLowerCase()
+  if (!q) return rows.value
+  return rows.value.filter(
+    (r) =>
+      r.conch.toLowerCase().includes(q) ||
+      (r.title ?? '').toLowerCase().includes(q) ||
+      (r.description ?? '').toLowerCase().includes(q) ||
+      (r.owner ?? '').toLowerCase().includes(q) ||
+      (r.authUse ?? '').toLowerCase().includes(q),
+  )
+})
 const subscribedCount = computed(() => rows.value.filter((r) => r.subscribed).length)
+const consumersByAuth = computed(() => {
+  const map = new Map<string, string[]>()
+  for (const pkg of packages.value) {
+    if (!pkg.authUse) continue
+    const list = map.get(pkg.authUse) ?? []
+    list.push(pkg.conch)
+    map.set(pkg.authUse, list)
+  }
+  return map
+})
 
 /** 这个包引用的授权器在目录里的那一行；不引用授权器、或目录里没有它时为 null。 */
 function authenticatorOf(row: CatalogConch): CatalogConch | null {
@@ -110,7 +133,7 @@ function missingAuthenticator(row: CatalogConch): CatalogConch | null {
 }
 
 function consumersOf(row: CatalogConch): string[] {
-  return packages.value.filter((r) => r.authUse === row.conch).map((r) => r.conch)
+  return consumersByAuth.value.get(row.conch) ?? []
 }
 
 function showAuthenticator() {
@@ -311,10 +334,20 @@ watch(reefConnectedSeq, () => {
       >
         <el-button size="small" :loading="loading" @click="load">重试</el-button>
       </el-alert>
-      <el-radio-group v-if="catalog" v-model="tab" class="tabs" data-test="kind-tabs">
-        <el-radio-button value="packages">规则包 {{ packages.length }}</el-radio-button>
-        <el-radio-button value="authenticators">授权器 {{ authenticators.length }}</el-radio-button>
-      </el-radio-group>
+      <div v-if="catalog" class="toolbar">
+        <el-radio-group v-model="tab" class="tabs" data-test="kind-tabs">
+          <el-radio-button value="packages">规则包 {{ packages.length }}</el-radio-button>
+          <el-radio-button value="authenticators">授权器 {{ authenticators.length }}</el-radio-button>
+        </el-radio-group>
+        <el-input
+          v-model="keyword"
+          clearable
+          :prefix-icon="Search"
+          placeholder="搜索名称、标识、负责人…"
+          class="search-input"
+          data-test="catalog-search"
+        />
+      </div>
       <p v-if="catalog && tab === 'authenticators'" class="hm-muted tab-hint">
         授权器只负责统一登录，无调用能力，供业务包绑定使用。
       </p>
@@ -324,16 +357,18 @@ watch(reefConnectedSeq, () => {
         <span v-else>还没有从 Reef 取到目录</span>
       </div>
       <ShellSwapLoader v-if="syncing" label="正在从 Reef 拉取目录…" class="swap" />
-      <el-table v-loading="loading" :data="rows">
+      <el-table v-loading="loading" :data="filteredRows" row-key="conch">
         <template #empty>
           {{
             loading
               ? ''
               : loadFailed
                 ? '没有读到可订阅目录'
-                : catalog?.syncedAt
-                  ? tab === 'authenticators' ? 'Reef 上还没有已发布的授权器' : 'Reef 上还没有已发布的规则包'
-                  : '点「从 Reef 刷新」获取可订阅的规则包'
+                : keyword.trim()
+                  ? '没有匹配当前筛选条件的规则包'
+                  : catalog?.syncedAt
+                    ? tab === 'authenticators' ? 'Reef 上还没有已发布的授权器' : 'Reef 上还没有已发布的规则包'
+                    : '点「从 Reef 刷新」获取可订阅的规则包'
           }}
         </template>
         <el-table-column :label="tab === 'authenticators' ? '授权器' : '规则包'" min-width="260">
@@ -504,19 +539,21 @@ watch(reefConnectedSeq, () => {
 .readme-drawer-header {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--hm-border);
 }
 
 .readme-drawer-meta {
-  flex: 1;
+  flex: 1 1 200px;
   min-width: 0;
 }
 
 .readme-drawer-title {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -532,8 +569,22 @@ watch(reefConnectedSeq, () => {
   margin-bottom: 12px;
 }
 
-.tabs {
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
   margin-bottom: 10px;
+}
+
+.tabs {
+  margin-bottom: 0;
+}
+
+.search-input {
+  width: 240px;
+  max-width: 100%;
 }
 
 .tabs :deep(.el-radio-button__inner) {

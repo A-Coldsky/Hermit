@@ -1,5 +1,4 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import App from './App.vue'
 import { onUnauthorized } from './api'
 import { LOGIN_REQUIRED, markSignedOut, sessionGuard } from './session'
 
@@ -9,7 +8,7 @@ export const router = createRouter({
     { path: '/login', name: 'login', component: () => import('./views/LoginView.vue') },
     {
       path: '/',
-      component: App,
+      component: () => import('./App.vue'),
       children: [
         { path: '', name: 'overview', component: () => import('./views/OverviewView.vue') },
         { path: 'tasks', name: 'tasks', component: () => import('./views/TasksView.vue') },

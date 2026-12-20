@@ -84,34 +84,36 @@ const html = computed(() => renderMarkdown(props.markdown))
 
 .hermit-md :deep(blockquote) {
   margin: 10px 0;
-  padding: 8px 12px;
-  border-left: 3px solid var(--el-color-primary-light-5);
-  background: var(--el-fill-color-lighter);
-  color: var(--el-text-color-regular);
-  border-radius: 0 6px 6px 0;
+  padding: 9px 13px;
+  border-left: 3px solid var(--el-color-primary);
+  background: var(--hm-subtle);
+  color: var(--hm-muted);
+  border-radius: 0 8px 8px 0;
 }
 
 .hermit-md :deep(code) {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--hm-mono);
   font-size: 12.5px;
-  padding: 2px 5px;
-  border-radius: 4px;
+  padding: 2px 6px;
+  border-radius: 5px;
   background: var(--el-fill-color-light);
-  color: var(--el-text-color-primary);
+  color: var(--hm-text);
 }
 
 .hermit-md :deep(pre) {
   margin: 10px 0;
   padding: 12px 14px;
-  border-radius: 8px;
-  background: var(--el-fill-color-darker);
-  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  background: var(--hm-code-bg);
+  color: var(--hm-code-text);
+  border: 1px solid var(--hm-border);
   overflow-x: auto;
 }
 
 .hermit-md :deep(pre code) {
   padding: 0;
   background: transparent;
+  color: inherit;
   font-size: 12.5px;
   line-height: 1.55;
 }

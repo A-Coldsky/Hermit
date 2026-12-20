@@ -174,7 +174,7 @@ const STEPS = [
       </el-upload>
       <div v-if="pending" class="pending" data-test="pending">
         <span>已选择 <span class="mono">{{ fileName }}</span></span>
-        <span>
+        <span class="btn-row">
           <el-button @click="cancelPending">取消</el-button>
           <el-button type="primary" data-test="confirm-upload" @click="upload">上传并校验</el-button>
         </span>
@@ -205,7 +205,7 @@ const STEPS = [
           <el-tag effect="plain" class="mono">v{{ result.version }}</el-tag>
           <el-tag type="info" effect="plain">待发布</el-tag>
         </span>
-        <div>
+        <div class="btn-row">
           <el-button type="danger" plain :loading="discarding" data-test="discard-upload" @click="discard">丢弃</el-button>
           <el-button @click="router.push(`/conches/${encodeURIComponent(result.conch)}`)">查看规则包</el-button>
           <el-button type="primary" :icon="Promotion" :loading="publishing" @click="publish">发布此版本</el-button>
@@ -257,6 +257,17 @@ const STEPS = [
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.btn-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-row :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 .steps {

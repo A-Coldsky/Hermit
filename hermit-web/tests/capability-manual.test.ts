@@ -51,8 +51,10 @@ describe('能力级人工使用说明（manual）展示与无降级边界', () =
     })
     await flushPromises()
 
-    // 有 manual 的能力有「查看说明」按钮；存量未写的没有按钮
-    expect(wrapper.find('[data-test="cap-manual-submit_leave"]').exists()).toBe(true)
+    // 有 manual 的能力有「使用说明」按钮；存量未写的没有按钮
+    const manualBtn = wrapper.find('[data-test="cap-manual-submit_leave"]')
+    expect(manualBtn.exists()).toBe(true)
+    expect(manualBtn.text()).toBe('使用说明')
     expect(wrapper.find('[data-test="cap-manual-legacy_ping"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('敏感')
 
@@ -81,7 +83,7 @@ describe('能力级人工使用说明（manual）展示与无降级边界', () =
     wrapper.unmount()
   })
 
-  it('Reef 管理台 HTTP 能力：有 manual 时显示查看说明按钮与展开说明区，无 manual 时不显示且不降级', async () => {
+  it('Reef 管理台 HTTP 能力：使用说明仅通过抽屉打开，展开单个能力时不内联展示，无 manual 时不显示入口', async () => {
     const wrapper = await mountPage(CapabilityList, {
       props: {
         actions: {
@@ -116,22 +118,25 @@ describe('能力级人工使用说明（manual）展示与无降级边界', () =
     })
     await flushPromises()
 
-    expect(wrapper.find('[data-test="reef-cap-manual-with_doc"]').exists()).toBe(true)
+    const reefBtn = wrapper.find('[data-test="reef-cap-manual-with_doc"]')
+    expect(reefBtn.exists()).toBe(true)
+    expect(reefBtn.text()).toBe('使用说明')
     expect(wrapper.find('[data-test="reef-cap-manual-legacy_cap"]').exists()).toBe(false)
 
-    // 点开抽屉查看人工说明
-    await wrapper.get('[data-test="reef-cap-manual-with_doc"]').trigger('click')
-    await flushPromises()
-    expect(document.body.querySelector('[data-test="cap-manual-body"]')?.textContent)
-      .toContain('帮你查自己提交过的报销单进度')
-
-    // 展开两个折叠项：只有 with_doc 渲染 manual-box，legacy_cap 不降级渲染 manual-box
+    // 展开两个折叠项：不在能力卡片内联展示 manual，保持技术详情清爽
     const headers = wrapper.findAll('.el-collapse-item__header')
     await headers[0].trigger('click')
     await headers[1].trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-test="reef-cap-manual-box-with_doc"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="reef-cap-manual-box-with_doc"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="reef-cap-manual-box-legacy_cap"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('帮你查自己提交过的报销单进度')
+
+    // 点开「使用说明」按钮，仅通过抽屉展示
+    await reefBtn.trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="cap-manual-body"]')?.textContent)
+      .toContain('帮你查自己提交过的报销单进度')
 
     wrapper.unmount()
   })
@@ -189,7 +194,9 @@ describe('能力级人工使用说明（manual）展示与无降级边界', () =
     })
     await flushPromises()
 
-    expect(wrapper.find('[data-test="mcp-tool-manual-search_kb"]').exists()).toBe(true)
+    const mcpBtn = wrapper.find('[data-test="mcp-tool-manual-search_kb"]')
+    expect(mcpBtn.exists()).toBe(true)
+    expect(mcpBtn.text()).toBe('使用说明')
     expect(wrapper.find('[data-test="mcp-tool-manual-legacy_tool"]').exists()).toBe(false)
     expect(wrapper.get('[data-test="mcp-tool-manual-empty-legacy_tool"]').text()).toBe('—')
 

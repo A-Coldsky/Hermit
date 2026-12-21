@@ -61,7 +61,7 @@ const kindTag = computed<{ label: string; type: 'success' | 'warning' | 'danger'
     </template>
 
     <div class="drawer-body" data-test="cap-manual-body">
-      <MarkdownView :markdown="item?.manual" empty-text="暂无人工说明" />
+      <MarkdownView :markdown="item?.manual" empty-text="暂无使用说明" />
     </div>
   </el-drawer>
 </template>

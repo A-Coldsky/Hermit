@@ -57,7 +57,7 @@ function onRowClick(row: CapabilityState) {
               :data-test="`cap-manual-${row.action}`"
               @click.stop="emit('inspect', row)"
             >
-              查看说明
+              使用说明
             </button>
           </div>
           <span class="hm-muted">{{ row.title }}</span>

@@ -103,7 +103,7 @@ function openManual(row: ToolDisplayRow) {
         <span class="mono small" :title="row.schemaSha256">{{ row.schemaSha256.slice(0, 12) }}</span>
       </template>
     </el-table-column>
-    <el-table-column label="人工说明" width="100" align="right">
+    <el-table-column label="使用说明" width="100" align="right">
       <template #default="{ row }">
         <el-button
           v-if="row.manual"
@@ -113,7 +113,7 @@ function openManual(row: ToolDisplayRow) {
           :data-test="`mcp-tool-manual-${row.name}`"
           @click.stop="openManual(row)"
         >
-          查看说明
+          使用说明
         </el-button>
         <span v-else class="hm-muted" :data-test="`mcp-tool-manual-empty-${row.name}`">—</span>
       </template>

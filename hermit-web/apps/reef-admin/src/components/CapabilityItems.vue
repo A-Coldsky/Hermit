@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import JsonBlock from '@shared/components/JsonBlock.vue'
-import MarkdownView from '@shared/components/MarkdownView.vue'
 import type { Capability } from '../api'
 
 defineProps<{
@@ -47,18 +46,11 @@ function onOpenChange(v: string | number | Array<string | number>) {
             :data-test="`reef-cap-manual-${cap.name}`"
             @click.stop="emit('openManual', cap)"
           >
-            查看说明
+            使用说明
           </el-button>
         </div>
       </template>
       <template v-if="open.includes(cap.name)">
-        <div v-if="hasManual(cap)" class="manual-box" :data-test="`reef-cap-manual-box-${cap.name}`">
-          <div class="manual-box-head">
-            <span class="manual-box-title">人工使用说明</span>
-            <el-tag size="small" type="info" effect="plain">仅人工阅读 · 不注入 MCP</el-tag>
-          </div>
-          <MarkdownView :markdown="cap.manual" />
-        </div>
         <p class="desc">{{ cap.description }}</p>
         <el-alert v-if="cap.notes" :title="cap.notes" type="info" :closable="false" class="notes" />
         <div class="hm-grid cols-2">
@@ -173,27 +165,5 @@ h4 {
 .manual-btn {
   flex-shrink: 0;
   margin-left: 2px;
-}
-
-.manual-box {
-  margin-bottom: 14px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  border: 1px solid var(--hm-border);
-  background: var(--hm-subtle);
-}
-
-.manual-box-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.manual-box-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--hm-text);
 }
 </style>

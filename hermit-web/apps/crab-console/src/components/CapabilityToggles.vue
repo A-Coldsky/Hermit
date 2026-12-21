@@ -175,7 +175,7 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
       当前版本已停用，能力开关暂不可用。
     </p>
     <p v-else class="hm-muted hint">
-      停用后的能力将从 OpenAPI / MCP 隐藏并拒绝调用。<template v-if="grouped.hasGroups">支持按分组或单个能力开关。</template><template v-if="hasAnyManual">点击带「查看说明」的能力可阅读人工使用说明。</template>
+      停用后的能力将从 OpenAPI / MCP 隐藏并拒绝调用。<template v-if="grouped.hasGroups">支持按分组或单个能力开关。</template><template v-if="hasAnyManual">点击带「使用说明」的能力可打开抽屉查看说明。</template>
     </p>
 
     <CapabilityToggleTable

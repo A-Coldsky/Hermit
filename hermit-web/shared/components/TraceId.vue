@@ -6,15 +6,13 @@ import { copyText } from '@shared/format'
 
 const props = defineProps<{ value: string; to?: RouteLocationRaw; length?: number }>()
 
-const short = computed(() => props.value.slice(0, props.length ?? 8))
+const displayed = computed(() => (props.length === 0 ? props.value : props.value.slice(0, props.length ?? 8)))
 </script>
 
 <template>
   <span class="trace" @click.stop>
-    <el-tooltip :content="value" placement="top" :show-after="300">
-      <RouterLink v-if="to" :to="to" class="mono id">{{ short }}</RouterLink>
-      <span v-else class="mono id">{{ short }}</span>
-    </el-tooltip>
+    <RouterLink v-if="to" :to="to" class="mono id" :title="value">{{ displayed }}</RouterLink>
+    <span v-else class="mono id" :title="value">{{ displayed }}</span>
     <button type="button" class="copy" title="复制 traceId" aria-label="复制 traceId" @click="copyText(value, 'traceId 已复制')">
       <el-icon :size="13"><CopyDocument /></el-icon>
     </button>
@@ -26,6 +24,7 @@ const short = computed(() => props.value.slice(0, props.length ?? 8))
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  max-width: 100%;
 }
 
 .id {
@@ -33,6 +32,9 @@ const short = computed(() => props.value.slice(0, props.length ?? 8))
   border-radius: 5px;
   background: var(--hm-subtle);
   border: 1px solid var(--hm-border);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .copy {

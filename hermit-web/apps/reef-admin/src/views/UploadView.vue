@@ -56,6 +56,7 @@ async function upload() {
     return
   }
   pending.value = null
+  failure.value = null
   uploading.value = true
   try {
     result.value = await api.upload(file)
@@ -71,6 +72,7 @@ async function upload() {
         failure.value.message = errorText(error)
       }
     } else {
+      pending.value = file
       failure.value = { message: errorText(error), errors: [], warnings: [] }
     }
   } finally {

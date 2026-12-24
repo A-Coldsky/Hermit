@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Document, Search } from '@element-plus/icons-vue'
 import { computed, ref } from 'vue'
 import { groupDisplayTitle, type GroupDef } from '@shared/groups'
 import CapabilityManualDrawer, { type CapabilityManualItem } from '@shared/components/CapabilityManualDrawer.vue'
@@ -10,6 +11,7 @@ const props = defineProps<{
   actions?: Record<string, Capability>
 }>()
 
+const keyword = ref('')
 const activeManual = ref<CapabilityManualItem | null>(null)
 const manualOpen = computed({
   get: () => activeManual.value !== null,
@@ -21,6 +23,7 @@ const manualOpen = computed({
 const showGroup = computed(
   () => Boolean(props.groups?.length) || props.tools.some((t) => Boolean(t.group)),
 )
+const showSearch = computed(() => props.tools.length >= 4)
 
 const rows = computed(() =>
   props.tools.map((row) => {
@@ -36,6 +39,18 @@ const rows = computed(() =>
     }
   }),
 )
+
+const filteredRows = computed(() => {
+  const q = keyword.value.trim().toLowerCase()
+  if (!q) return rows.value
+  return rows.value.filter(
+    (r) =>
+      r.name.toLowerCase().includes(q) ||
+      r.title.toLowerCase().includes(q) ||
+      (r.upstreamName ?? '').toLowerCase().includes(q) ||
+      r.groupText.toLowerCase().includes(q),
+  )
+})
 
 type ToolDisplayRow = (typeof rows.value)[number]
 
@@ -59,14 +74,26 @@ function openManual(row: ToolDisplayRow) {
 </script>
 
 <template>
+  <div v-if="showSearch" class="tool-search-bar">
+    <el-input
+      v-model="keyword"
+      size="small"
+      clearable
+      :prefix-icon="Search"
+      placeholder="搜索工具名称或分组…"
+      class="tool-search"
+      data-test="mcp-tool-search"
+    />
+    <span v-if="keyword.trim()" class="hm-muted small">匹配 {{ filteredRows.length }} / {{ rows.length }}</span>
+  </div>
   <el-table
-    :data="rows"
+    :data="filteredRows"
     row-key="name"
     :row-class-name="rowClassName"
     data-test="mcp-tools"
     @row-click="openManual"
   >
-    <template #empty>包里没有工具</template>
+    <template #empty>{{ keyword.trim() ? '没有匹配的工具' : '暂无工具' }}</template>
     <el-table-column label="工具" min-width="200">
       <template #default="{ row }">
         <div class="tool-name">
@@ -86,35 +113,36 @@ function openManual(row: ToolDisplayRow) {
         <span class="mono" :class="{ 'hm-muted': row.upstreamName === row.name }">{{ row.upstreamName ?? '—' }}</span>
       </template>
     </el-table-column>
-    <el-table-column label="类型" width="160">
+    <el-table-column label="类型" width="110">
       <template #default="{ row }">
-        <el-tag v-if="row.readOnly && !row.destructive" size="small" type="success" effect="plain">只读</el-tag>
-        <el-tag v-else-if="!row.readOnly" size="small" effect="plain">写入</el-tag>
-        <el-tag v-if="row.destructive" size="small" type="danger" effect="plain" class="gap">敏感</el-tag>
+        <el-tag v-if="row.destructive" size="small" type="danger" effect="plain">敏感</el-tag>
+        <el-tag v-else-if="row.readOnly" size="small" type="success" effect="plain">只读</el-tag>
+        <el-tag v-else size="small" effect="plain">写入</el-tag>
       </template>
     </el-table-column>
-    <el-table-column label="上游注解（包里记下的）" min-width="200">
+    <el-table-column label="上游注解" min-width="190">
       <template #default="{ row }">
         <span class="small">{{ row.annotationsText }}</span>
       </template>
     </el-table-column>
-    <el-table-column label="参数摘要" width="130">
+    <el-table-column label="参数摘要" width="124">
       <template #default="{ row }">
         <span class="mono small" :title="row.schemaSha256">{{ row.schemaSha256.slice(0, 12) }}</span>
       </template>
     </el-table-column>
-    <el-table-column label="使用说明" width="100" align="right">
+    <el-table-column label="使用说明" width="118" align="right">
       <template #default="{ row }">
-        <el-button
+        <button
           v-if="row.manual"
-          link
-          type="primary"
-          size="small"
+          type="button"
+          class="hm-manual-chip"
+          title="点击打开使用说明"
           :data-test="`mcp-tool-manual-${row.name}`"
           @click.stop="openManual(row)"
         >
+          <el-icon class="hm-manual-chip-icon" aria-hidden="true"><Document /></el-icon>
           使用说明
-        </el-button>
+        </button>
         <span v-else class="hm-muted" :data-test="`mcp-tool-manual-empty-${row.name}`">—</span>
       </template>
     </el-table-column>
@@ -123,6 +151,18 @@ function openManual(row: ToolDisplayRow) {
 </template>
 
 <style scoped>
+.tool-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.tool-search {
+  width: 240px;
+  max-width: 100%;
+}
+
 .tool-name {
   display: flex;
   flex-direction: column;
@@ -131,10 +171,6 @@ function openManual(row: ToolDisplayRow) {
 
 .strong {
   font-weight: 600;
-}
-
-.gap {
-  margin-left: 4px;
 }
 
 .small {

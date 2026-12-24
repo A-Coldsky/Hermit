@@ -86,6 +86,7 @@ function repairReason(row: CatalogConch): string | null {
 
 /** 页签：可调用的规则包，或只负责登录的授权器。 */
 const tab = ref<'packages' | 'authenticators'>('packages')
+const subFilter = ref<'all' | 'unsubscribed' | 'subscribed'>('all')
 const keyword = ref('')
 const all = computed(() => catalog.value?.conches ?? [])
 const isAuthenticator = (row: CatalogConch) => row.driver === 'auth'
@@ -94,15 +95,18 @@ const authenticators = computed(() => all.value.filter(isAuthenticator))
 const rows = computed(() => (tab.value === 'authenticators' ? authenticators.value : packages.value))
 const filteredRows = computed(() => {
   const q = keyword.value.trim().toLowerCase()
-  if (!q) return rows.value
-  return rows.value.filter(
-    (r) =>
+  return rows.value.filter((r) => {
+    if (subFilter.value === 'subscribed' && !r.subscribed) return false
+    if (subFilter.value === 'unsubscribed' && r.subscribed) return false
+    if (!q) return true
+    return (
       r.conch.toLowerCase().includes(q) ||
       (r.title ?? '').toLowerCase().includes(q) ||
       (r.description ?? '').toLowerCase().includes(q) ||
       (r.owner ?? '').toLowerCase().includes(q) ||
-      (r.authUse ?? '').toLowerCase().includes(q),
-  )
+      (r.authUse ?? '').toLowerCase().includes(q)
+    )
+  })
 })
 const subscribedCount = computed(() => rows.value.filter((r) => r.subscribed).length)
 const consumersByAuth = computed(() => {
@@ -136,8 +140,12 @@ function consumersOf(row: CatalogConch): string[] {
   return consumersByAuth.value.get(row.conch) ?? []
 }
 
-function showAuthenticator() {
+function showAuthenticator(name?: string) {
   tab.value = 'authenticators'
+  subFilter.value = 'all'
+  if (name) {
+    keyword.value = name
+  }
 }
 
 async function load() {
@@ -339,6 +347,11 @@ watch(reefConnectedSeq, () => {
           <el-radio-button value="packages">规则包 {{ packages.length }}</el-radio-button>
           <el-radio-button value="authenticators">授权器 {{ authenticators.length }}</el-radio-button>
         </el-radio-group>
+        <el-radio-group v-model="subFilter" size="small" data-test="catalog-sub-filter">
+          <el-radio-button value="all">全部</el-radio-button>
+          <el-radio-button value="unsubscribed">未订阅</el-radio-button>
+          <el-radio-button value="subscribed">已订阅</el-radio-button>
+        </el-radio-group>
         <el-input
           v-model="keyword"
           clearable
@@ -364,7 +377,7 @@ watch(reefConnectedSeq, () => {
               ? ''
               : loadFailed
                 ? '没有读到可订阅目录'
-                : keyword.trim()
+                : keyword.trim() || subFilter !== 'all'
                   ? '没有匹配当前筛选条件的规则包'
                   : catalog?.syncedAt
                     ? tab === 'authenticators' ? 'Reef 上还没有已发布的授权器' : 'Reef 上还没有已发布的规则包'
@@ -390,11 +403,11 @@ watch(reefConnectedSeq, () => {
                 <span v-if="row.description" class="desc hm-muted">{{ row.description }}</span>
                 <span v-if="row.authUse" class="desc" data-test="needs-authenticator">
                   需要授权器
-                  <el-button link type="primary" class="mono" @click="showAuthenticator">{{ row.authUse }}</el-button>
+                  <el-button link type="primary" class="mono" @click="showAuthenticator(row.authUse)">{{ row.authUse }}</el-button>
                   <el-tag v-if="missingAuthenticator(row)" type="warning" effect="plain" size="small">本机还没有</el-tag>
                 </span>
                 <span v-if="isAuthenticator(row) && consumersOf(row).length" class="desc hm-muted" data-test="used-by">
-                  被这些业务包使用：{{ consumersOf(row).join('、') }}
+                  关联业务包：{{ consumersOf(row).join('、') }}
                 </span>
               </div>
             </div>
@@ -503,7 +516,7 @@ watch(reefConnectedSeq, () => {
           >订阅</el-button>
         </div>
 
-        <p class="hm-muted small readme-drawer-note">仅人工阅读，不注入 MCP。</p>
+        <p class="hm-muted small readme-drawer-note">仅人工阅读</p>
 
         <el-alert
           v-if="readmeDrawer.failed"

@@ -14,6 +14,7 @@ import {
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import JsonBlock from '@shared/components/JsonBlock.vue'
 import PageHeader from '@shared/components/PageHeader.vue'
 import TimeText from '@shared/components/TimeText.vue'
 import { copyText, notifyError } from '@shared/format'
@@ -30,6 +31,7 @@ import {
   type RecorderSnapshotSummary,
   type RecorderStatus,
 } from '../api'
+import DevModeDisclaimerDialog from '../components/DevModeDisclaimerDialog.vue'
 
 const CUSTOM_BROWSER = '__custom__'
 
@@ -41,8 +43,25 @@ const selectingAll = ref(false)
 const busy = ref(false)
 const importing = ref(false)
 const creatingSnapshot = ref(false)
+const devDisclaimerOpen = ref(false)
+const enablingDevMode = ref(false)
 const status = ref<RecorderStatus | null>(null)
 const entries = ref<RecorderEntrySummary[]>([])
+
+async function confirmEnableDevMode() {
+  if (enablingDevMode.value) return
+  enablingDevMode.value = true
+  try {
+    await api.setDebug(true)
+    devDisclaimerOpen.value = false
+    ElMessage.success('已开启开发者模式')
+    await load()
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    enablingDevMode.value = false
+  }
+}
 const totalFiltered = ref(0)
 const totalBeforeFilter = ref(0)
 const serverOrigins = ref<RecorderOriginCount[] | null>(null)
@@ -932,9 +951,14 @@ onBeforeUnmount(() => {
       <p class="alert-body">
         仅在开发者模式下可用；抓包仅存内存，关闭或到期自动清空。
       </p>
-      <el-button type="primary" size="small" data-test="goto-overview" @click="router.push('/')">
-        前往概览打开开发者模式
-      </el-button>
+      <div class="alert-actions">
+        <el-button type="primary" size="small" data-test="recorder-enable-dev" @click="devDisclaimerOpen = true">
+          立即开启开发者模式
+        </el-button>
+        <el-button size="small" data-test="goto-overview" @click="router.push('/')">
+          前往概览
+        </el-button>
+      </div>
     </el-alert>
 
     <template v-else-if="status && status.devMode">
@@ -1153,7 +1177,7 @@ onBeforeUnmount(() => {
             正在录制中 · 已捕获 <strong>{{ status?.businessEntries ?? 0 }}</strong> / {{ effectiveMaxEntries }} 条业务请求（总计 {{ status?.totalEntries ?? 0 }} 条）
           </div>
           <p class="hm-muted small">
-            录制中不自动刷表；操作完成后点击「停止录制」即可筛选勾选。
+            录制中不自动刷新列表；操作完成后点击「停止录制」即可筛选勾选。
           </p>
           <el-button size="small" :icon="Refresh" data-test="preview-recording-entries" @click="previewRecordingEntries">
             手动加载当前列表预览
@@ -1461,7 +1485,7 @@ onBeforeUnmount(() => {
 
           <template v-if="detail.requestBody">
             <h4>请求体（已脱敏{{ detail.requestBodyTruncated ? '，已截断' : '' }}）</h4>
-            <pre class="code-box">{{ detail.requestBody }}</pre>
+            <JsonBlock :value="detail.requestBody" />
           </template>
 
           <h4>响应头（已脱敏）</h4>
@@ -1472,7 +1496,7 @@ onBeforeUnmount(() => {
 
           <h4>响应体（已脱敏{{ detail.responseBodyTruncated ? '，已截断' : '' }}）</h4>
           <p v-if="detail.binary" class="hm-muted">二进制内容（如文件下载或媒体），已省略正文，仅保留元信息用于编写 download 步骤。</p>
-          <pre v-else-if="detail.responseBody" class="code-box">{{ detail.responseBody }}</pre>
+          <JsonBlock v-else-if="detail.responseBody" :value="detail.responseBody" />
           <p v-else class="hm-muted">无响应体</p>
         </template>
       </div>
@@ -1603,6 +1627,13 @@ onBeforeUnmount(() => {
         </el-button>
       </template>
     </el-dialog>
+
+    <DevModeDisclaimerDialog
+      v-model="devDisclaimerOpen"
+      mode="confirm"
+      :submitting="enablingDevMode"
+      @confirm="confirmEnableDevMode"
+    />
   </div>
 </template>
 
@@ -1613,6 +1644,12 @@ onBeforeUnmount(() => {
 
 .alert-body {
   margin: 4px 0 10px;
+}
+
+.alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .primary-bar {

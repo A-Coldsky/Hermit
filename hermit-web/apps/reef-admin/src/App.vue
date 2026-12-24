@@ -72,10 +72,11 @@ function onCommand(command: string) {
   else if (command === 'logout') logout()
 }
 
-function refreshBadges() {
+function refreshBadges(initial = false) {
   lastBadgeRefreshAt = Date.now()
-  void refreshOpenAlerts()
-  void refreshPendingSubmissions()
+  const opts = initial ? { maxAgeMs: 3000 } : undefined
+  void refreshOpenAlerts(undefined, opts)
+  void refreshPendingSubmissions(opts)
 }
 
 function onVisibilityChange() {
@@ -103,7 +104,7 @@ onMounted(async () => {
   if (!mounted) {
     return
   }
-  refreshBadges()
+  refreshBadges(true)
   document.addEventListener('visibilitychange', onVisibilityChange)
   timer.value = window.setInterval(() => {
     if (!document.hidden) refreshBadges()
@@ -144,7 +145,7 @@ function logout() {
     </template>
     <template #sidebar-foot>
       <div class="foot">
-        <span>签名发布 · 运行指标观测</span>
+        <span>规则签名发布与运行观测</span>
         <span v-if="siteMeta.author" class="author" :title="siteMeta.author" data-test="sidebar-author">by {{ siteMeta.author }}</span>
       </div>
     </template>

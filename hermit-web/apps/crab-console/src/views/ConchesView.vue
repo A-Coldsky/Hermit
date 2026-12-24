@@ -73,35 +73,52 @@ const tabConches = computed(() => conches.value.filter((row) => inTab(row, tab.v
 const tabAuthenticators = computed(() => authenticators.value.filter((row) => authInTab(row, tab.value)))
 const tabBroken = computed(() => (tab.value === 'local' ? broken.value : []))
 const normalizedKeyword = computed(() => keyword.value.trim().toLowerCase())
-const matchesKeyword = (conch: string, title?: string | null, extra?: string | null) => {
+
+const indexedConches = computed(() =>
+  tabConches.value.map((row) => ({
+    row,
+    driver: driverOf(row),
+    search: `${row.conch} ${row.title ?? ''}`.toLowerCase(),
+  })),
+)
+const indexedAuthenticators = computed(() =>
+  tabAuthenticators.value.map((row) => ({
+    row,
+    search: `${row.conch} ${row.title ?? ''}`.toLowerCase(),
+  })),
+)
+const indexedBroken = computed(() =>
+  tabBroken.value.map((row) => ({
+    row,
+    search: `${row.conch} ${row.file ?? ''}`.toLowerCase(),
+  })),
+)
+
+const shownConches = computed(() => {
+  if (kind.value === 'auth') return []
   const q = normalizedKeyword.value
-  if (!q) return true
-  return (
-    conch.toLowerCase().includes(q) ||
-    (title ?? '').toLowerCase().includes(q) ||
-    (extra ?? '').toLowerCase().includes(q)
-  )
-}
-const shownConches = computed(() =>
-  kind.value === 'auth'
-    ? []
-    : tabConches.value.filter(
-        (row) => (kind.value === 'all' || driverOf(row) === kind.value) && matchesKeyword(row.conch, row.title),
-      ),
-)
-const shownAuthenticators = computed(() =>
-  kind.value === 'all' || kind.value === 'auth'
-    ? tabAuthenticators.value.filter((row) => matchesKeyword(row.conch, row.title))
-    : [],
-)
+  return indexedConches.value
+    .filter((entry) => (kind.value === 'all' || entry.driver === kind.value) && (!q || entry.search.includes(q)))
+    .map((entry) => entry.row)
+})
+const shownAuthenticators = computed(() => {
+  if (kind.value !== 'all' && kind.value !== 'auth') return []
+  const q = normalizedKeyword.value
+  return indexedAuthenticators.value
+    .filter((entry) => !q || entry.search.includes(q))
+    .map((entry) => entry.row)
+})
 /** 解析失败读不出类型的坏包只在「全部」里；能读出类型的校验停用本地包也归入对应类型页签。 */
-const shownBroken = computed(() =>
-  tabBroken.value.filter(
-    (row) =>
-      (kind.value === 'all' || (Boolean(row.driver) && row.driver === kind.value)) &&
-      matchesKeyword(row.conch, null, row.file),
-  ),
-)
+const shownBroken = computed(() => {
+  const q = normalizedKeyword.value
+  return indexedBroken.value
+    .filter(
+      (entry) =>
+        (kind.value === 'all' || (Boolean(entry.row.driver) && entry.row.driver === kind.value)) &&
+        (!q || entry.search.includes(q)),
+    )
+    .map((entry) => entry.row)
+})
 const shownCount = computed(() =>
   shownConches.value.length + shownAuthenticators.value.length + shownBroken.value.length)
 const sourceCounts = computed(() => {
@@ -999,8 +1016,8 @@ watch(reefConnectedSeq, () => {
             <div class="status" :class="row.ruleDisabled || row.switchedOff ? 'bad' : row.needsConfiguration ? 'warn' : row.accountCount ? 'ok' : 'idle'">
               <el-icon><component :is="row.ruleDisabled || row.switchedOff ? CircleCloseFilled : row.needsConfiguration ? WarningFilled : row.accountCount ? CircleCheckFilled : User" /></el-icon>
               <span v-if="row.ruleDisabled">这版规则暂时不能调用</span>
-              <span v-else-if="row.switchedOff" data-test="switched-off-status">已停用：不能调用，进入详情可以重新启用</span>
-              <span v-else-if="row.loginPaused">已暂停：有账号自动登录已暂停，进入详情查看恢复方法</span>
+              <span v-else-if="row.switchedOff" data-test="switched-off-status">本机已停用，不能调用（进入详情可重新启用）</span>
+              <span v-else-if="row.loginPaused">有账号暂停自动登录，进入详情恢复</span>
               <span v-else-if="!row.accountCount">未建账号：先新建一个账号</span>
               <span v-else-if="row.needsConfiguration">{{ row.usesAuthenticator ? '待配置：账号未绑定授权器或缺少配置' : '待配置：还缺凭证或配置项' }}</span>
               <span v-else>可用：可以通过 OpenAPI 和 MCP 调用</span>
@@ -1008,11 +1025,11 @@ watch(reefConnectedSeq, () => {
             <p v-if="row.ruleDisabled && disabledReasonOnly(row.message)" class="broken-reason" data-test="rule-message">{{ disabledReasonOnly(row.message) }}</p>
             <p v-if="row.fixHint" class="broken-reason" data-test="fix-hint">{{ row.fixHint }}</p>
             <p v-if="row.officialOffline" class="offline-note" data-test="official-offline-note">
-              当前未连原 Reef<template v-if="row.sourceReefLabel">（{{ row.sourceReefLabel }}）</template>：本机版本仍可调用，暂不同步与上报
+              未连原 Reef<template v-if="row.sourceReefLabel">（{{ row.sourceReefLabel }}）</template>：本机版本仍可调用，暂不同步与上报
             </p>
-            <p v-if="row.reefDisabled" class="reef-off-note">Reef 已停用：本机版本仍可调用，但不会再更新</p>
-            <p v-else-if="row.updateAvailable" class="update-note">
-              可更新到 v{{ row.latestVersion }}<template v-if="row.newRequiredCredentials.length">（新增凭证：{{ row.newRequiredCredentials.join('、') }}）</template>
+            <p v-if="row.reefDisabled" class="reef-off-note">Reef 已停用：本机版本仍可调用，不再接收更新</p>
+            <p v-else-if="row.updateAvailable && row.newRequiredCredentials.length" class="update-note">
+              v{{ row.latestVersion }} 新增必填凭证：{{ row.newRequiredCredentials.join('、') }}
             </p>
             <p v-if="row.updatedAt" class="updated-meta hm-muted" data-test="conch-updated-at">
               <el-icon><Clock /></el-icon>
@@ -1084,21 +1101,21 @@ watch(reefConnectedSeq, () => {
                 />
               </el-icon>
               <span v-if="row.ruleDisabled">这版授权器暂时不能使用</span>
-              <span v-else-if="row.switchedOff" data-test="switched-off-status">已停用：绑定已作废，进入详情可以重新启用</span>
-              <span v-else-if="row.loginPaused">已暂停：有授权器账号自动登录已暂停，进入详情查看恢复方法</span>
-              <span v-else-if="!(row.accountCount ?? row.accounts.length)">未建账号：先新建一个账号并填凭证</span>
+              <span v-else-if="row.switchedOff" data-test="switched-off-status">本机已停用，绑定已作废（进入详情可恢复）</span>
+              <span v-else-if="row.loginPaused">有授权器账号暂停自动登录，进入详情恢复</span>
+              <span v-else-if="!(row.accountCount ?? row.accounts.length)">未建账号：先新建一个账号</span>
               <span v-else-if="row.needsConfiguration">待配置：还缺凭证或配置项</span>
               <span v-else-if="consumerCount(row)" data-test="authenticator-used-by">被 {{ consumerNames(row).join('、') }} 使用</span>
-              <span v-else>还没有业务包的账号绑到它上面</span>
+              <span v-else>尚无业务包绑定</span>
             </div>
             <p v-if="row.ruleDisabled && disabledReasonOnly(row.message)" class="broken-reason" data-test="rule-message">{{ disabledReasonOnly(row.message) }}</p>
             <p v-if="row.fixHint" class="broken-reason" data-test="fix-hint">{{ row.fixHint }}</p>
             <p v-if="row.officialOffline" class="offline-note" data-test="official-offline-note">
-              当前未连原 Reef<template v-if="row.sourceReefLabel">（{{ row.sourceReefLabel }}）</template>：本机版本仍可使用，暂不同步与上报
+              未连原 Reef<template v-if="row.sourceReefLabel">（{{ row.sourceReefLabel }}）</template>：本机版本仍可使用，暂不同步与上报
             </p>
-            <p v-if="row.reefDisabled" class="reef-off-note">Reef 已停用：本机版本仍可使用，但不会再更新</p>
-            <p v-else-if="row.updateAvailable" class="update-note">
-              可以更新到 v{{ row.latestVersion }}<template v-if="row.newRequiredCredentials?.length">，新版本需要凭证 {{ row.newRequiredCredentials.join('、') }}</template>。更新后绑到它的业务包都用新版本登录。
+            <p v-if="row.reefDisabled" class="reef-off-note">Reef 已停用：本机版本仍可使用，不再接收更新</p>
+            <p v-else-if="row.updateAvailable && row.newRequiredCredentials?.length" class="update-note">
+              v{{ row.latestVersion }} 新增必填凭证：{{ row.newRequiredCredentials.join('、') }}
             </p>
             <p v-if="row.updatedAt" class="updated-meta hm-muted" data-test="conch-updated-at">
               <el-icon><Clock /></el-icon>
@@ -1200,7 +1217,7 @@ watch(reefConnectedSeq, () => {
       <span v-else>还没有本地规则包。可以导入本地规则包</span>
     </div>
 
-    <el-dialog v-model="historyDialog.open" :title="`历史版本 · ${historyDialog.conch}`" width="min(520px, 94vw)" data-test="broken-history-dialog">
+    <el-dialog v-model="historyDialog.open" :title="`历史版本 · ${historyDialog.conch}`" width="min(520px, 94vw)" destroy-on-close data-test="broken-history-dialog">
       <LocalHistoryList
         v-if="historyDialog.conch"
         :entries="historyOf(historyDialog.conch)"
@@ -1214,7 +1231,7 @@ watch(reefConnectedSeq, () => {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="report.open" :title="report.title" width="min(600px, 94vw)">
+    <el-dialog v-model="report.open" :title="report.title" width="min(600px, 94vw)" destroy-on-close>
       <p v-if="report.summary" class="summary">{{ report.summary }}</p>
       <h4 v-if="report.errors.length" class="issue-title">错误</h4>
       <ul v-if="report.errors.length" class="issues bad">
@@ -1268,6 +1285,7 @@ watch(reefConnectedSeq, () => {
       v-model="trashOpen"
       title="本地规则包回收站"
       size="min(640px, 94vw)"
+      destroy-on-close
       data-test="local-trash-drawer"
     >
       <div v-loading="trashLoading" class="trash-drawer">
@@ -1521,23 +1539,11 @@ watch(reefConnectedSeq, () => {
   gap: 16px;
 }
 
-/*
- * 卡片分四个区：标题、类型和标签、状态与说明、底部操作。支持 subgrid 时，同一排卡片的每个区等高，
- * 状态条和底部一行横向对齐。
- */
 .conch {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
-  align-content: start;
-  --hm-kind-gap: 14px;
-}
-
-@supports (grid-template-rows: subgrid) {
-  .conch {
-    grid-row: span 4;
-    grid-template-rows: subgrid;
-  }
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  --hm-kind-gap: 12px;
 }
 
 .top {
@@ -1636,6 +1642,7 @@ watch(reefConnectedSeq, () => {
 }
 
 .foot {
+  margin-top: auto;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -1659,6 +1666,10 @@ watch(reefConnectedSeq, () => {
   gap: 2px;
   color: var(--el-color-primary);
   font-weight: 500;
+}
+
+:global(html.dark) .manage {
+  color: var(--hm-brand-soft);
 }
 
 .empty {
@@ -2070,7 +2081,7 @@ watch(reefConnectedSeq, () => {
   padding: 12px;
   border-radius: 10px;
   border: 1px solid var(--hm-border);
-  background: var(--hm-surface-muted, var(--el-fill-color-light));
+  background: var(--hm-surface-2);
 }
 
 .conflict-choice.highlight {

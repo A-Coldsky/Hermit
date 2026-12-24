@@ -77,9 +77,9 @@ function candidateLabel(conch: ConchSummary): string {
 }
 
 const credentialText: Record<string, { text: string; type: 'success' | 'warning' | 'info' }> = {
-  SAME: { text: '登录名看起来相同', type: 'success' },
+  SAME: { text: '登录名一致', type: 'success' },
   DIFFERENT: { text: '登录名不一样', type: 'warning' },
-  UNKNOWN: { text: '比不出登录名是否相同', type: 'info' },
+  UNKNOWN: { text: '无法比对登录名', type: 'info' },
 }
 
 const hasDifferentCredentials = computed(() =>

@@ -22,6 +22,7 @@ import java.util.TreeSet;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import dev.hermit.common.error.ErrorCode;
+import dev.hermit.common.parse.ActionYamlExtractor;
 import dev.hermit.common.pkg.ConchIcon;
 import dev.hermit.common.pkg.PackageReason;
 import dev.hermit.common.model.Action;
@@ -78,6 +79,7 @@ import dev.hermit.crab.upstream.McpOAuthToken;
 import dev.hermit.crab.sync.ConchCatalog;
 import dev.hermit.crab.sync.ConchReadmes;
 import dev.hermit.crab.sync.CrabRelease;
+import dev.hermit.crab.sync.InstalledConches;
 import dev.hermit.crab.sync.LocalConchException;
 import dev.hermit.crab.sync.LocalConches;
 import dev.hermit.crab.sync.RuleDisabled;
@@ -117,6 +119,7 @@ final class ConsoleApi {
         get(app, "/console/api/conches/{conch}", ctx -> conch(runtime, ctx));
         get(app, "/console/api/conches/{conch}/icon", ctx -> conchIcon(runtime, ctx));
         get(app, "/console/api/conches/{conch}/readme", ctx -> conchReadme(runtime, ctx));
+        get(app, "/console/api/conches/{conch}/actions/{action}/yaml", ctx -> conchActionYaml(runtime, ctx));
         get(app, "/console/api/conches/{conch}/accounts", ctx -> accounts(runtime, ctx));
         post(app, "/console/api/conches/{conch}/accounts", ctx -> createAccount(runtime, ctx));
         delete(app, "/console/api/conches/{conch}/accounts/{account}", ctx -> deleteAccount(runtime, ctx));
@@ -3084,6 +3087,67 @@ final class ConsoleApi {
         out.put("conch", conch);
         out.put("sha256", readme.get().sha256());
         out.put("markdown", readme.get().markdown());
+        GatewayResponses.writeData(ctx, out);
+    }
+
+    /**
+     * 按需只读返回单个能力的规则包 YAML 原文片段。
+     * 仅在控制台且开发者模式开启时可用，避免给普通浏览路径增加任何开销或视觉噪音。
+     */
+    private static void conchActionYaml(CrabRuntime runtime, Context ctx) {
+        if (apiKeyPresented(ctx)) {
+            throw LocalConchException.forbidden("API Key 不能查看规则包原文，请在 Crab 控制台操作。");
+        }
+        if (!runtime.debug().get().enabled()) {
+            GatewayResponses.writeError(ctx, 403, ErrorCode.FORBIDDEN, "请先开启开发者模式后再查看规则原文。");
+            return;
+        }
+        String conch = ctx.pathParam("conch");
+        String action = ctx.pathParam("action");
+        if (conch.isBlank() || action.isBlank()) {
+            GatewayResponses.writeError(ctx, 404, ErrorCode.NOT_FOUND, "not found");
+            return;
+        }
+        Origin origin = resolveConchSource(runtime, ctx, conch);
+        String rawYaml;
+        String version;
+        if (origin == Origin.LOCAL) {
+            if (runtime.localConches() == null) {
+                GatewayResponses.writeError(ctx, 404, ErrorCode.NOT_FOUND, "本机没有可读的本地规则包 " + conch + "。");
+                return;
+            }
+            LocalConches.Export exported;
+            try {
+                exported = runtime.localConches().export(conch);
+            } catch (LocalConchException ex) {
+                GatewayResponses.writeError(ctx, 404, ErrorCode.NOT_FOUND, "本机没有可读的本地规则包 " + conch + "。");
+                return;
+            }
+            rawYaml = new String(exported.bytes(), StandardCharsets.UTF_8);
+            version = exported.version();
+        } else {
+            Optional<InstalledConches.VerifiedYaml> verified = runtime.readOfficialYaml(conch);
+            if (verified.isEmpty()) {
+                GatewayResponses.writeError(ctx, 404, ErrorCode.NOT_FOUND, "本机没有已安装的正式规则包 " + conch + "。");
+                return;
+            }
+            rawYaml = new String(verified.get().bytes(), StandardCharsets.UTF_8);
+            version = verified.get().version();
+        }
+        Optional<ActionYamlExtractor.Slice> slice = ActionYamlExtractor.extract(rawYaml, action);
+        if (slice.isEmpty()) {
+            GatewayResponses.writeError(ctx, 404, ErrorCode.NOT_FOUND, "未在规则包原文中找到能力 " + action + "。");
+            return;
+        }
+        LinkedHashMap<String, Object> out = new LinkedHashMap<>();
+        out.put("conch", conch);
+        out.put("source", origin == Origin.LOCAL ? "LOCAL" : "REEF");
+        out.put("version", version);
+        out.put("action", slice.get().action());
+        out.put("startLine", slice.get().startLine());
+        out.put("endLine", slice.get().endLine());
+        out.put("yaml", slice.get().yaml());
+        out.put("readOnly", true);
         GatewayResponses.writeData(ctx, out);
     }
 

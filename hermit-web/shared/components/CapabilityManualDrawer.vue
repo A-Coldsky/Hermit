@@ -29,7 +29,7 @@ const kindTag = computed<{ label: string; type: 'success' | 'warning' | 'danger'
     case 'write':
       return { label: '会修改', type: 'warning' }
     case 'sensitive':
-      return { label: '敏感操作', type: 'danger' }
+      return { label: '敏感', type: 'danger' }
     default:
       return null
   }
@@ -54,8 +54,9 @@ const kindTag = computed<{ label: string; type: 'success' | 'warning' | 'danger'
           <el-tag v-if="kindTag" :type="kindTag.type" size="small" effect="plain">{{ kindTag.label }}</el-tag>
           <el-tag v-if="item.groupTitle" size="small" effect="plain">{{ item.groupTitle }}</el-tag>
           <el-tag size="small" type="info" effect="plain" data-test="cap-manual-human-only">
-            仅人工阅读 · 不注入 MCP
+            仅人工阅读
           </el-tag>
+          <slot name="meta-extra" />
         </div>
       </div>
     </template>

@@ -29,7 +29,7 @@ const actionTone: Record<string, 'success' | 'danger' | 'warning' | 'info' | 'pr
   USER_DISABLED: 'warning',
   USER_ENABLED: 'success',
   USER_PASSWORD_RESET: 'warning',
-  USER_PASSWORD_CHANGED: 'info',
+  PASSWORD_CHANGED: 'info',
   AGENT_TOKEN_CREATED: 'primary',
   AGENT_TOKEN_REVOKED: 'warning',
   CONFIG_TOKEN_VOIDED: 'danger',
@@ -37,8 +37,9 @@ const actionTone: Record<string, 'success' | 'danger' | 'warning' | 'info' | 'pr
   CONCH_ICON_UPDATED: 'info',
   CONCH_ICON_DELETED: 'info',
   CONCH_README_UPDATED: 'info',
+  CONCH_README_DELETED: 'warning',
   CONCH_OWNER_TRANSFERRED: 'warning',
-  ISSUE_REPORT_UPDATED: 'primary',
+  ISSUE_REPORT_STATUS_UPDATED: 'primary',
   ANNOUNCEMENT_CREATED: 'primary',
   ANNOUNCEMENT_UPDATED: 'info',
   ANNOUNCEMENT_DELETED: 'warning',
@@ -50,6 +51,7 @@ const actionTone: Record<string, 'success' | 'danger' | 'warning' | 'info' | 'pr
   CRAB_JAR_ROLLED_BACK: 'warning',
   CRAB_JAR_RESET: 'info',
   SITE_SETTINGS_UPDATED: 'info',
+  RETENTION_PURGE: 'info',
 }
 
 async function load() {
@@ -122,7 +124,7 @@ onMounted(load)
           <template #default="{ row }"><TimeText :value="row.at" /></template>
         </el-table-column>
         <el-table-column prop="actor" label="操作人" width="140" />
-        <el-table-column label="操作" width="120">
+        <el-table-column label="操作" width="152">
           <template #default="{ row }">
             <el-tag :type="actionTone[row.action] ?? 'info'" effect="plain" size="small">
               {{ auditActionLabels[row.action] ?? row.action }}
@@ -142,7 +144,7 @@ onMounted(load)
           <template #default="{ row }"><span class="mono">{{ row.detail ?? '' }}</span></template>
         </el-table-column>
       </el-table>
-      <div class="pager">
+      <div v-if="result.total > 0" class="pager">
         <el-pagination
           background
           :layout="narrow ? 'prev, pager, next' : 'total, sizes, prev, pager, next'"

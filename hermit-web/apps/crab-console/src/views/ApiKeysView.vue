@@ -251,19 +251,25 @@ async function loadConches() {
     const fetched = new Map<string, ConchDetail>()
     let firstError: unknown = null
     if (toFetch.length) {
-      const results = await Promise.allSettled(toFetch.map((s) => api.conch(s.conch)))
-      if (seq !== conchesSeq) return
-      for (let i = 0; i < results.length; i += 1) {
-        const result = results[i]
-        const summary = toFetch[i]
-        if (result.status === 'fulfilled') {
-          const fp = `${summary.source}:${summary.version}:${summary.updatedAt ?? ''}:${summary.capabilityCount}`
-          detailCache.set(summary.conch, { fingerprint: fp, detail: result.value })
-          fetched.set(summary.conch, result.value)
-        } else if (firstError === null) {
-          firstError = result.reason
+      const concurrency = Math.min(5, toFetch.length)
+      let cursor = 0
+      const workers = Array.from({ length: concurrency }, async () => {
+        while (cursor < toFetch.length) {
+          const summary = toFetch[cursor++]
+          try {
+            const detail = await api.conch(summary.conch)
+            if (seq !== conchesSeq) return
+            const fp = `${summary.source}:${summary.version}:${summary.updatedAt ?? ''}:${summary.capabilityCount}`
+            detailCache.set(summary.conch, { fingerprint: fp, detail })
+            fetched.set(summary.conch, detail)
+          } catch (reason) {
+            if (seq !== conchesSeq) return
+            if (firstError === null) firstError = reason
+          }
         }
-      }
+      })
+      await Promise.all(workers)
+      if (seq !== conchesSeq) return
     }
     if (seq !== conchesSeq) return
     const loaded: ConchDetail[] = []
@@ -538,7 +544,7 @@ onMounted(load)
         type="info"
         :closable="false"
         show-icon
-        :title="`保存后立即生效，不改变原有密文（前缀 ${editingKey?.prefix}…）。`"
+        :title="`保存后立即生效，不改变原 API Key（前缀 ${editingKey?.prefix}…）。`"
         class="once"
         data-test="edit-key-hint"
       />
@@ -701,7 +707,7 @@ onMounted(load)
       </div>
       <p class="example-heading">MCP 客户端配置（接入地址 <span class="mono">{{ endpoint }}</span>）</p>
       <pre class="example" data-test="key-example">{{ clientExample }}</pre>
-      <details class="client-diff" data-test="key-example-hint">
+      <details class="hm-details client-diff" data-test="key-example-hint">
         <summary>各客户端配置差异（Claude Code / Cursor / OpenCode / Codex）</summary>
         <p class="hint">
           <strong>Claude Code</strong> 请保留 <code>"type": "http"</code>；<strong>Cursor</strong> 在 <code>mcp.json</code> 保留 <code>url</code> 与 <code>headers</code>；<strong>OpenCode</strong>（<code>opencode.json</code> / <code>opencode.jsonc</code>）外层不是 <code>mcpServers</code>，请写在 <code>mcp.servers.hermit</code>（v1 为 <code>mcp.hermit</code>）、改写为 <code>"type": "remote"</code> 并加上 <code>"oauth": false</code>；<strong>Codex</strong> 请在 <code>~/.codex/config.toml</code> 配 <code>[mcp_servers.hermit]</code>。
@@ -799,7 +805,7 @@ onMounted(load)
   border-radius: 8px;
   background: var(--hm-code-bg);
   color: var(--hm-code-text);
-  font-family: var(--el-font-family-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-family: var(--hm-mono);
   font-size: 12.5px;
   line-height: 1.6;
   white-space: pre-wrap;
@@ -881,13 +887,7 @@ onMounted(load)
 
 .client-diff {
   margin: 0 0 12px;
-  font-size: 12.5px;
   color: var(--hm-muted);
-}
-
-.client-diff summary {
-  cursor: pointer;
-  color: var(--el-color-primary);
 }
 
 .client-diff .hint {

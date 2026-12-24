@@ -243,7 +243,7 @@ async function removeHost(host: string, port: number) {
   try {
     await ElMessageBox.confirm(`取消后，${host}:${port} 不再按这张证书放行。`, '取消信任', {
       confirmButtonText: '取消信任',
-      cancelButtonText: '留下',
+      cancelButtonText: '取消',
       type: 'warning',
     })
   } catch {
@@ -381,10 +381,10 @@ watch(
         >
           信任这个站点
         </el-button>
-        <details data-test="failure-detail">
+        <details class="hm-details" data-test="failure-detail">
           <summary>详情</summary>
           <dl class="hm-kv">
-            <dt>种类</dt>
+            <dt>类型</dt>
             <dd>
               {{ transportKindLabels[failure.kind] ?? failure.kind }}
               <span class="mono hm-muted">{{ failure.kind }}</span>
@@ -458,7 +458,7 @@ watch(
       </article>
 
       <el-form class="import" label-position="top" @submit.prevent="submitCa">
-        <el-form-item label="名字">
+        <el-form-item label="证书文件名">
           <el-input ref="nameInput" v-model="draft.name" placeholder="bos-root.pem" data-test="ca-name" class="mono" />
         </el-form-item>
         <el-form-item label="证书内容">

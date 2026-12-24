@@ -165,31 +165,9 @@ onMounted(load)
       <el-button size="small" :loading="loading" @click="load">重试</el-button>
     </el-alert>
 
-    <div class="hm-card" data-test="file-settings">
-      <div class="hm-card-title"><span>设置</span></div>
-      <div class="settings-row">
-        <label class="field">
-          <span class="hm-muted">有效期（分钟）</span>
-          <el-input-number v-model="draft.ttlMinutes" :min="1" :max="10080" controls-position="right" data-test="file-ttl" />
-        </label>
-        <label class="field">
-          <span class="hm-muted">单个文件上限（MiB）</span>
-          <el-input-number v-model="draft.maxFileMib" :min="1" :max="1024" controls-position="right" data-test="file-max" />
-        </label>
-        <label class="field">
-          <span class="hm-muted">总容量（MiB）</span>
-          <el-input-number v-model="draft.maxTotalMib" :min="1" :max="102400" controls-position="right" data-test="file-total" />
-        </label>
-        <el-button type="primary" :disabled="!changed" :loading="saving" data-test="file-save" @click="save">保存</el-button>
-      </div>
-      <p class="hm-muted hint">
-        新有效期仅对之后存入的文件生效。下载链接自带令牌，有效期内免 API Key 可下载；文件内容不脱敏，记录仅留元信息。
-      </p>
-    </div>
-
     <div class="hm-card">
       <div class="hm-card-title">
-        <span>文件</span>
+        <span>暂存文件</span>
         <span v-if="view" class="hm-muted usage" data-test="file-usage">
           {{ view.usage.files }} 个，共 {{ size(view.usage.bytes) }} / {{ size(view.settings.maxTotalBytes) }}
         </span>
@@ -216,7 +194,7 @@ onMounted(load)
         <el-table-column label="大小" width="110">
           <template #default="{ row }">{{ size(row.size) }}</template>
         </el-table-column>
-        <el-table-column label="谁能用" width="170">
+        <el-table-column label="可见范围" width="170">
           <template #default="{ row }">
             {{ row.shared ? '所有 API Key' : row.apiKeyId === '__console_trial__' ? '控制台试跑（仅控制台）' : '创建它的 Key' }}
           </template>
@@ -250,6 +228,28 @@ onMounted(load)
           </template>
         </el-table-column>
       </el-table>
+    </div>
+
+    <div class="hm-card" data-test="file-settings">
+      <div class="hm-card-title"><span>配额与有效期</span></div>
+      <div class="settings-row">
+        <label class="field">
+          <span class="hm-muted">有效期（分钟）</span>
+          <el-input-number v-model="draft.ttlMinutes" :min="1" :max="10080" controls-position="right" data-test="file-ttl" />
+        </label>
+        <label class="field">
+          <span class="hm-muted">单个文件上限（MiB）</span>
+          <el-input-number v-model="draft.maxFileMib" :min="1" :max="1024" controls-position="right" data-test="file-max" />
+        </label>
+        <label class="field">
+          <span class="hm-muted">总容量（MiB）</span>
+          <el-input-number v-model="draft.maxTotalMib" :min="1" :max="102400" controls-position="right" data-test="file-total" />
+        </label>
+        <el-button type="primary" :disabled="!changed" :loading="saving" data-test="file-save" @click="save">保存</el-button>
+      </div>
+      <p class="hm-muted hint">
+        新有效期仅对之后存入的文件生效。下载链接自带令牌，有效期内免 API Key 可下载；文件内容不脱敏，记录仅留元信息。
+      </p>
     </div>
   </div>
 </template>

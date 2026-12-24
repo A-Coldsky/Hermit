@@ -103,7 +103,7 @@ onMounted(load)
           </template>
         </el-table-column>
       </el-table>
-      <div class="pager">
+      <div v-if="result.total > 0" class="pager">
         <el-pagination
           background
           :layout="narrow ? 'prev, pager, next' : 'total, sizes, prev, pager, next'"

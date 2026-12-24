@@ -138,6 +138,11 @@ async function closeIssued(done: () => void) {
   done()
 }
 
+function finishIssued() {
+  issued.open = false
+  issued.result = null
+}
+
 async function revoke(token: AgentToken) {
   if (token.id === null) return
   try {
@@ -309,9 +314,9 @@ onMounted(load)
           <template #default>下载或复制下面的初始化 JSON，在 Crab 控制台「系统设置 → 连接 Reef」里整份导入。关闭后无法再次查看。</template>
         </el-alert>
         <el-form label-position="top" class="issued">
-          <el-form-item label="Crab 访问 Reef 用的地址" :error="urlValid ? '' : '需要 http:// 或 https:// 开头的地址'">
+          <el-form-item label="Reef 访问地址" :error="urlValid ? '' : '需要 http:// 或 https:// 开头的地址'">
             <el-input v-model="issued.url" data-test="reef-url" />
-            <div class="hm-muted hint">默认是你现在打开管理页的地址。Crab 经由别的域名或端口访问 Reef 时改这里。</div>
+            <div class="hm-muted hint">默认是当前管理页地址；Crab 通过其他域名或端口访问 Reef 时可修改。</div>
           </el-form-item>
           <el-form-item label="令牌">
             <div class="secret">
@@ -322,6 +327,7 @@ onMounted(load)
         </el-form>
       </template>
       <template #footer>
+        <el-button v-if="issued.downloaded" data-test="finish-issued" @click="finishIssued">完成</el-button>
         <el-button :icon="CopyDocument" :disabled="!urlValid" @click="copyJson">复制 JSON</el-button>
         <el-button type="primary" :icon="Download" :disabled="!urlValid" data-test="download-json" @click="download">下载初始化 JSON</el-button>
       </template>

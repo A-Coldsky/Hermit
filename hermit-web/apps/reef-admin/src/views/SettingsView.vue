@@ -313,7 +313,7 @@ onMounted(load)
             maxlength="64"
             show-word-limit
             clearable
-            placeholder="例如：你的名字或团队名，留空则不展示"
+            placeholder="例如：平台团队"
             class="setting-input"
             data-test="author-input"
           />
@@ -323,17 +323,17 @@ onMounted(load)
         </el-form-item>
 
         <div class="setting-section-head divided">客户端版本与租约管控</div>
-        <el-form-item label="客户端最新版本提示">
+        <el-form-item label="客户端推荐版本">
           <el-input
             v-model="form.latestCrabVersion"
             maxlength="64"
             clearable
-            placeholder="例如：1.18.0，留空则不提示升级"
+            placeholder="例如：1.18.0"
             class="setting-input mono"
             data-test="latest-version-input"
           />
           <div class="field-hint">
-            如 <code class="mono">1.18.0</code> 或 <code class="mono">1.18.0-alpha.1</code>，高于本机时提示升级，留空关闭。
+            支持语义化版本号（如 <code class="mono">1.18.0</code> 或 <code class="mono">1.18.0-alpha.1</code>）；高于本机时在 Crab 提示升级，留空关闭。
           </div>
         </el-form-item>
 
@@ -342,12 +342,12 @@ onMounted(load)
             v-model="form.minCrabVersion"
             maxlength="64"
             clearable
-            placeholder="例如：1.18.0，留空表示不强制限制"
+            placeholder="例如：1.19.0"
             class="setting-input mono"
             data-test="min-version-input"
           />
           <div class="field-hint">
-            受控 Crab 低于此版本将停用业务调用与本地开发，不可高于推荐版本。
+            低于此版本的受控 Crab 将停用业务调用与本地开发，不可高于推荐版本，留空不限制。
           </div>
 
           <div
@@ -526,7 +526,7 @@ onMounted(load)
         </div>
       </div>
       <pre class="hm-pre">{{ publicKey }}</pre>
-      <details class="legacy-pem">
+      <details class="hm-details legacy-pem">
         <summary>手工在 Crab config.yml 中配置公钥（不使用初始化 JSON 时）</summary>
         <ol class="steps">
           <li>将公钥保存到 Crab 机器的 <code>~/.hermit/reef.pub</code>（通过带外渠道分发）。</li>
@@ -668,13 +668,6 @@ onMounted(load)
 
 .legacy-pem {
   margin-top: 12px;
-  font-size: 12.5px;
-  color: var(--hm-muted);
-}
-
-.legacy-pem summary {
-  cursor: pointer;
-  color: var(--el-color-primary);
 }
 
 .steps {

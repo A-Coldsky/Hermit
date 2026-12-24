@@ -164,6 +164,17 @@ export interface ConchReadmeContent {
   markdown: string
 }
 
+export interface ActionYamlSlice {
+  conch: string
+  source: 'LOCAL' | 'REEF'
+  version: string
+  action: string
+  startLine: number
+  endLine: number
+  yaml: string
+  readOnly: boolean
+}
+
 export interface CredentialField {
   name: string
   type: string
@@ -1680,6 +1691,11 @@ export const api = {
   conchReadme: (conch: string, source?: 'LOCAL' | 'REEF' | 'OFFICIAL' | string | null) => {
     const query = source === 'LOCAL' ? '?source=LOCAL' : source === 'REEF' || source === 'OFFICIAL' ? '?source=REEF' : ''
     return http.get<ConchReadmeContent>(`${base}/conches/${seg(conch)}/readme${query}`)
+  },
+  /** 仅开发者模式可用：按需只读拉取单个能力的规则包 YAML 原文切片。 */
+  actionYaml: (conch: string, action: string, source?: 'LOCAL' | 'REEF' | 'OFFICIAL' | string | null) => {
+    const query = source === 'LOCAL' ? '?source=LOCAL' : source === 'REEF' || source === 'OFFICIAL' ? '?source=REEF' : ''
+    return http.get<ActionYamlSlice>(`${base}/conches/${seg(conch)}/actions/${seg(action)}/yaml${query}`)
   },
   /** 读取商店目录条目的 Markdown 人工说明（按需拉取并缓存）。 */
   catalogReadme: (conch: string) => http.get<ConchReadmeContent>(`${base}/catalog/${seg(conch)}/readme`),

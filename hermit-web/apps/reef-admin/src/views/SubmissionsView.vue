@@ -14,6 +14,7 @@ import {
 import { ElMessage, ElMessageBox, type UploadFile } from 'element-plus'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ConchAvatar from '@shared/components/ConchAvatar.vue'
+import JsonBlock from '@shared/components/JsonBlock.vue'
 import MarkdownView from '@shared/components/MarkdownView.vue'
 import PageHeader from '@shared/components/PageHeader.vue'
 import TimeText from '@shared/components/TimeText.vue'
@@ -45,6 +46,7 @@ const loading = ref(true)
 const loadFailed = ref(false)
 const filter = ref<'ALL' | SubmissionStatus>('ALL')
 const items = ref<SubmissionSummary[]>([])
+const pendingBadge = ref(0)
 let listSeq = 0
 let detailSeq = 0
 let yamlSeq = 0
@@ -68,6 +70,7 @@ const drawerOpen = ref(false)
 const detailLoading = ref(false)
 const detail = ref<SubmissionDetail | null>(null)
 const submissionReadmeLoading = ref(false)
+const submissionReadmeFailed = ref(false)
 const submissionReadmeText = ref('')
 const yamlVisible = ref(false)
 const yamlLoading = ref(false)
@@ -80,7 +83,7 @@ const pageTitle = computed(() => (isAdmin.value ? '规则审批' : '规则提交
 const pageDesc = computed(() =>
   isAdmin.value
     ? '审核成员提交的规则包，批准后签名发布'
-    : '提交本地规则包供管理员审批，待审不占版本号',
+    : '提交本地规则包供管理员审核发布',
 )
 
 function statusTagType(status: SubmissionStatus): 'warning' | 'success' | 'danger' | 'info' {
@@ -130,11 +133,15 @@ onBeforeUnmount(() => {
 
 async function load() {
   const seq = ++listSeq
+  const currentFilter = filter.value
   loading.value = true
   try {
-    const rows = await api.submissions(filter.value)
+    const rows = await api.submissions(currentFilter)
     if (seq !== listSeq) return
     items.value = rows
+    if (currentFilter === 'ALL' || currentFilter === 'PENDING') {
+      pendingBadge.value = rows.filter((r) => r.status === 'PENDING').length
+    }
     loadFailed.value = false
     void refreshPendingSubmissions()
   } catch (error) {
@@ -225,16 +232,19 @@ async function doSubmit() {
 
 async function loadSubmissionReadme(sub: SubmissionDetail) {
   submissionReadmeText.value = ''
+  submissionReadmeFailed.value = false
   if (!sub.readmeSha256) return
   submissionReadmeLoading.value = true
   try {
     const res = await api.submissionReadme(sub.id)
     if (detail.value?.id === sub.id) {
       submissionReadmeText.value = res.markdown ?? ''
+      submissionReadmeFailed.value = false
     }
   } catch {
     if (detail.value?.id === sub.id) {
       submissionReadmeText.value = ''
+      submissionReadmeFailed.value = true
     }
   } finally {
     if (detail.value?.id === sub.id) {
@@ -247,6 +257,7 @@ function openDetailFromValue(value: SubmissionDetail) {
   detailSeq += 1
   yamlSeq += 1
   detail.value = value
+  submissionReadmeFailed.value = false
   yamlVisible.value = false
   yamlContent.value = ''
   reviewComment.value = ''
@@ -262,6 +273,7 @@ async function openDetail(id: number) {
   detailLoading.value = true
   detail.value = null
   submissionReadmeText.value = ''
+  submissionReadmeFailed.value = false
   yamlVisible.value = false
   yamlContent.value = ''
   reviewComment.value = ''
@@ -417,7 +429,7 @@ onMounted(load)
       <div class="hm-toolbar">
         <el-radio-group v-model="filter" size="small" data-test="status-filter" @change="load">
           <el-radio-button value="ALL">全部</el-radio-button>
-          <el-radio-button value="PENDING">待审批</el-radio-button>
+          <el-radio-button value="PENDING">待审批<template v-if="pendingBadge > 0">（{{ pendingBadge }}）</template></el-radio-button>
           <el-radio-button value="APPROVED">已批准发布</el-radio-button>
           <el-radio-button value="REJECTED">已驳回</el-radio-button>
           <el-radio-button value="WITHDRAWN">已撤回</el-radio-button>
@@ -426,14 +438,21 @@ onMounted(load)
         <span class="hm-muted">共 {{ items.length }} 条</span>
       </div>
 
-      <el-table v-loading="loading" :data="items" row-key="id" data-test="submissions-table">
+      <el-table
+        v-loading="loading"
+        :data="items"
+        row-key="id"
+        row-class-name="clickable"
+        data-test="submissions-table"
+        @row-click="(row: SubmissionSummary) => openDetail(row.id)"
+      >
         <template #empty>
           {{
             loading || loadFailed
               ? ''
               : filter === 'PENDING'
                 ? '当前没有待审批的规则提交'
-                : '暂无规则提交记录，点击右上角「提交规则包」开始'
+                : '暂无规则提交记录'
           }}
         </template>
         <el-table-column prop="id" label="#" width="68" />
@@ -488,7 +507,7 @@ onMounted(load)
         </el-table-column>
         <el-table-column label="操作" width="150" align="right">
           <template #default="{ row }">
-            <el-button size="small" text type="primary" :icon="View" data-test="view-submission-btn" @click="openDetail(row.id)">
+            <el-button size="small" text type="primary" :icon="View" data-test="view-submission-btn" @click.stop="openDetail(row.id)">
               {{ isAdmin && row.status === 'PENDING' ? '审批' : '详情' }}
             </el-button>
             <el-button
@@ -497,7 +516,7 @@ onMounted(load)
               text
               type="danger"
               data-test="withdraw-row-btn"
-              @click="withdraw(row.id, `${row.conch} v${row.version}`)"
+              @click.stop="withdraw(row.id, `${row.conch} v${row.version}`)"
             >
               撤回
             </el-button>
@@ -575,7 +594,7 @@ onMounted(load)
             data-test="submit-note-input"
           />
         </el-form-item>
-        <el-form-item label="使用说明（可选，Markdown，不注入 MCP）">
+        <el-form-item label="使用说明（可选）">
           <div class="submit-readme-bar">
             <el-radio-group v-model="submitReadmeMode" size="small">
               <el-radio-button value="write">编写</el-radio-button>
@@ -589,7 +608,7 @@ onMounted(load)
             :rows="5"
             maxlength="32000"
             show-word-limit
-            placeholder="留空保持线上原说明不变；可写前置条件、账号申请方式等"
+            placeholder="支持 Markdown；留空保持线上原说明不变，可写前置条件、账号申请方式等"
             data-test="submit-readme-input"
           />
           <div v-else class="submit-readme-preview">
@@ -632,7 +651,7 @@ onMounted(load)
               {{ submissionStatusLabels[detail.status] ?? detail.status }}
             </el-tag>
             <DriverBadge :driver="detail.driver" />
-            <el-tag effect="plain" class="mono">min_crab_version ≥ {{ detail.minCrabVersion }}</el-tag>
+            <el-tag effect="plain" class="mono">最低 Crab 版本 ≥ {{ detail.minCrabVersion }}</el-tag>
             <router-link
               v-if="detail.currentPublishedVersion || detail.status === 'APPROVED'"
               :to="`/conches/${encodeURIComponent(detail.conch)}`"
@@ -737,12 +756,26 @@ onMounted(load)
 
           <div v-if="detail.readmeSha256" v-loading="submissionReadmeLoading" class="readme-review-card gap" data-test="submission-readme-preview">
             <div class="readme-review-head">
-              <strong>附带使用说明（Markdown，不注入 MCP）</strong>
+              <strong>附带使用说明</strong>
               <span class="hm-muted small">
                 {{ detail.status === 'APPROVED' ? '已随审批同步更新为正式包说明' : '批准发布后将同步更新正式包说明' }}
               </span>
             </div>
-            <MarkdownView :markdown="submissionReadmeText" empty-text="说明加载中…" />
+            <el-alert
+              v-if="submissionReadmeFailed"
+              type="warning"
+              show-icon
+              :closable="false"
+              title="使用说明读取失败"
+              data-test="submission-readme-error"
+            >
+              <el-button size="small" :loading="submissionReadmeLoading" @click="loadSubmissionReadme(detail)">重试</el-button>
+            </el-alert>
+            <MarkdownView
+              v-else
+              :markdown="submissionReadmeText"
+              :empty-text="submissionReadmeLoading ? '说明加载中…' : '暂无使用说明'"
+            />
           </div>
 
           <template v-if="detail.warnings.length">
@@ -771,7 +804,9 @@ onMounted(load)
                 </el-button>
               </div>
             </div>
-            <pre v-if="yamlVisible" class="yaml-code mono" data-test="submission-yaml">{{ yamlContent }}</pre>
+            <div v-if="yamlVisible" class="yaml-box" data-test="submission-yaml">
+              <JsonBlock :value="yamlContent" />
+            </div>
           </div>
 
           <div v-if="detail.status === 'PENDING'" class="review-box">
@@ -954,10 +989,8 @@ onMounted(load)
   color: var(--hm-danger);
 }
 
-.dialog-hint {
-  margin: 0 0 12px;
-  font-size: 13px;
-  line-height: 1.6;
+:deep(.clickable) {
+  cursor: pointer;
 }
 
 .note-form {
@@ -1003,17 +1036,12 @@ onMounted(load)
   gap: 8px;
 }
 
-.yaml-code {
-  margin: 8px 0 0;
-  padding: 12px 14px;
-  border-radius: 10px;
-  background: var(--hm-code-bg);
-  color: var(--hm-code-text);
-  border: 1px solid var(--hm-border);
-  font-size: 12px;
-  line-height: 1.55;
+.yaml-box {
+  margin-top: 8px;
+}
+
+.yaml-box :deep(.hm-pre) {
   max-height: 360px;
-  overflow: auto;
 }
 
 .review-box {

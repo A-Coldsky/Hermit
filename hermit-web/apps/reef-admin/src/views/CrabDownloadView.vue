@@ -35,6 +35,7 @@ const info = ref<CrabDownloadInfo | null>(null)
 const selectedFile = ref<File | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
 const dragOver = ref(false)
+const startOs = ref<'unix' | 'win'>('unix')
 
 const isDirectDownload = computed(() => {
   const src = info.value?.source
@@ -388,7 +389,7 @@ onMounted(load)
 
     <div v-if="isAdmin && info" class="hm-card row" data-test="crab-admin-manage">
       <div class="hm-card-title">
-        <span>客户端版本管理（仅管理员）</span>
+        <span>客户端版本管理</span>
         <span class="hm-muted small-title-note">保留最近两版，上传后立即生效</span>
       </div>
 
@@ -511,7 +512,7 @@ onMounted(load)
 
     <div class="hm-card row">
       <div class="hm-card-title">
-        <span>快速启动预览（无需 Docker）</span>
+        <span>快速启动（无需 Docker）</span>
         <router-link to="/guide" class="more">查看 6 步手把手操作手册 →</router-link>
       </div>
       <div class="steps-grid">
@@ -526,27 +527,29 @@ onMounted(load)
         </div>
 
         <div class="step-card">
-          <div class="step-num">02</div>
+          <div class="step-head-row">
+            <div class="step-num">02</div>
+            <el-radio-group v-model="startOs" size="small" data-test="start-os-switch">
+              <el-radio-button value="unix">macOS / Linux</el-radio-button>
+              <el-radio-button value="win">Windows</el-radio-button>
+            </el-radio-group>
+          </div>
           <h4>一条命令启动 Crab</h4>
-          <p class="hm-muted">macOS / Linux：</p>
-          <div class="cmd-box">
+          <div v-show="startOs === 'unix'" class="cmd-box">
             <code class="mono">{{ runCommand }}</code>
             <el-button text size="small" :icon="CopyDocument" @click="copyText(runCommand, '命令已复制')" />
           </div>
-          <p class="hm-muted sub-gap">Windows PowerShell：</p>
-          <div class="cmd-box">
+          <div v-show="startOs === 'win'" class="cmd-box">
             <code class="mono">{{ windowsCommand }}</code>
             <el-button text size="small" :icon="CopyDocument" @click="copyText(windowsCommand, '命令已复制')" />
           </div>
-          <details class="custom-dir-details">
+          <details class="hm-details custom-dir-details">
             <summary>自定义数据目录（可选，路径勿含分号）</summary>
-            <p class="hm-muted sub-gap">macOS / Linux：</p>
-            <div class="cmd-box">
+            <div v-show="startOs === 'unix'" class="cmd-box sub-gap">
               <code class="mono">{{ customCommand }}</code>
               <el-button text size="small" :icon="CopyDocument" @click="copyText(customCommand, '命令已复制')" />
             </div>
-            <p class="hm-muted sub-gap">Windows PowerShell：</p>
-            <div class="cmd-box">
+            <div v-show="startOs === 'win'" class="cmd-box sub-gap">
               <code class="mono">{{ windowsCustomCommand }}</code>
               <el-button text size="small" :icon="CopyDocument" @click="copyText(windowsCustomCommand, '命令已复制')" />
             </div>
@@ -555,15 +558,15 @@ onMounted(load)
 
         <div class="step-card">
           <div class="step-num">03</div>
-          <h4>配 Reef 令牌、建本机 Key 并接入 Agent</h4>
+          <h4>连接 Reef 并接入 Agent</h4>
           <p class="hm-muted">
-            先去 Reef「我的令牌」生成接入令牌并复制初始化 JSON，再打开本机
-            <code class="mono">http://127.0.0.1:7777/console/</code> 导入连接 Reef；之后在 Crab
-            订阅规则包、配置业务账号并创建 <code class="mono">hk_</code> API Key 即可接入 Claude Code / Cursor / OpenCode 等 Agent。
+            在「我的令牌」生成接入令牌并复制初始化 JSON，打开本机
+            <code class="mono">http://127.0.0.1:7777/console/</code> 导入连接 Reef；再订阅规则包、配好业务账号并创建
+            <code class="mono">hk_</code> API Key 即可接入 Claude Code / Cursor / OpenCode 等 Agent。
           </p>
           <div class="step-links">
             <el-button size="small" type="primary" plain :icon="Tickets" @click="$router.push('/tokens')">
-              第 2 步：去生成 Reef 令牌
+              前往生成 Reef 令牌
             </el-button>
             <el-button size="small" :icon="Reading" @click="$router.push('/guide')">
               查看 6 步手把手手册
@@ -873,6 +876,14 @@ onMounted(load)
   gap: 8px;
 }
 
+.step-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .step-num {
   font-size: 12px;
   font-weight: 700;
@@ -905,12 +916,5 @@ onMounted(load)
 
 .custom-dir-details {
   margin-top: 8px;
-  font-size: 12.5px;
-  color: var(--hm-muted);
-}
-
-.custom-dir-details summary {
-  cursor: pointer;
-  color: var(--el-color-primary);
 }
 </style>

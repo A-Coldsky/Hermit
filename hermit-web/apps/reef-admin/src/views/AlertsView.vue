@@ -17,7 +17,12 @@ const loaded = ref(false)
 const loadFailed = ref(false)
 const alerts = ref<Alert[]>([])
 const acking = ref<number | null>(null)
+const tableRef = ref<{ toggleRowExpansion?: (row: Alert) => void } | null>(null)
 let loadSeq = 0
+
+function toggleRow(row: Alert) {
+  tableRef.value?.toggleRowExpansion?.(row)
+}
 
 async function load(quiet = false) {
   const seq = ++loadSeq
@@ -96,7 +101,14 @@ onMounted(() => load())
     </el-alert>
 
     <div class="hm-card">
-      <el-table v-loading="loading" :data="alerts" row-key="id">
+      <el-table
+        ref="tableRef"
+        v-loading="loading"
+        :data="alerts"
+        row-key="id"
+        row-class-name="clickable"
+        @row-click="toggleRow"
+      >
         <template #empty>
           <div v-if="!loading && loaded" class="clear-empty">
             <el-icon v-if="status === 'open'" :size="34" class="ok-icon"><CircleCheckFilled /></el-icon>
@@ -118,7 +130,7 @@ onMounted(() => load())
         </el-table-column>
         <el-table-column label="规则包" min-width="160">
           <template #default="{ row }">
-            <router-link :to="`/conches/${encodeURIComponent(row.conch)}?tab=stats`" class="mono">{{ row.conch }}</router-link>
+            <router-link :to="`/conches/${encodeURIComponent(row.conch)}?tab=stats`" class="mono" @click.stop>{{ row.conch }}</router-link>
             <span v-if="row.conchVersion" class="mono hm-muted"> v{{ row.conchVersion }}</span>
           </template>
         </el-table-column>
@@ -133,7 +145,7 @@ onMounted(() => load())
           <template #default="{ row }">
             <span v-if="row.acknowledgedAt" class="hm-muted">{{ row.acknowledgedBy }} 于 {{ formatTime(row.acknowledgedAt) }} 确认</span>
             <span v-else-if="!isAdmin" class="hm-muted">待管理员确认</span>
-            <el-button v-else type="primary" plain size="small" :icon="Check" :loading="acking === row.id" @click="ack(row)">
+            <el-button v-else type="primary" plain size="small" :icon="Check" :loading="acking === row.id" @click.stop="ack(row)">
               确认
             </el-button>
           </template>
@@ -150,6 +162,10 @@ onMounted(() => load())
 
 .detail {
   padding: 4px 20px;
+}
+
+:deep(.clickable) {
+  cursor: pointer;
 }
 
 .clear-empty {

@@ -198,10 +198,9 @@ async function load() {
   loadFailed.value = false
   readmeState.editing = false
 
+  let loadedVersions: ConchVersion[]
   try {
-    const versionList = await api.versions(props.conch)
-    if (seq !== loadSeq) return
-    versions.value = versionList
+    loadedVersions = await api.versions(props.conch)
   } catch (error) {
     if (seq !== loadSeq) return
     if (error instanceof ApiError && error.status === 404) {
@@ -213,12 +212,16 @@ async function load() {
       loadFailed.value = true
       notifyError(error)
     }
+    readmeState.loading = false
     loading.value = false
     return
   }
+  if (seq !== loadSeq) return
+  versions.value = loadedVersions
 
   const hasReadmeApi = typeof api.conchReadme === 'function'
   readmeState.loading = hasReadmeApi
+
   const [detailRes, readmeRes] = await Promise.allSettled([
     api.conch(props.conch),
     hasReadmeApi ? api.conchReadme(props.conch) : Promise.resolve(null),
@@ -227,6 +230,9 @@ async function load() {
 
   if (detailRes.status === 'fulfilled') {
     detail.value = detailRes.value
+    if (detailRes.value.driver === 'auth' && (tab.value === 'capabilities' || tab.value === 'issues')) {
+      tab.value = 'overview'
+    }
     if (readmeRes.status === 'fulfilled' && readmeRes.value) {
       readmeState.sha256 = readmeRes.value.sha256
       readmeState.markdown = readmeRes.value.markdown ?? ''
@@ -507,7 +513,6 @@ watch(
                   <dt>授权器</dt>
                   <dd data-test="auth-use">
                     <router-link :to="`/conches/${encodeURIComponent(detail.authUse)}`" class="mono">{{ detail.authUse }}</router-link>
-                    <span class="hm-muted"> · 登录由它提供</span>
                   </dd>
                 </template>
                 <template v-if="detail.authExports?.length">
@@ -581,18 +586,18 @@ watch(
                   <template v-if="detail.snapshot?.fetchedAt">
                     {{ formatTime(detail.snapshot.fetchedAt) }}<span class="hm-muted">（写进规则包的时间）</span>
                   </template>
-                  <template v-else>包里没有记录</template>
+                  <template v-else>未记录</template>
                 </dd>
                 <dt>工具数</dt>
                 <dd>{{ toolCount }}<span v-if="detail.snapshot?.toolsSha256" class="mono hm-muted" :title="detail.snapshot.toolsSha256"> · {{ detail.snapshot.toolsSha256.slice(0, 12) }}</span></dd>
               </dl>
             </div>
-            <div class="hm-card">
+            <div class="hm-card" :class="{ 'span-full': mcp }">
               <div class="hm-card-title"><span>更新说明与运行概览</span></div>
               <p v-if="detail.changelog" class="changelog">{{ detail.changelog }}</p>
-              <p v-else class="hm-muted">这个版本没有写 changelog。</p>
+              <p v-else class="hm-muted">暂无更新说明</p>
               <div class="counts">
-                <div class="metric"><strong>{{ capabilityCount }}</strong><span class="hm-muted">{{ mcp ? '工具' : '能力' }}</span></div>
+                <div v-if="!isAuth" class="metric"><strong>{{ mcp ? toolCount : capabilityCount }}</strong><span class="hm-muted">{{ mcp ? '工具' : '能力' }}</span></div>
                 <div class="metric"><strong>{{ credentialCount }}</strong><span class="hm-muted">凭证字段</span></div>
                 <div class="metric"><strong>{{ configCount }}</strong><span class="hm-muted">配置项</span></div>
                 <div class="metric" :title="`${pullCountHint}，各版本合计`">
@@ -603,14 +608,15 @@ watch(
                 </div>
                 <template v-if="!isAuth">
                   <button type="button" class="metric metric-btn" data-test="detail-calls-7d" @click="tab = 'stats'">
-                    <strong>{{ detail.calls7d ?? 0 }}</strong><span class="hm-muted">近 7 天调用</span>
+                    <strong>{{ detail.calls7d ?? 0 }}</strong>
+                    <span class="hm-muted metric-label">近 7 天调用<span class="metric-arrow" aria-hidden="true">›</span></span>
                   </button>
                   <button type="button" class="metric metric-btn" data-test="detail-health" @click="tab = 'stats'">
                     <div class="health-val">
                       <strong>{{ health.rateText }}</strong>
                       <el-tag :type="health.tone" size="small" effect="light" round>{{ health.label }}</el-tag>
                     </div>
-                    <span class="hm-muted">近 7 天成功率</span>
+                    <span class="hm-muted metric-label">近 7 天成功率<span class="metric-arrow" aria-hidden="true">›</span></span>
                   </button>
                   <button
                     type="button"
@@ -620,7 +626,8 @@ watch(
                     data-test="detail-open-issues"
                     @click="tab = 'issues'"
                   >
-                    <strong>{{ openIssueCount }}</strong><span class="hm-muted">待处理反馈</span>
+                    <strong>{{ openIssueCount }}</strong>
+                    <span class="hm-muted metric-label">待处理反馈<span v-if="!neverPublished" class="metric-arrow" aria-hidden="true">›</span></span>
                   </button>
                 </template>
               </div>
@@ -630,8 +637,8 @@ watch(
           <div v-if="detail" v-loading="readmeState.loading" class="hm-card readme-card" data-test="conch-readme-card">
             <div class="hm-card-title">
               <div>
-                <span>使用说明（Markdown）</span>
-                <span class="hm-muted small readme-sub">仅人工阅读，不注入 MCP</span>
+                <span>使用说明</span>
+                <span class="hm-muted small readme-sub">仅人工阅读</span>
               </div>
               <el-button
                 v-if="detail.canEditReadme && !readmeState.editing"
@@ -708,18 +715,20 @@ watch(
               <span>凭证字段</span>
               <span class="hm-muted small">由各 Crab 账号填写，仅存本地</span>
             </div>
-            <FieldTable :fields="detail.credentials" empty="不需要凭证" />
+            <FieldTable v-if="credentialCount" :fields="detail.credentials" empty="不需要凭证" />
+            <p v-else class="hm-muted empty-inline">不需要凭证</p>
           </div>
           <div v-if="detail" class="hm-card">
             <div class="hm-card-title">
               <span>配置项</span>
               <span class="hm-muted small">在 Crab 端按包填写，所有账号共用</span>
             </div>
-            <FieldTable :fields="detail.config" empty="没有配置项" with-default />
+            <FieldTable v-if="configCount" :fields="detail.config" empty="没有配置项" with-default />
+            <p v-else class="hm-muted empty-inline">暂无配置项</p>
           </div>
         </el-tab-pane>
 
-        <el-tab-pane :label="mcp ? `工具（${toolCount}）` : `能力（${capabilityCount}）`" name="capabilities" :disabled="!detail">
+        <el-tab-pane v-if="!isAuth" :label="mcp ? `工具（${toolCount}）` : `能力（${capabilityCount}）`" name="capabilities" :disabled="!detail">
           <div v-if="detail && mcp" class="hm-card">
             <McpToolTable :tools="detail.tools ?? []" :groups="detail.groups" :actions="detail.actions" />
           </div>
@@ -959,6 +968,32 @@ watch(
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.span-full {
+  grid-column: 1 / -1;
+}
+
+.empty-inline {
+  margin: 0;
+  font-size: 13px;
+}
+
+.metric-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+}
+
+.metric-arrow {
+  opacity: 0.6;
+  transition: transform 0.16s var(--hm-ease), opacity 0.16s var(--hm-ease);
+}
+
+.metric-btn:hover:not(:disabled) .metric-arrow {
+  opacity: 1;
+  transform: translateX(2px);
 }
 
 .small {

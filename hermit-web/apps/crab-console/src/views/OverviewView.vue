@@ -22,7 +22,7 @@ import { connectPrompt } from '../connect'
 import { outcomeLabels, syncReasonLabels } from '../labels'
 import { clientLeaseState, refreshLease } from '../lease'
 import { reefConnectedSeq } from '../reef-guide'
-import { refreshPending } from '../status'
+import * as statusStore from '../status'
 import { repairConch } from '../update'
 import DevModeDisclaimerDialog from '../components/DevModeDisclaimerDialog.vue'
 import ShellPicker from '../components/ShellPicker.vue'
@@ -210,9 +210,9 @@ async function loadTasksSummary() {
     return
   }
   try {
-    tasksData.value = await api.tasks()
+    tasksData.value = typeof statusStore.fetchTasks === 'function' ? await statusStore.fetchTasks() : await api.tasks()
     if (tasksData.value?.counts) {
-      void refreshPending(tasksData.value.counts)
+      void statusStore.refreshPending(tasksData.value.counts)
     }
   } catch {
     // 汇总接口失败时回退到 conches / contention / repairs 计算，不影响概览主体展示
@@ -269,7 +269,7 @@ async function syncNow() {
       ElMessage.success(message)
     }
     if (!tasksData.value?.counts) {
-      void refreshPending()
+      void statusStore.refreshPending()
     }
   } catch (error) {
     notifyError(error)
@@ -334,7 +334,7 @@ async function repair(conch: string, reason: string | null) {
   repairing.value = conch
   try {
     if (await repairConch(conch, reason)) {
-      void refreshPending()
+      void statusStore.refreshPending()
       await load()
     }
   } finally {
@@ -436,7 +436,7 @@ watch(reefConnectedSeq, () => {
         </div>
         <ShellSwapLoader v-if="syncing" label="正在从 Reef 拉取规则包…" class="swap" />
         <p v-if="syncIntervalText" class="hm-muted small sync-interval" data-test="sync-interval">
-          {{ syncIntervalText }}。Reef 发布新版后需等同步或点「立即同步」。
+          {{ syncIntervalText }}
         </p>
         <template v-if="report">
           <el-alert
@@ -483,7 +483,7 @@ watch(reefConnectedSeq, () => {
             <el-icon :size="22"><CircleCheckFilled /></el-icon>
             <div>
               <strong>已是最新</strong>
-              <div class="hm-muted">上次同步时 Reef 没有变化</div>
+              <div class="hm-muted">当前已订阅规则包与 Reef 保持一致</div>
             </div>
           </div>
           <ul class="outcomes">
@@ -500,7 +500,7 @@ watch(reefConnectedSeq, () => {
             </li>
           </ul>
           <p v-if="unsubscribedCount" class="hm-muted unsubscribed" data-test="unsubscribed">
-            Reef 上还有 {{ unsubscribedCount }} 个规则包本机没有订阅，<router-link to="/catalog">去订阅</router-link>
+            Reef 上还有 {{ unsubscribedCount }} 个规则包未订阅，<router-link to="/catalog">去订阅</router-link>
           </p>
           <el-alert
             v-for="change in report.credentialChanges.filter((c) => c.addedRequired.length)"
@@ -523,7 +523,7 @@ watch(reefConnectedSeq, () => {
           <el-icon :size="22"><Connection /></el-icon>
           <div>
             <strong>本次启动后尚未同步</strong>
-            <div class="hm-muted">点击右上角「立即同步」拉取规则包</div>
+            <div class="hm-muted">点「立即同步」拉取 Reef 规则包</div>
           </div>
         </div>
       </div>
@@ -540,10 +540,10 @@ watch(reefConnectedSeq, () => {
               先<router-link to="/catalog">订阅</router-link>或<router-link to="/conches">导入</router-link>规则包，再创建 API Key。
             </div>
             <div v-else-if="activeKeys === 0" class="hm-muted" data-test="connect-nokey">
-              还没有 API Key，Agent 接不进来。<router-link to="/apikeys">去创建</router-link>
+              还没有 API Key，创建后即可接入 Agent。<router-link to="/apikeys">去创建</router-link>
             </div>
             <div v-else class="hm-muted" data-test="connect-hint">
-              <template v-if="activeKeys != null">有 {{ activeKeys }} 把可用的 API Key。</template>把提示词发给 AI 即可配置 MCP（不含 Key）。
+              <template v-if="activeKeys != null">当前有 {{ activeKeys }} 把可用的 API Key。</template>将接入提示词发给 AI 即可配置 MCP（不含 Key）。
             </div>
           </div>
           <div class="connect-actions">
@@ -551,7 +551,7 @@ watch(reefConnectedSeq, () => {
               复制接入提示词
             </el-button>
           </div>
-          <details class="connect-details" data-test="connect-details">
+          <details class="hm-details connect-details" data-test="connect-details">
             <summary>查看接入提示词内容</summary>
             <pre>{{ connectText }}</pre>
           </details>
@@ -599,9 +599,9 @@ watch(reefConnectedSeq, () => {
           <span>开发者模式</span>
           <span v-if="debug.enabled" class="debug-badge">
             <ShellPicker />
-            <el-tag type="warning" effect="plain" size="small">开发者模式</el-tag>
+            <el-tag type="warning" effect="plain" size="small">已开启</el-tag>
           </span>
-          <el-tag v-else type="info" effect="plain" size="small" data-test="dev-audience-tag">高级 · 仅限规则包开发者</el-tag>
+          <el-tag v-else type="info" effect="plain" size="small" data-test="dev-audience-tag">仅限规则包开发者</el-tag>
         </div>
         <div class="dev-title-actions">
           <el-button link type="info" size="small" data-test="view-dev-disclaimer" @click="viewDisclaimer">查看免责声明</el-button>
@@ -632,7 +632,7 @@ watch(reefConnectedSeq, () => {
             <router-link to="/recorder" class="recorder-link" data-test="open-recorder">前往浏览器录制（可选）</router-link>
           </div>
           <p class="hm-muted small">发给 AI 即可开始写规则（不含 Key，需勾选「开发者工具」与非只读全部权限的 Key）。</p>
-          <details class="authoring-details" data-test="authoring-details">
+          <details class="hm-details authoring-details" data-test="authoring-details">
             <summary>查看提示词内容</summary>
             <pre>{{ authoringPrompt }}</pre>
           </details>
@@ -702,6 +702,10 @@ watch(reefConnectedSeq, () => {
 
 .pending:hover {
   border-color: var(--el-color-primary);
+}
+
+:global(html.dark) .pending {
+  color: var(--hm-brand-soft);
 }
 
 .sync-interval {
@@ -826,17 +830,6 @@ watch(reefConnectedSeq, () => {
   gap: 8px;
 }
 
-.connect-details summary {
-  cursor: pointer;
-  font-size: 12.5px;
-  color: var(--hm-muted);
-  user-select: none;
-}
-
-.connect-details summary:hover {
-  color: var(--el-color-primary);
-}
-
 .connect-details pre {
   margin: 8px 0 0;
   padding: 12px 14px;
@@ -852,13 +845,11 @@ watch(reefConnectedSeq, () => {
 }
 
 .dev-card {
-  margin-top: 8px;
-  border-style: dashed;
-  background: var(--hm-subtle);
+  margin-top: 4px;
+  background: var(--hm-surface-2);
 }
 
 .dev-card.active {
-  border-style: solid;
   border-color: var(--el-color-warning-light-5);
   background: var(--hm-surface);
 }
@@ -930,17 +921,6 @@ watch(reefConnectedSeq, () => {
 
 .authoring-details {
   margin-top: 8px;
-}
-
-.authoring-details summary {
-  cursor: pointer;
-  font-size: 12.5px;
-  color: var(--hm-muted);
-  user-select: none;
-}
-
-.authoring-details summary:hover {
-  color: var(--el-color-primary);
 }
 
 .authoring pre {

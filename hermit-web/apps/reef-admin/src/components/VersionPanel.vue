@@ -3,6 +3,7 @@ import { isAdmin } from '../auth'
 import { CopyDocument } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, reactive, ref } from 'vue'
+import JsonBlock from '@shared/components/JsonBlock.vue'
 import { copyText, formatTime, notifyError } from '@shared/format'
 import { api, type ConchDiff, type ConchVersion } from '../api'
 import { pullCountHint, versionAdoptionHint, versionStatusLabels } from '../labels'
@@ -182,7 +183,7 @@ async function runDiff() {
         <template #header><span :title="versionAdoptionHint">采用客户端</span></template>
         <template #default="{ row }">{{ row.pullInstanceCount ?? 0 }}</template>
       </el-table-column>
-      <el-table-column label="操作" :width="isAdmin ? 320 : 160">
+      <el-table-column label="操作" :width="isAdmin ? 220 : 120">
         <template #default="{ row }">
           <el-button link type="primary" @click="showYaml(row)">YAML</el-button>
           <el-button link type="primary" :disabled="versions.length < 2" @click="openDiff(row)">对比</el-button>
@@ -222,9 +223,9 @@ async function runDiff() {
     </el-table>
   </div>
 
-  <el-dialog v-model="yamlDialog.open" :title="`${conch} v${yamlDialog.version}`" width="min(860px, 94vw)" top="6vh">
-    <div v-loading="yamlDialog.loading">
-      <pre class="hm-pre yaml">{{ yamlDialog.text }}</pre>
+  <el-dialog v-model="yamlDialog.open" :title="`${conch} v${yamlDialog.version}`" width="min(860px, 94vw)" top="6vh" destroy-on-close>
+    <div v-loading="yamlDialog.loading" class="yaml-wrap">
+      <JsonBlock v-if="yamlDialog.text" :value="yamlDialog.text" />
     </div>
     <template #footer>
       <el-button :icon="CopyDocument" :disabled="!yamlDialog.text" @click="copyText(yamlDialog.text, 'YAML 已复制')">复制</el-button>
@@ -277,9 +278,12 @@ async function runDiff() {
   margin: 0 0 12px;
 }
 
-.yaml {
+.yaml-wrap {
+  min-height: 100px;
+}
+
+.yaml-wrap :deep(.hm-pre) {
   max-height: 68vh;
-  overflow: auto;
 }
 
 .pick {

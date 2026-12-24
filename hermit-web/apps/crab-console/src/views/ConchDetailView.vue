@@ -55,7 +55,7 @@ const historyError = ref<string | null>(null)
 const restoringId = ref<string | null>(null)
 const iconInputRef = ref<HTMLInputElement | null>(null)
 const iconBusy = ref(false)
-const readmeState = reactive({ loading: false, failed: false, expanded: true, markdown: '' })
+const readmeState = reactive({ loading: false, failed: false, expanded: false, markdown: '' })
 
 const missingConfig = computed(() => Object.entries(config.value).filter(([, f]) => f.missing).map(([name]) => name))
 const incompleteAccounts = computed(() =>
@@ -344,6 +344,7 @@ async function loadConchReadme(target: string, source: 'LOCAL' | 'REEF', sha: st
     if (unmounted || seq !== loadSeq) return
     readmeState.markdown = ''
     readmeState.failed = true
+    readmeState.expanded = true
   } finally {
     if (!unmounted && seq === loadSeq) {
       readmeState.loading = false
@@ -778,6 +779,13 @@ watch(reefConnectedSeq, () => {
       <template #badge>
         <KindBadge v-if="detail" :kind="detail.isAuthenticator ? 'auth' : detail.driver ?? 'http'" large />
         <el-tag v-if="detail?.version && !detail.repairRequired" type="info" effect="light" round class="mono">v{{ detail.version }}</el-tag>
+        <el-tag
+          v-if="detail && !detail.repairRequired && !partsFailed && ready && !detail.ruleDisabled"
+          type="success"
+          effect="light"
+          round
+          data-test="ready"
+        >配置完整</el-tag>
         <span v-if="detail?.updatedAt && !detail.repairRequired" class="hm-muted header-updated" data-test="detail-updated-at">
           <el-icon><Clock /></el-icon>
           <span>更新于 <TimeText :value="detail.updatedAt" /></span>
@@ -922,18 +930,6 @@ watch(reefConnectedSeq, () => {
         </template>
       </el-alert>
       <el-alert
-        v-if="detail.isAuthenticator"
-        type="info"
-        show-icon
-        :closable="false"
-        title="这是授权器"
-        data-test="authenticator-note"
-      >
-        <template #default>
-          授权器只负责登录、不提供调用能力，在「账号」页填写凭证供业务包绑定。
-        </template>
-      </el-alert>
-      <el-alert
         v-if="detail.authUse"
         :type="detail.authUse.installed ? 'info' : 'warning'"
         show-icon
@@ -948,7 +944,7 @@ watch(reefConnectedSeq, () => {
             （{{ detail.authUse.version }}，{{ detail.authUse.source === 'LOCAL' ? '本地包' : '正式包' }}）登录，在「账号」页绑定后即可调用。
           </template>
           <template v-else>
-            需要授权器 <span class="mono">{{ detail.authUse.conch }}</span><template v-if="detail.authUse.minVersion">（≥ {{ detail.authUse.minVersion }}）</template>，安装前调用会返回 <span class="mono">NOT_CONFIGURED</span>。
+            需要授权器 <span class="mono">{{ detail.authUse.conch }}</span><template v-if="detail.authUse.minVersion">（≥ {{ detail.authUse.minVersion }}）</template>，安装前暂无法调用。
           </template>
         </template>
       </el-alert>
@@ -1069,9 +1065,8 @@ watch(reefConnectedSeq, () => {
           <el-button size="small" @click="reloadParts">重新加载</el-button>
         </template>
       </el-alert>
-      <el-alert v-else-if="ready && !detail.ruleDisabled" type="success" show-icon :closable="false" title="配置完整" data-test="ready" />
       <el-alert
-        v-else
+        v-else-if="!ready || detail.ruleDisabled"
         type="warning"
         show-icon
         :closable="false"
@@ -1106,19 +1101,28 @@ watch(reefConnectedSeq, () => {
         v-if="!local && detail.readmeSha256"
         v-loading="readmeState.loading"
         class="hm-card conch-readme-card"
+        :class="{ collapsed: !readmeState.expanded }"
         data-test="conch-readme-card"
       >
-        <div class="conch-readme-head">
+        <div
+          class="conch-readme-head"
+          role="button"
+          tabindex="0"
+          :aria-expanded="readmeState.expanded"
+          @click="readmeState.expanded = !readmeState.expanded"
+          @keydown.enter.prevent="readmeState.expanded = !readmeState.expanded"
+          @keydown.space.prevent="readmeState.expanded = !readmeState.expanded"
+        >
           <div class="conch-readme-title">
             <el-icon><Document /></el-icon>
             <strong>使用说明</strong>
-            <span class="hm-muted small">仅人工阅读，不注入 MCP</span>
+            <span class="hm-muted small">仅人工阅读</span>
           </div>
-          <el-button link type="primary" size="small" data-test="toggle-conch-readme" @click="readmeState.expanded = !readmeState.expanded">
-            {{ readmeState.expanded ? '收起' : '展开' }}
+          <el-button link type="primary" size="small" data-test="toggle-conch-readme" @click.stop="readmeState.expanded = !readmeState.expanded">
+            {{ readmeState.expanded ? '收起' : '展开查看' }}
           </el-button>
         </div>
-        <div v-if="readmeState.expanded" class="conch-readme-body">
+        <div v-show="readmeState.expanded" class="conch-readme-body">
           <el-alert
             v-if="readmeState.failed"
             type="error"
@@ -1254,7 +1258,7 @@ watch(reefConnectedSeq, () => {
         data-test="submit-reef-note"
       />
       <div class="submit-readme-head">
-        <span class="submit-field-label">使用说明（可选，Markdown，不注入 MCP）</span>
+        <span class="submit-field-label">使用说明（可选，支持 Markdown）</span>
         <el-radio-group v-model="submitDialog.readmeMode" size="small">
           <el-radio-button value="write">编写</el-radio-button>
           <el-radio-button value="preview">预览</el-radio-button>
@@ -1286,11 +1290,18 @@ watch(reefConnectedSeq, () => {
   margin-bottom: 0;
 }
 
+.conch-readme-card.collapsed {
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
 .conch-readme-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  cursor: pointer;
+  user-select: none;
 }
 
 .conch-readme-title {

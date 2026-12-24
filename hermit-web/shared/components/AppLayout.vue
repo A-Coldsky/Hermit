@@ -374,7 +374,6 @@ nav {
 .topbar {
   height: 56px;
   background: var(--hm-topbar);
-  backdrop-filter: saturate(1.6) blur(12px);
   border-bottom: 1px solid var(--hm-border);
   display: flex;
   align-items: center;

@@ -62,7 +62,11 @@ const noticeForm = reactive<{
 const published = computed(() => conches.value.filter((s) => s.version).length)
 const week = computed(() => totals(tide.value?.series ?? []))
 const bars = computed(() => toBars(tide.value?.series ?? [], 'day', tide.value?.from, tide.value?.to))
-const showNoticeCard = computed(() => announcements.value.length > 0 || isAdmin.value)
+const showNoticeCard = computed(() => announcements.value.length > 0)
+
+function rollbackKey(row: RollbackEvent): string {
+  return `${row.occurredAt}-${row.conch}-${row.instanceId ?? ''}-${row.toVersion}`
+}
 
 function levelTagType(level: AnnouncementLevel): 'info' | 'warning' | 'danger' {
   if (level === 'IMPORTANT') return 'danger'
@@ -192,6 +196,14 @@ onMounted(load)
   <div v-loading="loading">
     <PageHeader title="概览" description="近 7 天发布与调用概览">
       <el-button :icon="Refresh" @click="load">刷新</el-button>
+      <el-button
+        v-if="isAdmin && !announcements.length"
+        :icon="Plus"
+        data-test="create-notice-btn"
+        @click="openCreateNotice"
+      >
+        发布公告
+      </el-button>
       <el-button v-if="isAdmin" type="primary" :icon="Upload" @click="$router.push('/conches/upload')">上传规则包</el-button>
       <el-button v-else type="primary" :icon="Upload" @click="$router.push('/submissions')">提交规则包</el-button>
     </PageHeader>
@@ -223,7 +235,7 @@ onMounted(load)
           发布公告
         </el-button>
       </div>
-      <div v-if="announcements.length" class="notice-list">
+      <div class="notice-list">
         <article
           v-for="item in announcements"
           :key="item.id"
@@ -261,9 +273,6 @@ onMounted(load)
           <p class="notice-body">{{ item.body }}</p>
         </article>
       </div>
-      <p v-else class="hm-muted notice-empty">
-        暂无公共公告，点右上角「发布公告」通知全体成员。
-      </p>
     </div>
 
     <div class="hm-grid cols-4">
@@ -280,8 +289,8 @@ onMounted(load)
       <StatCard
         label="未处理告警"
         :value="alerts.length"
-        :tone="alerts.length ? 'danger' : 'default'"
-        :hint="alerts.length ? '需要人工确认' : ''"
+        :tone="loadFailed || loading ? 'neutral' : alerts.length ? 'danger' : 'ok'"
+        :hint="loadFailed ? '读取失败' : loading ? '加载中…' : alerts.length ? '待人工确认' : '一切正常'"
         :icon="Bell"
         to="/alerts"
       />
@@ -313,7 +322,7 @@ onMounted(load)
         <div v-else-if="!loading && !loadFailed" class="clear">
           <el-icon :size="40" class="ok-icon"><CircleCheckFilled /></el-icon>
           <strong>一切正常</strong>
-          <span class="hm-muted">没有需要处理的告警，新告警会在这里出现</span>
+          <span class="hm-muted">当前没有未处理的告警</span>
         </div>
         <div v-else-if="!loading && loadFailed" class="clear">
           <span class="hm-muted">没有读到告警数据</span>
@@ -327,7 +336,7 @@ onMounted(load)
           待处理故障反馈
           <el-tag type="warning" size="small" effect="light" round>{{ openIssueTotal }} 条待处理</el-tag>
         </span>
-        <span class="hm-muted more">来自 Crab 控制台的主动脱敏反馈</span>
+        <span class="hm-muted more">待处理用户反馈</span>
       </div>
       <ul class="issue-list">
         <li v-for="issue in openIssues" :key="issue.id" data-test="dashboard-issue-item">
@@ -341,7 +350,7 @@ onMounted(load)
                 </el-tag>
               </div>
               <p class="issue-summary">
-                {{ issue.userNote || issue.errorMessage || '点击查看脱敏步骤轨迹' }}
+                {{ issue.userNote || issue.errorMessage || '查看详情' }}
               </p>
             </div>
             <div class="issue-meta">
@@ -355,7 +364,7 @@ onMounted(load)
 
     <div class="hm-card row">
       <div class="hm-card-title"><span>最近的版本切换</span></div>
-      <el-table :data="rollbacks.slice(0, 10)" row-key="occurredAt">
+      <el-table :data="rollbacks.slice(0, 10)" :row-key="rollbackKey">
         <template #empty>{{ loading || loadFailed ? '' : '7 天内没有 Crab 切换版本' }}</template>
         <el-table-column label="规则包" min-width="160">
           <template #default="{ row }">
@@ -392,11 +401,11 @@ onMounted(load)
             v-model="noticeForm.title"
             maxlength="128"
             show-word-limit
-            placeholder="例如：Crab 1.12.0 独立 JAR 包已更新，支持审批规则"
+            placeholder="例如：Crab 1.19.0 独立 JAR 包已更新，支持审批规则"
             data-test="notice-title-input"
           />
         </el-form-item>
-        <el-form-item label="正文（纯文本，支持换行）" required>
+        <el-form-item label="正文" required>
           <el-input
             v-model="noticeForm.body"
             type="textarea"

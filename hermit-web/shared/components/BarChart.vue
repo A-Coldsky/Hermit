@@ -110,8 +110,11 @@ const tipStyle = computed(() => {
             v-for="(point, index) in points"
             :key="`${index}-${point.label}`"
             class="col"
-            :class="{ dim: hovered !== null && hovered !== index, on: hovered === index }"
+            tabindex="0"
+            :aria-label="`${point.label}：成功 ${point.success}，失败 ${point.failure}`"
             @mouseenter="hovered = index"
+            @focus="hovered = index"
+            @blur="hovered === index && (hovered = null)"
           >
             <div v-if="point.success + point.failure === 0" class="stub" />
             <div v-else class="stack" :style="{ height: pct(point.success + point.failure) }">
@@ -130,7 +133,12 @@ const tipStyle = computed(() => {
         </div>
       </div>
       <div class="axis hm-muted">
-        <span v-for="(point, index) in points" :key="`${index}-${point.label}`" class="tick">
+        <span
+          v-for="(point, index) in points"
+          :key="`${index}-${point.label}`"
+          class="tick"
+          :class="{ first: index === 0, last: index === points.length - 1 }"
+        >
           {{ ticks.has(index) ? point.label : '' }}
         </span>
       </div>
@@ -226,16 +234,19 @@ const tipStyle = computed(() => {
   align-items: flex-end;
   justify-content: center;
   min-width: 0;
+  outline: none;
   transition: opacity 0.14s var(--hm-ease), background-color 0.14s var(--hm-ease);
 }
 
-.col.on {
-  background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--el-color-primary) 9%, transparent));
-  border-radius: 6px 6px 0 0;
+.bars:hover .col:not(:hover),
+.bars:focus-within .col:not(:focus):not(:hover) {
+  opacity: 0.42;
 }
 
-.col.dim {
-  opacity: 0.42;
+.col:hover,
+.col:focus-visible {
+  background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--el-color-primary) 9%, transparent));
+  border-radius: 6px 6px 0 0;
 }
 
 .stack {
@@ -246,11 +257,6 @@ const tipStyle = computed(() => {
   border-radius: 5px 5px 2px 2px;
   overflow: hidden;
   min-height: 3px;
-  transition: height 0.24s var(--hm-ease), filter 0.14s var(--hm-ease);
-}
-
-.col.on .stack {
-  filter: brightness(1.06);
 }
 
 .seg {
@@ -322,6 +328,14 @@ const tipStyle = computed(() => {
   white-space: nowrap;
   overflow: visible;
   min-width: 0;
+}
+
+.tick.first {
+  text-align: left;
+}
+
+.tick.last {
+  text-align: right;
 }
 
 .empty {

@@ -35,7 +35,7 @@ async function submit() {
     }
     failure.value =
       error instanceof ApiError && error.status === 401
-        ? '口令错误。连续输错 5 次会锁定 15 分钟，锁定期间正确的口令也进不去。'
+        ? '口令错误。连续输错 5 次会锁定 15 分钟，锁定期间即使输入正确口令也无法登录。'
         : errorText(error)
   } finally {
     loading.value = false
@@ -49,7 +49,8 @@ async function submit() {
     <button
       type="button"
       class="theme-btn"
-      :title="colorMode === 'dark' ? '切到浅色' : '切到深色'"
+      :aria-label="colorMode === 'dark' ? '切换到浅色' : '切换到深色'"
+      :title="colorMode === 'dark' ? '切换到浅色' : '切换到深色'"
       @click="toggleColorMode"
     >
       <el-icon :size="15">
@@ -64,13 +65,14 @@ async function submit() {
         <span class="loopback-pill">仅限本机访问</span>
       </div>
       <h2>Crab 本地控制台</h2>
-      <p class="lead">这台 Crab 设置了控制台口令，输入后才能继续</p>
+      <p class="lead">输入控制台口令以继续</p>
       <el-form-item label="控制台口令">
         <el-input
           v-model="password"
           :prefix-icon="Lock"
           type="password"
           show-password
+          placeholder="请输入控制台口令"
           autocomplete="current-password"
           autofocus
           data-test="password"

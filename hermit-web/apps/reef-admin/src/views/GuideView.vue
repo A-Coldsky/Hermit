@@ -315,7 +315,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
       <!-- 开始前先看懂：两把 Key 区别 + 6 步快速跳转 + 架构图 -->
       <div class="hm-card">
         <div class="hm-card-title">
-          <span>开始前 30 秒：分清「两把钥匙」</span>
+          <span>开始前先看清：两把钥匙</span>
           <el-tag type="success" effect="plain">账号密码永不出本机</el-tag>
         </div>
         <p class="lead">
@@ -471,7 +471,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
           <ol class="action-list">
             <li>进入 Reef <strong>「我的令牌」</strong>，点右上角 <strong>「生成令牌」</strong>。</li>
             <li>填写设备名称（如 <code class="mono">办公电脑-Mac</code>），点击 <strong>「生成」</strong>。</li>
-            <li>在弹窗中核对 <strong>「Crab 访问 Reef 用的地址」</strong>（内网地址不同时先修改）。</li>
+            <li>在弹窗中核对 <strong>「Reef 访问地址」</strong>（内网地址不同时先修改）。</li>
             <li>
               点击 <strong>「复制 JSON」</strong>（或 <strong>「下载初始化 JSON」</strong>），JSON 已包含 Reef 地址、个人连接令牌与签名公钥。
             </li>
@@ -728,20 +728,20 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
             <el-icon><CircleCheck /></el-icon>
             <div class="verify-block">
               <div>
-                <strong>最后一步 · 30 秒对话验收：</strong>在 AI 客户端里新开对话发送下面这句话：
+                <strong>最后一步 · 对话验收：</strong>在 AI 客户端里新开对话发送下面这句话：
               </div>
               <div class="cmd-box compact-cmd">
                 <code class="mono">{{ verifyPrompt }}</code>
                 <el-button text size="small" :icon="CopyDocument" @click="copyText(verifyPrompt, '验收话术已复制')">复制</el-button>
               </div>
               <div class="hm-muted">
-                如果 AI 列出了你在第 4 步订阅的系统，且在 Crab 左侧 <strong>「调用记录」</strong> 中看到成功记录，恭喜你，从 Reef 到 Agent 已全链路打通！
+                如果 AI 列出了你在第 4 步订阅的系统，且在 Crab 左侧 <strong>「调用记录」</strong> 中看到成功记录，说明已全链路打通。
               </div>
             </div>
           </div>
 
           <div class="trouble-box">
-            <div class="trouble-title">常见卡点 3 秒自查</div>
+            <div class="trouble-title">常见卡点排查</div>
             <ul class="bullet-list">
               <li><strong>AI 报 401 / 认证失败：</strong>检查配置文件里的 <code class="mono">&lt;API Key&gt;</code> 是否忘了替换为真实的 <code class="mono">hk_...</code>，或 <code class="mono">Bearer</code> 与 Key 之间少了空格。</li>
               <li><strong>连接失败 / Connection refused：</strong>检查第 3 步运行 <code class="mono">java -jar ... serve</code> 的终端窗口是否不小心关掉了。</li>
@@ -837,7 +837,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
           </div>
         </div>
         <p class="step-tip">
-          在线调整无需换 Key：后续新订阅了规则包，直接在 Crab「API Key」列表点对应 Key 的 <strong>「编辑」</strong> 即可增减规则包、分组或能力范围并立即生效（不改变原有 <code class="mono">hk_...</code> 密文）。
+          在线调整无需换 Key：后续新订阅了规则包，直接在 Crab「API Key」列表点对应 Key 的 <strong>「编辑」</strong> 即可增减规则包、分组或能力范围并立即生效（不改变原有 <code class="mono">hk_...</code> Key）。
         </p>
       </div>
 
@@ -925,7 +925,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
           <p class="step-tip">
             注意：AI 写本地规则包需使用开启了<strong>「开发者工具（写规则包用）」</strong>、<strong>「全部权限」</strong>且未勾选<strong>「只允许调用只读能力」</strong>的本机 API Key。
           </p>
-          <figure class="shot-card single">
+          <figure class="shot-card single shot-card-narrow">
             <el-image
               :src="shotCrabRecorder"
               :preview-src-list="allScreenshots"
@@ -1559,6 +1559,10 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
 
 .shot-card.single {
   max-width: 920px;
+}
+
+.shot-card.single.shot-card-narrow {
+  max-width: 640px;
 }
 
 .shot-img {

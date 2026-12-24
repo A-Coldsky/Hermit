@@ -345,7 +345,17 @@ function refreshOnReturn() {
     emit('changed')
   }
 }
-window.addEventListener('focus', refreshOnReturn)
+
+watch(
+  () => connecting.open,
+  (open) => {
+    if (open) {
+      window.addEventListener('focus', refreshOnReturn)
+    } else {
+      window.removeEventListener('focus', refreshOnReturn)
+    }
+  },
+)
 
 interface LoginInputResult {
   success: boolean
@@ -746,7 +756,7 @@ async function disconnect(account: Account) {
       在此填写凭证、测试登录或输入验证码，供业务包绑定使用。
     </p>
     <p v-else-if="authUse" class="hm-muted hint" data-test="auth-use-hint">
-      用请求头 <code>X-Hermit-Account</code> 选账号（默认使用默认账号）；登录由授权器
+      用请求头 <code>X-Hermit-Account</code> 选账号（不带时用默认账号）；登录由授权器
       <router-link :to="`/conches/${encodeURIComponent(authUse.conch)}`">{{ authUse.conch }}</router-link>
       提供，绑定后即可调用。
     </p>
@@ -773,13 +783,13 @@ async function disconnect(account: Account) {
       <el-table-column v-if="authUse" label="授权器账号" min-width="240">
         <template #default="{ row }">
           <template v-if="row.authBinding">
-            <router-link :to="`/conches/${encodeURIComponent(row.authBinding.conch)}`" class="mono strong" data-test="auth-binding">
+            <router-link :to="`/conches/${encodeURIComponent(row.authBinding.conch)}?tab=accounts`" class="mono strong" data-test="auth-binding">
               {{ row.authBinding.conch }} / {{ row.authBinding.account }}
             </router-link>
             <div class="hm-muted note">确认的地址：<span class="mono">{{ row.authBinding.baseUrl }}</span></div>
             <div v-if="row.authBinding.loginInputRequired" class="note" data-test="auth-binding-input">
               <el-tag type="warning" effect="plain" size="small">需要验证码</el-tag>
-              到授权器的账号页输入。
+              <router-link :to="`/conches/${encodeURIComponent(row.authBinding.conch)}?tab=accounts`">到授权器的账号页输入</router-link>
             </div>
             <div v-else-if="row.authBinding.loginPaused" class="note">
               <el-tag type="warning" effect="plain" size="small">授权器登录已暂停</el-tag>
@@ -847,11 +857,15 @@ async function disconnect(account: Account) {
             <span v-if="!row.authBinding" class="hm-muted">待绑定授权器账号</span>
             <div v-else-if="row.authBinding.loginInputRequired" data-test="auth-binding-input-required">
               <el-tag type="warning" effect="plain" size="small">授权器待验证码</el-tag>
-              <div class="hm-muted note">登录停在验证码，请前往授权器账号页输入。</div>
+              <div class="hm-muted note">
+                登录停在验证码，请<router-link :to="`/conches/${encodeURIComponent(row.authBinding.conch)}?tab=accounts`">到授权器的账号页输入</router-link>。
+              </div>
             </div>
             <div v-else-if="row.authBinding.loginPaused" data-test="auth-binding-paused">
               <el-tag type="warning" effect="plain" size="small">授权器已暂停</el-tag>
-              <div class="hm-muted note">绑定的授权器账号已暂停自动登录，请前往授权器恢复。</div>
+              <div class="hm-muted note">
+                绑定的授权器账号已暂停自动登录，请前往<router-link :to="`/conches/${encodeURIComponent(row.authBinding.conch)}?tab=accounts`">授权器</router-link>恢复。
+              </div>
             </div>
             <span v-else-if="row.authBinding.ready === false" class="hm-muted" data-test="auth-binding-unready">
               无法登录：{{ row.authBinding.problem || '授权器账号未就绪' }}

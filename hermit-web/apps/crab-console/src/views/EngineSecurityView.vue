@@ -475,7 +475,7 @@ onMounted(loadAll)
           <div>
             <div class="danger-title">关闭口令保护</div>
             <div class="hm-muted danger-desc">
-              核对当前口令后移除密码哈希，本机回环地址将恢复免密访问控制台。
+              核对当前口令后关闭口令保护，本机访问控制台将不再要求输入口令。
             </div>
           </div>
           <el-button

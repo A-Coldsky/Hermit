@@ -111,7 +111,7 @@ async function changeRole(user: AdminUser, role: AdminRole) {
   const message =
     role === 'ADMIN'
       ? `${user.username} 将可以上传、发布、停用规则包，管理用户和查看审计。`
-      : `${user.username} 将只能浏览，并管理自己的令牌。`
+      : `${user.username} 将转为普通用户，可浏览目录、管理个人令牌并提交规则审批。`
   try {
     await ElMessageBox.confirm(message, `设为${roleLabels[role]}`, { confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning' })
   } catch {
@@ -314,7 +314,7 @@ onMounted(load)
                 {{ row.disabled ? '启用' : '禁用' }}
               </el-button>
             </template>
-            <span v-else class="hm-muted">右上角改自己的密码</span>
+            <span v-else class="hm-muted">当前登录账号</span>
           </template>
         </el-table-column>
       </el-table>

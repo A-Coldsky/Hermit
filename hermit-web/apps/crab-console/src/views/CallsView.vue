@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import TimeText from '@shared/components/TimeText.vue'
+import TraceId from '@shared/components/TraceId.vue'
 import { CopyDocument, Refresh, Search, Warning } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
@@ -54,7 +55,7 @@ const visible = computed(() => (filter.failedOnly ? calls.value.filter((c) => !c
 const paged = computed(() => visible.value.slice((page.current - 1) * page.size, page.current * page.size))
 
 const summary = computed(() => {
-  const list = calls.value
+  const list = visible.value
   const failed = list.filter((c) => !c.success).length
   const durations = list.map((c) => c.durationMs).sort((a, b) => a - b)
   const avg = durations.length ? durations.reduce((a, b) => a + b, 0) / durations.length : null
@@ -425,18 +426,9 @@ onMounted(async () => {
             <el-tag v-if="row.source === 'LOCAL'" type="info" effect="plain" size="small" class="local">本地</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="追踪编号" width="150">
+        <el-table-column label="追踪编号" width="170">
           <template #default="{ row }">
-            <span class="trace-cell" @click.stop>
-              <span class="mono trace-id" :title="row.traceId">{{ row.traceId }}</span>
-              <el-button
-                link
-                size="small"
-                :icon="CopyDocument"
-                title="复制 traceId"
-                @click="copyText(row.traceId, 'traceId 已复制')"
-              />
-            </span>
+            <span @click.stop><TraceId :value="row.traceId" :length="0" /></span>
           </template>
         </el-table-column>
         <el-table-column label="渠道" width="90">
@@ -478,7 +470,7 @@ onMounted(async () => {
       </div>
     </div>
 
-    <el-drawer v-model="drawer.open" size="min(560px, 100vw)" title="调用详情" data-test="call-drawer">
+    <el-drawer v-model="drawer.open" size="min(560px, 100vw)" title="调用详情" destroy-on-close data-test="call-drawer">
       <div v-loading="drawer.loading">
         <el-alert
           v-if="drawer.error"
@@ -606,14 +598,15 @@ onMounted(async () => {
 
     <el-dialog
       v-model="reportDialog.open"
-      title="向规则作者反馈此故障（所见即所发）"
+      title="向规则作者反馈故障"
       width="620px"
       top="6vh"
+      destroy-on-close
       data-test="report-issue-dialog"
     >
       <template v-if="issuePreview.data?.payload">
-        <el-alert type="info" show-icon :closable="false" class="notice" title="隐私边界说明（与系统自动上报相互独立）">
-          系统自动上报不含错误详情与步骤。以下预览即是你主动发给规则作者的全部数据：仅含规则包版本、能力名、错误码、已脱敏错误摘要、不含查询串的步骤轨迹及你填写的补充说明，绝不发送账号名、API Key、凭证、Cookie、请求头、查询参数或业务正文。
+        <el-alert type="info" show-icon :closable="false" class="notice" title="隐私边界说明">
+          系统自动上报不含错误详情与步骤。以下预览即主动发给规则作者的全部数据：仅含规则包版本、能力名、错误码、已脱敏错误摘要、不含查询串的步骤轨迹及补充说明，绝不发送账号名、API Key、凭证、Cookie、请求头、查询参数或业务正文。
         </el-alert>
 
         <div class="report-field">
@@ -624,7 +617,7 @@ onMounted(async () => {
             :rows="3"
             maxlength="500"
             show-word-limit
-            placeholder="例如：今天老系统刚升级了审批页面，查询接口结构可能变了（请勿填写密码、Cookie 或敏感业务数据）"
+            placeholder="例如：老系统刚升级了审批页面，查询接口结构可能变了（请勿填写密码、Cookie 或敏感业务数据）"
             data-test="report-user-note"
           />
         </div>
@@ -667,7 +660,7 @@ onMounted(async () => {
               <template #default="{ row: step }">{{ millis(step.durationMillis) }}</template>
             </el-table-column>
           </el-table>
-          <details class="raw-json">
+          <details class="hm-details raw-json">
             <summary>查看即将发送的原始 JSON</summary>
             <pre class="hm-pre raw-pre">{{ previewJson }}</pre>
           </details>
@@ -845,12 +838,6 @@ onMounted(async () => {
 
 .raw-json {
   margin-top: 10px;
-  font-size: 12.5px;
-}
-
-.raw-json summary {
-  cursor: pointer;
-  color: var(--hm-muted);
 }
 
 .raw-pre {
@@ -894,7 +881,7 @@ h4 {
 }
 
 .summary b {
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .summary i,

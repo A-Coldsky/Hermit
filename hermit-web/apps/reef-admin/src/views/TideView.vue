@@ -106,7 +106,7 @@ watch([range, conch], load, { immediate: true })
 
     <div class="hm-card">
       <div class="hm-card-title">
-        <span>按能力</span>
+        <span>能力调用明细</span>
       </div>
       <el-table :data="actions" :row-key="(row: any) => `${row.conch}.${row.action}`" max-height="420">
         <template #empty>{{ loading || loadFailed ? '' : '所选范围内没有调用' }}</template>
@@ -128,7 +128,8 @@ watch([range, conch], load, { immediate: true })
         <el-table-column label="平均耗时" align="right">
           <template #default="{ row }">{{ millis(row.avgMillis) }}</template>
         </el-table-column>
-        <el-table-column label="P95（各时段最高）" align="right" min-width="130">
+        <el-table-column label="P95 耗时" align="right" min-width="110">
+          <template #header><span title="所选范围内各时段 P95 的最大值">P95 耗时</span></template>
           <template #default="{ row }">{{ millis(row.p95Millis) }}</template>
         </el-table-column>
       </el-table>
@@ -147,7 +148,9 @@ watch([range, conch], load, { immediate: true })
       <el-table :data="rollbacks" :row-key="(row: RollbackEvent) => `${row.occurredAt}:${row.conch}:${row.instanceId}`" max-height="420">
         <template #empty>{{ loading || loadFailed ? '' : '所选范围内没有 Crab 切换版本' }}</template>
         <el-table-column label="规则包" min-width="140">
-          <template #default="{ row }"><span class="mono">{{ row.conch }}</span></template>
+          <template #default="{ row }">
+            <router-link :to="`/conches/${encodeURIComponent(row.conch)}?tab=stats`" class="mono">{{ row.conch }}</router-link>
+          </template>
         </el-table-column>
         <el-table-column label="版本变化" min-width="150">
           <template #default="{ row }"><span class="mono">{{ row.fromVersion }} → {{ row.toVersion }}</span></template>

@@ -22,7 +22,8 @@ const failureVersion = ref('')
 let loadSeq = 0
 let failuresSeq = 0
 
-const published = computed(() => props.versions.filter((v) => v.status === 'PUBLISHED').slice(0, 5))
+const allPublished = computed(() => props.versions.filter((v) => v.status === 'PUBLISHED'))
+const published = computed(() => allPublished.value.slice(0, 5))
 const versionKey = computed(() => published.value.map((v) => v.version).join(','))
 const bucket = computed(() => presetOf(range.value).bucket)
 const bars = computed(() => toBars(summary.value?.series ?? [], bucket.value, summary.value?.from, summary.value?.to))
@@ -159,22 +160,25 @@ onMounted(() => load(true))
 
     <div class="hm-card">
       <div class="hm-card-title">
-        <span>按能力</span>
+        <span>能力调用明细</span>
       </div>
       <el-table :data="actions" row-key="action">
         <template #empty>{{ loading || loadFailed ? '' : '所选范围内没有调用' }}</template>
         <el-table-column label="能力" min-width="160">
           <template #default="{ row }"><span class="mono">{{ row.action }}</span></template>
         </el-table-column>
-        <el-table-column prop="success" label="成功" align="right" />
-        <el-table-column prop="failure" label="失败" align="right" />
-        <el-table-column label="失败率" align="right">
-          <template #default="{ row }">{{ percent(row.failureRate) }}</template>
+        <el-table-column prop="success" label="成功" align="right" sortable />
+        <el-table-column prop="failure" label="失败" align="right" sortable />
+        <el-table-column label="失败率" align="right" sortable :sort-method="(a: any, b: any) => a.failureRate - b.failureRate">
+          <template #default="{ row }">
+            <span :class="{ danger: row.failureRate > 0.1 }">{{ percent(row.failureRate) }}</span>
+          </template>
         </el-table-column>
         <el-table-column label="平均耗时" align="right">
           <template #default="{ row }">{{ millis(row.avgMillis) }}</template>
         </el-table-column>
-        <el-table-column label="P95（各时段最高）" align="right" min-width="130">
+        <el-table-column label="P95 耗时" align="right" min-width="110">
+          <template #header><span title="所选范围内各时段 P95 的最大值">P95 耗时</span></template>
           <template #default="{ row }">{{ millis(row.p95Millis) }}</template>
         </el-table-column>
       </el-table>
@@ -184,7 +188,7 @@ onMounted(() => load(true))
       <div class="hm-card-title">
         <span>失败下钻</span>
         <el-select v-model="failureVersion" placeholder="全部版本" clearable class="pick">
-          <el-option v-for="v in versions" :key="v.version" :label="`v${v.version}`" :value="v.version" />
+          <el-option v-for="v in allPublished" :key="v.version" :label="`v${v.version}`" :value="v.version" />
         </el-select>
       </div>
       <FailureGroups :groups="groups" :loading="loading || failuresLoading || loadFailed" />

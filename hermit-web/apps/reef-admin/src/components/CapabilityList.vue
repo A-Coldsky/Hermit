@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Search } from '@element-plus/icons-vue'
 import { computed, ref } from 'vue'
 import { buildGroupTree, groupDisplayTitle, type GroupDef } from '@shared/groups'
 import CapabilityManualDrawer, { type CapabilityManualItem } from '@shared/components/CapabilityManualDrawer.vue'
@@ -12,6 +13,7 @@ const props = defineProps<{
 
 const open = ref<string[]>([])
 const collapsed = ref<Record<string, boolean>>({})
+const keyword = ref('')
 const activeManual = ref<CapabilityManualItem | null>(null)
 const manualOpen = computed({
   get: () => activeManual.value !== null,
@@ -20,7 +22,27 @@ const manualOpen = computed({
   },
 })
 const list = computed(() => Object.values(props.actions))
-const grouped = computed(() => buildGroupTree(props.groups, list.value, (cap) => cap.group))
+const showSearch = computed(() => list.value.length >= 4)
+const filteredList = computed(() => {
+  const q = keyword.value.trim().toLowerCase()
+  if (!q) return list.value
+  return list.value.filter(
+    (cap) =>
+      cap.name.toLowerCase().includes(q) ||
+      (cap.title ?? '').toLowerCase().includes(q) ||
+      (cap.description ?? '').toLowerCase().includes(q),
+  )
+})
+const grouped = computed(() => {
+  const tree = buildGroupTree(props.groups, filteredList.value, (cap) => cap.group)
+  if (!keyword.value.trim()) return tree
+  return {
+    ...tree,
+    groups: tree.groups
+      .filter((g) => g.all.length > 0)
+      .map((g) => ({ ...g, children: g.children.filter((c) => c.all.length > 0) })),
+  }
+})
 
 function openManual(cap: Capability) {
   if (!cap.manual || !cap.manual.trim()) {
@@ -45,6 +67,7 @@ function toggleFold(path: string) {
 }
 
 function openRelated(name: string) {
+  keyword.value = ''
   if (!open.value.includes(name)) {
     open.value = [...open.value, name]
   }
@@ -63,82 +86,146 @@ function openRelated(name: string) {
 
 <template>
   <el-empty v-if="!list.length" description="这个版本没有声明能力" />
-  <CapabilityItems
-    v-else-if="!grouped.hasGroups"
-    v-model:open="open"
-    :items="list"
-    @open-related="openRelated"
-    @open-manual="openManual"
-  />
-  <div v-else class="grouped-caps" data-test="reef-grouped-capabilities">
+  <div v-else class="cap-list-root">
+    <div v-if="showSearch" class="cap-search-bar">
+      <el-input
+        v-model="keyword"
+        size="small"
+        clearable
+        :prefix-icon="Search"
+        placeholder="搜索能力名称或说明…"
+        class="cap-search"
+        data-test="reef-cap-search"
+      />
+      <span v-if="keyword.trim()" class="hm-muted count">匹配 {{ filteredList.length }} / {{ list.length }}</span>
+    </div>
+
+    <div v-if="keyword.trim() && !filteredList.length" class="hm-card filter-empty hm-muted">
+      没有匹配「{{ keyword.trim() }}」的能力
+    </div>
+
     <CapabilityItems
-      v-if="grouped.topLevel.length"
+      v-else-if="!grouped.hasGroups"
       v-model:open="open"
-      :items="grouped.topLevel"
-      data-test="reef-top-level"
+      :items="filteredList"
       @open-related="openRelated"
       @open-manual="openManual"
     />
+    <div v-else class="grouped-caps" data-test="reef-grouped-capabilities">
+      <CapabilityItems
+        v-if="grouped.topLevel.length"
+        v-model:open="open"
+        :items="grouped.topLevel"
+        data-test="reef-top-level"
+        @open-related="openRelated"
+        @open-manual="openManual"
+      />
 
-    <section
-      v-for="group in grouped.groups"
-      :key="group.path"
-      class="group-box"
-      :data-test="`reef-group-${group.path}`"
-    >
-      <header class="group-header" @click="toggleFold(group.path)">
-        <span class="caret" :class="{ open: isOpen(group.path) }">▸</span>
-        <strong class="group-title">{{ group.title }}</strong>
-        <span class="mono hm-muted group-key">{{ group.name }}</span>
-        <el-tag size="small" effect="plain">{{ group.all.length }} 个能力</el-tag>
-        <span v-if="group.description" class="hm-muted group-desc">{{ group.description }}</span>
-      </header>
-      <div v-show="isOpen(group.path)" class="group-body">
-        <p v-if="!group.all.length" class="hm-muted empty-group">该分组下没有能力</p>
-        <template v-else>
-          <CapabilityItems
-            v-if="group.direct.length"
-            v-model:open="open"
-            :items="group.direct"
-            @open-related="openRelated"
-            @open-manual="openManual"
-          />
-          <div
-            v-for="child in group.children"
-            :key="child.path"
-            class="subgroup-box"
-            :data-test="`reef-group-${child.path}`"
-          >
-            <header class="group-header subgroup-header" @click="toggleFold(child.path)">
-              <span class="caret" :class="{ open: isOpen(child.path) }">▸</span>
-              <strong class="group-title">{{ child.title }}</strong>
-              <span class="mono hm-muted group-key">{{ child.path }}</span>
-              <el-tag size="small" effect="plain">{{ child.all.length }} 个能力</el-tag>
-              <span v-if="child.description" class="hm-muted group-desc">{{ child.description }}</span>
-            </header>
-            <div v-show="isOpen(child.path)" class="subgroup-body">
-              <p v-if="!child.all.length" class="hm-muted empty-group">该子分组下没有能力</p>
-              <CapabilityItems
-                v-else
-                v-model:open="open"
-                :items="child.all"
-                @open-related="openRelated"
-                @open-manual="openManual"
-              />
+      <section
+        v-for="group in grouped.groups"
+        :key="group.path"
+        class="group-box"
+        :data-test="`reef-group-${group.path}`"
+      >
+        <header
+          class="group-header"
+          role="button"
+          tabindex="0"
+          :aria-expanded="isOpen(group.path)"
+          @click="toggleFold(group.path)"
+          @keydown.enter.prevent="toggleFold(group.path)"
+          @keydown.space.prevent="toggleFold(group.path)"
+        >
+          <span class="caret" :class="{ open: isOpen(group.path) }">▸</span>
+          <strong class="group-title">{{ group.title }}</strong>
+          <span class="mono hm-muted group-key">{{ group.name }}</span>
+          <el-tag size="small" effect="plain">{{ group.all.length }} 个能力</el-tag>
+          <span v-if="group.description" class="hm-muted group-desc">{{ group.description }}</span>
+        </header>
+        <div v-show="isOpen(group.path)" class="group-body">
+          <p v-if="!group.all.length" class="hm-muted empty-group">该分组下没有能力</p>
+          <template v-else>
+            <CapabilityItems
+              v-if="group.direct.length"
+              v-model:open="open"
+              :items="group.direct"
+              nested
+              @open-related="openRelated"
+              @open-manual="openManual"
+            />
+            <div
+              v-for="child in group.children"
+              :key="child.path"
+              class="subgroup-section"
+              :data-test="`reef-group-${child.path}`"
+            >
+              <header
+                class="group-header subgroup-header"
+                role="button"
+                tabindex="0"
+                :aria-expanded="isOpen(child.path)"
+                @click="toggleFold(child.path)"
+                @keydown.enter.prevent="toggleFold(child.path)"
+                @keydown.space.prevent="toggleFold(child.path)"
+              >
+                <span class="caret" :class="{ open: isOpen(child.path) }">▸</span>
+                <strong class="group-title">{{ child.title }}</strong>
+                <span class="mono hm-muted group-key">{{ child.path }}</span>
+                <el-tag size="small" effect="plain">{{ child.all.length }} 个能力</el-tag>
+                <span v-if="child.description" class="hm-muted group-desc">{{ child.description }}</span>
+              </header>
+              <div v-show="isOpen(child.path)" class="subgroup-body">
+                <p v-if="!child.all.length" class="hm-muted empty-group">该子分组下没有能力</p>
+                <CapabilityItems
+                  v-else
+                  v-model:open="open"
+                  :items="child.all"
+                  nested
+                  @open-related="openRelated"
+                  @open-manual="openManual"
+                />
+              </div>
             </div>
-          </div>
-        </template>
-      </div>
-    </section>
+          </template>
+        </div>
+      </section>
+    </div>
   </div>
   <CapabilityManualDrawer v-model="manualOpen" :item="activeManual" />
 </template>
 
 <style scoped>
+.cap-list-root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cap-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cap-search {
+  width: 260px;
+  max-width: 100%;
+}
+
+.count {
+  font-size: 12.5px;
+}
+
+.filter-empty {
+  text-align: center;
+  padding: 28px 16px;
+  font-size: 13px;
+}
+
 .grouped-caps {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .group-box {
@@ -154,8 +241,8 @@ function openRelated(name: string) {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 11px 15px;
-  background: var(--hm-subtle);
+  padding: 10px 14px;
+  background: var(--hm-surface-2);
   cursor: pointer;
   user-select: none;
   transition: background-color 0.14s var(--hm-ease);
@@ -166,8 +253,14 @@ function openRelated(name: string) {
 }
 
 .subgroup-header {
-  background: var(--hm-surface-2);
-  padding: 9px 13px;
+  background: transparent;
+  padding: 8px 12px;
+  border-left: 2px solid var(--hm-hover-border);
+  border-top: 1px solid var(--hm-border);
+}
+
+.subgroup-header:hover {
+  background: var(--hm-subtle);
 }
 
 .caret {
@@ -182,7 +275,8 @@ function openRelated(name: string) {
 }
 
 .group-title {
-  font-size: 14px;
+  font-size: 13.5px;
+  font-weight: 600;
 }
 
 .group-key {
@@ -194,24 +288,22 @@ function openRelated(name: string) {
 }
 
 .group-body {
-  padding: 10px 12px 12px;
+  padding: 4px 0 6px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
 }
 
-.subgroup-box {
-  border: 1px solid var(--hm-border);
-  border-radius: 6px;
-  overflow: hidden;
+.subgroup-section {
+  padding-left: 12px;
 }
 
 .subgroup-body {
-  padding: 8px 10px 10px;
+  padding: 2px 0 4px 8px;
 }
 
 .empty-group {
-  margin: 4px 2px;
+  margin: 8px 14px;
   font-size: 13px;
 }
 </style>

@@ -12,6 +12,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import ConchAvatar from '@shared/components/ConchAvatar.vue'
+import CountdownText from '@shared/components/CountdownText.vue'
 import KindBadge from '@shared/components/KindBadge.vue'
 import PageHeader from '@shared/components/PageHeader.vue'
 import { errorText, formatTime, notifyError } from '@shared/format'
@@ -31,7 +32,7 @@ import { disabledReasonOnly } from '../disabled'
 import { syncReasonLabels } from '../labels'
 import { reefConnectedSeq } from '../reef-guide'
 import { notifySameSite } from '../same-site'
-import { applyTaskCounts } from '../status'
+import * as statusStore from '../status'
 import { repairConch, updateConch } from '../update'
 
 const router = useRouter()
@@ -138,7 +139,9 @@ function applyResponse(data: ConsoleTasksResponse) {
       contentions.value.length,
   }
   counts.value = nextCounts
-  applyTaskCounts(nextCounts)
+  if (typeof statusStore.applyTaskCounts === 'function') {
+    statusStore.applyTaskCounts(nextCounts)
+  }
 }
 
 async function load(silent = false) {
@@ -147,7 +150,7 @@ async function load(silent = false) {
     overwriteDropped.value = ''
   }
   try {
-    const data = await api.tasks()
+    const data = typeof statusStore.fetchTasks === 'function' ? await statusStore.fetchTasks() : await api.tasks()
     if (!mounted) return
     applyResponse(data)
     loadFailed.value = false
@@ -476,7 +479,8 @@ function stopClockTimer() {
 }
 
 function syncClockTimer() {
-  const needsClock = mounted && !document.hidden && (loginInputs.value.length > 0 || captcha.open)
+  // 卡片倒计时由 CountdownText 叶子组件各自维护，页面级定时器只在打开验证码弹窗时运行。
+  const needsClock = mounted && !document.hidden && captcha.open
   if (needsClock) {
     now.value = Date.now()
     if (clockTimer === null) {
@@ -496,7 +500,7 @@ function handleVisibility() {
   }
 }
 
-watch([() => loginInputs.value.length, () => captcha.open], syncClockTimer)
+watch(() => captcha.open, syncClockTimer)
 
 onMounted(() => {
   void load()
@@ -597,9 +601,7 @@ watch(reefConnectedSeq, () => {
               </div>
               <div class="task-meta hm-muted">
                 <el-icon><Clock /></el-icon>
-                <span :class="{ expired: secondsUntil(row.expiresAt) <= 0 }">
-                  {{ formatRemain(secondsUntil(row.expiresAt)) }}
-                </span>
+                <CountdownText :expires-at="row.expiresAt" prefix="还剩 " expired-text="已过期" />
               </div>
             </div>
           </div>
@@ -870,7 +872,7 @@ watch(reefConnectedSeq, () => {
           <h2>可选更新</h2>
           <el-tag type="info" effect="plain" size="small" round>{{ counts.updates }}</el-tag>
         </div>
-        <span class="hm-muted section-hint">不计入侧栏红点</span>
+        <span class="hm-muted section-hint">按需手动更新，不影响当前使用</span>
       </div>
 
       <div class="task-list">

@@ -126,8 +126,7 @@ function exchangeTitle(item: DevTraceExchange, index: number): string {
               </dd>
               <dt>请求体</dt>
               <dd data-test="wire-body">
-                <pre v-if="typeof step.wire.body === 'string' && step.wire.body !== ''" class="hm-pre mono">{{ step.wire.body }}</pre>
-                <JsonBlock v-else-if="step.wire.body != null && step.wire.body !== ''" :value="step.wire.body" />
+                <JsonBlock v-if="step.wire.body != null && step.wire.body !== ''" :value="step.wire.body" />
                 <span v-else class="hm-muted">（无）</span>
               </dd>
             </dl>

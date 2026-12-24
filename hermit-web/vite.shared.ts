@@ -71,7 +71,7 @@ export function webBuild(outDir: string): BuildEnvironmentOptions {
             {
               name: 'el-table',
               priority: 35,
-              test: /[\\/]node_modules[\\/]element-plus[\\/]es[\\/]components[\\/]table/,
+              test: /[\\/]node_modules[\\/]element-plus[\\/](es[\\/]components[\\/]table|theme-chalk[\\/]el-table)/,
             },
             {
               name: 'el-icons',

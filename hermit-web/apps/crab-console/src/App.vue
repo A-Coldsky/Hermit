@@ -443,17 +443,18 @@ onUnmounted(() => {
           </el-dropdown-menu>
         </template>
       </el-dropdown>
-      <span
+      <button
         v-else-if="reefStatusState"
-        class="topbar-reef topbar-reef-static"
+        type="button"
+        class="topbar-reef topbar-reef-btn topbar-reef-static"
         :class="{ online: reefStatusState.configured }"
-        :title="topbarReefTooltip"
+        :title="topbarReefTooltip ? `${topbarReefTooltip} · 点击管理 Reef 连接` : '点击管理 Reef 连接'"
         data-test="topbar-reef-static"
+        @click="router.push('/settings/reef')"
       >
         <span class="reef-dot" :class="{ online: reefStatusState.configured }" aria-hidden="true" />
         <span class="reef-name">{{ activeReefLabel }}</span>
-      </span>
-      <el-tag type="info" effect="plain" size="small" class="topbar-loopback-tag">仅限本机访问</el-tag>
+      </button>
       <template v-if="consoleSession.required">
         <el-button
           text
@@ -493,7 +494,7 @@ onUnmounted(() => {
       </el-button>
     </template>
     <template #sidebar-foot>
-      <span>凭证只保存在本机，加密存储</span>
+      <span>仅限本机访问 · 凭证加密存储</span>
     </template>
   </AppLayout>
   <PasswordDialog v-if="passwordMounted" v-model="passwordOpen" :mode="consoleSession.required ? 'change' : 'setup'" />
@@ -535,9 +536,9 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 26px;
+  height: 30px;
   max-width: 220px;
-  padding: 0 10px;
+  padding: 0 11px;
   border-radius: 999px;
   font-size: 12px;
   line-height: 1;
@@ -549,11 +550,6 @@ onUnmounted(() => {
 
 .topbar-reef.online {
   color: var(--hm-text);
-}
-
-.topbar-reef-static {
-  cursor: default;
-  user-select: none;
 }
 
 .topbar-reef-btn {
@@ -633,7 +629,6 @@ onUnmounted(() => {
 }
 
 @media (max-width: 640px) {
-  .topbar-loopback-tag,
   .topbar-btn-label {
     display: none;
   }

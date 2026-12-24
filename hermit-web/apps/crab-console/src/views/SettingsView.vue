@@ -93,6 +93,10 @@ function isActive(tab: SettingsTab): boolean {
   font-weight: 600;
 }
 
+:global(html.dark) .settings-tab.active {
+  color: var(--hm-brand-soft);
+}
+
 .settings-tab.active::after {
   content: '';
   position: absolute;
@@ -101,7 +105,7 @@ function isActive(tab: SettingsTab): boolean {
   bottom: 0;
   height: 2px;
   border-radius: 2px 2px 0 0;
-  background: var(--el-color-primary);
+  background: currentColor;
 }
 
 .tab-icon {

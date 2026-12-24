@@ -21,7 +21,10 @@ defineProps<{
         <span v-else class="dot" />
       </span>
     </div>
-    <div class="value hm-num">{{ value }}</div>
+    <div class="value-row">
+      <div class="value hm-num">{{ value }}</div>
+      <span v-if="to" class="go-arrow" aria-hidden="true">›</span>
+    </div>
     <div v-if="hint" class="hint">{{ hint }}</div>
   </component>
 </template>
@@ -137,17 +140,39 @@ defineProps<{
   background: var(--tone);
 }
 
-.value {
+.value-row {
   position: relative;
   z-index: 1;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.value {
   font-size: 30px;
   font-weight: 700;
   line-height: 1.15;
-  margin-top: 10px;
   letter-spacing: -0.025em;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.go-arrow {
+  color: var(--hm-muted);
+  font-size: 18px;
+  line-height: 1;
+  opacity: 0.45;
+  transform: translateX(0);
+  transition: opacity 0.16s var(--hm-ease), transform 0.16s var(--hm-ease), color 0.16s var(--hm-ease);
+}
+
+.stat.clickable:hover .go-arrow {
+  opacity: 1;
+  color: var(--tone);
+  transform: translateX(2px);
 }
 
 .stat.danger .value {

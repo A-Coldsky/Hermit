@@ -1,33 +1,46 @@
 <script setup lang="ts">
 import { CopyDocument } from '@element-plus/icons-vue'
+import { ref } from 'vue'
 import { copyText, errorCodeLabels } from '@shared/format'
 import type { FailureGroup } from '../api'
 
 defineProps<{ groups: FailureGroup[]; showConch?: boolean; loading?: boolean }>()
+
+const tableRef = ref<{ toggleRowExpansion?: (row: FailureGroup) => void } | null>(null)
+
+function toggleRow(row: FailureGroup) {
+  tableRef.value?.toggleRowExpansion?.(row)
+}
 </script>
 
 <template>
-  <el-table :data="groups" :row-key="(row: FailureGroup) => `${row.conch}:${row.conchVersion}:${row.action}:${row.stepIndex ?? ''}:${row.errorCode}`">
+  <el-table
+    ref="tableRef"
+    :data="groups"
+    :row-key="(row: FailureGroup) => `${row.conch}:${row.conchVersion}:${row.action}:${row.stepIndex ?? ''}:${row.errorCode}`"
+    row-class-name="clickable"
+    @row-click="toggleRow"
+  >
     <template #empty>{{ loading ? '' : '所选范围内没有失败上报' }}</template>
     <el-table-column type="expand">
       <template #default="{ row }">
         <ul class="recent">
           <li v-for="item in row.recent" :key="item.traceId">
             <code>{{ item.traceId }}</code>
-            <el-button link :icon="CopyDocument" @click="copyText(item.traceId, 'traceId 已复制')" />
+            <el-button link :icon="CopyDocument" @click.stop="copyText(item.traceId, 'traceId 已复制')" />
             <span>{{ item.summary ?? '（无摘要）' }}</span>
             <span v-if="item.owner" class="hm-muted">· {{ item.owner }}</span>
           </li>
         </ul>
         <p class="hm-muted hint">
           在对应 Crab 的控制台「调用记录」里用 traceId 查看完整步骤；如需查看使用者主动提交的脱敏错误摘要与步骤轨迹，请查看
-          <router-link :to="`/conches/${encodeURIComponent(row.conch)}?tab=issues`">「故障反馈」页签</router-link>。
+          <router-link :to="`/conches/${encodeURIComponent(row.conch)}?tab=issues`" @click.stop>「故障反馈」页签</router-link>。
         </p>
       </template>
     </el-table-column>
     <el-table-column v-if="showConch" label="规则包" min-width="140">
       <template #default="{ row }">
-        <router-link :to="`/conches/${encodeURIComponent(row.conch)}?tab=stats`" class="mono">{{ row.conch }}</router-link>
+        <router-link :to="`/conches/${encodeURIComponent(row.conch)}?tab=stats`" class="mono" @click.stop>{{ row.conch }}</router-link>
       </template>
     </el-table-column>
     <el-table-column label="版本" width="100">
@@ -59,6 +72,10 @@ defineProps<{ groups: FailureGroup[]; showConch?: boolean; loading?: boolean }>(
 </template>
 
 <style scoped>
+:deep(.clickable) {
+  cursor: pointer;
+}
+
 .recent {
   list-style: none;
   margin: 0;

@@ -104,6 +104,10 @@ const displayed = computed(() =>
   background: var(--hm-surface-2);
 }
 
+:global(html.dark) .fold-btn {
+  color: var(--hm-brand-soft);
+}
+
 @media (hover: none) {
   .copy-btn {
     opacity: 0.85;

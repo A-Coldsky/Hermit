@@ -5,6 +5,7 @@ import type { Capability } from '../api'
 defineProps<{
   items: Capability[]
   open: string[]
+  nested?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -27,7 +28,7 @@ function onOpenChange(v: string | number | Array<string | number>) {
 </script>
 
 <template>
-  <el-collapse :model-value="open" class="caps" @update:model-value="onOpenChange">
+  <el-collapse :model-value="open" class="caps" :class="{ nested }" @update:model-value="onOpenChange">
     <el-collapse-item v-for="cap in items" :key="cap.name" :name="cap.name">
       <template #title>
         <div class="title">
@@ -37,17 +38,15 @@ function onOpenChange(v: string | number | Array<string | number>) {
           <el-tag v-if="!cap.mcp.expose" size="small" type="info" effect="plain">不暴露给 MCP</el-tag>
           <el-tag v-if="cap.mcp.readOnly && !cap.mcp.destructive" size="small" effect="plain">只读</el-tag>
           <el-tag v-if="cap.mcp.destructive" size="small" type="danger" effect="plain">敏感</el-tag>
-          <el-button
+          <button
             v-if="hasManual(cap)"
-            link
-            type="primary"
-            size="small"
-            class="manual-btn"
+            type="button"
+            class="hm-manual-chip manual-btn"
             :data-test="`reef-cap-manual-${cap.name}`"
             @click.stop="emit('openManual', cap)"
           >
             使用说明
-          </el-button>
+          </button>
         </div>
       </template>
       <template v-if="open.includes(cap.name)">
@@ -87,6 +86,19 @@ function onOpenChange(v: string | number | Array<string | number>) {
   padding: 0 16px;
   box-shadow: var(--hm-shadow);
   overflow: hidden;
+}
+
+.caps.nested {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0 12px;
+  background: transparent;
+}
+
+.caps.nested :deep(.el-collapse-item:last-child .el-collapse-item__wrap),
+.caps.nested :deep(.el-collapse-item:last-child .el-collapse-item__header) {
+  border-bottom: none;
 }
 
 .caps :deep(.el-collapse-item__header) {

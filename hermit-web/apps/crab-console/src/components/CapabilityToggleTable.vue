@@ -4,14 +4,18 @@ import type { CapabilityState } from '../api'
 
 const narrow = useNarrow()
 
-defineProps<{
-  conch: string
-  capabilities: CapabilityState[]
-  emptyText?: string
-  ruleDisabled?: boolean
-  busyAction: string | null
-  busyGroup: string | null
-}>()
+withDefaults(
+  defineProps<{
+    conch: string
+    capabilities: CapabilityState[]
+    emptyText?: string
+    ruleDisabled?: boolean
+    busyAction: string | null
+    busyGroup: string | null
+    showHeader?: boolean
+  }>(),
+  { showHeader: true },
+)
 
 const emit = defineEmits<{
   toggle: [cap: CapabilityState, enabled: boolean]
@@ -41,35 +45,36 @@ function onRowClick(row: CapabilityState) {
   <el-table
     :data="capabilities"
     row-key="action"
+    :show-header="showHeader"
     :row-class-name="rowClassName"
     :empty-text="emptyText || '没有能力'"
     @row-click="onRowClick"
   >
-    <el-table-column label="能力" min-width="220">
+    <el-table-column label="能力" min-width="240">
       <template #default="{ row }">
         <div class="name">
           <div class="name-top">
-            <span class="mono strong">{{ row.action }}</span>
+            <span class="title">{{ row.title || row.action }}</span>
             <button
               v-if="hasManual(row)"
               type="button"
-              class="manual-chip"
+              class="hm-manual-chip"
               :data-test="`cap-manual-${row.action}`"
               @click.stop="emit('inspect', row)"
             >
               使用说明
             </button>
           </div>
-          <span class="hm-muted">{{ row.title }}</span>
+          <span v-if="row.title" class="mono hm-muted action-id">{{ row.action }}</span>
         </div>
       </template>
     </el-table-column>
-    <el-table-column label="方法" width="90">
+    <el-table-column label="方法" width="88">
       <template #default="{ row }">
         <el-tag :type="row.method === 'GET' ? 'success' : 'warning'" size="small" class="mono">{{ row.method }}</el-tag>
       </template>
     </el-table-column>
-    <el-table-column label="类型" width="90">
+    <el-table-column label="类型" width="88">
       <template #default="{ row }">
         <el-tag v-if="isSensitive(row)" type="danger" size="small" effect="plain">敏感</el-tag>
         <el-tag v-else :type="row.readOnly ? 'info' : 'warning'" size="small" effect="plain">
@@ -78,7 +83,7 @@ function onRowClick(row: CapabilityState) {
       </template>
     </el-table-column>
     <el-table-column label="调用路径" min-width="220">
-      <template #default="{ row }"><code>/api/{{ conch }}/{{ row.action }}</code></template>
+      <template #default="{ row }"><code class="path-code">/api/{{ conch }}/{{ row.action }}</code></template>
     </el-table-column>
     <el-table-column label="启用" width="72" align="right" :fixed="narrow ? false : 'right'">
       <template #default="{ row }">
@@ -110,27 +115,18 @@ function onRowClick(row: CapabilityState) {
   gap: 6px;
 }
 
-.strong {
+.title {
   font-weight: 600;
+  color: var(--hm-text);
+  line-height: 1.4;
 }
 
-.manual-chip {
-  appearance: none;
-  border: 1px solid color-mix(in srgb, var(--el-color-primary) 34%, transparent);
-  background: color-mix(in srgb, var(--el-color-primary) 9%, transparent);
-  color: var(--el-color-primary);
-  font-size: 11.5px;
-  font-weight: 500;
-  line-height: 1.3;
-  padding: 1px 7px;
-  border-radius: 999px;
-  cursor: pointer;
-  transition: background-color 0.14s ease, border-color 0.14s ease;
+.action-id {
+  font-size: 12px;
 }
 
-.manual-chip:hover {
-  background: color-mix(in srgb, var(--el-color-primary) 16%, transparent);
-  border-color: color-mix(in srgb, var(--el-color-primary) 55%, transparent);
+.path-code {
+  font-size: 12px;
 }
 
 .switch-wrap {

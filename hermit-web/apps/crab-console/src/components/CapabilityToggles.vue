@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Search } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { computed, ref, watch } from 'vue'
 import { notifyError } from '@shared/format'
@@ -16,12 +17,62 @@ const props = defineProps<{
   ruleDisabled?: boolean
 }>()
 
+type CapFilter = 'all' | 'read' | 'write' | 'sensitive' | 'disabled'
+
 const busyAction = ref<string | null>(null)
 const busyGroup = ref<string | null>(null)
+const keyword = ref('')
+const filterKind = ref<CapFilter>('all')
 
-const grouped = computed(() =>
+function capKind(cap: CapabilityState): 'read' | 'write' | 'sensitive' {
+  if (cap.kind === 'sensitive' || cap.destructive) return 'sensitive'
+  return cap.readOnly ? 'read' : 'write'
+}
+
+const isFiltering = computed(() => Boolean(keyword.value.trim()) || filterKind.value !== 'all')
+const showToolbar = computed(() => props.capabilities.length >= 4)
+
+const filteredCapabilities = computed(() => {
+  const q = keyword.value.trim().toLowerCase()
+  return props.capabilities.filter((cap) => {
+    if (filterKind.value === 'disabled' && !cap.disabled) return false
+    if (filterKind.value === 'read' && capKind(cap) !== 'read') return false
+    if (filterKind.value === 'write' && capKind(cap) !== 'write') return false
+    if (filterKind.value === 'sensitive' && capKind(cap) !== 'sensitive') return false
+    if (!q) return true
+    return (
+      cap.action.toLowerCase().includes(q) ||
+      (cap.title ?? '').toLowerCase().includes(q) ||
+      (cap.description ?? '').toLowerCase().includes(q)
+    )
+  })
+})
+
+/** 完整树用于分组开关状态与计数，筛选后树用于展示；搜索时隐藏空分组。 */
+const fullGrouped = computed(() =>
   buildGroupTree(props.groups, props.capabilities, (cap) => cap.group),
 )
+const grouped = computed(() => {
+  if (!isFiltering.value) return fullGrouped.value
+  const tree = buildGroupTree(props.groups, filteredCapabilities.value, (cap) => cap.group)
+  return {
+    ...tree,
+    groups: tree.groups
+      .filter((g) => g.all.length > 0)
+      .map((g) => ({ ...g, children: g.children.filter((c) => c.all.length > 0) })),
+  }
+})
+
+const fullNodeByPath = computed(() => {
+  const map = new Map<string, GroupTreeNode<CapabilityState>>()
+  for (const g of fullGrouped.value.groups) {
+    map.set(g.path, g)
+    for (const c of g.children) {
+      map.set(c.path, c)
+    }
+  }
+  return map
+})
 
 const collapsed = ref<Record<string, boolean>>({})
 const activeManual = ref<CapabilityManualItem | null>(null)
@@ -32,15 +83,13 @@ const manualOpen = computed({
   },
 })
 
-const hasAnyManual = computed(() =>
-  props.capabilities.some((cap) => Boolean(cap.manual && cap.manual.trim())),
-)
-
 watch(
   () => props.conch,
   () => {
     collapsed.value = {}
     activeManual.value = null
+    keyword.value = ''
+    filterKind.value = 'all'
   },
 )
 
@@ -48,12 +97,11 @@ function inspect(cap: CapabilityState) {
   if (!cap.manual || !cap.manual.trim()) {
     return
   }
-  const kind = cap.kind ?? (cap.destructive ? 'sensitive' : cap.readOnly ? 'read' : 'write')
   activeManual.value = {
     name: cap.action,
     title: cap.title,
     groupTitle: cap.group ? groupDisplayTitle(props.groups, cap.group) : null,
-    kind,
+    kind: capKind(cap),
     manual: cap.manual,
   }
 }
@@ -91,26 +139,33 @@ function toggleAllFold() {
   collapsed.value = next
 }
 
+function statusSource(node: GroupTreeNode<CapabilityState>): GroupTreeNode<CapabilityState> {
+  return fullNodeByPath.value.get(node.path) ?? node
+}
+
 function enabledCount(node: GroupTreeNode<CapabilityState>): number {
-  return node.all.filter((c) => !c.disabled).length
+  return statusSource(node).all.filter((c) => !c.disabled).length
 }
 
 function groupAllEnabled(node: GroupTreeNode<CapabilityState>): boolean {
-  return node.all.length > 0 && enabledCount(node) === node.all.length
+  const src = statusSource(node)
+  return src.all.length > 0 && enabledCount(src) === src.all.length
 }
 
 function groupStatusText(node: GroupTreeNode<CapabilityState>): string {
-  if (!node.all.length) return '无能力'
-  const on = enabledCount(node)
-  if (on === node.all.length) return `已启用 ${on}/${node.all.length}`
-  if (on === 0) return `已全部停用 (0/${node.all.length})`
-  return `部分启用 (${on}/${node.all.length})`
+  const src = statusSource(node)
+  if (!src.all.length) return '无能力'
+  const on = enabledCount(src)
+  if (on === src.all.length) return `已启用 ${on}/${src.all.length}`
+  if (on === 0) return `已全部停用 (0/${src.all.length})`
+  return `部分启用 (${on}/${src.all.length})`
 }
 
 function groupStatusType(node: GroupTreeNode<CapabilityState>): 'success' | 'info' | 'warning' {
-  if (!node.all.length) return 'info'
-  const on = enabledCount(node)
-  if (on === node.all.length) return 'success'
+  const src = statusSource(node)
+  if (!src.all.length) return 'info'
+  const on = enabledCount(src)
+  if (on === src.all.length) return 'success'
   if (on === 0) return 'info'
   return 'warning'
 }
@@ -132,10 +187,11 @@ async function toggle(cap: CapabilityState, enabled: boolean) {
 }
 
 async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolean) {
-  if (!node.all.length || anyBusy.value) return
-  busyGroup.value = node.path
+  const src = statusSource(node)
+  if (!src.all.length || anyBusy.value) return
+  busyGroup.value = src.path
   try {
-    const result = await api.setGroup(props.conch, node.path, enabled)
+    const result = await api.setGroup(props.conch, src.path, enabled)
     const updated = new Map(result.actions.map((item) => [item.action, item.disabled]))
     for (const cap of props.capabilities) {
       const state = updated.get(cap.action)
@@ -145,8 +201,8 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
     }
     ElMessage.success(
       enabled
-        ? `已启用分组「${node.title}」（${result.actions.length} 个能力）`
-        : `已停用分组「${node.title}」（${result.actions.length} 个能力）`,
+        ? `已启用分组「${src.title}」（${result.actions.length} 个能力）`
+        : `已停用分组「${src.title}」（${result.actions.length} 个能力）`,
     )
   } catch (error) {
     notifyError(error)
@@ -175,13 +231,36 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
       当前版本已停用，能力开关暂不可用。
     </p>
     <p v-else class="hm-muted hint">
-      停用后的能力将从 OpenAPI / MCP 隐藏并拒绝调用。<template v-if="grouped.hasGroups">支持按分组或单个能力开关。</template><template v-if="hasAnyManual">点击带「使用说明」的能力可打开抽屉查看说明。</template>
+      停用后的能力将从 OpenAPI / MCP 隐藏并拒绝调用。
     </p>
 
+    <div v-if="showToolbar" class="cap-toolbar" data-test="cap-toolbar">
+      <el-input
+        v-model="keyword"
+        size="small"
+        clearable
+        :prefix-icon="Search"
+        placeholder="搜索能力名称或标识…"
+        class="cap-search"
+        data-test="cap-search"
+      />
+      <el-radio-group v-model="filterKind" size="small" data-test="cap-filter-kind">
+        <el-radio-button value="all">全部</el-radio-button>
+        <el-radio-button value="read">只读</el-radio-button>
+        <el-radio-button value="write">会修改</el-radio-button>
+        <el-radio-button value="sensitive">敏感</el-radio-button>
+        <el-radio-button value="disabled">已停用</el-radio-button>
+      </el-radio-group>
+    </div>
+
+    <div v-if="isFiltering && !filteredCapabilities.length" class="filter-empty hm-muted" data-test="cap-filter-empty">
+      没有匹配的能力
+    </div>
+
     <CapabilityToggleTable
-      v-if="!grouped.hasGroups"
+      v-else-if="!grouped.hasGroups"
       :conch="conch"
-      :capabilities="capabilities"
+      :capabilities="filteredCapabilities"
       :empty-text="emptyText"
       :rule-disabled="ruleDisabled"
       :busy-action="busyAction"
@@ -204,12 +283,20 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
       </div>
 
       <section
-        v-for="group in grouped.groups"
+        v-for="(group, gIdx) in grouped.groups"
         :key="group.path"
-        class="group-box"
+        class="group-section"
         :data-test="`group-section-${group.path}`"
       >
-        <header class="group-header" @click="toggleFold(group.path)">
+        <header
+          class="group-header"
+          role="button"
+          tabindex="0"
+          :aria-expanded="isOpen(group.path)"
+          @click="toggleFold(group.path)"
+          @keydown.enter.prevent="toggleFold(group.path)"
+          @keydown.space.prevent="toggleFold(group.path)"
+        >
           <div class="group-meta">
             <span class="caret" :class="{ open: isOpen(group.path) }">▸</span>
             <strong class="group-title">{{ group.title }}</strong>
@@ -222,7 +309,7 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
           <div class="group-actions" @click.stop>
             <el-switch
               :model-value="!ruleDisabled && groupAllEnabled(group)"
-              :disabled="ruleDisabled || !group.all.length || anyBusy"
+              :disabled="ruleDisabled || !statusSource(group).all.length || anyBusy"
               :loading="busyGroup === group.path"
               :aria-label="`开关分组 ${group.title}`"
               :data-test="`group-switch-${group.path}`"
@@ -238,6 +325,7 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
               v-if="group.direct.length"
               :conch="conch"
               :capabilities="group.direct"
+              :show-header="gIdx === 0 && !grouped.topLevel.length"
               :rule-disabled="ruleDisabled"
               :busy-action="busyAction"
               :busy-group="busyGroup"
@@ -245,12 +333,20 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
               @inspect="inspect"
             />
             <div
-              v-for="child in group.children"
+              v-for="(child, cIdx) in group.children"
               :key="child.path"
-              class="subgroup-box"
+              class="subgroup-section"
               :data-test="`group-section-${child.path}`"
             >
-              <header class="group-header subgroup-header" @click="toggleFold(child.path)">
+              <header
+                class="group-header subgroup-header"
+                role="button"
+                tabindex="0"
+                :aria-expanded="isOpen(child.path)"
+                @click="toggleFold(child.path)"
+                @keydown.enter.prevent="toggleFold(child.path)"
+                @keydown.space.prevent="toggleFold(child.path)"
+              >
                 <div class="group-meta">
                   <span class="caret" :class="{ open: isOpen(child.path) }">▸</span>
                   <strong class="group-title">{{ child.title }}</strong>
@@ -263,7 +359,7 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
                 <div class="group-actions" @click.stop>
                   <el-switch
                     :model-value="!ruleDisabled && groupAllEnabled(child)"
-                    :disabled="ruleDisabled || !child.all.length || anyBusy"
+                    :disabled="ruleDisabled || !statusSource(child).all.length || anyBusy"
                     :loading="busyGroup === child.path"
                     :aria-label="`开关子分组 ${child.title}`"
                     :data-test="`group-switch-${child.path}`"
@@ -277,6 +373,7 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
                   v-else
                   :conch="conch"
                   :capabilities="child.all"
+                  :show-header="gIdx === 0 && cIdx === 0 && !grouped.topLevel.length && !group.direct.length"
                   :rule-disabled="ruleDisabled"
                   :busy-action="busyAction"
                   :busy-group="busyGroup"
@@ -300,21 +397,43 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
   font-size: 13px;
 }
 
+.cap-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.cap-search {
+  width: 220px;
+  max-width: 100%;
+}
+
+.filter-empty {
+  padding: 28px 12px;
+  text-align: center;
+  font-size: 13px;
+}
+
 .grouped-root {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .top-level {
   margin-bottom: 4px;
 }
 
-.group-box {
-  border: 1px solid var(--hm-border);
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--hm-surface);
+.group-section {
+  border-top: 1px solid var(--hm-border);
+  padding-top: 8px;
+}
+
+.group-section:first-child {
+  border-top: none;
+  padding-top: 0;
 }
 
 .group-header {
@@ -322,15 +441,27 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 14px;
-  background: var(--el-fill-color-light);
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--hm-surface-2);
   cursor: pointer;
   user-select: none;
+  transition: background-color 0.14s ease;
+}
+
+.group-header:hover {
+  background: var(--el-fill-color);
 }
 
 .subgroup-header {
-  background: var(--el-fill-color-lighter);
-  padding: 8px 12px;
+  background: transparent;
+  padding: 7px 10px 7px 14px;
+  border-left: 2px solid var(--hm-hover-border);
+  border-radius: 0 6px 6px 0;
+}
+
+.subgroup-header:hover {
+  background: var(--hm-subtle);
 }
 
 .group-meta {
@@ -353,7 +484,8 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
 }
 
 .group-title {
-  font-size: 14px;
+  font-size: 13.5px;
+  font-weight: 600;
 }
 
 .group-key {
@@ -369,24 +501,22 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
 }
 
 .group-body {
-  padding: 8px 12px 12px;
+  padding: 6px 0 4px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
-.subgroup-box {
-  border: 1px solid var(--hm-border);
-  border-radius: 6px;
-  overflow: hidden;
+.subgroup-section {
+  padding-left: 12px;
 }
 
 .subgroup-body {
-  padding: 6px 10px 10px;
+  padding: 4px 0 4px 10px;
 }
 
 .empty-group {
-  margin: 6px 2px;
+  margin: 6px 12px;
   font-size: 13px;
 }
 </style>

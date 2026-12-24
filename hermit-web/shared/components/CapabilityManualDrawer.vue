@@ -56,6 +56,7 @@ const kindTag = computed<{ label: string; type: 'success' | 'warning' | 'danger'
           <el-tag size="small" type="info" effect="plain" data-test="cap-manual-human-only">
             仅人工阅读
           </el-tag>
+          <slot name="meta-extra" />
         </div>
       </div>
     </template>

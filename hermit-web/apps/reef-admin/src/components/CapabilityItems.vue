@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Document } from '@element-plus/icons-vue'
 import JsonBlock from '@shared/components/JsonBlock.vue'
 import type { Capability } from '../api'
 
@@ -42,9 +43,11 @@ function onOpenChange(v: string | number | Array<string | number>) {
             v-if="hasManual(cap)"
             type="button"
             class="hm-manual-chip manual-btn"
+            title="点击打开使用说明"
             :data-test="`reef-cap-manual-${cap.name}`"
             @click.stop="emit('openManual', cap)"
           >
+            <el-icon class="hm-manual-chip-icon" aria-hidden="true"><Document /></el-icon>
             使用说明
           </button>
         </div>
@@ -176,6 +179,6 @@ h4 {
 
 .manual-btn {
   flex-shrink: 0;
-  margin-left: 2px;
+  margin-left: 6px;
 }
 </style>

@@ -815,39 +815,88 @@ html.dark .el-pagination.is-background .el-pager li.is-active {
   opacity: var(--hm-kind-water-http);
 }
 
-/* 统一能力级「使用说明」抽屉触发胶囊（Crab 与 Reef 共用，暗色下提亮至 --hm-brand-soft）。 */
+/* 统一能力级「使用说明」抽屉触发按钮（Crab 与 Reef 共用，带文档图标与轻按钮轮廓，与状态标签清晰区隔）。 */
 .hm-manual-chip {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 2px 9px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--el-color-primary) 28%, var(--hm-border));
-  background: color-mix(in srgb, var(--el-color-primary) 9%, var(--hm-surface));
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--el-color-primary) 42%, var(--hm-border));
+  background: var(--hm-surface);
   color: var(--el-color-primary);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
-  line-height: 1.45;
+  line-height: 1.35;
   white-space: nowrap;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 0.14s var(--hm-ease), border-color 0.14s var(--hm-ease), color 0.14s var(--hm-ease);
+  box-shadow: 0 1px 1px rgba(15, 23, 42, 0.04);
+  transition: background-color 0.14s var(--hm-ease), border-color 0.14s var(--hm-ease), color 0.14s var(--hm-ease), box-shadow 0.14s var(--hm-ease);
 }
 
 .hm-manual-chip:hover {
-  background: color-mix(in srgb, var(--el-color-primary) 16%, var(--hm-surface));
+  background: color-mix(in srgb, var(--el-color-primary) 10%, var(--hm-surface));
   border-color: var(--el-color-primary);
+  box-shadow: 0 1px 2px rgba(13, 148, 136, 0.12);
+}
+
+.hm-manual-chip-icon {
+  font-size: 13px;
+  flex-shrink: 0;
 }
 
 html.dark .hm-manual-chip {
   color: var(--hm-brand-soft);
-  border-color: rgba(94, 234, 212, 0.34);
-  background: rgba(20, 184, 166, 0.12);
+  border-color: rgba(94, 234, 212, 0.42);
+  background: rgba(20, 184, 166, 0.1);
+  box-shadow: none;
 }
 
 html.dark .hm-manual-chip:hover {
-  background: rgba(20, 184, 166, 0.22);
+  background: rgba(20, 184, 166, 0.2);
   border-color: var(--hm-brand-soft);
+}
+
+/* 开发者模式专属：极低调只读规则原文入口图标按钮，常态弱化不干扰常规操作。 */
+.hm-source-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  min-width: 26px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--hm-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  opacity: 0.5;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: opacity 0.14s var(--hm-ease), color 0.14s var(--hm-ease), background-color 0.14s var(--hm-ease), border-color 0.14s var(--hm-ease);
+}
+
+.el-table__row:hover .hm-source-icon-btn {
+  opacity: 0.85;
+}
+
+.hm-source-icon-btn:hover,
+.hm-source-icon-btn:focus-visible {
+  opacity: 1;
+  color: var(--el-color-primary);
+  background: color-mix(in srgb, var(--el-color-primary) 9%, var(--hm-surface));
+  border-color: color-mix(in srgb, var(--el-color-primary) 30%, var(--hm-border));
+}
+
+html.dark .hm-source-icon-btn:hover,
+html.dark .hm-source-icon-btn:focus-visible {
+  color: var(--hm-brand-soft);
+  background: rgba(20, 184, 166, 0.14);
+  border-color: rgba(94, 234, 212, 0.34);
 }
 
 /* 统一原生 <details> 折叠区外观：去掉老旧默认三角，改用旋转箭头与清晰悬停反馈。 */

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Document } from '@element-plus/icons-vue'
 import { useNarrow } from '@shared/narrow'
 import type { CapabilityState } from '../api'
 
@@ -13,13 +14,15 @@ withDefaults(
     busyAction: string | null
     busyGroup: string | null
     showHeader?: boolean
+    devMode?: boolean
   }>(),
-  { showHeader: true },
+  { showHeader: true, devMode: false },
 )
 
 const emit = defineEmits<{
   toggle: [cap: CapabilityState, enabled: boolean]
   inspect: [cap: CapabilityState]
+  viewYaml: [cap: CapabilityState]
 }>()
 
 function hasManual(row: CapabilityState): boolean {
@@ -59,9 +62,11 @@ function onRowClick(row: CapabilityState) {
               v-if="hasManual(row)"
               type="button"
               class="hm-manual-chip"
+              title="点击打开使用说明"
               :data-test="`cap-manual-${row.action}`"
               @click.stop="emit('inspect', row)"
             >
+              <el-icon class="hm-manual-chip-icon" aria-hidden="true"><Document /></el-icon>
               使用说明
             </button>
           </div>
@@ -85,9 +90,20 @@ function onRowClick(row: CapabilityState) {
     <el-table-column label="调用路径" min-width="220">
       <template #default="{ row }"><code class="path-code">/api/{{ conch }}/{{ row.action }}</code></template>
     </el-table-column>
-    <el-table-column label="启用" width="72" align="right" :fixed="narrow ? false : 'right'">
+    <el-table-column label="启用" :width="devMode ? 108 : 72" align="right" :fixed="narrow ? false : 'right'">
       <template #default="{ row }">
         <div class="switch-wrap" @click.stop>
+          <button
+            v-if="devMode"
+            type="button"
+            class="hm-source-icon-btn mono"
+            title="查看规则原文（只读）"
+            :aria-label="`查看能力 ${row.action} 的规则原文`"
+            :data-test="`cap-yaml-${row.action}`"
+            @click.stop="emit('viewYaml', row)"
+          >
+            &lt;/&gt;
+          </button>
           <el-switch
             :model-value="!row.disabled && !ruleDisabled"
             :disabled="ruleDisabled || busyGroup !== null || busyAction !== null"
@@ -132,6 +148,7 @@ function onRowClick(row: CapabilityState) {
 .switch-wrap {
   display: inline-flex;
   align-items: center;
+  gap: 8px;
 }
 
 :deep(tr.cap-row-clickable > td) {

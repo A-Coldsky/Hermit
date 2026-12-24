@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { Search } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { computed, ref, watch } from 'vue'
-import { notifyError } from '@shared/format'
+import { computed, reactive, ref, watch } from 'vue'
+import { errorText, notifyError } from '@shared/format'
 import { buildGroupTree, groupDisplayTitle, type GroupDef, type GroupTreeNode } from '@shared/groups'
 import CapabilityManualDrawer, { type CapabilityManualItem } from '@shared/components/CapabilityManualDrawer.vue'
-import { api, type CapabilityState } from '../api'
+import { api, type ActionYamlSlice, type CapabilityState } from '../api'
+import ActionYamlDrawer, { type ActionYamlTarget } from './ActionYamlDrawer.vue'
 import CapabilityToggleTable from './CapabilityToggleTable.vue'
 
 const props = defineProps<{
@@ -15,6 +16,10 @@ const props = defineProps<{
   emptyText?: string
   /** 这版已停用：能力调不了，开关也先不能拨，免得看起来还能用。 */
   ruleDisabled?: boolean
+  /** 仅开发者模式开启时显示极低调的只读原文查看入口，常规用户零感知。 */
+  devMode?: boolean
+  source?: 'LOCAL' | 'REEF'
+  version?: string | null
 }>()
 
 type CapFilter = 'all' | 'read' | 'write' | 'sensitive' | 'disabled'
@@ -83,13 +88,42 @@ const manualOpen = computed({
   },
 })
 
+const yamlCache = new Map<string, ActionYamlSlice>()
+const yamlState = reactive({
+  open: false,
+  target: null as ActionYamlTarget | null,
+  slice: null as ActionYamlSlice | null,
+  loading: false,
+  error: null as string | null,
+})
+let yamlSeq = 0
+
 watch(
-  () => props.conch,
-  () => {
-    collapsed.value = {}
-    activeManual.value = null
-    keyword.value = ''
-    filterKind.value = 'all'
+  () => [props.conch, props.source, props.version] as const,
+  ([nextConch], [prevConch]) => {
+    yamlCache.clear()
+    yamlSeq++
+    yamlState.open = false
+    yamlState.target = null
+    yamlState.slice = null
+    yamlState.loading = false
+    yamlState.error = null
+    if (nextConch !== prevConch) {
+      collapsed.value = {}
+      activeManual.value = null
+      keyword.value = ''
+      filterKind.value = 'all'
+    }
+  },
+)
+
+watch(
+  () => props.devMode,
+  (enabled) => {
+    if (!enabled) {
+      yamlSeq++
+      yamlState.open = false
+    }
   },
 )
 
@@ -104,6 +138,57 @@ function inspect(cap: CapabilityState) {
     kind: capKind(cap),
     manual: cap.manual,
   }
+}
+
+async function openYaml(cap: CapabilityState, force = false) {
+  if (!props.devMode) return
+  const target: ActionYamlTarget = {
+    action: cap.action,
+    title: cap.title,
+    kind: capKind(cap),
+  }
+  yamlState.target = target
+  yamlState.open = true
+  yamlState.error = null
+
+  const cacheKey = `${props.conch}:${props.source ?? ''}:${props.version ?? ''}:${cap.action}`
+  if (!force && yamlCache.has(cacheKey)) {
+    yamlState.slice = yamlCache.get(cacheKey)!
+    yamlState.loading = false
+    return
+  }
+
+  const seq = ++yamlSeq
+  yamlState.slice = null
+  yamlState.loading = true
+  try {
+    const slice = await api.actionYaml(props.conch, cap.action, props.source)
+    if (seq !== yamlSeq) return
+    yamlCache.set(cacheKey, slice)
+    yamlState.slice = slice
+  } catch (err) {
+    if (seq !== yamlSeq) return
+    yamlState.error = errorText(err)
+  } finally {
+    if (seq === yamlSeq) {
+      yamlState.loading = false
+    }
+  }
+}
+
+function openYamlFromManual() {
+  if (!activeManual.value || !props.devMode) return
+  const cap = props.capabilities.find((item) => item.action === activeManual.value?.name)
+  if (!cap) return
+  activeManual.value = null
+  void openYaml(cap)
+}
+
+function retryYaml() {
+  if (!yamlState.target) return
+  const cap = props.capabilities.find((item) => item.action === yamlState.target?.action)
+  if (!cap) return
+  void openYaml(cap, true)
 }
 
 function isOpen(path: string): boolean {
@@ -263,10 +348,12 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
       :capabilities="filteredCapabilities"
       :empty-text="emptyText"
       :rule-disabled="ruleDisabled"
+      :dev-mode="devMode"
       :busy-action="busyAction"
       :busy-group="busyGroup"
       @toggle="toggle"
       @inspect="inspect"
+      @view-yaml="openYaml"
     />
 
     <div v-else class="grouped-root" data-test="grouped-capabilities">
@@ -275,10 +362,12 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
           :conch="conch"
           :capabilities="grouped.topLevel"
           :rule-disabled="ruleDisabled"
+          :dev-mode="devMode"
           :busy-action="busyAction"
           :busy-group="busyGroup"
           @toggle="toggle"
           @inspect="inspect"
+          @view-yaml="openYaml"
         />
       </div>
 
@@ -327,10 +416,12 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
               :capabilities="group.direct"
               :show-header="gIdx === 0 && !grouped.topLevel.length"
               :rule-disabled="ruleDisabled"
+              :dev-mode="devMode"
               :busy-action="busyAction"
               :busy-group="busyGroup"
               @toggle="toggle"
               @inspect="inspect"
+              @view-yaml="openYaml"
             />
             <div
               v-for="(child, cIdx) in group.children"
@@ -375,10 +466,12 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
                   :capabilities="child.all"
                   :show-header="gIdx === 0 && cIdx === 0 && !grouped.topLevel.length && !group.direct.length"
                   :rule-disabled="ruleDisabled"
+                  :dev-mode="devMode"
                   :busy-action="busyAction"
                   :busy-group="busyGroup"
                   @toggle="toggle"
                   @inspect="inspect"
+                  @view-yaml="openYaml"
                 />
               </div>
             </div>
@@ -387,11 +480,48 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
       </section>
     </div>
 
-    <CapabilityManualDrawer v-model="manualOpen" :item="activeManual" />
+    <CapabilityManualDrawer v-model="manualOpen" :item="activeManual">
+      <template v-if="devMode" #meta-extra>
+        <button
+          type="button"
+          class="manual-source-link mono"
+          data-test="cap-manual-open-yaml"
+          @click="openYamlFromManual"
+        >
+          &lt;/&gt; 规则原文
+        </button>
+      </template>
+    </CapabilityManualDrawer>
+
+    <ActionYamlDrawer
+      v-model="yamlState.open"
+      :target="yamlState.target"
+      :slice="yamlState.slice"
+      :loading="yamlState.loading"
+      :error="yamlState.error"
+      @retry="retryYaml"
+    />
   </div>
 </template>
 
 <style scoped>
+.manual-source-link {
+  margin-left: auto;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--hm-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.manual-source-link:hover {
+  color: var(--el-color-primary);
+  border-color: var(--hm-border);
+  background: var(--hm-subtle);
+}
 .hint {
   margin: -4px 0 12px;
   font-size: 13px;

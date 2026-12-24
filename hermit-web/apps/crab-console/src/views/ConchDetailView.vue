@@ -389,11 +389,14 @@ async function load() {
     return
   }
   void loadConchReadme(target, next.source, next.readmeSha256, seq)
-  if (next.source === 'LOCAL') {
-    void loadDebug()
-    void loadLocalHistory(target, seq)
+  if (next.source === 'LOCAL' || (!next.isAuthenticator && next.capabilities.length > 0)) {
+    void loadDebug(seq)
   } else {
     debug.value = { enabled: false, expiresAt: null }
+  }
+  if (next.source === 'LOCAL') {
+    void loadLocalHistory(target, seq)
+  } else {
     localHistory.value = []
     historyError.value = null
     historyLoading.value = false
@@ -421,13 +424,17 @@ const working = ref(false)
 /** 更新确认之后、安装进行中显示换壳动画。 */
 const swap = ref<string | null>(null)
 
-async function loadDebug() {
+async function loadDebug(seq = loadSeq) {
+  if (typeof api.debug !== 'function') {
+    debug.value = { enabled: false, expiresAt: null }
+    return
+  }
   try {
     const next = await api.debug()
-    if (unmounted) return
-    debug.value = next
+    if (unmounted || seq !== loadSeq) return
+    debug.value = next ?? { enabled: false, expiresAt: null }
   } catch {
-    if (unmounted) return
+    if (unmounted || seq !== loadSeq) return
     debug.value = { enabled: false, expiresAt: null }
   }
 }
@@ -1149,6 +1156,9 @@ watch(reefConnectedSeq, () => {
               :capabilities="detail.capabilities"
               :groups="detail.groups"
               :rule-disabled="detail.ruleDisabled === true"
+              :dev-mode="debug.enabled"
+              :source="detail.source"
+              :version="detail.version"
               :empty-text="detail.ruleDisabled && detail.declarationsLoaded !== true && !detail.capabilities.length ? '这版已停用，能力先不展示' : '没有能力'"
             />
           </el-tab-pane>

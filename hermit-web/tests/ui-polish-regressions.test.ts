@@ -26,6 +26,7 @@ const crab = vi.hoisted(() => ({
   config: vi.fn(),
   debug: vi.fn(),
   conchReadme: vi.fn(),
+  actionYaml: vi.fn(),
   localConchHistory: vi.fn(),
   setCapability: vi.fn(),
   setGroup: vi.fn(),
@@ -397,5 +398,111 @@ describe('性能与显示缺陷回归', () => {
     expect(ticks[0].classes()).toContain('first')
     expect(ticks[2].classes()).toContain('last')
     wrapper.unmount()
+  })
+
+  it('Crab 能力只读规则原文入口仅在开发者模式下可见，按需加载并复用缓存，失败支持重试', async () => {
+    const caps = [
+      {
+        action: 'ping_status',
+        title: '检查系统连通性',
+        description: '只读探活',
+        manual: '用来检查系统是否在线。',
+        method: 'GET',
+        readOnly: true,
+        kind: 'read' as const,
+        destructive: false,
+        disabled: false,
+      },
+      {
+        action: 'legacy_noop',
+        title: '无说明旧能力',
+        description: '没有人工说明',
+        manual: null,
+        method: 'POST',
+        readOnly: false,
+        kind: 'write' as const,
+        destructive: false,
+        disabled: false,
+      },
+    ]
+
+    // 普通模式（devMode 关闭）：不渲染规则原文按钮，也不在说明抽屉里暴露入口，零请求
+    const normal = await mountPage(CapabilityToggles, {
+      props: { conch: 'demo_oa', source: 'REEF', version: '1.0.0', capabilities: caps, devMode: false },
+    })
+    await flushPromises()
+    expect(normal.find('[data-test="cap-yaml-ping_status"]').exists()).toBe(false)
+    expect(normal.find('[data-test="cap-yaml-legacy_noop"]').exists()).toBe(false)
+    // 使用说明按钮带文档图标且文本仍为「使用说明」
+    const manualBtn = normal.get('[data-test="cap-manual-ping_status"]')
+    expect(manualBtn.text()).toBe('使用说明')
+    expect(manualBtn.find('svg').exists()).toBe(true)
+    await manualBtn.trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="cap-manual-open-yaml"]')).toBeNull()
+    expect(crab.actionYaml).not.toHaveBeenCalled()
+    normal.unmount()
+
+    // 开发者模式开启：有无 manual 的能力均有低调的 </> 原文入口；首次按需请求，再次点击命中缓存
+    crab.actionYaml
+      .mockRejectedValueOnce(new Error('临时网络抖动'))
+      .mockResolvedValueOnce({
+        conch: 'demo_oa',
+        source: 'REEF',
+        version: '1.0.0',
+        action: 'legacy_noop',
+        startLine: 18,
+        endLine: 23,
+        yaml: '  legacy_noop:\n    title: 无说明旧能力\n    steps:\n      - request:\n          method: POST\n          path: /noop',
+        readOnly: true,
+      })
+      .mockResolvedValueOnce({
+        conch: 'demo_oa',
+        source: 'REEF',
+        version: '1.0.0',
+        action: 'ping_status',
+        startLine: 9,
+        endLine: 15,
+        yaml: '  ping_status:\n    title: 检查系统连通性',
+        readOnly: true,
+      })
+
+    const dev = await mountPage(CapabilityToggles, {
+      attach: true,
+      props: { conch: 'demo_oa', source: 'REEF', version: '1.0.0', capabilities: caps, devMode: true },
+    })
+    await flushPromises()
+    expect(dev.find('[data-test="cap-yaml-ping_status"]').exists()).toBe(true)
+    expect(dev.find('[data-test="cap-yaml-legacy_noop"]').exists()).toBe(true)
+
+    // 点击无 manual 能力的 </>：先触发错误提示，点重试后成功渲染只读源码与行号
+    await dev.get('[data-test="cap-yaml-legacy_noop"]').trigger('click')
+    await flushPromises()
+    expect(crab.actionYaml).toHaveBeenCalledWith('demo_oa', 'legacy_noop', 'REEF')
+    expect(document.body.querySelector('[data-test="cap-yaml-error"]')?.textContent).toContain('临时网络抖动')
+
+    const retryBtn = document.body.querySelector('[data-test="cap-yaml-retry"]') as HTMLButtonElement
+    retryBtn.click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="cap-yaml-readonly"]')?.textContent).toContain('只读原文')
+    expect(document.body.querySelector('[data-test="cap-yaml-lines"]')?.textContent).toContain('第 18–23 行')
+    expect(document.body.querySelector('[data-test="cap-yaml-code"]')?.textContent).toContain('path: /noop')
+    expect(crab.actionYaml).toHaveBeenCalledTimes(2)
+
+    // 再次点击同一能力：命中前端会话缓存，不重复请求
+    await dev.get('[data-test="cap-yaml-legacy_noop"]').trigger('click')
+    await flushPromises()
+    expect(crab.actionYaml).toHaveBeenCalledTimes(2)
+
+    // 从「使用说明」抽屉内的低调入口切到该能力的规则原文
+    await dev.get('[data-test="cap-manual-ping_status"]').trigger('click')
+    await flushPromises()
+    const switchBtn = document.body.querySelector('[data-test="cap-manual-open-yaml"]') as HTMLButtonElement
+    expect(switchBtn).not.toBeNull()
+    switchBtn.click()
+    await flushPromises()
+    expect(crab.actionYaml).toHaveBeenLastCalledWith('demo_oa', 'ping_status', 'REEF')
+    expect(document.body.querySelector('[data-test="cap-yaml-code"]')?.textContent).toContain('ping_status:')
+    dev.unmount()
   })
 })

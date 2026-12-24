@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Search } from '@element-plus/icons-vue'
+import { Document, Search } from '@element-plus/icons-vue'
 import { computed, ref } from 'vue'
 import { groupDisplayTitle, type GroupDef } from '@shared/groups'
 import CapabilityManualDrawer, { type CapabilityManualItem } from '@shared/components/CapabilityManualDrawer.vue'
@@ -130,15 +130,17 @@ function openManual(row: ToolDisplayRow) {
         <span class="mono small" :title="row.schemaSha256">{{ row.schemaSha256.slice(0, 12) }}</span>
       </template>
     </el-table-column>
-    <el-table-column label="使用说明" width="104" align="right">
+    <el-table-column label="使用说明" width="118" align="right">
       <template #default="{ row }">
         <button
           v-if="row.manual"
           type="button"
           class="hm-manual-chip"
+          title="点击打开使用说明"
           :data-test="`mcp-tool-manual-${row.name}`"
           @click.stop="openManual(row)"
         >
+          <el-icon class="hm-manual-chip-icon" aria-hidden="true"><Document /></el-icon>
           使用说明
         </button>
         <span v-else class="hm-muted" :data-test="`mcp-tool-manual-empty-${row.name}`">—</span>

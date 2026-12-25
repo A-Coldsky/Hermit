@@ -160,6 +160,8 @@ final class FileSteps {
     static BodyFile bodyFile(Object spec) {
         String fileId;
         String overrideType = null;
+        Object rawOffset = null;
+        Object rawLength = null;
         if (spec instanceof String text) {
             fileId = text;
         } else if (spec instanceof Map<?, ?> map) {
@@ -168,6 +170,8 @@ final class FileSteps {
             if (map.get("content_type") instanceof String given && !given.isBlank()) {
                 overrideType = given;
             }
+            rawOffset = map.get("offset");
+            rawLength = map.get("length");
         } else {
             throw new RuleProblem(ErrorCode.RULE_MISMATCH, FileTransfers.BODY_FILE_TYPE, null, null, null);
         }
@@ -184,11 +188,16 @@ final class FileSteps {
         } catch (FileStageException ex) {
             throw new RuleProblem(ErrorCode.INVALID_INPUT, ex.getMessage(), null, null, null);
         }
+        Slice slice = resolveSlice(file, rawOffset, rawLength, "body_file");
         String type = overrideType != null ? oneLine(overrideType) : file.mime();
+        String wire = slice.partial()
+                ? "<原始文件 " + file.name() + "，分片 " + slice.offset() + ".." + (slice.offset() + slice.length())
+                        + "（" + slice.length() + " / " + file.size() + " 字节），" + type + "，sha256 " + file.sha256() + ">"
+                : "<原始文件 " + file.name() + "，" + file.size() + " 字节，" + type + "，sha256 " + file.sha256() + ">";
         return new BodyFile(
-                new MultipartEntity(List.of(new FileSegment(current.stage(), file)), file.size()),
+                new MultipartEntity(List.of(new FileSegment(current.stage(), file, slice.offset(), slice.length())), slice.length()),
                 type,
-                "<原始文件 " + file.name() + "，" + file.size() + " 字节，" + type + "，sha256 " + file.sha256() + ">");
+                wire);
     }
 
     static FileScope scope() {
@@ -232,6 +241,7 @@ final class FileSteps {
                 } catch (FileStageException ex) {
                     throw new RuleProblem(ErrorCode.INVALID_INPUT, ex.getMessage(), null, null, null);
                 }
+                Slice slice = resolveSlice(file, filePart.get("offset"), filePart.get("length"), "multipart." + field);
                 String name = filePart.get("filename") instanceof String given && !given.isBlank()
                         ? given
                         : file.name();
@@ -246,9 +256,15 @@ final class FileSteps {
                 text(pending, oneLine(type), charset, field);
                 ascii(pending, "\r\n\r\n");
                 flushBytes(pending, segments);
-                segments.add(new FileSegment(current.stage(), file));
-                summary.add(field + "=<文件 " + name + "，" + file.size() + " 字节，" + type
-                        + "，sha256 " + file.sha256() + ">");
+                segments.add(new FileSegment(current.stage(), file, slice.offset(), slice.length()));
+                if (slice.partial()) {
+                    summary.add(field + "=<文件 " + name + "，分片 " + slice.offset() + ".."
+                            + (slice.offset() + slice.length()) + "（" + slice.length() + " / " + file.size()
+                            + " 字节），" + type + "，sha256 " + file.sha256() + ">");
+                } else {
+                    summary.add(field + "=<文件 " + name + "，" + file.size() + " 字节，" + type
+                            + "，sha256 " + file.sha256() + ">");
+                }
             } else if (value instanceof String || value instanceof Number || value instanceof Boolean) {
                 ascii(pending, "Content-Disposition: form-data; name=\"");
                 text(pending, quote(field), charset, field);
@@ -270,6 +286,66 @@ final class FileSteps {
                 new MultipartEntity(List.copyOf(segments), total),
                 "multipart/form-data; boundary=" + boundary,
                 "multipart/form-data\n" + String.join("\n", summary));
+    }
+
+    private record Slice(long offset, long length, boolean partial) {
+    }
+
+    private static Slice resolveSlice(StagedFile file, Object rawOffset, Object rawLength, String context) {
+        if (rawOffset == null && rawLength == null) {
+            return new Slice(0L, file.size(), false);
+        }
+        long offset = parseSliceLong(rawOffset, 0L, context + ".offset", true);
+        Long requestedLength = rawLength == null ? null : parseSliceLong(rawLength, -1L, context + ".length", false);
+        long fileSize = file.size();
+        if (offset > fileSize || (requestedLength != null && requestedLength > 0L && offset >= fileSize)) {
+            throw new RuleProblem(
+                    ErrorCode.RULE_MISMATCH,
+                    context + ".offset（" + offset + "）超出文件大小（" + fileSize + " 字节）",
+                    null, null, null);
+        }
+        long remaining = fileSize - offset;
+        long actualLength;
+        if (requestedLength == null) {
+            actualLength = remaining;
+        } else {
+            if (requestedLength == 0L && fileSize > 0L) {
+                throw new RuleProblem(
+                        ErrorCode.RULE_MISMATCH, context + ".length 必须大于 0", null, null, null);
+            }
+            actualLength = Math.min(requestedLength, remaining);
+        }
+        boolean partial = offset > 0L || actualLength < fileSize;
+        return new Slice(offset, actualLength, partial);
+    }
+
+    private static long parseSliceLong(Object raw, long defaultWhenNull, String field, boolean allowZero) {
+        if (raw == null) {
+            return defaultWhenNull;
+        }
+        long value;
+        if (raw instanceof Integer || raw instanceof Long) {
+            value = ((Number) raw).longValue();
+        } else if (raw instanceof String text) {
+            String trimmed = text.trim();
+            if (trimmed.isEmpty()) {
+                if (defaultWhenNull >= 0L) {
+                    return defaultWhenNull;
+                }
+                throw new RuleProblem(ErrorCode.RULE_MISMATCH, field + " 不能为空", null, null, null);
+            }
+            try {
+                value = Long.parseLong(trimmed);
+            } catch (NumberFormatException ex) {
+                throw new RuleProblem(ErrorCode.RULE_MISMATCH, field + " 必须是整数", null, null, null);
+            }
+        } else {
+            throw new RuleProblem(ErrorCode.RULE_MISMATCH, field + " 必须是整数", null, null, null);
+        }
+        if (value < 0L) {
+            throw new RuleProblem(ErrorCode.RULE_MISMATCH, field + " 不能为负数", null, null, null);
+        }
+        return value;
     }
 
     /** 把 2xx 响应的正文存进暂存区，返回 {@code response.file} 的内容；其它状态或 204 无正文返回 null。 */
@@ -532,10 +608,10 @@ final class FileSteps {
         }
     }
 
-    private record FileSegment(FileStage stage, StagedFile file) implements Segment {
+    private record FileSegment(FileStage stage, StagedFile file, long offset, long length) implements Segment {
         @Override
         public long length() {
-            return file.size();
+            return length;
         }
     }
 
@@ -584,14 +660,14 @@ final class FileSteps {
                     continue;
                 }
                 FileSegment file = (FileSegment) segment;
-                long remaining = file.file().size();
+                long remaining = file.length();
                 if (remaining == 0) {
                     continue;
                 }
                 if (buffer == null) {
                     buffer = new byte[BUFFER_SIZE];
                 }
-                try (InputStream in = file.stage().open(file.file())) {
+                try (InputStream in = file.stage().openSlice(file.file(), file.offset(), file.length())) {
                     while (remaining > 0) {
                         int want = (int) Math.min(buffer.length, remaining);
                         int read = in.read(buffer, 0, want);
@@ -671,11 +747,11 @@ final class FileSteps {
                 }
                 FileSegment file = (FileSegment) next;
                 try {
-                    current = file.stage().open(file.file());
+                    current = file.stage().openSlice(file.file(), file.offset(), file.length());
                 } catch (FileStageException ex) {
                     throw new IOException(ex.getMessage(), ex);
                 }
-                remaining = file.file().size();
+                remaining = file.length();
                 return true;
             }
             return false;

@@ -36,11 +36,15 @@ public record CrabConfig(
         String publicUrl,
         int mcpDirectLimit,
         FileStageSettings fileStageSettings,
-        int uploadTicketTtlSeconds
+        int uploadTicketTtlSeconds,
+        int mcpMaxOutputBytes
 ) {
     public static final int DEFAULT_MCP_DIRECT_LIMIT = 0;
+    public static final int DEFAULT_MCP_MAX_OUTPUT_BYTES = 128 * 1024;
+    public static final int MIN_MCP_MAX_OUTPUT_BYTES = 4 * 1024;
+    public static final int MAX_MCP_MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 
-    /** 不带 {@code server.public_url}、{@code mcp.direct_limit} 与 {@code files} 的写法。 */
+    /** 不带 {@code server.public_url}、{@code mcp.direct_limit}、{@code files} 与 {@code mcp.max_output_bytes} 的写法。 */
     public CrabConfig(
             String reefUrl, String reefToken, String reefPublicKey, String serverHost, int serverPort,
             int syncIntervalSeconds, boolean reportEnabled, int reportIntervalSeconds,
@@ -53,10 +57,11 @@ public record CrabConfig(
                 reportIntervalSeconds, disabledCapabilities, aliases, capabilityTimeoutSeconds, sessionIdleMinutes,
                 maxLoginFailures, mcpAllowedOrigins, mcpMaxConcurrencyPerAccount, tlsCaDir, tlsSystemTrust,
                 connectTimeoutMs, bodyIdleTimeoutMs, maxHeaderLineBytes, maxHeaderCount, null, DEFAULT_MCP_DIRECT_LIMIT,
-                FileStageSettings.defaults(), FileStageSettings.DEFAULT_UPLOAD_TICKET_TTL_SECONDS);
+                FileStageSettings.defaults(), FileStageSettings.DEFAULT_UPLOAD_TICKET_TTL_SECONDS,
+                DEFAULT_MCP_MAX_OUTPUT_BYTES);
     }
 
-    /** 不带 {@code mcp.direct_limit} 与 {@code files} 的写法。 */
+    /** 不带 {@code mcp.direct_limit}、{@code files} 与 {@code mcp.max_output_bytes} 的写法。 */
     public CrabConfig(
             String reefUrl, String reefToken, String reefPublicKey, String serverHost, int serverPort,
             int syncIntervalSeconds, boolean reportEnabled, int reportIntervalSeconds,
@@ -69,10 +74,11 @@ public record CrabConfig(
                 reportIntervalSeconds, disabledCapabilities, aliases, capabilityTimeoutSeconds, sessionIdleMinutes,
                 maxLoginFailures, mcpAllowedOrigins, mcpMaxConcurrencyPerAccount, tlsCaDir, tlsSystemTrust,
                 connectTimeoutMs, bodyIdleTimeoutMs, maxHeaderLineBytes, maxHeaderCount, publicUrl, DEFAULT_MCP_DIRECT_LIMIT,
-                FileStageSettings.defaults(), FileStageSettings.DEFAULT_UPLOAD_TICKET_TTL_SECONDS);
+                FileStageSettings.defaults(), FileStageSettings.DEFAULT_UPLOAD_TICKET_TTL_SECONDS,
+                DEFAULT_MCP_MAX_OUTPUT_BYTES);
     }
 
-    /** 不带 {@code files} 的写法。 */
+    /** 不带 {@code files} 与 {@code mcp.max_output_bytes} 的写法。 */
     public CrabConfig(
             String reefUrl, String reefToken, String reefPublicKey, String serverHost, int serverPort,
             int syncIntervalSeconds, boolean reportEnabled, int reportIntervalSeconds,
@@ -85,7 +91,25 @@ public record CrabConfig(
                 reportIntervalSeconds, disabledCapabilities, aliases, capabilityTimeoutSeconds, sessionIdleMinutes,
                 maxLoginFailures, mcpAllowedOrigins, mcpMaxConcurrencyPerAccount, tlsCaDir, tlsSystemTrust,
                 connectTimeoutMs, bodyIdleTimeoutMs, maxHeaderLineBytes, maxHeaderCount, publicUrl, mcpDirectLimit,
-                FileStageSettings.defaults(), FileStageSettings.DEFAULT_UPLOAD_TICKET_TTL_SECONDS);
+                FileStageSettings.defaults(), FileStageSettings.DEFAULT_UPLOAD_TICKET_TTL_SECONDS,
+                DEFAULT_MCP_MAX_OUTPUT_BYTES);
+    }
+
+    /** 不带 {@code mcp.max_output_bytes} 的写法。 */
+    public CrabConfig(
+            String reefUrl, String reefToken, String reefPublicKey, String serverHost, int serverPort,
+            int syncIntervalSeconds, boolean reportEnabled, int reportIntervalSeconds,
+            List<String> disabledCapabilities, Map<String, String> aliases, int capabilityTimeoutSeconds,
+            int sessionIdleMinutes, int maxLoginFailures, List<String> mcpAllowedOrigins,
+            int mcpMaxConcurrencyPerAccount, String tlsCaDir, boolean tlsSystemTrust, int connectTimeoutMs,
+            int bodyIdleTimeoutMs, int maxHeaderLineBytes, int maxHeaderCount, String publicUrl, int mcpDirectLimit,
+            FileStageSettings fileStageSettings, int uploadTicketTtlSeconds
+    ) {
+        this(reefUrl, reefToken, reefPublicKey, serverHost, serverPort, syncIntervalSeconds, reportEnabled,
+                reportIntervalSeconds, disabledCapabilities, aliases, capabilityTimeoutSeconds, sessionIdleMinutes,
+                maxLoginFailures, mcpAllowedOrigins, mcpMaxConcurrencyPerAccount, tlsCaDir, tlsSystemTrust,
+                connectTimeoutMs, bodyIdleTimeoutMs, maxHeaderLineBytes, maxHeaderCount, publicUrl, mcpDirectLimit,
+                fileStageSettings, uploadTicketTtlSeconds, DEFAULT_MCP_MAX_OUTPUT_BYTES);
     }
 
     public CrabConfig {
@@ -128,6 +152,10 @@ public record CrabConfig(
         if (mcpDirectLimit < 0 || mcpDirectLimit > 500) {
             throw new IllegalArgumentException("mcp.direct_limit must be from 0 to 500");
         }
+        if (mcpMaxOutputBytes < MIN_MCP_MAX_OUTPUT_BYTES || mcpMaxOutputBytes > MAX_MCP_MAX_OUTPUT_BYTES) {
+            throw new IllegalArgumentException("mcp.max_output_bytes must be from "
+                    + MIN_MCP_MAX_OUTPUT_BYTES + " to " + MAX_MCP_MAX_OUTPUT_BYTES);
+        }
         fileStageSettings = fileStageSettings == null ? FileStageSettings.defaults() : fileStageSettings;
         uploadTicketTtlSeconds = FileStageSettings.requireUploadTicketTtl(uploadTicketTtlSeconds);
         disabledCapabilities = List.copyOf(disabledCapabilities == null ? List.of() : disabledCapabilities);
@@ -152,7 +180,8 @@ public record CrabConfig(
         return new CrabConfig(
                 null, null, null, "127.0.0.1", 7777, 300, true, 1800, List.of(), Map.of(), 60, 10, 3, List.of(), 4,
                 null, true, 15_000, 5_000, 65_536, 500, null, DEFAULT_MCP_DIRECT_LIMIT,
-                FileStageSettings.defaults(), FileStageSettings.DEFAULT_UPLOAD_TICKET_TTL_SECONDS);
+                FileStageSettings.defaults(), FileStageSettings.DEFAULT_UPLOAD_TICKET_TTL_SECONDS,
+                DEFAULT_MCP_MAX_OUTPUT_BYTES);
     }
 
     public EngineSettings engineSettings() {
@@ -170,7 +199,7 @@ public record CrabConfig(
                 url, token, publicKey, serverHost, serverPort, syncIntervalSeconds, reportEnabled,
                 reportIntervalSeconds, disabledCapabilities, aliases, capabilityTimeoutSeconds, sessionIdleMinutes,
                 maxLoginFailures, mcpAllowedOrigins, mcpMaxConcurrencyPerAccount, tlsCaDir, tlsSystemTrust, connectTimeoutMs, bodyIdleTimeoutMs, maxHeaderLineBytes, maxHeaderCount,
-                publicUrl, mcpDirectLimit, fileStageSettings, uploadTicketTtlSeconds);
+                publicUrl, mcpDirectLimit, fileStageSettings, uploadTicketTtlSeconds, mcpMaxOutputBytes);
     }
 
     public CrabConfig withListen(String host, int port) {
@@ -178,7 +207,7 @@ public record CrabConfig(
                 reefUrl, reefToken, reefPublicKey, host, port, syncIntervalSeconds, reportEnabled,
                 reportIntervalSeconds, disabledCapabilities, aliases, capabilityTimeoutSeconds, sessionIdleMinutes,
                 maxLoginFailures, mcpAllowedOrigins, mcpMaxConcurrencyPerAccount, tlsCaDir, tlsSystemTrust, connectTimeoutMs, bodyIdleTimeoutMs, maxHeaderLineBytes, maxHeaderCount,
-                publicUrl, mcpDirectLimit, fileStageSettings, uploadTicketTtlSeconds);
+                publicUrl, mcpDirectLimit, fileStageSettings, uploadTicketTtlSeconds, mcpMaxOutputBytes);
     }
 
     public CrabConfig withAliases(Map<String, String> aliasMap) {
@@ -186,7 +215,7 @@ public record CrabConfig(
                 reefUrl, reefToken, reefPublicKey, serverHost, serverPort, syncIntervalSeconds, reportEnabled,
                 reportIntervalSeconds, disabledCapabilities, aliasMap, capabilityTimeoutSeconds, sessionIdleMinutes,
                 maxLoginFailures, mcpAllowedOrigins, mcpMaxConcurrencyPerAccount, tlsCaDir, tlsSystemTrust, connectTimeoutMs, bodyIdleTimeoutMs, maxHeaderLineBytes, maxHeaderCount,
-                publicUrl, mcpDirectLimit, fileStageSettings, uploadTicketTtlSeconds);
+                publicUrl, mcpDirectLimit, fileStageSettings, uploadTicketTtlSeconds, mcpMaxOutputBytes);
     }
 
     public CrabConfig withDisabled(List<String> disabled) {
@@ -194,7 +223,7 @@ public record CrabConfig(
                 reefUrl, reefToken, reefPublicKey, serverHost, serverPort, syncIntervalSeconds, reportEnabled,
                 reportIntervalSeconds, disabled, aliases, capabilityTimeoutSeconds, sessionIdleMinutes,
                 maxLoginFailures, mcpAllowedOrigins, mcpMaxConcurrencyPerAccount, tlsCaDir, tlsSystemTrust, connectTimeoutMs, bodyIdleTimeoutMs, maxHeaderLineBytes, maxHeaderCount,
-                publicUrl, mcpDirectLimit, fileStageSettings, uploadTicketTtlSeconds);
+                publicUrl, mcpDirectLimit, fileStageSettings, uploadTicketTtlSeconds, mcpMaxOutputBytes);
     }
 
     public CrabConfig withLimits(int capabilityTimeoutSeconds, int concurrencyPerAccount) {
@@ -202,7 +231,7 @@ public record CrabConfig(
                 reefUrl, reefToken, reefPublicKey, serverHost, serverPort, syncIntervalSeconds, reportEnabled,
                 reportIntervalSeconds, disabledCapabilities, aliases, capabilityTimeoutSeconds, sessionIdleMinutes,
                 maxLoginFailures, mcpAllowedOrigins, concurrencyPerAccount, tlsCaDir, tlsSystemTrust, connectTimeoutMs, bodyIdleTimeoutMs, maxHeaderLineBytes, maxHeaderCount,
-                publicUrl, mcpDirectLimit, fileStageSettings, uploadTicketTtlSeconds);
+                publicUrl, mcpDirectLimit, fileStageSettings, uploadTicketTtlSeconds, mcpMaxOutputBytes);
     }
 
     public CrabConfig withMcpAllowedOrigins(List<String> origins) {
@@ -210,7 +239,7 @@ public record CrabConfig(
                 reefUrl, reefToken, reefPublicKey, serverHost, serverPort, syncIntervalSeconds, reportEnabled,
                 reportIntervalSeconds, disabledCapabilities, aliases, capabilityTimeoutSeconds, sessionIdleMinutes,
                 maxLoginFailures, origins, mcpMaxConcurrencyPerAccount, tlsCaDir, tlsSystemTrust, connectTimeoutMs, bodyIdleTimeoutMs, maxHeaderLineBytes, maxHeaderCount,
-                publicUrl, mcpDirectLimit, fileStageSettings, uploadTicketTtlSeconds);
+                publicUrl, mcpDirectLimit, fileStageSettings, uploadTicketTtlSeconds, mcpMaxOutputBytes);
     }
 
     public CrabConfig withMcpDirectLimit(int limit) {
@@ -218,7 +247,7 @@ public record CrabConfig(
                 reefUrl, reefToken, reefPublicKey, serverHost, serverPort, syncIntervalSeconds, reportEnabled,
                 reportIntervalSeconds, disabledCapabilities, aliases, capabilityTimeoutSeconds, sessionIdleMinutes,
                 maxLoginFailures, mcpAllowedOrigins, mcpMaxConcurrencyPerAccount, tlsCaDir, tlsSystemTrust, connectTimeoutMs, bodyIdleTimeoutMs, maxHeaderLineBytes, maxHeaderCount,
-                publicUrl, limit, fileStageSettings, uploadTicketTtlSeconds);
+                publicUrl, limit, fileStageSettings, uploadTicketTtlSeconds, mcpMaxOutputBytes);
     }
 
     public CrabConfig withFiles(FileStageSettings files, int ticketTtlSeconds) {
@@ -226,7 +255,15 @@ public record CrabConfig(
                 reefUrl, reefToken, reefPublicKey, serverHost, serverPort, syncIntervalSeconds, reportEnabled,
                 reportIntervalSeconds, disabledCapabilities, aliases, capabilityTimeoutSeconds, sessionIdleMinutes,
                 maxLoginFailures, mcpAllowedOrigins, mcpMaxConcurrencyPerAccount, tlsCaDir, tlsSystemTrust, connectTimeoutMs, bodyIdleTimeoutMs, maxHeaderLineBytes, maxHeaderCount,
-                publicUrl, mcpDirectLimit, files, ticketTtlSeconds);
+                publicUrl, mcpDirectLimit, files, ticketTtlSeconds, mcpMaxOutputBytes);
+    }
+
+    public CrabConfig withMcpMaxOutputBytes(int maxOutputBytes) {
+        return new CrabConfig(
+                reefUrl, reefToken, reefPublicKey, serverHost, serverPort, syncIntervalSeconds, reportEnabled,
+                reportIntervalSeconds, disabledCapabilities, aliases, capabilityTimeoutSeconds, sessionIdleMinutes,
+                maxLoginFailures, mcpAllowedOrigins, mcpMaxConcurrencyPerAccount, tlsCaDir, tlsSystemTrust, connectTimeoutMs, bodyIdleTimeoutMs, maxHeaderLineBytes, maxHeaderCount,
+                publicUrl, mcpDirectLimit, fileStageSettings, uploadTicketTtlSeconds, maxOutputBytes);
     }
 
     /** 下载链接的前缀。只接受 http 或 https 的地址，不带查询串；末尾的斜杠去掉。 */

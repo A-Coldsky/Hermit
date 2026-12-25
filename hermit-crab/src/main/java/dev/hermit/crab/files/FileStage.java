@@ -5,8 +5,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
@@ -529,6 +532,122 @@ public final class FileStage implements AutoCloseable {
             return Files.newInputStream(file.path());
         } catch (IOException ex) {
             throw new FileStageException(MISSING);
+        }
+    }
+
+    /**
+     * 按精确字节区间打开暂存文件的只读流（使用 {@link FileChannel} O(1) 定位，不将分片或整文件载入堆内存）。
+     * 每次调用返回独立通道，支持 HTTP 重试与 307/308 重定向重发。
+     */
+    public InputStream openSlice(StagedFile file, long offset, long length) {
+        if (offset < 0 || length < 0 || offset > file.size() || length > file.size() - offset) {
+            throw new IllegalArgumentException("slice range out of bounds");
+        }
+        try {
+            if (length == 0L) {
+                if (!Files.isRegularFile(file.path())) {
+                    throw new FileStageException(MISSING);
+                }
+                return InputStream.nullInputStream();
+            }
+            FileChannel channel = FileChannel.open(file.path(), StandardOpenOption.READ);
+            try {
+                channel.position(offset);
+            } catch (IOException | RuntimeException ex) {
+                try {
+                    channel.close();
+                } catch (IOException ignored) {
+                    // ignore close failure on error path
+                }
+                throw ex;
+            }
+            return new ChannelSliceInputStream(channel, length);
+        } catch (IOException ex) {
+            throw new FileStageException(MISSING);
+        }
+    }
+
+    /**
+     * 流式计算暂存文件指定字节区间的哈希摘要（固定 64 KiB 缓冲，不载入整片内容）。
+     * {@code tick} 在每块读取前执行，用于检查脚本超时或能力 deadline。
+     */
+    public byte[] hashSlice(StagedFile file, long offset, long length, String jceAlgorithm, Runnable tick) {
+        if (offset < 0 || length < 0 || offset > file.size() || length > file.size() - offset) {
+            throw new IllegalArgumentException("slice range out of bounds");
+        }
+        MessageDigest md;
+        try {
+            md = MessageDigest.getInstance(jceAlgorithm);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalArgumentException("unsupported digest algorithm: " + jceAlgorithm, ex);
+        }
+        if (length == 0L) {
+            if (!Files.isRegularFile(file.path())) {
+                throw new FileStageException(MISSING);
+            }
+            return md.digest();
+        }
+        byte[] buf = new byte[64 * 1024];
+        try (FileChannel channel = FileChannel.open(file.path(), StandardOpenOption.READ)) {
+            channel.position(offset);
+            long remaining = length;
+            while (remaining > 0L) {
+                if (tick != null) {
+                    tick.run();
+                }
+                int want = (int) Math.min(buf.length, remaining);
+                ByteBuffer bb = ByteBuffer.wrap(buf, 0, want);
+                int read = channel.read(bb);
+                if (read < 0) {
+                    throw new FileStageException(MISSING);
+                }
+                if (read > 0) {
+                    md.update(buf, 0, read);
+                    remaining -= read;
+                }
+            }
+            return md.digest();
+        } catch (IOException ex) {
+            throw new FileStageException(MISSING);
+        }
+    }
+
+    private static final class ChannelSliceInputStream extends InputStream {
+        private final FileChannel channel;
+        private long remaining;
+
+        private ChannelSliceInputStream(FileChannel channel, long length) {
+            this.channel = channel;
+            this.remaining = length;
+        }
+
+        @Override
+        public int read() throws IOException {
+            byte[] one = new byte[1];
+            int n = read(one, 0, 1);
+            return n < 0 ? -1 : (one[0] & 0xFF);
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            Objects.checkFromIndexSize(off, len, b.length);
+            if (len == 0) {
+                return 0;
+            }
+            if (remaining <= 0L) {
+                return -1;
+            }
+            int want = (int) Math.min(len, remaining);
+            int read = channel.read(ByteBuffer.wrap(b, off, want));
+            if (read > 0) {
+                remaining -= read;
+            }
+            return read;
+        }
+
+        @Override
+        public void close() throws IOException {
+            channel.close();
         }
     }
 

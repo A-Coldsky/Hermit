@@ -299,6 +299,8 @@ public final class ScriptCryptoChecks {
             "des3Encrypt",
             "des3Decrypt");
 
+    public static final Set<String> HERMIT_120_FUNCTIONS = Set.of("fileSliceHash");
+
     private static final Set<String> AES_118_MODES = Set.of(
             "CBC-NOPADDING",
             "ECB-NOPADDING",
@@ -327,6 +329,15 @@ public final class ScriptCryptoChecks {
         return result.hermit118 || result.aesNoPadding;
     }
 
+    static boolean scanHermit120(String code) {
+        if (code == null || code.isEmpty()) {
+            return false;
+        }
+        ScanResult result = new ScanResult();
+        scanSource(code, 0, code.length(), true, "hermit", result);
+        return result.hermit120;
+    }
+
     static boolean usesVarsRoot(String code, String root) {
         if (code == null || code.isEmpty() || root == null || root.isEmpty()) {
             return false;
@@ -341,6 +352,7 @@ public final class ScriptCryptoChecks {
         boolean bareAccess;
         boolean hermit114;
         boolean hermit118;
+        boolean hermit120;
         boolean usesAes;
         boolean aesNoPadding;
         final LinkedHashSet<String> fields = new LinkedHashSet<>();
@@ -690,6 +702,9 @@ public final class ScriptCryptoChecks {
             }
             if (HERMIT_118_FUNCTIONS.contains(field)) {
                 out.hermit118 = true;
+            }
+            if (HERMIT_120_FUNCTIONS.contains(field)) {
+                out.hermit120 = true;
             }
             if ("aesEncrypt".equals(field) || "aesDecrypt".equals(field)) {
                 out.usesAes = true;

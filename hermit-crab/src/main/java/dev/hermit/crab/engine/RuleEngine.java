@@ -69,6 +69,9 @@ public final class RuleEngine implements ConchExecutor {
     private static final Pattern DOWNLOAD_TOKEN = Pattern.compile(
             "((?:(?i:/|%2f)|\\\\/)api(?:(?i:/|%2f)|\\\\/)-(?:(?i:/|%2f)|\\\\/)(?:files|uploads)(?:(?i:/|%2f)|\\\\/))[A-Za-z0-9_-]{16,}");
     private static final String DOWNLOAD_MASK = "$1***";
+    /** {@code repeat.collect} 汇总硬上限，防止异常翻页循环或超大响应列表撑爆堆内存。 */
+    static volatile int maxCollectItems = 100_000;
+    static volatile long maxCollectEstimatedBytes = 16L * 1024 * 1024;
 
     private static Map<String, Object> inputFilesView(Action action, Map<String, Object> input, FileScope fileScope) {
         if (action == null) {
@@ -2075,6 +2078,10 @@ public final class RuleEngine implements ConchExecutor {
             }
         }
         Map<String, Object> taken = new HashMap<>();
+        long collectedItems = 0L;
+        long collectedBytes = 0L;
+        int itemLimit = maxCollectItems;
+        long byteLimit = maxCollectEstimatedBytes;
         int rounds = 0;
         boolean stopped = false;
         try {
@@ -2101,6 +2108,24 @@ public final class RuleEngine implements ConchExecutor {
                             continue;
                         }
                         if (value instanceof List<?> list) {
+                            if (collectedItems + list.size() > itemLimit) {
+                                throw new RuleProblem(
+                                        ErrorCode.UPSTREAM_ERROR,
+                                        "repeat.collect 汇总条数超过上限（最多 " + itemLimit
+                                                + " 条），请缩小查询范围或增加筛选条件",
+                                        null, null, null);
+                            }
+                            long addedBytes = estimateCollectBytes(list, 0, byteLimit - collectedBytes + 1L);
+                            if (collectedBytes + addedBytes > byteLimit) {
+                                long limitMiB = Math.max(1L, byteLimit / (1024L * 1024L));
+                                throw new RuleProblem(
+                                        ErrorCode.UPSTREAM_ERROR,
+                                        "repeat.collect 汇总数据超过上限（" + limitMiB
+                                                + " MiB），请缩小查询范围或改用文件导出",
+                                        null, null, null);
+                            }
+                            collectedItems += list.size();
+                            collectedBytes += addedBytes;
                             gathered.get(entry.getKey()).addAll(list);
                             if (StepRunner.tracksSecrets(auth, vars)
                                     && (StepRunner.referencesAny(sourcePath, block.taintedVars)
@@ -2159,6 +2184,47 @@ public final class RuleEngine implements ConchExecutor {
             piece.put("collected", sizes);
             draft.add(phase, at, elapsed(started), piece);
         }
+    }
+
+    /** 快速估算汇总值序列化后的字节规模，超出 {@code budget} 立即截断返回以防深度遍历开销。 */
+    static long estimateCollectBytes(Object value, int depth, long budget) {
+        if (budget <= 0L) {
+            return 1L;
+        }
+        if (value == null) {
+            return 4L;
+        }
+        if (value instanceof CharSequence cs) {
+            return Math.min(budget, cs.length() * 2L + 2L);
+        }
+        if (value instanceof Number || value instanceof Boolean) {
+            return 8L;
+        }
+        if (depth >= 32) {
+            return 32L;
+        }
+        long total = 2L;
+        if (value instanceof List<?> list) {
+            for (Object item : list) {
+                total += 1L + estimateCollectBytes(item, depth + 1, budget - total);
+                if (total >= budget) {
+                    return budget;
+                }
+            }
+            return total;
+        }
+        if (value instanceof Map<?, ?> map) {
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                Object k = entry.getKey();
+                total += (k == null ? 4L : String.valueOf(k).length() * 2L + 4L);
+                total += estimateCollectBytes(entry.getValue(), depth + 1, budget - total);
+                if (total >= budget) {
+                    return budget;
+                }
+            }
+            return total;
+        }
+        return Math.min(budget, String.valueOf(value).length() * 2L + 2L);
     }
 
     private static String undefinedOr(TemplateException ex) {

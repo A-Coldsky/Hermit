@@ -101,7 +101,7 @@ final class McpCatalog {
                     + "确认方法：工具列表里有 list_systems 时，先用它看有哪些系统（Key 勾选开发者工具时，内置写规则工具包 hermit_dev 也会出现在这里；调用其工具前需在控制台打开开发者模式），再用 search_capabilities 找能力、"
                     + "describe_capability 看参数和类别，最后用它返回的 callWith 指明的工具调用："
                     + "只读用 call_capability，会修改数据用 call_write_capability，敏感操作用 call_sensitive_capability。"
-                    + "调用敏感操作前，先向用户说明要做什么和参数，得到明确同意。"
+                    + "调用敏感操作前，先向用户说明要做什么和参数，得到明确同意；若能力标记了 consoleConfirm: true，发起调用后会返回 CONSOLE_CONFIRM_REQUIRED 与审批单号，需请用户在 Crab 控制台「待办事项」核对入参并手动批准后，再用完全相同的参数重试。"
                     + "注意：客户端可能会在会话工具名前自动加上服务前缀（如 hermit_list_systems 或 mcp__hermit__call_capability），但协议原始工具名与传给 name 参数的能力名（形如「系统__能力」）都不带服务前缀；所有业务能力和内置开发者工具都必须按当前模式的入口调用，不要绕过目录工具直调能力名，也无需另写脚本直连 /mcp。"
                     + "describe_capability 返回 supportsIdempotencyKey 为 true 的写操作或敏感操作可传可选 idempotencyKey（没收到结果就超时或断连时，用同一个随机键重试以防重复提交；已经收到失败结果后要重新执行就换新键；新操作换新键或省略）；为 false 的不要传。"
                     + "没有 list_systems 时，工具列表里的每个工具就是一个能力，名字是「系统__能力」，直接调用（内置开发者工具通过入口工具 hermit_dev 调用，调用前需在控制台打开开发者模式）。\n"
@@ -680,6 +680,7 @@ final class McpCatalog {
         body.put("related", related(ref, visible));
         body.put("readOnly", CapabilityHttp.readOnly(action));
         putKind(body, action.kind());
+        body.put("consoleConfirm", action.mcp().consoleConfirm());
         body.put("idempotent", action.idempotent());
         body.put("supportsIdempotencyKey", directSupportsIdempotency(action));
         body.put("inputSchema", action.inputJsonSchema());
@@ -1318,10 +1319,10 @@ final class McpCatalog {
                 "type", "object",
                 "description", "可选。上游工具过滤规则 { include?: string[], exclude?: string[] }"));
         properties.put("defaults", Map.of(
-                "description", "可选。按通配符批量设置能力权限与分组（单个对象或数组）：[{ match: 'list_*', readOnly: true, destructive: false, group: 'query' }]"));
+                "description", "可选。按通配符批量设置能力权限与分组（单个对象或数组）：[{ match: 'list_*', readOnly: true, destructive: false, consoleConfirm?: false, group: 'query' }]"));
         properties.put("actions", Map.of(
                 "type", "object",
-                "description", "可选。按本地能力名精细覆盖：{ 能力名: { title?, description?, manual?, group?, expose?, readOnly?, destructive?, notes?, related? } }（manual 为面向人类在页面查看的 Markdown 说明，不注入 MCP）"));
+                "description", "可选。按本地能力名精细覆盖：{ 能力名: { title?, description?, manual?, group?, expose?, readOnly?, destructive?, consoleConfirm?, notes?, related? } }（manual 为面向人类在页面查看的 Markdown 说明，不注入 MCP；consoleConfirm 仅用于极端高风险敏感能力）"));
         LinkedHashMap<String, Object> schema = objectSchema(properties);
         schema.put("required", List.of("conch"));
         schema.put("additionalProperties", false);
@@ -1582,6 +1583,7 @@ final class McpCatalog {
         item.put("summary", Map.of("type", "string"));
         item.put("readOnly", Map.of("type", "boolean"));
         putKindSchema(item);
+        item.put("consoleConfirm", Map.of("type", "boolean"));
         item.put("params", arraySchema(Map.of("type", "string")));
         item.put("required", arraySchema(Map.of("type", "string")));
         item.put("paramsTruncated", Map.of("type", "boolean"));
@@ -1630,6 +1632,7 @@ final class McpCatalog {
         properties.put("related", arraySchema(Map.of("type", "string")));
         properties.put("readOnly", Map.of("type", "boolean"));
         putKindSchema(properties);
+        properties.put("consoleConfirm", Map.of("type", "boolean"));
         properties.put("idempotent", Map.of("type", "boolean"));
         properties.put("supportsIdempotencyKey", Map.of("type", "boolean"));
         properties.put("inputSchema", Map.of("type", "object"));
@@ -1654,13 +1657,19 @@ final class McpCatalog {
     }
 
     static final String SENSITIVE_NOTE = "敏感操作：调用前先向用户说明要做什么和参数，得到同意后再调用。";
+    static final String CONSOLE_CONFIRM_NOTE =
+            "高风险强确认：调用后会返回 CONSOLE_CONFIRM_REQUIRED 并在 Crab 控制台「待办事项」生成审批单，须由真人在控制台核对入参并手动批准后，再用完全相同的参数重试。";
     static final String DOWNLOAD_FILE_NOTE =
             "下载文件约定：返回对象含 url 和 fileId。交给用户查看或保存请直接发 url 让用户点击下载（有效期内免 API Key）；"
                     + "转给另一个上传能力请直接传 fileId（不要传 url）；除非用户明确要求分析文件内容或指定本地保存路径，否则不要自行下载或静默写入用户本地磁盘。";
 
     /** 有的客户端不把 destructiveHint 给模型看，直接模式的敏感能力在说明里再写一遍。 */
     private static String sensitiveMark(Action action, String description) {
-        return action.kind() == CapabilityKind.SENSITIVE ? description + "\n" + SENSITIVE_NOTE : description;
+        if (action.kind() != CapabilityKind.SENSITIVE) {
+            return description;
+        }
+        String base = description + "\n" + SENSITIVE_NOTE;
+        return action.mcp().consoleConfirm() ? base + "\n" + CONSOLE_CONFIRM_NOTE : base;
     }
 
     /** 含 download 步骤的能力在说明里写明暂存文件消费约定，防止客户端忽略 initialize.instructions 后静默落盘。 */

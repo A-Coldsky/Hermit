@@ -150,10 +150,14 @@ public record Action(
     }
 
     /**
+     * 声明了 {@code mcp.console_confirm: true} 的能力一律视为敏感（{@link CapabilityKind#SENSITIVE}）。
      * MCP 包没写 {@code mcp.destructive} 时：上游注解有布尔 {@code destructiveHint} 就用它，否则非只读即为 true。
      * 写了就用声明值。HTTP 能力没有上游工具，只用声明值（缺省 false）。
      */
     public boolean effectiveDestructive() {
+        if (mcp.consoleConfirm()) {
+            return true;
+        }
         if (tool == null || mcp.destructiveSpecified()) {
             return mcp.destructive();
         }

@@ -2,7 +2,6 @@
 import {
   ArrowRight,
   Bell,
-  CircleCheckFilled,
   Clock,
   Refresh,
   Upload,
@@ -13,6 +12,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import { useRouter } from 'vue-router'
 import ConchAvatar from '@shared/components/ConchAvatar.vue'
 import CountdownText from '@shared/components/CountdownText.vue'
+import HmEmptyState from '@shared/components/HmEmptyState.vue'
 import KindBadge from '@shared/components/KindBadge.vue'
 import PageHeader from '@shared/components/PageHeader.vue'
 import { errorText, formatTime, notifyError } from '@shared/format'
@@ -24,6 +24,7 @@ import {
   type SessionContention,
   type TaskAccountIssue,
   type TaskConchIssue,
+  type TaskConsoleApproval,
   type TaskLocalOverwrite,
   type TaskLoginInput,
   type TaskUpdate,
@@ -39,6 +40,7 @@ const router = useRouter()
 
 const loading = ref(true)
 const loadFailed = ref(false)
+const consoleApprovals = ref<TaskConsoleApproval[]>([])
 const loginInputs = ref<TaskLoginInput[]>([])
 const localOverwrites = ref<TaskLocalOverwrite[]>([])
 const accountIssues = ref<TaskAccountIssue[]>([])
@@ -58,6 +60,7 @@ let mounted = true
 
 const hasAnyTask = computed(
   () =>
+    consoleApprovals.value.length > 0 ||
     loginInputs.value.length > 0 ||
     localOverwrites.value.length > 0 ||
     accountIssues.value.length > 0 ||
@@ -119,6 +122,7 @@ function syncOverwriteChoices(rows: TaskLocalOverwrite[]) {
 }
 
 function applyResponse(data: ConsoleTasksResponse) {
+  consoleApprovals.value = Array.isArray(data.consoleApprovals) ? data.consoleApprovals : []
   loginInputs.value = Array.isArray(data.loginInputs) ? data.loginInputs : []
   const nextOverwrites = Array.isArray(data.localOverwrites) ? data.localOverwrites : []
   syncOverwriteChoices(nextOverwrites)
@@ -128,10 +132,11 @@ function applyResponse(data: ConsoleTasksResponse) {
   contentions.value = Array.isArray(data.contentions) ? data.contentions : []
   updates.value = Array.isArray(data.updates) ? data.updates : []
   const nextCounts = data.counts ?? {
-    realtime: loginInputs.value.length + localOverwrites.value.length,
+    realtime: consoleApprovals.value.length + loginInputs.value.length + localOverwrites.value.length,
     attention: accountIssues.value.length + conchIssues.value.length + contentions.value.length,
     updates: updates.value.length,
     badge:
+      consoleApprovals.value.length +
       loginInputs.value.length +
       localOverwrites.value.length +
       accountIssues.value.length +
@@ -391,6 +396,59 @@ async function abandonCaptcha() {
   }
 }
 
+// ---------- 原地批准/拒绝高风险能力调用（mcp.console_confirm: true） ----------
+
+function formatApprovalInput(input: Record<string, unknown> | null | undefined): string {
+  if (!input || Object.keys(input).length === 0) {
+    return '（无入参）'
+  }
+  try {
+    return JSON.stringify(input, null, 2)
+  } catch {
+    return String(input)
+  }
+}
+
+async function approveCall(row: TaskConsoleApproval) {
+  const key = `approve:${row.id}`
+  acting.value = key
+  try {
+    await api.approveConsoleCall(row.id)
+    ElMessage.success(
+      `已批准 ${row.conch} / ${row.action} 的一次性放行票据（5 分钟内有效，请让调用方以原参数重试）`,
+    )
+    await load(true)
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      ElMessage.warning('该审批单已过期或已处理')
+      await load(true)
+      return
+    }
+    notifyError(error)
+  } finally {
+    if (acting.value === key) acting.value = null
+  }
+}
+
+async function rejectCall(row: TaskConsoleApproval) {
+  const key = `reject:${row.id}`
+  acting.value = key
+  try {
+    await api.rejectConsoleCall(row.id)
+    ElMessage.info(`已拒绝 ${row.conch} / ${row.action} 的调用请求`)
+    await load(true)
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      ElMessage.warning('该审批单已过期或已处理')
+      await load(true)
+      return
+    }
+    notifyError(error)
+  } finally {
+    if (acting.value === key) acting.value = null
+  }
+}
+
 // ---------- 原地确认/拒绝本地覆盖 ----------
 
 async function confirmOverwrite(row: TaskLocalOverwrite) {
@@ -547,18 +605,20 @@ watch(reefConnectedSeq, () => {
       @close="overwriteDropped = ''"
     />
 
-    <div v-if="!loading && !loadFailed && !hasAnyTask" class="hm-card empty-state" data-test="tasks-empty">
-      <el-icon :size="36" class="empty-icon"><CircleCheckFilled /></el-icon>
-      <div class="empty-title">全部就绪，当前没有需要处理的事项</div>
-      <div class="empty-actions">
-        <el-button @click="router.push('/')">返回概览</el-button>
-        <el-button type="primary" plain @click="router.push('/conches')">查看规则包与账号</el-button>
-      </div>
-    </div>
+    <HmEmptyState
+      v-if="!loading && !loadFailed && !hasAnyTask"
+      scene="calm"
+      title="全部就绪，当前没有需要处理的事项"
+      description="高风险调用强确认、登录验证码、账号异常与规则包更新都会实时汇总到这里。"
+      data-test="tasks-empty"
+    >
+      <el-button @click="router.push('/')">返回概览</el-button>
+      <el-button type="primary" plain @click="router.push('/conches')">查看规则包与账号</el-button>
+    </HmEmptyState>
 
     <!-- 一、实时等待 -->
     <section
-      v-if="loginInputs.length || localOverwrites.length"
+      v-if="consoleApprovals.length || loginInputs.length || localOverwrites.length"
       class="task-section"
       data-test="section-realtime"
     >
@@ -571,6 +631,68 @@ watch(reefConnectedSeq, () => {
       </div>
 
       <div class="task-list">
+        <!-- 高风险能力调用：带外控制台强确认 -->
+        <article
+          v-for="row in consoleApprovals"
+          :key="`approval:${row.id}`"
+          class="hm-card task-card urgent approval-card"
+          data-test="task-console-approval"
+        >
+          <div class="approval-top">
+            <div class="task-main">
+              <ConchAvatar :name="row.conch" :title="row.title" />
+              <div class="task-body">
+                <div class="task-title-row">
+                  <strong>{{ row.actionTitle || row.action }}</strong>
+                  <span class="mono hm-muted">{{ row.conch }} / {{ row.action }}</span>
+                  <el-tag type="danger" effect="dark" size="small">控制台强确认</el-tag>
+                  <el-tag v-if="row.source === 'LOCAL'" type="info" effect="plain" size="small">本地</el-tag>
+                  <el-tag type="info" effect="plain" size="small" class="mono">{{ row.channel }}</el-tag>
+                </div>
+                <div class="task-detail">
+                  规则包 <b>{{ row.title || row.conch }}</b>
+                  <span class="mono hm-muted"> v{{ row.version }}</span>
+                  <span class="dot">·</span>
+                  账号 <b class="mono">{{ row.account }}</b>
+                  <span class="dot">·</span>
+                  调用 Key <b>{{ row.apiKeyName || 'API Key' }}</b>
+                </div>
+                <p v-if="row.actionManual" class="approval-manual hm-muted">{{ row.actionManual }}</p>
+                <div class="approval-input-box">
+                  <div class="approval-input-head">
+                    <span>调用参数（已脱敏，批准后仅对完全一致的参数生效一次）</span>
+                    <span class="mono hm-muted">#{{ row.id.slice(0, 8) }}</span>
+                  </div>
+                  <pre class="approval-input-pre" data-test="approval-input">{{ formatApprovalInput(row.input) }}</pre>
+                </div>
+                <div class="task-meta hm-muted">
+                  <el-icon><Clock /></el-icon>
+                  <CountdownText :expires-at="row.expiresAt" prefix="审批剩余 " expired-text="已过期" />
+                  <span class="dot">·</span>
+                  <span>批准后生成 5 分钟有效的一次性放行票据，供调用方原样重试</span>
+                </div>
+              </div>
+            </div>
+            <div class="task-actions approval-actions">
+              <el-button
+                type="danger"
+                :loading="acting === `approve:${row.id}`"
+                data-test="task-approval-approve"
+                @click="approveCall(row)"
+              >
+                批准本次调用
+              </el-button>
+              <el-button
+                :loading="acting === `reject:${row.id}`"
+                data-test="task-approval-reject"
+                @click="rejectCall(row)"
+              >
+                拒绝
+              </el-button>
+            </div>
+          </div>
+        </article>
+
         <!-- 待输入验证码 -->
         <article
           v-for="row in loginInputs"
@@ -1129,16 +1251,70 @@ watch(reefConnectedSeq, () => {
   border-left: 3px solid var(--el-color-warning);
 }
 
-.overwrite-card {
+.overwrite-card,
+.approval-card {
   display: block;
 }
 
-.overwrite-top {
+.overwrite-top,
+.approval-top {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
+}
+
+.approval-card {
+  border-left: 3px solid var(--el-color-danger);
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--el-color-danger) 5%, transparent), transparent 46%),
+    var(--hm-surface);
+}
+
+.approval-manual {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-line;
+}
+
+.approval-input-box {
+  margin-top: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--hm-border);
+  background: var(--hm-code-bg);
+  overflow: hidden;
+}
+
+.approval-input-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--hm-muted);
+  border-bottom: 1px solid var(--hm-border);
+  background: var(--hm-subtle);
+}
+
+.approval-input-pre {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 220px;
+  overflow: auto;
+  font-family: var(--hm-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--hm-code-text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.approval-actions {
+  align-self: flex-start;
 }
 
 .task-main {

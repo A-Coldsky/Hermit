@@ -183,6 +183,7 @@ public final class ConchValidator {
         AuthenticatorChecks.version(doc, errors);
         V118Checks.version(doc, errors);
         V119Checks.check(doc, errors, warnings);
+        V121Checks.check(doc, errors);
         HealthCheckChecks.check(doc, errors, warnings);
         checkGroups(doc, errors, warnings);
         if (doc.auth() != null && doc.auth().concurrentReads()

@@ -43,6 +43,7 @@ final class ConsoleTasks {
     static Map<String, Object> build(CrabRuntime runtime) {
         Map<String, ConchCatalog.Entry> catalog = catalogByName(runtime);
 
+        List<Map<String, Object>> consoleApprovals = collectConsoleApprovals(runtime);
         List<Map<String, Object>> loginInputs = collectLoginInputs(runtime);
         List<Map<String, Object>> localOverwrites = collectLocalOverwrites(runtime);
         List<Map<String, Object>> accountIssues = collectAccountIssues(runtime);
@@ -50,7 +51,7 @@ final class ConsoleTasks {
         List<Map<String, Object>> contentions = ConsoleApi.contention(runtime);
         List<Map<String, Object>> updates = collectUpdates(runtime, catalog);
 
-        int realtime = loginInputs.size() + localOverwrites.size();
+        int realtime = consoleApprovals.size() + loginInputs.size() + localOverwrites.size();
         int attention = accountIssues.size() + conchIssues.size() + contentions.size();
         int updateCount = updates.size();
 
@@ -61,6 +62,7 @@ final class ConsoleTasks {
         counts.put("badge", realtime + attention);
 
         LinkedHashMap<String, Object> body = new LinkedHashMap<>();
+        body.put("consoleApprovals", consoleApprovals);
         body.put("loginInputs", loginInputs);
         body.put("localOverwrites", localOverwrites);
         body.put("accountIssues", accountIssues);
@@ -69,6 +71,34 @@ final class ConsoleTasks {
         body.put("updates", updates);
         body.put("counts", counts);
         return body;
+    }
+
+    static List<Map<String, Object>> collectConsoleApprovals(CrabRuntime runtime) {
+        if (runtime.consoleApprovals() == null) {
+            return List.of();
+        }
+        ArrayList<Map<String, Object>> rows = new ArrayList<>();
+        for (dev.hermit.crab.runtime.ConsoleApprovals.PendingApproval entry : runtime.consoleApprovals().listPending()) {
+            dev.hermit.crab.runtime.ConsoleApprovals.Key key = entry.key();
+            LinkedHashMap<String, Object> item = new LinkedHashMap<>();
+            item.put("id", entry.id());
+            item.put("conch", key.conch());
+            item.put("title", text(entry.conchTitle()));
+            item.put("version", key.version());
+            item.put("source", sourceLabel(key.origin()));
+            item.put("driver", text(entry.driver()));
+            item.put("action", key.action());
+            item.put("actionTitle", text(entry.actionTitle()));
+            item.put("actionManual", entry.actionManualExcerpt());
+            item.put("account", key.account());
+            item.put("apiKeyName", text(entry.apiKeyName()));
+            item.put("channel", entry.channel().name());
+            item.put("input", entry.displayInput());
+            item.put("createdAt", DateTimeFormatter.ISO_INSTANT.format(entry.createdAt()));
+            item.put("expiresAt", DateTimeFormatter.ISO_INSTANT.format(entry.expiresAt()));
+            rows.add(item);
+        }
+        return rows;
     }
 
     private static List<Map<String, Object>> collectLoginInputs(CrabRuntime runtime) {

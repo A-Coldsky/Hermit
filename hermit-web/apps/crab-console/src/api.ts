@@ -207,6 +207,7 @@ export interface CapabilityState {
   /** 能力风险类别：read / write / sensitive。 */
   kind?: 'read' | 'write' | 'sensitive'
   destructive?: boolean
+  consoleConfirm?: boolean
   disabled: boolean
   /** 所属分组路径（如 approval 或 approval/leave）；未分组为 null。 */
   group?: string | null
@@ -1469,6 +1470,15 @@ export const api = {
 
   /** 控制台「待办事项」聚合视图（实时等待、异常与待配置、可选更新与红点计数）。 */
   tasks: () => http.get<ConsoleTasksResponse>(`${base}/tasks`),
+  /** 待审批的高风险能力调用列表（mcp.console_confirm: true）。 */
+  approvals: () => http.get<{ approvals: TaskConsoleApproval[] }>(`${base}/approvals`),
+  approveConsoleCall: (id: string) =>
+    http.post<ConsoleApprovalDecision>(`${base}/approvals/${encodeURIComponent(id)}/approve`, {}),
+  rejectConsoleCall: (id: string, reason?: string) =>
+    http.post<{ ok: true; id: string; conch: string; action: string }>(
+      `${base}/approvals/${encodeURIComponent(id)}/reject`,
+      reason ? { reason } : {},
+    ),
 
   conches: () => http.get<{ conches: ConchSummary[]; contention?: SessionContention[] }>(`${base}/conches`),
   conch: (conch: string) => http.get<ConchDetail>(conchPath(conch)),
@@ -2137,6 +2147,32 @@ export interface TaskUpdate {
   newRequiredCredentials: string[]
 }
 
+export interface TaskConsoleApproval {
+  id: string
+  conch: string
+  title: string
+  version: string
+  source: 'LOCAL' | 'REEF'
+  driver: 'http' | 'mcp' | string
+  action: string
+  actionTitle: string
+  actionManual: string | null
+  account: string
+  apiKeyName: string
+  channel: 'MCP' | 'HTTP' | string
+  input: Record<string, unknown>
+  createdAt: string
+  expiresAt: string
+}
+
+export interface ConsoleApprovalDecision {
+  ok: true
+  id: string
+  conch: string
+  action: string
+  expiresAt: string
+}
+
 export interface TaskCounts {
   realtime: number
   attention: number
@@ -2145,6 +2181,7 @@ export interface TaskCounts {
 }
 
 export interface ConsoleTasksResponse {
+  consoleApprovals?: TaskConsoleApproval[]
   loginInputs: TaskLoginInput[]
   localOverwrites: TaskLocalOverwrite[]
   accountIssues: TaskAccountIssue[]

@@ -126,6 +126,8 @@ public final class ValidationCodes {
     public static final String SESSION_EXPIRY = "SESSION_EXPIRY";
     /** {@code health_check} 声明有误（未知键、指向不存在/非只读/含文件参数的能力、缺少必填参数、静态 input 非法或超过项数上限）。1.20.0 及以上报错，更低版本警告。 */
     public static final String HEALTH_CHECK = "HEALTH_CHECK";
+    /** {@code actions.<name>.mcp.console_confirm} 写法冲突（如与 {@code read_only: true} 或 {@code destructive: false} 同时声明）。错误，阻止保存。 */
+    public static final String CONSOLE_CONFIRM = "CONSOLE_CONFIRM";
 
     private ValidationCodes() {
     }

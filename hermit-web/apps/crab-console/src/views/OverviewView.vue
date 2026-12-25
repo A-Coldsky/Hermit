@@ -160,9 +160,10 @@ function formatConchNames(names: string[], limit = 3): string {
 /** 概览顶部统一待办汇总：优先使用 /console/api/tasks 聚合结果，不可用时无缝回退至本机状态。 */
 const tasksOverview = computed(() => {
   const t = tasksData.value
+  const consoleApprovals = t?.consoleApprovals?.length ?? 0
   const loginInputs = t ? t.loginInputs.length : 0
   const localOverwrites = t ? t.localOverwrites.length : 0
-  const realtime = loginInputs + localOverwrites
+  const realtime = consoleApprovals + loginInputs + localOverwrites
 
   const pausedList = t
     ? t.accountIssues.filter((i) => i.loginPaused).map((i) => i.conch)
@@ -176,6 +177,9 @@ const tasksOverview = computed(() => {
   const total = realtime + attention
 
   const parts: string[] = []
+  if (consoleApprovals > 0) {
+    parts.push(`${consoleApprovals} 项高风险调用待确认`)
+  }
   if (loginInputs > 0) {
     parts.push(`${loginInputs} 项待输入验证码`)
   }

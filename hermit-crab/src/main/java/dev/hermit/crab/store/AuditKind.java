@@ -105,5 +105,9 @@ public enum AuditKind {
     /** 从本地规则包回收站恢复。 */
     LOCAL_CONCH_TRASH_RESTORED,
     /** 彻底删除或清空本地规则包回收站。 */
-    LOCAL_CONCH_TRASH_PURGED
+    LOCAL_CONCH_TRASH_PURGED,
+    /** 控制台人工批准了一次标记 {@code mcp.console_confirm: true} 的高风险能力调用。 */
+    CONSOLE_CONFIRM_APPROVED,
+    /** 控制台人工拒绝了一次标记 {@code mcp.console_confirm: true} 的高风险能力调用。 */
+    CONSOLE_CONFIRM_REJECTED
 }

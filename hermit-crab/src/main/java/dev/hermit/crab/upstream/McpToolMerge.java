@@ -297,6 +297,7 @@ public final class McpToolMerge {
             usesGroups = true;
         }
         boolean usesManual = false;
+        boolean usesConsoleConfirm = false;
         var it = actions.fields();
         while (it.hasNext()) {
             if (it.next().getValue() instanceof ObjectNode a) {
@@ -305,6 +306,9 @@ public final class McpToolMerge {
                 }
                 if (!usesManual && a.has("manual")) {
                     usesManual = true;
+                }
+                if (!usesConsoleConfirm && a.get("mcp") instanceof ObjectNode m && m.has("console_confirm")) {
+                    usesConsoleConfirm = true;
                 }
             }
         }
@@ -315,6 +319,10 @@ public final class McpToolMerge {
         if (usesManual && (requiredMin == null
                 || requiredMin.compareTo(dev.hermit.common.validate.V119Checks.MIN_CRAB_VERSION) < 0)) {
             requiredMin = dev.hermit.common.validate.V119Checks.MIN_CRAB_VERSION;
+        }
+        if (usesConsoleConfirm && (requiredMin == null
+                || requiredMin.compareTo(dev.hermit.common.validate.V121Checks.MIN_CRAB_VERSION) < 0)) {
+            requiredMin = dev.hermit.common.validate.V121Checks.MIN_CRAB_VERSION;
         }
         if (requiredMin != null) {
             String curMin = text(root.get("min_crab_version"));
@@ -370,9 +378,9 @@ public final class McpToolMerge {
 
     private static void applyActionPatch(ObjectNode action, Map<?, ?> patch, boolean isBulkDefault) {
         Set<String> allowed = isBulkDefault
-                ? Set.of("match", "group", "expose", "readOnly", "read_only", "destructive")
+                ? Set.of("match", "group", "expose", "readOnly", "read_only", "destructive", "consoleConfirm", "console_confirm")
                 : Set.of("title", "description", "manual", "group", "expose", "readOnly", "read_only", "destructive",
-                        "notes", "related", "mcp");
+                        "consoleConfirm", "console_confirm", "notes", "related", "mcp");
         if (patch.containsKey("confirm")) {
             throw new Rejected(ErrorCode.INVALID_INPUT, ConchParser.CONFIRM_REMOVED);
         }
@@ -443,11 +451,15 @@ public final class McpToolMerge {
             putBoolIfPresent(mcp, "read_only", nestedMcp, "read_only");
             putBoolIfPresent(mcp, "read_only", nestedMcp, "readOnly");
             putBoolIfPresent(mcp, "destructive", nestedMcp, "destructive");
+            putBoolIfPresent(mcp, "console_confirm", nestedMcp, "console_confirm");
+            putBoolIfPresent(mcp, "console_confirm", nestedMcp, "consoleConfirm");
         }
         putBoolIfPresent(mcp, "expose", patch, "expose");
         putBoolIfPresent(mcp, "read_only", patch, "read_only");
         putBoolIfPresent(mcp, "read_only", patch, "readOnly");
         putBoolIfPresent(mcp, "destructive", patch, "destructive");
+        putBoolIfPresent(mcp, "console_confirm", patch, "console_confirm");
+        putBoolIfPresent(mcp, "console_confirm", patch, "consoleConfirm");
     }
 
     private static void putBoolIfPresent(ObjectNode target, String targetField, Map<?, ?> source, String key) {

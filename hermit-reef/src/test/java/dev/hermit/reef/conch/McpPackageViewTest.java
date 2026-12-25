@@ -93,8 +93,40 @@ class McpPackageViewTest {
         assertThat(view.tools().get(0).upstreamName()).isEqualTo("searchCustomer");
         assertThat(view.tools().get(0).readOnly()).isTrue();
         assertThat(view.tools().get(0).destructive()).isFalse();
+        assertThat(view.tools().get(0).consoleConfirm()).isFalse();
         assertThat(view.upstream().toString()).doesNotContain("hermit-crab");
         assertThat(view.upstream().toString()).doesNotContain("credential.token");
         assertThat(view.tools().toString()).doesNotContain("authorize");
+    }
+
+    @Test
+    void consoleConfirmIsProjectedInMcpToolViewAndConchDetailMcpView() {
+        ConchDoc mcpDoc = ConchParser.parse("""
+                conch: payment_mcp
+                version: 1.0.0
+                driver: mcp
+                min_crab_version: 1.21.0
+                title: 付款服务
+                description: 高风险付款操作需要控制台人工强确认。
+                credentials: {}
+                upstream:
+                  url: https://pay.intra.example.com/mcp
+                  transport: streamable_http
+                  auth: {type: headers}
+                actions:
+                  wire_funds:
+                    tool: wireFunds
+                    title: 资金划转
+                    description: 向收款方发起不可逆资金划转。
+                    mcp: {expose: true, destructive: true, console_confirm: true}
+                    input_schema: {type: object}
+                """);
+        McpPackageView.Projection view = McpPackageView.of(mcpDoc);
+        assertThat(view.tools()).hasSize(1);
+        assertThat(view.tools().get(0).destructive()).isTrue();
+        assertThat(view.tools().get(0).consoleConfirm()).isTrue();
+        CapabilityView cap = CapabilityView.from(mcpDoc.actions().get("wire_funds"));
+        assertThat(cap.mcp().destructive()).isTrue();
+        assertThat(cap.mcp().consoleConfirm()).isTrue();
     }
 }

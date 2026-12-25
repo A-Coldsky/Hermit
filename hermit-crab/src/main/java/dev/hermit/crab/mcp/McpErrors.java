@@ -353,6 +353,7 @@ final class McpErrors {
             case "INTERNAL" -> "内部错误。请稍后重试。";
             case "IDEMPOTENCY_CONFLICT" -> "这个幂等键（idempotencyKey / _idempotency_key / Idempotency-Key）已经用于另一组参数或请求体。不同操作请换一个新键，重试同一笔操作请原样重发上次参数。";
             case "LOGIN_INPUT_REQUIRED" -> "请到 Crab 控制台「规则包与账号」打开对应规则包详情的「账号」页签，点「输入验证码」提交后再试。不要把验证码发给 AI。";
+            case "CONSOLE_CONFIRM_REQUIRED" -> "该能力要求在 Crab 控制台页面由真人核对入参并手动批准后才能执行。请提示用户打开 Crab 控制台「待办事项」核对本次操作参数并点击批准，用户确认后再用完全相同的参数重新调用。";
             case "CLIENT_LOCKED" -> "请将锁定原因与升级或重连指引转告用户，到 Crab 控制台处理（升级新版 Crab 或重新连接 Reef）后再重试。";
             default -> "查看 error.code 后重试。";
         };
@@ -364,6 +365,15 @@ final class McpErrors {
         }
         return "请将下方一次性登录验证链接直接发给用户，让用户在浏览器打开完成验证码提交后再重试（不要向用户索要验证码发给 AI）："
                 + url + " 。也可到 Crab 控制台对应账号页提交。";
+    }
+
+    static String consoleConfirmHint(String tasksUrl, String approvalId) {
+        if (tasksUrl == null || tasksUrl.isBlank()) {
+            return toolHint("CONSOLE_CONFIRM_REQUIRED", "", false);
+        }
+        String suffix = approvalId == null || approvalId.isBlank() ? "" : "（审批单 " + approvalId + "）";
+        return "该高风险能力必须在 Crab 控制台人工核对入参并批准" + suffix
+                + "。请告知用户打开 " + tasksUrl + " 核对参数并点击「批准本次调用」，待用户确认后再以完全相同的参数重新调用（请勿擅自修改参数重试）。";
     }
 
     private static String notConfiguredHint(String message) {

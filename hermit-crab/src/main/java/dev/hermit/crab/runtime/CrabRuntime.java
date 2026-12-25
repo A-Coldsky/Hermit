@@ -202,6 +202,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
     private volatile SyncReport lastSync;
     private final FileStage fileStage;
     private final dev.hermit.crab.engine.LoginInputTickets loginInputTickets;
+    private final ConsoleApprovals consoleApprovals;
     private final dev.hermit.crab.recorder.RecorderManager recorder;
     private final ClientLeaseGuard leaseGuard;
     private ScheduledExecutorService scheduler;
@@ -316,8 +317,15 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         this.switchDisabled.addAll(switches.disabledKeys(Origin.LOCAL));
         this.disabledConches = new DisabledConches(database.dataSource());
         this.disabledConches.load();
-        this.registry.onRemove(name -> sessions.pending().discardConch(name));
-        this.disabledConches.onDisabled(name -> sessions.pending().discardConch(name));
+        this.consoleApprovals = new ConsoleApprovals(clock);
+        this.registry.onRemove(name -> {
+            sessions.pending().discardConch(name);
+            consoleApprovals.invalidateConch(name);
+        });
+        this.disabledConches.onDisabled(name -> {
+            sessions.pending().discardConch(name);
+            consoleApprovals.invalidateConch(name);
+        });
         this.subscriptions = new Subscriptions(database.dataSource());
         this.icons = new ConchIcons(paths);
         this.readmes = new ConchReadmes(paths);
@@ -330,6 +338,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         this.invoker.bindSwitchedOff(this::conchSwitchedOff);
         this.invoker.bindRivals(this::contendingWith);
         this.invoker.bindOfficialReportFilter(this::isOfficialReportable);
+        this.invoker.bindConsoleApprovals(consoleApprovals);
         this.fileStage = new FileStage(
                 paths.data().resolve("files"),
                 clock,
@@ -356,7 +365,10 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
                 paths, registry.scoped(Origin.LOCAL), database.dataSource(), () -> debug.get().enabled(), clock);
         this.localConches.onWidened(this::clearWidenedSessions);
         this.localConches.onAuthSpecChanged(this::invalidateLocalAuthSnapshots);
-        this.localConches.onDeleted((name, actor) -> identities.packageRemoved(Origin.LOCAL, name, actor));
+        this.localConches.onDeleted((name, actor) -> {
+            identities.packageRemoved(Origin.LOCAL, name, actor);
+            consoleApprovals.invalidateConch(Origin.LOCAL, name);
+        });
         this.localConches.onLocalIcon(
                 name -> icons.readLocal(name).map(ConchIcons.StoredIcon::bytes),
                 icons::saveLocal,
@@ -367,7 +379,10 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         this.localConches.onAuthorizedOrigins(authenticators::authorizedOriginsForLocal);
         this.localConches.onAuthOverwrite(authenticators::wouldUnbindOnOverwrite, authenticators::unbindForOverwrite);
         this.admin.bindOriginFallback(name -> localConches.occupies(name) ? Origin.LOCAL : null);
-        this.admin.bindAccountRemoved(mcpForwarder::forgetAccount);
+        this.admin.bindAccountRemoved(key -> {
+            mcpForwarder.forgetAccount(key);
+            consoleApprovals.invalidateAccount(key.origin(), key.conch(), key.account());
+        });
         this.admin.bindIdentities(identities);
         // 包换了版本、切了来源：和身份里其它成员不再有相同地址的账号离开身份。
         this.registry.addListener(() -> identities.revalidate(Actors.SYNC));
@@ -843,6 +858,13 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
             if ((capability.kind() != CapabilityKind.READ && expectedSnapshot == null)
                     || (capability.effectiveDestructive() && !confirmed)) {
                 throw new TrialRejected(409, ErrorCode.CONFLICT, Invoker.CHANGED_AFTER_CONFIRM, true);
+            }
+            if (capability.mcp().consoleConfirm()) {
+                throw new TrialRejected(
+                        409,
+                        ErrorCode.CONSOLE_CONFIRM_REQUIRED,
+                        "该能力声明了 mcp.console_confirm: true，禁止由 AI 通过试跑直接执行；请到 Crab 控制台页面手动试跑。",
+                        true);
             }
         }
         if (conchSwitchedOff(conch)) {
@@ -2435,6 +2457,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
             conchSwitches.setDisabled(source, conch, disabled, actor);
             if (disabled) {
                 conchSwitchedOff.add(conch);
+                consoleApprovals.invalidateConch(conch);
             } else {
                 conchSwitchedOff.remove(conch);
             }
@@ -2977,6 +3000,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
             String key = conch + "." + action;
             if (disabled) {
                 switchDisabled.add(key);
+                consoleApprovals.invalidateCapability(source, conch, action);
             } else {
                 switchDisabled.remove(key);
             }
@@ -3026,6 +3050,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
                 String key = conch + "." + action;
                 if (disabled) {
                     switchDisabled.add(key);
+                    consoleApprovals.invalidateCapability(source, conch, action);
                 } else {
                     switchDisabled.remove(key);
                 }
@@ -3034,6 +3059,60 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         }
         notifyCatalogListeners();
         return affected;
+    }
+
+    /** 高风险能力控制台强确认内存队列。 */
+    public ConsoleApprovals consoleApprovals() {
+        return consoleApprovals;
+    }
+
+    /** 控制台人工批准一次高风险能力调用并写配置审计（不含入参明文）。 */
+    public Optional<ConsoleApprovals.ApprovedDecision> approveConsoleCall(String id) {
+        Optional<ConsoleApprovals.ApprovedDecision> decision = consoleApprovals.approve(id);
+        decision.ifPresent(d -> {
+            ConsoleApprovals.PendingApproval entry = d.approval();
+            ConsoleApprovals.Key key = entry.key();
+            LinkedHashMap<String, Object> detail = new LinkedHashMap<>();
+            detail.put("approvalId", entry.id());
+            detail.put("account", key.account());
+            detail.put("key", entry.apiKeyName());
+            detail.put("channel", entry.channel().name());
+            detail.put("version", key.version());
+            AuditLog.record(
+                    database.dataSource(),
+                    clock.instant(),
+                    Actors.CONSOLE,
+                    AuditKind.CONSOLE_CONFIRM_APPROVED,
+                    key.origin().name() + "/" + key.conch() + "/" + key.action(),
+                    ApiJson.write(detail));
+        });
+        return decision;
+    }
+
+    /** 控制台人工拒绝一次高风险能力调用并写配置审计。 */
+    public Optional<ConsoleApprovals.PendingApproval> rejectConsoleCall(String id, String reason) {
+        Optional<ConsoleApprovals.PendingApproval> rejected = consoleApprovals.reject(id);
+        rejected.ifPresent(entry -> {
+            ConsoleApprovals.Key key = entry.key();
+            LinkedHashMap<String, Object> detail = new LinkedHashMap<>();
+            detail.put("approvalId", entry.id());
+            detail.put("account", key.account());
+            detail.put("key", entry.apiKeyName());
+            detail.put("channel", entry.channel().name());
+            detail.put("version", key.version());
+            if (reason != null && !reason.isBlank()) {
+                String trimmed = reason.trim();
+                detail.put("reason", trimmed.length() > 200 ? trimmed.substring(0, 200) : trimmed);
+            }
+            AuditLog.record(
+                    database.dataSource(),
+                    clock.instant(),
+                    Actors.CONSOLE,
+                    AuditKind.CONSOLE_CONFIRM_REJECTED,
+                    key.origin().name() + "/" + key.conch() + "/" + key.action(),
+                    ApiJson.write(detail));
+        });
+        return rejected;
     }
 
     /** MCP tool-list notifications when a capability switch changes. */
@@ -3060,6 +3139,9 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
             }
             if (loginInputTickets != null) {
                 loginInputTickets.invalidateOwner(change.apiKeyId());
+            }
+            if (consoleApprovals != null) {
+                consoleApprovals.invalidateApiKey(change.apiKeyId());
             }
         }
         for (java.util.function.Consumer<ConchAdmin.ApiKeyChange> listener : apiKeyListeners) {

@@ -31,8 +31,11 @@ public final class CrabVersion {
      * {@code driver: http} 与 {@code driver: mcp} 均支持，{@code min_crab_version >= 1.19.0} 缺失时给出不阻断警告）。
      * 1.20.0 起正式接入 {@code health_check} 端到端健康检查执行与可选静态 {@code input} 参数（限定 {@code driver: http}
      * 同包只读能力且不含 {@code type: file} 入参，{@code min_crab_version >= 1.20.0} 严格校验 {@code health_check}）。
+     * 1.21.0 起可载入高风险能力控制台带外强确认 {@code actions.<name>.mcp.console_confirm}（{@code driver: http} 与
+     * {@code driver: mcp} 均支持，仅用于敏感能力；调用前须由真人在 Crab 控制台「待办事项」核对入参并手动批准后，
+     * 再以完全相同的参数重试放行执行）。
      */
-    public static final SemVer CURRENT = SemVer.parse("1.20.0");
+    public static final SemVer CURRENT = SemVer.parse("1.21.0");
 
     private CrabVersion() {
     }

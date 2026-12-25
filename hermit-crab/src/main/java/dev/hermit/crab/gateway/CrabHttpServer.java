@@ -1036,7 +1036,9 @@ public final class CrabHttpServer implements AutoCloseable {
     private static boolean grantConsoleRoute(String path) {
         return (path.startsWith("/console/api/local-conches/") && path.endsWith("/pending/confirm"))
                 || "/console/api/local-conches/grants".equals(path)
-                || path.startsWith("/console/api/local-conches/grants/");
+                || path.startsWith("/console/api/local-conches/grants/")
+                || "/console/api/approvals".equals(path)
+                || path.startsWith("/console/api/approvals/");
     }
 
     private static boolean consolePage(String path) {

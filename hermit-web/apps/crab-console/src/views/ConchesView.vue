@@ -19,9 +19,9 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import PageHeader from '@shared/components/PageHeader.vue'
 import ConchAvatar from '@shared/components/ConchAvatar.vue'
+import HmEmptyState from '@shared/components/HmEmptyState.vue'
 import KindBadge from '@shared/components/KindBadge.vue'
 import KindShell from '@shared/components/KindShell.vue'
-import HermitMark from '@shared/components/HermitMark.vue'
 import TimeText from '@shared/components/TimeText.vue'
 import { crabConchIconPath as conchIconPath } from '@shared/conch-icon'
 import { ApiError } from '@shared/http'
@@ -1200,22 +1200,40 @@ watch(reefConnectedSeq, () => {
         </div>
       </div>
     </div>
-    <div v-else-if="!loading && !loadFailed && normalizedKeyword" class="hm-card empty" data-test="conches-search-empty">
-      <HermitMark variant="crab" :size="52" :tile="false" class="empty-mark" />
-      <span>没有匹配「{{ keyword.trim() }}」的规则包</span>
-    </div>
-    <div v-else-if="!loading && kind === 'auth'" class="hm-card empty" data-test="authenticators-empty">
-      <KindShell kind="auth" :size="56" class="empty-mark" />
-      <span v-if="tab === 'reef'">还没有订阅授权器。到<router-link to="/catalog">可订阅规则包</router-link>的「授权器」页签订阅</span>
-      <span v-else>本机还没有本地授权器。可以导入本地授权器</span>
-    </div>
-    <div v-else-if="!loading && !loadFailed && (kind !== 'all' || !pendingOverwrites.length)" class="hm-card empty" data-test="conches-empty">
-      <KindShell v-if="kind !== 'all'" :kind="kind" :size="56" class="empty-mark" />
-      <HermitMark v-else variant="crab" :size="56" :tile="false" class="empty-mark" />
-      <span v-if="kind !== 'all'">这里没有{{ kind === 'mcp' ? '原生 MCP' : 'HTTP 规则' }}包</span>
-      <span v-else-if="tab === 'reef'">还没有订阅规则包。到<router-link to="/catalog">可订阅规则包</router-link>订阅 Reef 上的规则包</span>
-      <span v-else>还没有本地规则包。可以导入本地规则包</span>
-    </div>
+    <HmEmptyState
+      v-else-if="!loading && !loadFailed && normalizedKeyword"
+      scene="search"
+      :title="`没有匹配「${keyword.trim()}」的规则包`"
+      data-test="conches-search-empty"
+    />
+    <HmEmptyState
+      v-else-if="!loading && kind === 'auth'"
+      scene="shell"
+      :title="tab === 'reef' ? '还没有订阅授权器。' : '本机还没有本地授权器。'"
+      data-test="authenticators-empty"
+    >
+      <span v-if="tab === 'reef'" class="hm-muted">
+        到<router-link to="/catalog">可订阅规则包</router-link>的「授权器」页签订阅
+      </span>
+      <span v-else class="hm-muted">可以导入本地授权器</span>
+    </HmEmptyState>
+    <HmEmptyState
+      v-else-if="!loading && !loadFailed && (kind !== 'all' || !pendingOverwrites.length)"
+      scene="shell"
+      :title="
+        kind !== 'all'
+          ? `这里没有${kind === 'mcp' ? '原生 MCP' : 'HTTP 规则'}包`
+          : tab === 'reef'
+            ? '还没有订阅规则包。'
+            : '还没有本地规则包。'
+      "
+      data-test="conches-empty"
+    >
+      <span v-if="kind === 'all' && tab === 'reef'" class="hm-muted">
+        到<router-link to="/catalog">可订阅规则包</router-link>订阅 Reef 上的规则包
+      </span>
+      <span v-else-if="kind === 'all'" class="hm-muted">可以导入本地规则包</span>
+    </HmEmptyState>
 
     <el-dialog v-model="historyDialog.open" :title="`历史版本 · ${historyDialog.conch}`" width="min(520px, 94vw)" destroy-on-close data-test="broken-history-dialog">
       <LocalHistoryList

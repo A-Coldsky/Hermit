@@ -5,8 +5,8 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '@shared/components/PageHeader.vue'
 import ConchAvatar from '@shared/components/ConchAvatar.vue'
+import HmEmptyState from '@shared/components/HmEmptyState.vue'
 import KindShell from '@shared/components/KindShell.vue'
-import HermitMark from '@shared/components/HermitMark.vue'
 import { reefConchIconPath as conchIconPath } from '@shared/conch-icon'
 import { formatTime, notifyError, relativeTime } from '@shared/format'
 import { api, type ConchSummary } from '../api'
@@ -288,11 +288,13 @@ onMounted(load)
           </div>
         </RouterLink>
       </div>
-      <div v-else-if="!loading" class="hm-card empty">
-        <HermitMark variant="reef" :size="56" :tile="false" />
-        <span>{{ emptyText }}</span>
+      <HmEmptyState
+        v-else-if="!loading"
+        :scene="keyword.trim() ? 'search' : 'shell'"
+        :title="emptyText"
+      >
         <el-button v-if="isAdmin && !conches.length && !loadFailed" type="primary" :icon="Upload" @click="router.push('/conches/upload')">上传规则包</el-button>
-      </div>
+      </HmEmptyState>
     </template>
 
     <div v-else class="hm-card">

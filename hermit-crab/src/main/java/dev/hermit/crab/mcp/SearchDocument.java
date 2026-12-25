@@ -63,6 +63,7 @@ final class SearchDocument {
     private final String summary;
     private final boolean readOnly;
     private final CapabilityKind kind;
+    private final boolean consoleConfirm;
     private final String group;
     private final String groupTitle;
     private final String parentGroup;
@@ -87,6 +88,7 @@ final class SearchDocument {
             String summary,
             boolean readOnly,
             CapabilityKind kind,
+            boolean consoleConfirm,
             String group,
             String groupTitle,
             String parentGroup,
@@ -104,6 +106,7 @@ final class SearchDocument {
         this.summary = summary;
         this.readOnly = readOnly;
         this.kind = kind;
+        this.consoleConfirm = consoleConfirm;
         this.group = group;
         this.groupTitle = groupTitle;
         this.parentGroup = parentGroup;
@@ -228,6 +231,7 @@ final class SearchDocument {
                 summarize(action.title(), action.description()),
                 CapabilityHttp.readOnly(action),
                 action.kind(),
+                action.mcp().consoleConfirm(),
                 group,
                 groupTitle,
                 parentGroup,
@@ -266,6 +270,7 @@ final class SearchDocument {
                 summarize(shortTitle, tool.description()),
                 readOnly,
                 kind,
+                false,
                 null,
                 null,
                 null,
@@ -382,6 +387,9 @@ final class SearchDocument {
         row.put("readOnly", readOnly);
         row.put("kind", kind.wire());
         row.put("callWith", McpCatalog.callWith(kind));
+        if (consoleConfirm) {
+            row.put("consoleConfirm", true);
+        }
         row.put("params", params);
         if (!requiredParams.isEmpty()) {
             row.put("required", requiredParams);

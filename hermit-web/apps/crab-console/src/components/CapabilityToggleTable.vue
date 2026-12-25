@@ -79,12 +79,23 @@ function onRowClick(row: CapabilityState) {
         <el-tag :type="row.method === 'GET' ? 'success' : 'warning'" size="small" class="mono">{{ row.method }}</el-tag>
       </template>
     </el-table-column>
-    <el-table-column label="类型" width="88">
+    <el-table-column label="类型" width="148">
       <template #default="{ row }">
-        <el-tag v-if="isSensitive(row)" type="danger" size="small" effect="plain">敏感</el-tag>
-        <el-tag v-else :type="row.readOnly ? 'info' : 'warning'" size="small" effect="plain">
-          {{ row.readOnly ? '只读' : '会修改' }}
-        </el-tag>
+        <div class="kind-tags">
+          <el-tag v-if="isSensitive(row)" type="danger" size="small" effect="plain">敏感</el-tag>
+          <el-tag v-else :type="row.readOnly ? 'info' : 'warning'" size="small" effect="plain">
+            {{ row.readOnly ? '只读' : '会修改' }}
+          </el-tag>
+          <el-tag
+            v-if="row.consoleConfirm"
+            type="danger"
+            size="small"
+            effect="dark"
+            data-test="cap-console-confirm"
+          >
+            控制台确认
+          </el-tag>
+        </div>
       </template>
     </el-table-column>
     <el-table-column label="调用路径" min-width="220">
@@ -143,6 +154,13 @@ function onRowClick(row: CapabilityState) {
 
 .path-code {
   font-size: 12px;
+}
+
+.kind-tags {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .switch-wrap {

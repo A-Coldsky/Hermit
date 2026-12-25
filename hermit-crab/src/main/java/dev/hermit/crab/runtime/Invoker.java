@@ -114,6 +114,7 @@ public final class Invoker {
     private volatile java.util.function.Function<String, java.util.List<String>> rivals = name -> java.util.List.of();
     private volatile LoginInputLinkIssuer loginInputLinkIssuer = (o, d, a, k, b) -> Optional.empty();
     private volatile Runnable clientLeaseCheck = () -> {};
+    private volatile ConsoleApprovals consoleApprovals;
     public static final String RIVAL_HINT = "本机另有规则包访问同一网站或同一个认证中心，可能互相顶掉登录，请到控制台查看。";
 
     @FunctionalInterface
@@ -181,6 +182,11 @@ public final class Invoker {
     /** 为待输入验证码签发一次性直达验证链接（仅附加到本次响应体，不落库也不记入调用日志）。 */
     public void bindLoginInputLinks(LoginInputLinkIssuer issuer) {
         this.loginInputLinkIssuer = issuer == null ? (o, d, a, k, b) -> Optional.empty() : issuer;
+    }
+
+    /** 绑定高风险能力（{@code mcp.console_confirm: true}）的控制台带外强确认队列。 */
+    public void bindConsoleApprovals(ConsoleApprovals approvals) {
+        this.consoleApprovals = approvals;
     }
 
     /**
@@ -454,7 +460,19 @@ public final class Invoker {
         } catch (InvalidInput ex) {
             return requestOnly(traceId, ErrorCode.INVALID_INPUT, ex.getMessage());
         }
-        if (recorded == CallChannel.HTTP) {
+        if (capability.mcp().consoleConfirm()) {
+            if (recorded == CallChannel.HTTP) {
+                String presented = presentedConfirmToken(confirmToken);
+                if (presented != null && !presented.equals(snapshotToken(doc))) {
+                    return requestOnly(traceId, ErrorCode.CONFLICT, CHANGED_AFTER_CONFIRM);
+                }
+            }
+            InvokeOutcome pending = consoleConfirm(
+                    principal, doc, origin, capability, resolved, rawInput, secrets, recorded, traceId);
+            if (pending != null) {
+                return pending;
+            }
+        } else if (recorded == CallChannel.HTTP) {
             InvokeOutcome confirm = httpConfirm(doc, capability, httpConfirmed, confirmToken, traceId);
             if (confirm != null) {
                 return confirm;
@@ -700,6 +718,7 @@ public final class Invoker {
             return false;
         }
         return ErrorCode.LOGIN_INPUT_REQUIRED.name().equals(code.asText())
+                || ErrorCode.CONSOLE_CONFIRM_REQUIRED.name().equals(code.asText())
                 || usesAuthenticator && ErrorCode.NOT_CONFIGURED.name().equals(code.asText());
     }
 
@@ -755,6 +774,81 @@ public final class Invoker {
             return requestOnly(traceId, ErrorCode.CONFLICT, confirmRequired(snapshot));
         }
         return null;
+    }
+
+    /**
+     * 高风险能力带外控制台强确认（{@code mcp.console_confirm: true}）。
+     * 已存在匹配的一次性批准票据时原子消费并返回 null 放行；否则创建/复用待审批单并返回 409
+     * {@link ErrorCode#CONSOLE_CONFIRM_REQUIRED}（不进入幂等缓存，也不计入失败率）。
+     */
+    private InvokeOutcome consoleConfirm(
+            ApiKeyPrincipal principal,
+            ConchDoc doc,
+            Origin origin,
+            Action capability,
+            Account resolved,
+            Map<String, Object> rawInput,
+            Map<String, String> secrets,
+            CallChannel channel,
+            String traceId
+    ) {
+        ConsoleApprovals approvals = this.consoleApprovals;
+        if (approvals == null) {
+            return requestOnly(traceId, ErrorCode.CONSOLE_CONFIRM_REQUIRED,
+                    "该能力要求在 Crab 控制台页面手动批准后才能执行，当前实例未启用控制台审批服务，已拒绝执行。");
+        }
+        FileScope scope = FileScope.current();
+        String inputHash;
+        try {
+            inputHash = ConsoleApprovals.canonicalInputSha256(capability, rawInput, scope);
+        } catch (FileStageException ex) {
+            return requestOnly(traceId, ErrorCode.INVALID_INPUT, ex.getMessage());
+        }
+        ConsoleApprovals.Key key = new ConsoleApprovals.Key(
+                origin,
+                doc.conch(),
+                doc.version().toString(),
+                snapshotToken(doc),
+                capability.name(),
+                resolved.account(),
+                principal.id(),
+                inputHash);
+        if (approvals.consumeApproved(key).isPresent()) {
+            return null;
+        }
+        Map<String, Object> displayInput = ConsoleApprovals.displayInput(
+                capability, rawInput, scope, secretValues(secrets));
+        ConsoleApprovals.Metadata meta = new ConsoleApprovals.Metadata(
+                doc.title(),
+                doc.driver(),
+                capability.title(),
+                ConsoleApprovals.manualExcerpt(capability.manual()),
+                principal.name(),
+                channel,
+                displayInput);
+        ConsoleApprovals.PendingApproval pending;
+        try {
+            pending = approvals.requestOrReuse(key, meta);
+        } catch (ConsoleApprovals.LimitExceededException ex) {
+            return requestOnly(traceId, ErrorCode.CONSOLE_CONFIRM_REQUIRED, ex.getMessage());
+        }
+        String base = FileScope.currentPublicBase();
+        if (base == null || base.isBlank()) {
+            base = fileBase;
+        }
+        String tasksUrl = base == null || base.isBlank()
+                ? "/console/tasks"
+                : (base.endsWith("/") ? base + "console/tasks" : base + "/console/tasks");
+        java.util.LinkedHashMap<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("approvalId", pending.id());
+        data.put("conch", doc.conch());
+        data.put("action", capability.name());
+        data.put("account", resolved.account());
+        data.put("expiresAt", pending.expiresAt().toString());
+        data.put("tasksUrl", tasksUrl);
+        String message = "该能力属于高风险操作（console_confirm），必须在 Crab 控制台「待办事项」中由真人核对入参并手动批准后才能执行。"
+                + "请打开 " + tasksUrl + " 批准审批单 " + pending.id() + "，批准后再用完全相同的参数重新调用。";
+        return requestOnly(traceId, ErrorCode.CONSOLE_CONFIRM_REQUIRED, message, data);
     }
 
     private static String presentedConfirmToken(String header) {
@@ -1053,8 +1147,12 @@ public final class Invoker {
 
     /** Rejected before execution. The id is a request number, not a stored trace, and the header is omitted. */
     private static InvokeOutcome requestOnly(String requestId, ErrorCode code, String message) {
+        return requestOnly(requestId, code, message, null);
+    }
+
+    private static InvokeOutcome requestOnly(String requestId, ErrorCode code, String message, Object data) {
         int status = StatusCodes.of(code);
-        String json = ApiEnvelope.requestJson(null, code, message, requestId == null ? "" : requestId);
+        String json = ApiEnvelope.requestJson(data, code, message, requestId == null ? "" : requestId);
         return new InvokeOutcome(status, ApiJson.bytes(json), null, false, null, true);
     }
 

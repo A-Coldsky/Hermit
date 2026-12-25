@@ -95,6 +95,8 @@ export const configAuditLabels: Record<string, { text: string; tone: 'success' |
   CONSOLE_PASSWORD_SET: { text: '启用控制台口令', tone: 'success' },
   CONSOLE_PASSWORD_CHANGED: { text: '修改控制台口令', tone: 'warning' },
   CONSOLE_PASSWORD_CLEARED: { text: '关闭控制台口令', tone: 'danger' },
+  CONSOLE_CONFIRM_APPROVED: { text: '批准高风险调用', tone: 'warning' },
+  CONSOLE_CONFIRM_REJECTED: { text: '拒绝高风险调用', tone: 'danger' },
 }
 
 export const syncReasonLabels: Record<string, string> = {

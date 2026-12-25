@@ -180,6 +180,9 @@ public final class OpenApiDocument {
         if (action.tool() != null) {
             operation.put("x-hermit-driver", "mcp");
         }
+        if (action.mcp().consoleConfirm()) {
+            operation.put("x-hermit-console-confirm", true);
+        }
         if (alias) {
             operation.put("x-hermit-alias", true);
         }
@@ -190,6 +193,10 @@ public final class OpenApiDocument {
         String description = action.description() == null ? "" : action.description();
         if (action.notes() != null && !action.notes().isBlank()) {
             description = description + "\n\n" + action.notes();
+        }
+        if (action.mcp().consoleConfirm()) {
+            description = (description.isBlank() ? "" : description + "\n\n")
+                    + "高风险操作（console_confirm）：首次调用将返回 409 CONSOLE_CONFIRM_REQUIRED 并在 Crab 控制台「待办事项」生成审批单，须由真人在控制台核对入参并点击批准后，以完全相同的参数重新调用。";
         }
         return description;
     }
@@ -209,7 +216,7 @@ public final class OpenApiDocument {
         if (method == HttpMethod.POST) {
             parameters.add(parameter("Idempotency-Key", "header", false, Map.of("type", "string", "maxLength", 128)));
         }
-        if (action.effectiveDestructive()) {
+        if (action.effectiveDestructive() && !action.mcp().consoleConfirm()) {
             parameters.add(parameter("X-Hermit-Confirm", "header", true, Map.of(
                     "type", "string",
                     "enum", List.of("true"),

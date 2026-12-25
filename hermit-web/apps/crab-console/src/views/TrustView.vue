@@ -3,6 +3,7 @@ import { Refresh, RefreshRight, Upload } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import HmEmptyState from '@shared/components/HmEmptyState.vue'
 import PageHeader from '@shared/components/PageHeader.vue'
 import TimeText from '@shared/components/TimeText.vue'
 import { errorText, notifyError } from '@shared/format'
@@ -360,7 +361,7 @@ watch(
     <section class="hm-card">
       <div class="hm-card-title"><span>最近的连接问题</span></div>
       <p class="hm-muted intro">确认站点地址无误后再信任。</p>
-      <el-empty v-if="!failures.length" :image-size="48" description="最近没有连接失败" />
+      <HmEmptyState v-if="!failures.length" scene="calm" compact title="最近没有连接失败" />
       <article
         v-for="failure in failures"
         :key="`${failure.host}:${failure.port}:${failure.at}`"
@@ -408,7 +409,7 @@ watch(
 
     <section class="hm-card">
       <div class="hm-card-title"><span>已信任的站点</span></div>
-      <el-empty v-if="!(trust?.trustedHosts.length)" :image-size="48" description="还没有按站点信任的证书" />
+      <HmEmptyState v-if="!(trust?.trustedHosts.length)" scene="shell" compact title="还没有按站点信任的证书" />
       <el-table v-else :data="trust?.trustedHosts ?? []" data-test="trusted-hosts">
         <el-table-column label="地址" min-width="180">
           <template #default="{ row }"><span class="mono">{{ row.host }}:{{ row.port }}</span></template>
@@ -447,7 +448,7 @@ watch(
         class="load-error"
         data-test="load-error"
       />
-      <el-empty v-if="!(trust?.caFiles.length)" :image-size="48" description="还没有额外导入的证书" />
+      <HmEmptyState v-if="!(trust?.caFiles.length)" scene="shell" compact title="还没有额外导入的证书" />
       <article v-for="file in trust?.caFiles ?? []" :key="file.name" class="file" data-test="ca-file-row">
         <header>
           <strong class="mono">{{ file.name }}</strong>

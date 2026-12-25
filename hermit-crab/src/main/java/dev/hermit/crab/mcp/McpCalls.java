@@ -1242,7 +1242,11 @@ final class McpCalls {
             message = "同一个 idempotencyKey（直接模式同名冲突时为 _idempotency_key）已用于另一组参数，无法重复使用。";
         }
         if (outcome.requestOnly()) {
-            return failAsRequest(attempt, code, message);
+            McpSchema.CallToolResult result = failAsRequest(attempt, code, message);
+            if ("CONSOLE_CONFIRM_REQUIRED".equals(code)) {
+                result = withConsoleConfirmDetails(result, envelope.get("data"));
+            }
+            return result;
         }
         String logged = envelope.path("traceId").asText("");
         String traceId = logged.isBlank() ? attempt.traceId() : logged;
@@ -1255,6 +1259,46 @@ final class McpCalls {
             result = withLoginInputDetails(result, envelope.get("data"));
         }
         return outcome.isSavedUnderKey() && !outcome.replayed() ? withSavedUnderKeyHint(result) : result;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static McpSchema.CallToolResult withConsoleConfirmDetails(McpSchema.CallToolResult result, JsonNode data) {
+        if (data == null || !data.isObject()) {
+            return result;
+        }
+        if (!(result.structuredContent() instanceof Map<?, ?> structured)
+                || !(structured.get("error") instanceof Map<?, ?> error)) {
+            return result;
+        }
+        LinkedHashMap<String, Object> patched = new LinkedHashMap<>((Map<String, Object>) error);
+        String tasksUrl = data.path("tasksUrl").asText("");
+        String approvalId = data.path("approvalId").asText("");
+        patched.put("hint", McpErrors.consoleConfirmHint(tasksUrl, approvalId));
+        if (!approvalId.isBlank()) {
+            patched.put("approvalId", approvalId);
+        }
+        if (!tasksUrl.isBlank()) {
+            patched.put("tasksUrl", tasksUrl);
+        }
+        if (data.path("conch").isTextual()) {
+            patched.put("conch", data.path("conch").asText());
+        }
+        if (data.path("action").isTextual()) {
+            patched.put("action", data.path("action").asText());
+        }
+        if (data.path("account").isTextual()) {
+            patched.put("account", data.path("account").asText());
+        }
+        if (data.path("expiresAt").isTextual()) {
+            patched.put("expiresAt", data.path("expiresAt").asText());
+        }
+        LinkedHashMap<String, Object> body = new LinkedHashMap<>((Map<String, Object>) structured);
+        body.put("error", patched);
+        return McpSchema.CallToolResult.builder()
+                .addTextContent(ApiJson.write(patched))
+                .structuredContent(body)
+                .isError(true)
+                .build();
     }
 
     @SuppressWarnings("unchecked")

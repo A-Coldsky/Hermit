@@ -174,4 +174,5 @@ export const errorCodeLabels: Record<string, string> = {
   CONFLICT: '状态冲突',
   IDEMPOTENCY_CONFLICT: '幂等键冲突',
   CLIENT_LOCKED: '客户端已锁定',
+  CONSOLE_CONFIRM_REQUIRED: '需控制台确认',
 }

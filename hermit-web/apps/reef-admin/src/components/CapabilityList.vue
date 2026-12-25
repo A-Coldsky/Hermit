@@ -3,6 +3,7 @@ import { Search } from '@element-plus/icons-vue'
 import { computed, ref } from 'vue'
 import { buildGroupTree, groupDisplayTitle, type GroupDef } from '@shared/groups'
 import CapabilityManualDrawer, { type CapabilityManualItem } from '@shared/components/CapabilityManualDrawer.vue'
+import HmEmptyState from '@shared/components/HmEmptyState.vue'
 import type { Capability } from '../api'
 import CapabilityItems from './CapabilityItems.vue'
 
@@ -54,6 +55,7 @@ function openManual(cap: Capability) {
     title: cap.title,
     groupTitle: cap.group ? groupDisplayTitle(props.groups, cap.group) : null,
     kind,
+    consoleConfirm: Boolean(cap.mcp.consoleConfirm),
     manual: cap.manual,
   }
 }
@@ -85,7 +87,7 @@ function openRelated(name: string) {
 </script>
 
 <template>
-  <el-empty v-if="!list.length" description="这个版本没有声明能力" />
+  <HmEmptyState v-if="!list.length" scene="shell" compact title="这个版本没有声明能力" />
   <div v-else class="cap-list-root">
     <div v-if="showSearch" class="cap-search-bar">
       <el-input
@@ -100,9 +102,12 @@ function openRelated(name: string) {
       <span v-if="keyword.trim()" class="hm-muted count">匹配 {{ filteredList.length }} / {{ list.length }}</span>
     </div>
 
-    <div v-if="keyword.trim() && !filteredList.length" class="hm-card filter-empty hm-muted">
-      没有匹配「{{ keyword.trim() }}」的能力
-    </div>
+    <HmEmptyState
+      v-if="keyword.trim() && !filteredList.length"
+      scene="search"
+      compact
+      :title="`没有匹配「${keyword.trim()}」的能力`"
+    />
 
     <CapabilityItems
       v-else-if="!grouped.hasGroups"

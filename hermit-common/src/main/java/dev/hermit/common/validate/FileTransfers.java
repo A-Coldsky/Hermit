@@ -23,11 +23,12 @@ public final class FileTransfers {
     public static final SemVer MIN_CRAB_VERSION = SemVer.parse("1.8.0");
     public static final SemVer V1_16 = SemVer.parse("1.16.0");
     public static final SemVer V1_17 = SemVer.parse("1.17.0");
+    public static final SemVer V1_20 = SemVer.parse("1.20.0");
     public static final String PARAM_TYPE = dev.hermit.common.model.ParamSpec.FILE_TYPE;
     public static final String INPUT_FILES_VAR = "input_files";
     public static final Set<String> INPUT_FILE_FIELDS = Set.of("id", "name", "size", "mime", "sha256");
-    public static final Set<String> PART_KEYS = Set.of("file", "filename", "content_type");
-    public static final Set<String> BODY_FILE_KEYS = Set.of("file", "content_type");
+    public static final Set<String> PART_KEYS = Set.of("file", "filename", "content_type", "offset", "length");
+    public static final Set<String> BODY_FILE_KEYS = Set.of("file", "content_type", "offset", "length");
     public static final Set<String> DOWNLOAD_KEYS = Set.of(
             "filename", "fallback_text_types", "from_json", "filename_json", "content_type_json");
     private static final Pattern MIME_PATTERN = Pattern.compile(
@@ -42,13 +43,17 @@ public final class FileTransfers {
             "使用 download.fallback_text_types 时 min_crab_version 必须不低于 1.16.0";
     public static final String FROM_JSON_VERSION =
             "使用 download.from_json 时 min_crab_version 必须不低于 1.17.0";
+    public static final String FILE_SLICE_VERSION =
+            "使用 body_file/multipart 分片（offset/length）或 hermit.fileSliceHash 时 min_crab_version 必须不低于 1.20.0";
+    public static final String FILE_SLICE_AUTH =
+            "登录步骤和 auth.exchange 不支持 hermit.fileSliceHash，只能写在能力的步骤里";
     public static final String EXCLUSIVE = "multipart 与 body、form、json 互斥";
     public static final String BODY_FILE_EXCLUSIVE = "body_file 与 body、form、json、multipart 互斥";
     public static final String MULTIPART_TYPE = "multipart 必须是「字段名: 值」的映射";
     public static final String BODY_FILE_TYPE =
-            "body_file 必须是字符串（渲染出 fileId），或带 file 的映射（可选 content_type）";
+            "body_file 必须是字符串（渲染出 fileId），或带 file 的映射（可选 content_type、offset、length；offset 须为非负整数或模板，length 须为正整数或模板）";
     public static final String PART_TYPE =
-            "multipart 的字段要么是文本，要么是带 file 的映射（可选 filename、content_type）";
+            "multipart 的字段要么是文本，要么是带 file 的映射（可选 filename、content_type、offset、length；offset 须为非负整数或模板，length 须为正整数或模板）";
     public static final String DOWNLOAD_TYPE =
             "download 只能是 true、false，或只带 filename、fallback_text_types、from_json、filename_json、content_type_json 的映射";
     public static final String FALLBACK_TEXT_TYPES_TYPE =
@@ -78,7 +83,54 @@ public final class FileTransfers {
         if (value instanceof Map<?, ?> map) {
             return map.get("file") instanceof String text && !text.isBlank()
                     && BODY_FILE_KEYS.containsAll(map.keySet())
-                    && (map.get("content_type") == null || map.get("content_type") instanceof String);
+                    && (map.get("content_type") == null || map.get("content_type") instanceof String)
+                    && validSliceBound(map.get("offset"), true)
+                    && validSliceBound(map.get("length"), false);
+        }
+        return false;
+    }
+
+    public static boolean validSliceBound(Object value, boolean allowZero) {
+        if (value == null) {
+            return true;
+        }
+        if (value instanceof Integer || value instanceof Long) {
+            long n = ((Number) value).longValue();
+            return allowZero ? n >= 0L : n >= 1L;
+        }
+        if (value instanceof String text) {
+            String trimmed = text.trim();
+            if (trimmed.isEmpty()) {
+                return false;
+            }
+            if (trimmed.contains("{{")) {
+                return true;
+            }
+            try {
+                long n = Long.parseLong(trimmed);
+                return allowZero ? n >= 0L : n >= 1L;
+            } catch (NumberFormatException ex) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    public static boolean usesFileSlice(Map<?, ?> request) {
+        if (request == null) {
+            return false;
+        }
+        if (request.get("body_file") instanceof Map<?, ?> bodyFile
+                && (bodyFile.get("offset") != null || bodyFile.get("length") != null)) {
+            return true;
+        }
+        if (request.get("multipart") instanceof Map<?, ?> parts) {
+            for (Object value : parts.values()) {
+                if (value instanceof Map<?, ?> part
+                        && (part.get("offset") != null || part.get("length") != null)) {
+                    return true;
+                }
+            }
         }
         return false;
     }

@@ -21,6 +21,7 @@
 | `aliases` | `{}` | URL 路径 → `conch.action`；不可占用 api/console/mcp/openapi 路径 |
 | `mcp.allowed_origins` | `[]` | 额外允许访问 `/mcp` 的浏览器 Origin。没有 `Origin` 的客户端仍允许。本机源站见下方 |
 | `mcp.direct_limit` | `0` | 整数 0–500。默认 `0`：`/mcp` 只给六个目录工具（`list_systems`、`search_capabilities`、`describe_capability` 和三个调用工具 `call_capability`、`call_write_capability`、`call_sensitive_capability`），能力按需查询，不占 AI 的上下文。设成 `1–500` 时，可见能力不超过此值就把每个能力直接作为一个工具，超过仍是目录模式；直接模式少 2–3 步调用，并且可以在 AI 客户端里对单个能力授权，但每个能力的完整定义都会进 AI 的上下文 |
+| `mcp.max_output_bytes` | `131072`（128 KiB） | 整数 `4096–10485760`（4 KiB–10 MiB）。`/mcp` 单次业务能力输出（`driver: http` 与 `driver: mcp` 均适用）的 UTF-8 字节上限；超出时自动把完整 JSON 溢写进当前调用 API Key 的文件暂存区，仅向模型返回包含 `fileId`、`downloadUrl`、摘要与 UTF-8 安全前缀预览的紧凑 JSON，防止单次大查询撑爆大模型上下文 |
 | `engine.capability_timeout_seconds` | `60` | 正整数。能力执行的总 deadline，到点返回 `TIMEOUT`。控制台「系统设置 → 运行与安全」（`PUT /console/api/engine/settings`）可在 1–3600 秒内在线覆盖并落库（schema 25 `engine_settings`），新发起的 HTTP 与 MCP 调用立即生效、无需重启，也可一键恢复 `config.yml` 默认值；调高超过 60 秒时请同时确认 MCP 客户端自身超时上限。未写步骤 `timeout_ms` 时，有长度或分块的上游空闲读也停在这个 deadline，不再先用 15 秒。规则写了更短的 `timeout_ms` 时，空闲读到点是 `UPSTREAM_ERROR`，message 为「步骤超时」。持续慢速输出会在 deadline 被取消。TCP 连接超时见 `engine.connect_timeout_ms` |
 | `engine.session_idle_minutes` | `10` | 空闲超过此阈值且配置 alive_check 时检测会话。最小 1，对本机所有规则包生效，规则包里不能改；站点会话更短时的行为见 [规则包参考](conch-reference.md) 的「探活的时机」 |
 | `engine.max_login_failures` | `3` | 正整数（`>= 1`）。连续登录失败后暂停该账号自动登录；只有测试登录成功才解除，失败不会清掉暂停 |
@@ -67,6 +68,7 @@ engine:
 mcp:
   allowed_origins: []
   direct_limit: 0
+  max_output_bytes: 131072
 files:
   ttl_seconds: 3600
   max_file_bytes: 52428800
@@ -83,7 +85,7 @@ Crab 位于容器或反向代理后面、调用方看到的地址与监听地址
 
 规则 HTTP、MCP 转发和 MCP OAuth 的连接池在借出闲置超过 2 秒的连接前，会先确认它还活着。这个间隔是固定的，不写在 `config.yml` 里。规则 HTTP 每个账号的连接池每分钟检查一次，关掉闲置超过 1 分钟的连接和已过期的连接；Cookie、登录状态不受影响，下一次调用重新建连，这个时长同样是固定的。GET、HEAD、OPTIONS 只有在这条连接已经完成过请求、又遇到对端没有响应或连接重置时，才换一条连接再试一次。新建立的连接上的重置不重试。POST 和其他方法、503 和超时都不重试。OAuth 仍关闭自动重试。
 
-`mcp.allowed_origins` 是 `/mcp` 的额外 Origin 允许列表，默认空。每一项必须是绝对的 `http` 或 `https` 源站，不能带路径、查询、用户信息或片段；写错会拒绝启动。没有 `Origin` 头的客户端仍然允许。本机始终允许 `http://127.0.0.1:<实际监听端口>`、`http://localhost:<实际监听端口>` 和 `http://[::1]:<实际监听端口>`，以及 `http://<server.host>:<实际监听端口>`。`server.host` 为 `0.0.0.0` 或 `::` 时不把通配地址当成源站；从局域网浏览器打开时，把浏览器地址栏对应的源站写进这个列表。反向代理的 `https://` 源站同样写在这里。比较时忽略 scheme 和主机的大小写，80 和 443 可以省略。请求如何被拒绝见[接口参考](api.md)的 MCP 一节。缺 `Origin` 是否拒绝、以及 `initialize` 遇到不认识的 `protocolVersion` 是协商还是拒绝，由 `McpTransportPolicy` 里的两个常量决定，当前分别是允许和协商。`mcp.direct_limit` 默认 `0`（**强烈推荐保持默认 `0`**），合法范围 `0` 到 `500`；超出范围或非整数拒绝启动。保持默认 `0` 时 `/mcp` 始终使用恒定目录模式（`list_systems` / `search_capabilities` / `describe_capability` / `call_capability` / `call_write_capability` / `call_sensitive_capability`），`tools/list` 永不变动且声明 `capabilities.tools.listChanged: false`——不仅避免注入过多工具 schema，还能在实时订阅、更新、停用规则包或开关开发者模式时**保持大模型 Prompt Cache 前缀稳定不失效**；设为 `1` 到 `500` 时，可见能力数不超过该上限走直接工具模式，超过则切回目录模式，但每次规则包增减或更新都会改动 `tools/list` 并推送 `notifications/tools/list_changed`，会导致客户端 Prompt Cache 失效，仅建议在极少数不支持目录探索的定制客户端下启用。
+`mcp.allowed_origins` 是 `/mcp` 的额外 Origin 允许列表，默认空。每一项必须是绝对的 `http` 或 `https` 源站，不能带路径、查询、用户信息或片段；写错会拒绝启动。没有 `Origin` 头的客户端仍然允许。本机始终允许 `http://127.0.0.1:<实际监听端口>`、`http://localhost:<实际监听端口>` 和 `http://[::1]:<实际监听端口>`，以及 `http://<server.host>:<实际监听端口>`。`server.host` 为 `0.0.0.0` 或 `::` 时不把通配地址当成源站；从局域网浏览器打开时，把浏览器地址栏对应的源站写进这个列表。反向代理的 `https://` 源站同样写在这里。比较时忽略 scheme 和主机的大小写，80 和 443 可以省略。请求如何被拒绝见[接口参考](api.md)的 MCP 一节。缺 `Origin` 是否拒绝、以及 `initialize` 遇到不认识的 `protocolVersion` 是协商还是拒绝，由 `McpTransportPolicy` 里的两个常量决定，当前分别是允许和协商。`mcp.direct_limit` 默认 `0`（**强烈推荐保持默认 `0`**），合法范围 `0` 到 `500`；超出范围或非整数拒绝启动。保持默认 `0` 时 `/mcp` 始终使用恒定目录模式（`list_systems` / `search_capabilities` / `describe_capability` / `call_capability` / `call_write_capability` / `call_sensitive_capability`），`tools/list` 永不变动且声明 `capabilities.tools.listChanged: false`——不仅避免注入过多工具 schema，还能在实时订阅、更新、停用规则包或开关开发者模式时**保持大模型 Prompt Cache 前缀稳定不失效**；设为 `1` 到 `500` 时，可见能力数不超过该上限走直接工具模式，超过则切回目录模式，但每次规则包增减或更新都会改动 `tools/list` 并推送 `notifications/tools/list_changed`，会导致客户端 Prompt Cache 失效，仅建议在极少数不支持目录探索的定制客户端下启用。`mcp.max_output_bytes` 默认 `131072`（128 KiB），合法范围 `4096` 到 `10485760`（4 KiB–10 MiB），超出范围或非整数拒绝启动；用于控制单次 `/mcp` 业务能力调用（含 HTTP 能力与 MCP 转发能力）回传给大模型的文本字节上限，超限时自动把完整 JSON 存入当前调用 API Key 的文件暂存区并返回紧凑摘要、预览与下载链接（暂存失败时优雅降级为前缀预览，不把已成功的调用变成报错）。
 
 ## 内网 HTTPS
 

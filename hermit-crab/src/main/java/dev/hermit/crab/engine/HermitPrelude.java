@@ -222,7 +222,7 @@ final class HermitPrelude {
                 "base64url", "unbase64url", "randomBytes", "now", "gbk", "fromGbk",
                 "md5", "sha1", "sha256", "sha512", "hmacSha1", "hmacSha256",
                 "aesEncrypt", "aesDecrypt", "desEncrypt", "desDecrypt",
-                "des3Encrypt", "des3Decrypt", "rsaEncrypt"];
+                "des3Encrypt", "des3Decrypt", "rsaEncrypt", "fileSliceHash"];
               for (var i = 0; i < names.length; i++) {
                 Object.freeze(hermit[names[i]]);
               }
@@ -234,6 +234,10 @@ final class HermitPrelude {
     }
 
     static void install(Context cx, Scriptable scope, Clock clock) {
+        install(cx, scope, clock, null);
+    }
+
+    static void install(Context cx, Scriptable scope, Clock clock, Runnable deadlineCheck) {
         Object created = CompiledScripts.evaluate(cx, scope, PRELUDE, "hermit");
         if (!(created instanceof Scriptable hermit)) {
             throw ScriptRuntime.typeError("denied");
@@ -255,6 +259,7 @@ final class HermitPrelude {
         ScriptableObject.putProperty(hermit, "des3Encrypt", des(scope, "des3Encrypt", "DESede", 24, Cipher.ENCRYPT_MODE));
         ScriptableObject.putProperty(hermit, "des3Decrypt", des(scope, "des3Decrypt", "DESede", 24, Cipher.DECRYPT_MODE));
         ScriptableObject.putProperty(hermit, "rsaEncrypt", rsaEncrypt(scope));
+        ScriptableObject.putProperty(hermit, "fileSliceHash", fileSliceHash(scope, deadlineCheck));
         ScriptableObject.defineProperty(
                 scope,
                 "hermit",
@@ -709,6 +714,85 @@ final class HermitPrelude {
             throw ScriptRuntime.typeError("range");
         }
         return (int) raw;
+    }
+
+    private static Scriptable fileSliceHash(Scriptable scope, Runnable deadlineCheck) {
+        return new LambdaFunction(scope, "fileSliceHash", 4, (context, callScope, thisObj, args) -> {
+            dev.hermit.crab.files.FileScope current = dev.hermit.crab.files.FileScope.current();
+            if (current == null) {
+                throw ScriptRuntime.typeError("fileSliceHash: 仅支持在能力步骤中调用");
+            }
+            String fileId = requireText(args, 0, "fileSliceHash fileId").trim();
+            if (fileId.isEmpty()) {
+                throw ScriptRuntime.typeError("fileSliceHash fileId: non-empty string required");
+            }
+            long offset = requireNonNegativeLong(args, 1, "fileSliceHash offset");
+            Long requestedLength = optionalNonNegativeLong(args, 2, "fileSliceHash length");
+            String algoRaw = args != null && args.length > 3 && args[3] != null && !Undefined.isUndefined(args[3])
+                    ? requireText(args, 3, "fileSliceHash algorithm").trim().toLowerCase(Locale.ROOT)
+                    : "sha256";
+            String jceAlgo = switch (algoRaw) {
+                case "md5" -> "MD5";
+                case "sha1", "sha-1" -> "SHA-1";
+                case "sha256", "sha-256" -> "SHA-256";
+                case "sha512", "sha-512" -> "SHA-512";
+                default -> throw ScriptRuntime.typeError(
+                        "fileSliceHash: unsupported algorithm (supported: md5, sha1, sha256, sha512)");
+            };
+            dev.hermit.crab.files.StagedFile file;
+            try {
+                file = current.require(fileId);
+            } catch (dev.hermit.crab.files.FileStageException ex) {
+                throw ScriptRuntime.typeError("fileSliceHash: " + ex.getMessage());
+            }
+            long fileSize = file.size();
+            if (offset > fileSize || (requestedLength != null && requestedLength > 0L && offset >= fileSize)) {
+                throw ScriptRuntime.typeError("fileSliceHash: offset out of range");
+            }
+            long remaining = fileSize - offset;
+            long actualLength = requestedLength == null ? remaining : Math.min(requestedLength, remaining);
+            try {
+                byte[] digest = current.stage().hashSlice(file, offset, actualLength, jceAlgo, deadlineCheck);
+                return uint8(context, scope, digest);
+            } catch (dev.hermit.crab.files.FileStageException ex) {
+                throw ScriptRuntime.typeError("fileSliceHash: " + ex.getMessage());
+            }
+        });
+    }
+
+    private static long requireNonNegativeLong(Object[] args, int index, String label) {
+        if (args == null || args.length <= index || args[index] == null || Undefined.isUndefined(args[index])) {
+            throw ScriptRuntime.typeError(label + ": non-negative integer required");
+        }
+        return parseNonNegativeLong(args[index], label);
+    }
+
+    private static Long optionalNonNegativeLong(Object[] args, int index, String label) {
+        if (args == null || args.length <= index || args[index] == null || Undefined.isUndefined(args[index])) {
+            return null;
+        }
+        return parseNonNegativeLong(args[index], label);
+    }
+
+    private static long parseNonNegativeLong(Object raw, String label) {
+        if (raw instanceof Number number) {
+            double d = number.doubleValue();
+            if (!Double.isFinite(d) || d != Math.rint(d) || d < 0d || d > Long.MAX_VALUE) {
+                throw ScriptRuntime.typeError(label + ": non-negative integer required");
+            }
+            return (long) d;
+        }
+        if (isPlainText(raw)) {
+            try {
+                long v = Long.parseLong(raw.toString().trim());
+                if (v >= 0L) {
+                    return v;
+                }
+            } catch (NumberFormatException ignored) {
+                // fall through
+            }
+        }
+        throw ScriptRuntime.typeError(label + ": non-negative integer required");
     }
 
     private static Scriptable uint8(Context cx, Scriptable scope, byte[] data) {

@@ -1192,10 +1192,19 @@ final class McpCalls {
         } catch (RuntimeException ex) {
             return fail(attempt, "INTERNAL", "internal error");
         }
-        return fromOutcome(outcome, attempt);
+        return fromOutcome(outcome, attempt, principal, ref);
     }
 
-    private static McpSchema.CallToolResult fromOutcome(InvokeOutcome outcome, Attempt attempt) {
+    /** 目录模式调用工具无固定 outputSchema：超过此大小仅放 content 一份文本，避免 structuredContent 翻倍占上下文。 */
+    static final int DIRECTORY_STRUCTURED_LIMIT = 16 * 1024;
+    private static final int SPILL_PREVIEW_BYTES = 2048;
+
+    private McpSchema.CallToolResult fromOutcome(
+            InvokeOutcome outcome,
+            Attempt attempt,
+            ApiKeyPrincipal principal,
+            McpCatalog.CapabilityRef ref
+    ) {
         if (!outcome.requestOnly()) {
             attempt.stored().set(true);
         }
@@ -1212,10 +1221,19 @@ final class McpCalls {
             return toolError("INTERNAL", "internal error", null, attempt.directory(), attempt.traceId());
         }
         if (outcome.mcpCall() != null) {
-            return mcpPayload(outcome, envelope, attempt);
+            return mcpPayload(outcome, envelope, attempt, principal, ref);
         }
         if (envelope.path("success").asBoolean(false)) {
             Object data = structured(envelope.get("data"));
+            String json = ApiJson.write(data == null ? Map.of() : data);
+            byte[] utf8 = json.getBytes(StandardCharsets.UTF_8);
+            int maxOutputBytes = runtime.config().mcpMaxOutputBytes();
+            if (utf8.length > maxOutputBytes) {
+                return spillOutput(utf8, json, "application/json", ref, principal, attempt, outcome.replayed(), false);
+            }
+            if (attempt.directory() && utf8.length > DIRECTORY_STRUCTURED_LIMIT) {
+                return okTextOnlyJson(json, outcome.replayed());
+            }
             return outcome.replayed() ? okReplayed(data) : ok(data);
         }
         String code = envelope.path("error").path("code").asText("INTERNAL");
@@ -1295,17 +1313,54 @@ final class McpCalls {
                 .build();
     }
 
-    private static McpSchema.CallToolResult mcpPayload(InvokeOutcome outcome, JsonNode envelope, Attempt attempt) {
+    private McpSchema.CallToolResult mcpPayload(
+            InvokeOutcome outcome,
+            JsonNode envelope,
+            Attempt attempt,
+            ApiKeyPrincipal principal,
+            McpCatalog.CapabilityRef ref
+    ) {
         McpCallPayload payload = outcome.mcpCall();
         try {
             if (envelope.path("success").asBoolean(false) && !payload.upstreamToolError()) {
                 java.util.List<Object> content = payload.content();
+                Object effectiveStructured = payload.structuredContent();
+                String contentJson = ApiJson.write(content == null ? List.of() : content);
+                int contentBytes = contentJson.getBytes(StandardCharsets.UTF_8).length;
+                String structuredJson = effectiveStructured == null ? null : ApiJson.write(effectiveStructured);
+                int structuredBytes = structuredJson == null ? 0 : structuredJson.getBytes(StandardCharsets.UTF_8).length;
+                if (attempt.directory()
+                        && effectiveStructured != null
+                        && content != null
+                        && !content.isEmpty()
+                        && contentBytes + structuredBytes > DIRECTORY_STRUCTURED_LIMIT) {
+                    effectiveStructured = null;
+                    structuredBytes = 0;
+                }
+                int maxOutputBytes = runtime.config().mcpMaxOutputBytes();
+                if (contentBytes + structuredBytes > maxOutputBytes) {
+                    LinkedHashMap<String, Object> full = new LinkedHashMap<>();
+                    full.put("content", content == null ? List.of() : content);
+                    if (payload.structuredContent() != null) {
+                        full.put("structuredContent", payload.structuredContent());
+                    }
+                    String fullJson = ApiJson.write(full);
+                    byte[] utf8 = fullJson.getBytes(StandardCharsets.UTF_8);
+                    boolean strictUpstreamSchema = !attempt.directory()
+                            && ref != null
+                            && ref.action() != null
+                            && ref.action().tool() != null
+                            && ref.action().tool().outputSchema() != null;
+                    return spillOutput(
+                            utf8, fullJson, "application/json", ref, principal, attempt, outcome.replayed(),
+                            strictUpstreamSchema);
+                }
                 if (outcome.replayed()) {
                     java.util.ArrayList<Object> withNote = new java.util.ArrayList<>(content);
                     withNote.add(Map.of("type", "text", "text", REPLAYED_SUCCESS_NOTE));
                     content = withNote;
                 }
-                return mcpResult(content, payload.structuredContent(), false);
+                return mcpResult(content, effectiveStructured, false);
             }
             LinkedHashMap<String, Object> structured = new LinkedHashMap<>();
             if (payload.copyStructured() != null) {
@@ -1335,6 +1390,98 @@ final class McpCalls {
         } catch (RuntimeException ex) {
             return toolError("INTERNAL", "internal error", null, attempt.directory(), attempt.traceId());
         }
+    }
+
+    private McpSchema.CallToolResult spillOutput(
+            byte[] utf8,
+            String text,
+            String mime,
+            McpCatalog.CapabilityRef ref,
+            ApiKeyPrincipal principal,
+            Attempt attempt,
+            boolean replayed,
+            boolean omitStructured
+    ) {
+        int maxOutputBytes = runtime.config().mcpMaxOutputBytes();
+        String conchName = ref != null && ref.conch() != null ? ref.conch().conch() : "output";
+        String actionName = ref != null && ref.action() != null ? ref.action().name() : "result";
+        String trace = attempt.effectiveTraceId().get();
+        String shortTrace = trace != null && trace.length() > 8 ? trace.substring(0, 8) : (trace == null ? "0" : trace);
+        String filename = conchName + "-" + actionName + "-" + shortTrace + ".json";
+        int previewLimit = Math.min(SPILL_PREVIEW_BYTES, Math.max(512, maxOutputBytes / 4));
+        String preview = utf8Prefix(text, previewLimit);
+
+        LinkedHashMap<String, Object> summary = new LinkedHashMap<>();
+        summary.put("truncated", Boolean.TRUE);
+        summary.put("totalBytes", utf8.length);
+        summary.put("maxOutputBytes", maxOutputBytes);
+        String owner = principal == null ? null : principal.id();
+        FileStage stage = runtime.fileStage();
+        if (stage != null) {
+            try {
+                dev.hermit.crab.files.StagedFile saved = stage.store(utf8, filename, mime, owner);
+                String base = FileScope.currentPublicBase();
+                if (base == null || base.isBlank()) {
+                    base = runtime.fileBase();
+                }
+                summary.put("fileId", saved.fileId());
+                if (base != null && !base.isBlank()) {
+                    summary.put("downloadUrl", base + dev.hermit.crab.files.FileRoutes.DOWNLOAD_PREFIX + saved.token());
+                }
+                summary.put("filename", saved.name());
+                summary.put("mime", saved.mime());
+                summary.put("sha256", saved.sha256());
+                summary.put("expiresAt", saved.expiresAt().toString());
+                summary.put("preview", preview);
+                summary.put("hint", "结果过大（" + utf8.length + " 字节，超出 mcp.max_output_bytes=" + maxOutputBytes
+                        + " 字节），完整 JSON 已自动存入当前 API Key 的文件暂存区。你可以将 downloadUrl 发给用户下载，"
+                        + "或把 fileId 传给后续支持文件的能力，也可缩小筛选条件后重新查询。");
+            } catch (FileStageException ex) {
+                summary.put("spillError", ex.getMessage());
+                summary.put("preview", preview);
+                summary.put("hint", "结果过大（" + utf8.length + " 字节，超出 mcp.max_output_bytes=" + maxOutputBytes
+                        + " 字节），且写入文件暂存区失败（" + ex.getMessage() + "），当前仅返回前缀预览；请缩小筛选条件或清理暂存区后重试。");
+            }
+        } else {
+            summary.put("preview", preview);
+            summary.put("hint", "结果过大（" + utf8.length + " 字节，超出 mcp.max_output_bytes=" + maxOutputBytes
+                    + " 字节），当前仅返回前缀预览；请缩小筛选条件后重新查询。");
+        }
+        String summaryJson = ApiJson.write(summary);
+        if (attempt.directory() || omitStructured) {
+            return okTextOnlyJson(summaryJson, replayed);
+        }
+        return replayed ? okReplayed(summary) : ok(summary);
+    }
+
+    private static McpSchema.CallToolResult okTextOnlyJson(String json, boolean replayed) {
+        McpSchema.CallToolResult.Builder builder = McpSchema.CallToolResult.builder()
+                .addTextContent(json)
+                .isError(false);
+        if (replayed) {
+            builder.addTextContent(REPLAYED_SUCCESS_NOTE);
+        }
+        return builder.build();
+    }
+
+    /** 按 UTF-8 字节预算截取安全前缀，不拆断多字节字符或代理对。 */
+    private static String utf8Prefix(String text, int maxBytes) {
+        if (text == null || text.isEmpty() || maxBytes <= 0) {
+            return "";
+        }
+        int bytes = 0;
+        int i = 0;
+        int len = text.length();
+        while (i < len) {
+            int cp = text.codePointAt(i);
+            int cpBytes = cp <= 0x7F ? 1 : cp <= 0x7FF ? 2 : cp <= 0xFFFF ? 3 : 4;
+            if (bytes + cpBytes > maxBytes) {
+                break;
+            }
+            bytes += cpBytes;
+            i += Character.charCount(cp);
+        }
+        return i >= len ? text : text.substring(0, i) + "...";
     }
 
     private static McpSchema.CallToolResult mcpResult(java.util.List<Object> content, Object structured, boolean isError) {

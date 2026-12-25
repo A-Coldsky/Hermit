@@ -3083,7 +3083,9 @@ public final class ConchValidator {
             return part.get("file") instanceof String
                     && FileTransfers.PART_KEYS.containsAll(part.keySet())
                     && (part.get("filename") == null || part.get("filename") instanceof String)
-                    && (part.get("content_type") == null || part.get("content_type") instanceof String);
+                    && (part.get("content_type") == null || part.get("content_type") instanceof String)
+                    && FileTransfers.validSliceBound(part.get("offset"), true)
+                    && FileTransfers.validSliceBound(part.get("length"), false);
         }
         return value instanceof String || value instanceof Number || value instanceof Boolean;
     }
@@ -3100,6 +3102,8 @@ public final class ConchValidator {
         boolean download = usesRequestKey(doc, "download");
         boolean fallbackText = usesDownloadFallbackTextTypes(doc);
         boolean fromJson = usesDownloadFromJson(doc);
+        boolean fileSlice = usesFileSlice(doc);
+        boolean fileSliceHash = usesFileSliceHash(doc);
         if (doc.auth() != null) {
             AliveCheck alive = doc.auth().aliveCheck();
             boolean inAuth = stepsUseKey(doc.auth().steps(), "multipart")
@@ -3115,8 +3119,12 @@ public final class ConchValidator {
             if (inAuth) {
                 errors.add(issue(ValidationCodes.REQUEST_BODY, "auth", FileTransfers.AUTH_STEPS));
             }
+            if (stepsUseFileSliceHash(doc.auth().steps(), doc.scripts())
+                    || stepsUseFileSliceHash(doc.auth().exchange(), doc.scripts())) {
+                errors.add(issue(ValidationCodes.SCRIPT_STEP, "auth", FileTransfers.FILE_SLICE_AUTH));
+            }
         }
-        if (!param && !multipart && !bodyFile && !download) {
+        if (!param && !multipart && !bodyFile && !download && !fileSliceHash) {
             return;
         }
         if ("mcp".equals(doc.driver())) {
@@ -3145,6 +3153,9 @@ public final class ConchValidator {
         }
         if (fromJson && doc.minCrabVersion().compareTo(FileTransfers.V1_17) < 0) {
             errors.add(issue(ValidationCodes.MIN_CRAB_VERSION, "min_crab_version", FileTransfers.FROM_JSON_VERSION));
+        }
+        if ((fileSlice || fileSliceHash) && doc.minCrabVersion().compareTo(FileTransfers.V1_20) < 0) {
+            errors.add(issue(ValidationCodes.MIN_CRAB_VERSION, "min_crab_version", FileTransfers.FILE_SLICE_VERSION));
         }
     }
 
@@ -3240,6 +3251,78 @@ public final class ConchValidator {
         for (Step step : FlowSteps.flat(steps)) {
             if ("request".equals(step.type()) && FileTransfers.usesV17Download(step.def().get("download"))) {
                 return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean usesFileSlice(ConchDoc doc) {
+        if (doc.auth() != null) {
+            if (stepsUseFileSlice(doc.auth().steps()) || stepsUseFileSlice(doc.auth().exchange())) {
+                return true;
+            }
+            AliveCheck alive = doc.auth().aliveCheck();
+            if (alive != null && alive.request() != null && FileTransfers.usesFileSlice(alive.request())) {
+                return true;
+            }
+        }
+        for (Action action : doc.actions().values()) {
+            if (action != null && stepsUseFileSlice(action.steps())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean stepsUseFileSlice(List<Step> steps) {
+        if (steps == null) {
+            return false;
+        }
+        for (Step step : FlowSteps.flat(steps)) {
+            if ("request".equals(step.type()) && FileTransfers.usesFileSlice(step.def())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean usesFileSliceHash(ConchDoc doc) {
+        for (String lib : doc.scripts().values()) {
+            if (ScriptCryptoChecks.scanHermit120(lib)) {
+                return true;
+            }
+        }
+        if (doc.auth() != null) {
+            if (stepsUseFileSliceHash(doc.auth().steps(), doc.scripts())
+                    || stepsUseFileSliceHash(doc.auth().exchange(), doc.scripts())) {
+                return true;
+            }
+        }
+        for (Action action : doc.actions().values()) {
+            if (action != null && stepsUseFileSliceHash(action.steps(), doc.scripts())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean stepsUseFileSliceHash(List<Step> steps, Map<String, String> scripts) {
+        if (steps == null) {
+            return false;
+        }
+        for (Step step : FlowSteps.flat(steps)) {
+            if (!"script".equals(step.type()) || step.def() == null) {
+                continue;
+            }
+            if (step.def().get("code") instanceof String code && ScriptCryptoChecks.scanHermit120(code)) {
+                return true;
+            }
+            if (scripts != null && step.def().get("use") instanceof List<?> libs) {
+                for (Object item : libs) {
+                    if (item instanceof String name && ScriptCryptoChecks.scanHermit120(scripts.get(name))) {
+                        return true;
+                    }
+                }
             }
         }
         return false;

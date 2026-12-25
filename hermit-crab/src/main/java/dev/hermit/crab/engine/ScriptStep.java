@@ -165,7 +165,7 @@ final class ScriptStep {
             Set<String> hiddenVars
     ) {
         Scriptable scope = newScope(cx);
-        HermitPrelude.install(cx, scope, clock);
+        HermitPrelude.install(cx, scope, clock, this::checkCurrentWindow);
         Map<String, Object> exposed = withCredential
                 ? copyWithCredential(vars)
                 : copyWithoutCredential(vars, hiddenVars);
@@ -650,20 +650,24 @@ final class ScriptStep {
 
         @Override
         protected void observeInstructionCount(Context cx, int instructionCount) {
-            Window window = windows.get();
-            if (window == null) {
-                return;
-            }
-            long now = System.nanoTime();
-            if (now >= window.scriptDeadline && window.scriptDeadline <= window.capabilityDeadline) {
-                throw new ScriptTimeExceeded(false);
-            }
-            if (now >= window.capabilityDeadline) {
-                throw new ScriptTimeExceeded(true);
-            }
-            if (window.allocationStart >= 0 && allocated() - window.allocationStart > maxAllocatedBytes) {
-                throw new ScriptMemoryExceeded();
-            }
+            checkCurrentWindow();
+        }
+    }
+
+    private void checkCurrentWindow() {
+        Window window = windows.get();
+        if (window == null) {
+            return;
+        }
+        long now = System.nanoTime();
+        if (now >= window.scriptDeadline && window.scriptDeadline <= window.capabilityDeadline) {
+            throw new ScriptTimeExceeded(false);
+        }
+        if (now >= window.capabilityDeadline) {
+            throw new ScriptTimeExceeded(true);
+        }
+        if (window.allocationStart >= 0 && allocated() - window.allocationStart > maxAllocatedBytes) {
+            throw new ScriptMemoryExceeded();
         }
     }
 

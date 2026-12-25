@@ -3237,6 +3237,242 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         }
     }
 
+    /**
+     * 控制台按需执行 {@code driver: http} 规则包声明的 {@code health_check} 检查项。
+     * 仅允许执行同包已声明且未停用的只读（{@code mcp.read_only: true} 且非敏感）且不含 {@code type: file}
+     * 入参的能力；每次执行记入本地 {@code call_logs}（{@code channel = CONSOLE}），不上报 Tide。
+     */
+    public HealthCheckResult runHealthCheck(Origin source, ConchDoc doc, String account) {
+        requireUnlocked();
+        if (doc == null) {
+            throw new IllegalArgumentException("conch not found");
+        }
+        if ("mcp".equals(doc.driver()) || dev.hermit.common.validate.AuthenticatorChecks.isAuthenticator(doc)) {
+            throw new RequestOnlyException(400, ErrorCode.INVALID_INPUT, "仅 driver: http 业务规则包支持健康检查。");
+        }
+        if (doc.healthCheck().isEmpty()) {
+            throw new RequestOnlyException(400, ErrorCode.INVALID_INPUT, "该规则包未声明 health_check 检查项。");
+        }
+        if (conchSwitchedOff(doc.conch())) {
+            throw new RequestOnlyException(409, ErrorCode.CONCH_DISABLED, Invoker.CONCH_SWITCHED_OFF_CALL);
+        }
+        Account resolved = admin.requireAccount(source, doc.conch(), account);
+        Map<String, String> stored = conchConfig.all(source, doc.conch());
+        List<String> missingConfig = DeclaredSettings.missingConfig(doc, stored);
+        if (!missingConfig.isEmpty()) {
+            throw new RequestOnlyException(400, ErrorCode.NOT_CONFIGURED, Invoker.missingConfig(missingConfig));
+        }
+        SessionKey sessionKey = new SessionKey(source, doc.conch(), resolved.account());
+        if (dev.hermit.common.validate.AuthenticatorChecks.uses(doc)) {
+            String problem = identities.authenticatorBindingProblem(sessionKey, doc);
+            if (problem != null) {
+                throw new RequestOnlyException(400, ErrorCode.NOT_CONFIGURED, problem);
+            }
+        }
+        List<String> missingCredentials = admin.missingCredentials(source, doc, resolved.account());
+        if (!missingCredentials.isEmpty()) {
+            throw new RequestOnlyException(400, ErrorCode.NOT_CONFIGURED,
+                    CredentialMessages.missing(resolved.account(), missingCredentials, doc.credentials()));
+        }
+        Map<String, String> secrets;
+        try {
+            secrets = vault.decryptForExecution(source, doc.conch(), resolved.account());
+        } catch (CredentialDecryptException ex) {
+            throw new RequestOnlyException(400, ErrorCode.NOT_CONFIGURED, CredentialDecryptException.MESSAGE);
+        }
+        Map<String, String> mergedConfig = DeclaredSettings.mergedConfig(doc, stored);
+        MappedAccount mapped = new MappedAccount(secrets, mergedConfig);
+        InputPreparer preparer = new InputPreparer();
+        List<Map<String, Object>> declared = doc.healthCheck();
+        int limit = Math.min(declared.size(), dev.hermit.common.validate.HealthCheckChecks.MAX_ITEMS);
+        ArrayList<HealthCheckResult.Item> items = new ArrayList<>(limit);
+        int passedCount = 0;
+        int failedCount = 0;
+        int skippedCount = 0;
+        boolean loginInputRequired = false;
+        boolean blocked = false;
+        long totalStart = System.nanoTime();
+
+        for (int i = 0; i < limit; i++) {
+            Map<String, Object> raw = declared.get(i);
+            Object rawAction = raw == null ? null : raw.get("action");
+            String actionName = rawAction instanceof String s ? s.trim() : "";
+            Action capability = actionName.isEmpty() ? null : doc.actions().get(actionName);
+            String title = capability == null || capability.title() == null ? "" : capability.title();
+            Map<String, Object> displayInput = extractHealthCheckInput(raw);
+
+            if (blocked) {
+                skippedCount++;
+                items.add(new HealthCheckResult.Item(
+                        actionName, title, displayInput,
+                        HealthCheckResult.STATUS_SKIPPED, 0L, null, null, "前置检查因登录或认证受阻，已跳过"));
+                continue;
+            }
+            if (actionName.isEmpty()) {
+                failedCount++;
+                items.add(new HealthCheckResult.Item(
+                        "", "", displayInput,
+                        HealthCheckResult.STATUS_FAILED, 0L, null, ErrorCode.INVALID_INPUT.name(), "health_check 项缺少 action"));
+                continue;
+            }
+            if (capability == null) {
+                failedCount++;
+                items.add(new HealthCheckResult.Item(
+                        actionName, "", displayInput,
+                        HealthCheckResult.STATUS_FAILED, 0L, null, ErrorCode.NOT_FOUND.name(), "能力不存在：" + actionName));
+                continue;
+            }
+            if (capability.kind() != dev.hermit.common.model.CapabilityKind.READ) {
+                failedCount++;
+                items.add(new HealthCheckResult.Item(
+                        actionName, title, displayInput,
+                        HealthCheckResult.STATUS_FAILED, 0L, null, ErrorCode.INVALID_INPUT.name(),
+                        "health_check 仅允许执行只读能力（mcp.read_only: true 且非敏感）"));
+                continue;
+            }
+            if (dev.hermit.common.validate.HealthCheckChecks.hasFileParam(capability)) {
+                failedCount++;
+                items.add(new HealthCheckResult.Item(
+                        actionName, title, displayInput,
+                        HealthCheckResult.STATUS_FAILED, 0L, null, ErrorCode.INVALID_INPUT.name(),
+                        "health_check 不支持包含 type: file 入参的能力"));
+                continue;
+            }
+            if (capabilityDisabled(doc.conch(), actionName)) {
+                failedCount++;
+                items.add(new HealthCheckResult.Item(
+                        actionName, title, displayInput,
+                        HealthCheckResult.STATUS_FAILED, 0L, null, ErrorCode.CAPABILITY_DISABLED.name(),
+                        Invoker.CAPABILITY_DISABLED_MESSAGE));
+                continue;
+            }
+            Object rawInputObj = raw.get("input");
+            if (rawInputObj != null && !(rawInputObj instanceof Map<?, ?>)) {
+                failedCount++;
+                items.add(new HealthCheckResult.Item(
+                        actionName, title, Map.of(),
+                        HealthCheckResult.STATUS_FAILED, 0L, null, ErrorCode.INVALID_INPUT.name(),
+                        "health_check.input 必须是映射"));
+                continue;
+            }
+            Map<String, Object> prepared;
+            try {
+                prepared = preparer.prepare(capability, displayInput);
+            } catch (dev.hermit.crab.engine.InvalidInput ex) {
+                failedCount++;
+                items.add(new HealthCheckResult.Item(
+                        actionName, title, displayInput,
+                        HealthCheckResult.STATUS_FAILED, 0L, null, ErrorCode.INVALID_INPUT.name(), ex.getMessage()));
+                continue;
+            }
+
+            String traceId = UUID.randomUUID().toString();
+            ExecutionRequest request = new ExecutionRequest(
+                    traceId, source, doc.conch(), actionName, prepared, resolved.account(), mapped);
+            ExecutionResult result = engine.execute(request);
+            String errorCode = null;
+            String redactedMessage = null;
+            if (!result.success() && result.error() != null) {
+                errorCode = result.error().code().name();
+                redactedMessage = redactMessage(result.error().message(), secrets);
+            }
+            logHealthCheckCall(source, result, doc.conch(), actionName, resolved.account(), errorCode, redactedMessage);
+
+            if (result.success()) {
+                passedCount++;
+                items.add(new HealthCheckResult.Item(
+                        actionName, title, displayInput,
+                        HealthCheckResult.STATUS_PASSED, result.durationMillis(), traceId, null, null));
+            } else {
+                failedCount++;
+                ErrorCode code = result.error() == null ? ErrorCode.INTERNAL : result.error().code();
+                if (code == ErrorCode.LOGIN_INPUT_REQUIRED) {
+                    loginInputRequired = true;
+                    blocked = true;
+                } else if (code == ErrorCode.AUTH_FAILED
+                        || code == ErrorCode.NOT_CONFIGURED
+                        || code == ErrorCode.CLIENT_LOCKED) {
+                    blocked = true;
+                }
+                items.add(new HealthCheckResult.Item(
+                        actionName, title, displayInput,
+                        HealthCheckResult.STATUS_FAILED, result.durationMillis(), traceId,
+                        code.name(), redactedMessage));
+            }
+        }
+
+        long totalDurationMillis = Math.max(0L, (System.nanoTime() - totalStart) / 1_000_000L);
+        return new HealthCheckResult(
+                doc.conch(),
+                doc.version().toString(),
+                CallLogStore.sourceOf(source),
+                resolved.account(),
+                failedCount == 0 && skippedCount == 0 && passedCount > 0,
+                loginInputRequired,
+                passedCount,
+                failedCount,
+                skippedCount,
+                totalDurationMillis,
+                clock.instant(),
+                items);
+    }
+
+    private static Map<String, Object> extractHealthCheckInput(Map<String, Object> raw) {
+        if (raw == null || !(raw.get("input") instanceof Map<?, ?> map) || map.isEmpty()) {
+            return Map.of();
+        }
+        LinkedHashMap<String, Object> copy = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            if (entry.getKey() != null) {
+                copy.put(String.valueOf(entry.getKey()), entry.getValue());
+            }
+        }
+        return copy;
+    }
+
+    private String redactMessage(String raw, Map<String, String> secrets) {
+        if (raw == null) {
+            return null;
+        }
+        LinkedHashSet<String> values = new LinkedHashSet<>(knownSecrets.copy());
+        if (secrets != null) {
+            for (String value : secrets.values()) {
+                if (value != null) {
+                    values.add(value);
+                }
+            }
+        }
+        return Redactor.of(values).redact(raw);
+    }
+
+    private void logHealthCheckCall(
+            Origin source,
+            ExecutionResult result,
+            String conch,
+            String action,
+            String account,
+            String code,
+            String message
+    ) {
+        try {
+            callLogs.append(new CallLogStore.NewCall(
+                    result.traceId() == null ? "" : result.traceId(),
+                    source,
+                    conch,
+                    action,
+                    account,
+                    result.conchVersion(),
+                    result.success(),
+                    code,
+                    message,
+                    result.durationMillis(),
+                    null,
+                    CallChannel.CONSOLE), result.stepLogs());
+        } catch (RuntimeException ex) {
+            LOG.warning("health check call log failed: " + ex.getClass().getName());
+        }
+    }
+
     @Override
     public void close() {
         if (!closed.compareAndSet(false, true)) {

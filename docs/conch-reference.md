@@ -48,7 +48,7 @@
 
 - 变量用 `{{名}}` 引用：`input`、`input_files`、`credential`、`config`、`login`、`auth`、`response`（如 `{{input.x}}`、`{{response.status}}`）。
 - 判断键（`if`/`until`/`assert`）：`status`/`contains`/`not_contains`/`cookie_exists`/`header_exists` 看响应；`equals`/`not_equals`/`present`/`not_present` 看变量（直接写变量名，不加 `{{ }}`；`equals` 数值等价）。没有「或」。
-- 新规则包的 `min_crab_version` 直接写当前版本 `1.19.0`；旧包各特性最低版本见「把 HAR 写成规则」。步骤里不认识的键是错误。
+- 新规则包的 `min_crab_version` 直接写当前版本 `1.20.0`；旧包各特性最低版本见「把 HAR 写成规则」。步骤里不认识的键是错误。
 - `ask`（验证码）只能写在 `auth.steps` 下，`kind: image` 支持 `from` 读 Base64/Data URI 变量。
 - 写改规则前用 `hermit_dev__guide` 查章节、用 `hermit_dev__read_yaml` 读已有包（Reef 订阅包只读，需另存本地包），写完用 `hermit_dev__validate` 校验再试跑。
 
@@ -83,7 +83,7 @@
 
 凭证只能声明字段。真实口令、Cookie 和 Bearer 令牌由用户在控制台填写，不能写进 YAML，也不能发给 AI。`credentials` 必须出现，没有凭证时写 `{}`。包名匹配 `^[a-z][a-z0-9_]{1,63}$`，且不能取保留名 `hermit_dev`（`CONCH_NAME` 错误）；本地规则包可以与正式包同名，两份各自保留账号、凭证和配置，同一时刻只有一份生效，在控制台切换来源。
 
-`min_crab_version` 填 SemVer，不要高于当前 Crab（当前兼容版本是 1.19.0；新规则包推荐直接写 `1.19.0`）。用到以下特性时须满足最低版本要求：
+`min_crab_version` 填 SemVer，不要高于当前 Crab（当前兼容版本是 1.20.0；新规则包推荐直接写 `1.20.0`）。用到以下特性时须满足最低版本要求：
 
 - `1.1.0`：`driver: mcp`。
 - `1.2.0`：顶层 `scripts` 或 script 步骤的 `use`。
@@ -104,6 +104,7 @@
 - `1.17.0`：`driver: http` 的 `download.from_json`（及可选 `filename_json`、`content_type_json`，单遍流式把 JSON 字段里的 Base64 或 Data URI 解码存入文件暂存区，`driver: mcp` 以及 `auth.steps`/`alive_check`/`auth.exchange` 不能用）。
 - `1.18.0`：写了 `extract.parse` 字段（无论 `html` 还是 `xml`）、`extract.from` 点/下标路径、`ask`（`kind: image`）的 `from` 变量 Base64/Data URI 验证码图、`repeat.delay_ms`、`request.retry.on` 的 `429`、模板与 `upstream.headers` 过滤器布尔字面量（`true`/`false`），以及脚本里的 `hermit.desEncrypt`、`hermit.desDecrypt`、`hermit.des3Encrypt`、`hermit.des3Decrypt` 与 `AES/CBC/NoPadding`、`AES/ECB/NoPadding`；并且 `min_crab_version` 不低于 1.18.0 的包会禁用 YAML 锚点/别名（更低版本存量包照旧载入、不展开），将全树重复键 `DUPLICATE_KEY`、入参约束 `INPUT_SCHEMA`、`extract.from` 与 `extract.filter` 语法及引用错误以及模板/`extract.filter`/`upstream.headers` 中未知过滤器或参数个数不符均升级为错误（更低版本报警告），对省略 `value` 的隐式 `output` 字段校验前置变量声明，限制 `auth.steps`/`auth.exchange` 内的 `login.*` 仅引用 `auth.cookies` 映射名或 `assert.cookie_exists` 声明名，并启用 `jsonpath` 1.18.0 数组/切片语义（带点引号键不误判不定路径，带 `each` 时确定数组与切片/联合逐项遍历，不带 `each` 时切片与索引联合保留完整数组）。
 - `1.19.0`：能力的 `manual` 字段（面向人类在页面查看的轻量 Markdown 使用说明，绝不注入 MCP、能力搜索或 OpenAPI；`driver: http` 与 `driver: mcp` 均支持；`min_crab_version` 不低于 1.19.0 时缺失会给出不阻断保存的 `MISSING_MANUAL` 警告）。
+- `1.20.0`：`driver: http` 的 `health_check` 静态 `input` 参数（每条 `{action, input?}` 最多 10 条，目标须为当前包已声明的只读能力且不含 `type: file` 入参；`input` 只能写静态字面量、不能写模板表达式）。`min_crab_version` 不低于 1.20.0 时，`health_check` 的结构与语义问题统一报 `HEALTH_CHECK` 错误（更低版本存量包保持警告以便载入）。
 
 ### 令牌
 
@@ -130,7 +131,7 @@
 conch: demo_status
 version: 1.0.0
 driver: http
-min_crab_version: 1.19.0
+min_crab_version: 1.20.0
 base_url: http://127.0.0.1:8080
 title: 状态示例
 description: 不登录，返回固定状态，用来确认规则能通过校验。
@@ -166,7 +167,7 @@ actions:
 conch: sample_oa
 version: 1.0.0
 driver: http
-min_crab_version: 1.19.0
+min_crab_version: 1.20.0
 base_url: http://127.0.0.1:8080
 title: 待办示例
 description: 表单登录后查询待办。凭证只声明字段。
@@ -249,7 +250,7 @@ actions:
 conch: sample_csrf
 version: 1.0.0
 driver: http
-min_crab_version: 1.19.0
+min_crab_version: 1.20.0
 base_url: http://127.0.0.1:8080
 title: 待办示例（CSRF）
 description: JSON 登录后取 CSRF token，新增待办时放进请求头。
@@ -317,7 +318,7 @@ actions:
 conch: demo_system
 version: 1.0.0
 driver: http
-min_crab_version: 1.19.0
+min_crab_version: 1.20.0
 base_url: http://127.0.0.1:9000
 title: 演示系统
 description: 验证规则发布和调用链路。
@@ -348,7 +349,7 @@ actions:
 | 字段 | 当前规则 |
 | --- | --- |
 | `conch`、action 名、分组名 | `^[a-z][a-z0-9_]{1,63}$`；`conch` 不能取保留名 `hermit_dev`（`CONCH_NAME` 错误） |
-| `version`、`min_crab_version` | SemVer。新规则包的 `min_crab_version` 写当前 Crab 兼容版本 1.19.0；各特性的最低版本只列在「把 HAR 写成规则」的清单里。需要 query 的 URL 编码时至少写 1.5.0；只写 `query_style` 不必抬高，旧 Crab 会忽略它。headers 里声明 Content-Type 盖过 form/json 的默认值，不必因此抬高 |
+| `version`、`min_crab_version` | SemVer。新规则包的 `min_crab_version` 写当前 Crab 兼容版本 1.20.0；各特性的最低版本只列在「把 HAR 写成规则」的清单里。需要 query 的 URL 编码时至少写 1.5.0；只写 `query_style` 不必抬高，旧 Crab 会忽略它。headers 里声明 Content-Type 盖过 form/json 的默认值，不必因此抬高 |
 | `driver` | `http`、`mcp` 或 `auth`。mcp 的字段见「MCP 上游包」；`auth` 为可复用授权器，见「授权器」。Crab 按 `headers` 转发，也做 `oauth` 的 PKCE 登录、令牌保存和刷新。开发者模式打开时，本地 MCP 包可以刷新 `tools/list` |
 | `title`、`description` | Conch/action 均需要；输入参数和输出说明也有描述要求。其它 AI 靠这些文字找到规则包和能力，写法见「让其他 AI 找得到」 |
 | `credentials` | 必须显式声明，无凭证时写 `{}`；遗漏会报错。写了 `auth.use` 的业务包不声明 `credentials`（凭证由绑定的授权器账号持有） |
@@ -363,7 +364,7 @@ actions:
 | `auth.use`、`auth.min_version`、`auth.exchange` | 仅 `driver: http`（1.13.0 起）。引用授权器名、最低版本及可选的业务站点换票步骤，见「授权器」 |
 | `groups` | 可选。能力分组目录（最多两级），用于 MCP 渐进式发现、Crab 按分组启停、API Key 按分组授权及 OpenAPI 标签，见「能力分组」。非空时 `min_crab_version` 不低于 1.10.0 |
 | `actions` | 能力映射（`driver: auth` 不写），每个包含输入、步骤、输出和示例等，可选填 `group` 归入已声明的分组 |
-| `health_check` | 目前仅解析/保存，没有自动执行器 |
+| `health_check` | 仅 `driver: http` 可选。数组，最多 10 条，每条写 `{action: 能力名}` 及可选的静态 `input: {...}`（使用 `input` 时 `min_crab_version` 不低于 1.20.0；`input` 只接受静态字面量，不能含 `{{ }}` 模板表达式）。目标必须是当前包已声明的只读能力（`mcp.read_only: true` 且没有 `type: file` 入参），且必填入参均已由 `input` 或参数 `default` 提供。用户在 Crab 控制台规则包详情页或账号行按需触发健康检查，按声明顺序在指定账号下逐条执行并汇总耗时、状态和调用追踪，不设后台定时调度，也不上报 Tide |
 | `owner`、`tags`、`changelog` | 管理元数据 |
 
 ### 别名、凭证与配置字段
@@ -400,7 +401,7 @@ actions:
 conch: sample_config
 version: 1.0.0
 driver: http
-min_crab_version: 1.19.0
+min_crab_version: 1.20.0
 base_url: http://127.0.0.1:8080
 title: 配置项示例
 description: 登录时用登录页脚本里的固定盐给密码做摘要，请求带单位编号，登录后查询待办。
@@ -1395,7 +1396,7 @@ ZIP 只包含 `conch.yaml`、`manifest.json`、`signature.sig`；manifest format
 
 已发布的另一个包不是同一网站、但经同一个认证地址登录（两边 `auth.origins` 有相同的地址，或一方的 `base_url` 就是另一方的认证地址），警告里有一条 `SAME_AUTH`，`path` 为 `auth.origins`。引用配置项的认证地址按默认值比较，没有默认值的 Reef 看不到。这个版本写了当前发布版本没有的认证地址（第一次上传时写了就算）时，另有一条 `AUTH_ORIGIN_ADDED`，写出这些地址，提醒发布的人确认它是这个系统的门户或认证中心。两条都不阻止上传。
 
-修改规则应增加版本号，通过 Reef 上传检查 errors/warnings，再发布一个更高版本，并在隔离 Crab 上手动更新后验证实际登录、输入/输出和错误路径。单纯发布成功不会执行 `health_check` 或测试真实凭证，也不会让已安装的 Crab 自动换版本。
+修改规则应增加版本号，通过 Reef 上传检查 errors/warnings，再发布一个更高版本，并在隔离 Crab 上手动更新后通过控制台健康检查或试跑验证实际登录、输入/输出和错误路径。单纯发布成功不会自动执行 `health_check` 或测试真实凭证，也不会让已安装的 Crab 自动换版本。
 
 ## 本地开发与导出
 

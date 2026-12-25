@@ -31,7 +31,7 @@ import dev.hermit.common.model.Step;
  * 同样算扩大：凭证从这一版起才会发到那里。新引用一个配置项当认证地址或允许主机也算。
  *
  * <p>OAuth 的 issuer 和 registration 目前不是包字段，发现到的端点仍由上游允许主机在运行时拦住。
- * {@code allowed_hosts} 本身不计入这个集合。{@code health_check} 没有执行链，不计入。
+ * {@code allowed_hosts} 本身不计入这个集合。{@code health_check} 仅调用同包已声明的能力，目标已覆盖在对应能力步骤中。
  */
 public final class ConchDestinations {
 

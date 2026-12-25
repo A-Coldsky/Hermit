@@ -135,6 +135,9 @@ export interface ConchDiff {
   addedExports?: string[]
   removedExports?: string[]
   authChanges?: string[]
+  addedHealthChecks?: string[]
+  removedHealthChecks?: string[]
+  changedHealthChecks?: string[]
 }
 
 /** 只含 `auth.type`。请求头模板和 OAuth 的 client_id、端点不在这个对象里。 */
@@ -330,6 +333,8 @@ export interface ConchDetail {
   readmeSha256?: string | null
   /** 当前登录用户是否有权在线编辑/清空该包人工说明（管理员或该包负责人）。 */
   canEditReadme?: boolean
+  /** HTTP 规则包声明的 health_check 只读检查项摘要。 */
+  healthActions?: { action: string; input?: Record<string, unknown> }[]
 }
 
 export interface ConchVersion {

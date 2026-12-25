@@ -174,6 +174,9 @@ record CapabilityView(
     }
 }
 
+record HealthActionView(String action, Map<String, Object> input) {
+}
+
 record ConchDetail(
         String conch,
         String version,
@@ -210,7 +213,8 @@ record ConchDetail(
         String iconSha256,
         boolean canEditIcon,
         String readmeSha256,
-        boolean canEditReadme) {
+        boolean canEditReadme,
+        List<HealthActionView> healthActions) {
 
     static ConchDetail from(
             ConchDoc doc,
@@ -240,6 +244,9 @@ record ConchDetail(
         Map<String, CapabilityView> actions = new java.util.LinkedHashMap<>();
         doc.actions().forEach((name, action) -> actions.put(name, CapabilityView.from(action)));
         McpPackageView.Projection mcp = McpPackageView.of(doc);
+        List<HealthActionView> healthActions = dev.hermit.common.validate.HealthCheckChecks.entries(doc).stream()
+                .map(entry -> new HealthActionView(entry.action(), entry.input()))
+                .toList();
         return new ConchDetail(
                 doc.conch(),
                 doc.version().toString(),
@@ -276,7 +283,8 @@ record ConchDetail(
                 iconSha256,
                 canEditIcon,
                 readmeSha256,
-                canEditReadme);
+                canEditReadme,
+                healthActions);
     }
 }
 

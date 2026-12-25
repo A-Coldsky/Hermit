@@ -36,6 +36,9 @@ const empty = computed(() => {
     v.addedExports,
     v.removedExports,
     v.authChanges,
+    v.addedHealthChecks,
+    v.removedHealthChecks,
+    v.changedHealthChecks,
   ].some((list) => list && list.length)
 })
 
@@ -187,6 +190,22 @@ function show(value: unknown): string {
         <ul v-if="d.authChanges?.length" class="changes">
           <li v-for="item in d.authChanges" :key="item">
             <el-tag size="small" type="warning" effect="plain">{{ item }}</el-tag>
+          </li>
+        </ul>
+      </section>
+      <section
+        v-if="d.addedHealthChecks?.length || d.removedHealthChecks?.length || d.changedHealthChecks?.length"
+        data-test="health-check-changes"
+      >
+        <h4>健康检查</h4>
+        <div v-if="d.addedHealthChecks?.length || d.removedHealthChecks?.length" class="chips">
+          <el-tag v-for="name in d.addedHealthChecks" :key="`ha-${name}`" type="success" class="mono">+ {{ name }}</el-tag>
+          <el-tag v-for="name in d.removedHealthChecks" :key="`hr-${name}`" type="danger" class="mono">− {{ name }}</el-tag>
+        </div>
+        <ul v-if="d.changedHealthChecks?.length" class="changes">
+          <li v-for="name in d.changedHealthChecks" :key="`hc-${name}`">
+            <span class="mono">~ {{ name }}</span>
+            <el-tag size="small" type="warning" effect="plain">入参</el-tag>
           </li>
         </ul>
       </section>

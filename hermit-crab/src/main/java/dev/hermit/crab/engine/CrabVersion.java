@@ -29,8 +29,10 @@ public final class CrabVersion {
      * 以及脚本 {@code hermit.desEncrypt}/{@code desDecrypt}/{@code des3Encrypt}/{@code des3Decrypt} 与 {@code AES/CBC/NoPadding}、{@code AES/ECB/NoPadding}。
      * 1.19.0 起可载入能力级人工使用说明 {@code actions.<name>.manual}（仅页面向人类展示，绝不注入 MCP 或 OpenAPI；
      * {@code driver: http} 与 {@code driver: mcp} 均支持，{@code min_crab_version >= 1.19.0} 缺失时给出不阻断警告）。
+     * 1.20.0 起正式接入 {@code health_check} 端到端健康检查执行与可选静态 {@code input} 参数（限定 {@code driver: http}
+     * 同包只读能力且不含 {@code type: file} 入参，{@code min_crab_version >= 1.20.0} 严格校验 {@code health_check}）。
      */
-    public static final SemVer CURRENT = SemVer.parse("1.19.0");
+    public static final SemVer CURRENT = SemVer.parse("1.20.0");
 
     private CrabVersion() {
     }

@@ -631,6 +631,25 @@ watch(
                   </button>
                 </template>
               </div>
+              <div
+                v-if="!isAuth && !mcp && detail.healthActions?.length"
+                class="health-actions-bar"
+                data-test="detail-health-actions"
+              >
+                <span class="hm-muted small">健康检查（只读）：</span>
+                <button
+                  v-for="(item, idx) in detail.healthActions"
+                  :key="`${item.action}-${idx}`"
+                  type="button"
+                  class="health-action-chip mono"
+                  @click="tab = 'capabilities'"
+                >
+                  <span>{{ item.action }}</span>
+                  <span v-if="item.input && Object.keys(item.input).length" class="hm-muted">
+                    ({{ JSON.stringify(item.input) }})
+                  </span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1003,5 +1022,33 @@ watch(
 
 .hm-grid + .hm-card {
   margin-top: 16px;
+}
+
+.health-actions-bar {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hm-border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.health-action-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--hm-border);
+  background: var(--hm-subtle);
+  color: var(--hm-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.health-action-chip:hover {
+  border-color: var(--el-color-primary);
+  color: var(--el-color-primary);
 }
 </style>

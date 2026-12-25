@@ -216,7 +216,7 @@ class StorageTest {
         assertThat(summaries("hermit_failure_reports")).containsExactlyInAnyOrder("boundary-failure", "new-failure");
         assertThat(reasons()).containsExactly("new-rollback");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM hermit_hourly_counts", Integer.class)).isEqualTo(1);
-        assertThat(retentionService.purge()).isEqualTo(new PurgeCounts(0, 0, 0));
+        assertThat(retentionService.purge()).isEqualTo(new PurgeCounts(0, 0, 0, 0, 0, 0, 0));
     }
 
     @Test

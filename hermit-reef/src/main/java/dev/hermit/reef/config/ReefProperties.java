@@ -13,6 +13,7 @@ public class ReefProperties {
 
     static final String BLANK_DATA_DIR_MESSAGE = "hermit.reef.data-dir must not be blank";
     public static final int MAX_AUTHOR_LENGTH = 64;
+    public static final int MAX_RETENTION_DAYS = 3650;
 
     private String dataDir = "./reef-data";
     private String agentToken = "";
@@ -24,6 +25,10 @@ public class ReefProperties {
     private String crabJarFile = "";
     private String author = "";
     private int reportRetentionDays = 90;
+    private int hourlyCountRetentionDays = 365;
+    private int auditRetentionDays = 365;
+    private int alertRetentionDays = 180;
+    private int issueReportRetentionDays = 180;
     private String retentionCron = "0 0 3 * * *";
 
     @PostConstruct
@@ -34,9 +39,14 @@ public class ReefProperties {
         if (jwtTtl == null || jwtTtl.isZero() || jwtTtl.isNegative()) {
             throw new IllegalStateException("hermit.reef.jwt-ttl must be positive");
         }
-        if (reportRetentionDays < 1) {
-            throw new IllegalStateException("hermit.reef.report-retention-days must be positive");
+        if (reportRetentionDays < 1 || reportRetentionDays > MAX_RETENTION_DAYS) {
+            throw new IllegalStateException(
+                    "hermit.reef.report-retention-days must be between 1 and " + MAX_RETENTION_DAYS);
         }
+        validateOptionalRetentionDays("hermit.reef.hourly-count-retention-days", hourlyCountRetentionDays);
+        validateOptionalRetentionDays("hermit.reef.audit-retention-days", auditRetentionDays);
+        validateOptionalRetentionDays("hermit.reef.alert-retention-days", alertRetentionDays);
+        validateOptionalRetentionDays("hermit.reef.issue-report-retention-days", issueReportRetentionDays);
         if (retentionCron == null || retentionCron.isBlank() || !CronExpression.isValidExpression(retentionCron)) {
             throw new IllegalStateException("hermit.reef.retention-cron must be a valid cron expression");
         }
@@ -191,12 +201,50 @@ public class ReefProperties {
         this.reportRetentionDays = reportRetentionDays;
     }
 
+    public int getHourlyCountRetentionDays() {
+        return hourlyCountRetentionDays;
+    }
+
+    public void setHourlyCountRetentionDays(int hourlyCountRetentionDays) {
+        this.hourlyCountRetentionDays = hourlyCountRetentionDays;
+    }
+
+    public int getAuditRetentionDays() {
+        return auditRetentionDays;
+    }
+
+    public void setAuditRetentionDays(int auditRetentionDays) {
+        this.auditRetentionDays = auditRetentionDays;
+    }
+
+    public int getAlertRetentionDays() {
+        return alertRetentionDays;
+    }
+
+    public void setAlertRetentionDays(int alertRetentionDays) {
+        this.alertRetentionDays = alertRetentionDays;
+    }
+
+    public int getIssueReportRetentionDays() {
+        return issueReportRetentionDays;
+    }
+
+    public void setIssueReportRetentionDays(int issueReportRetentionDays) {
+        this.issueReportRetentionDays = issueReportRetentionDays;
+    }
+
     public String getRetentionCron() {
         return retentionCron;
     }
 
     public void setRetentionCron(String retentionCron) {
         this.retentionCron = retentionCron;
+    }
+
+    private static void validateOptionalRetentionDays(String property, int days) {
+        if (days < 0 || days > MAX_RETENTION_DAYS) {
+            throw new IllegalStateException(property + " must be between 0 and " + MAX_RETENTION_DAYS);
+        }
     }
 
     private static String blankToNull(String value) {

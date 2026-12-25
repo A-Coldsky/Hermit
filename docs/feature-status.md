@@ -36,7 +36,7 @@
 | --- | --- | --- |
 | `health_check` | Parser/Model 接收，示例可声明，但无执行方 | 定义执行时机、账号选择与失败门槛并接入流程，或移除误导性声明 |
 | Crab 自动升级器 | Reef 提供版本提示、最低版本门禁、Ed25519 签名租约与独立可执行 fat JAR 下载（支持管理员在线更新覆盖），受控模式 Crab 版本过低时自动锁定并引导前往 `<reefUrl>/crab` 手工替换更新 | 无客户端自动下载/自替换重启器；继续手工替换 JAR |
-| 数据保留 | Reef 定时（默认 UTC 03:00）与手动 `POST /api/admin/retention/purge` 清理过期失败报告、回滚事件与登录失败；Crab 清理 30 天调用日志、24 小时幂等与 180 天配置审计 | 两端小时统计及 Reef 部分审计/告警/反馈表无定期归档或清理策略，长期运行仍会增长 |
+| 数据保留 | Reef 定时（默认 UTC 03:00）与管理端「系统设置 → 数据保留与清理」（`GET /api/admin/retention/policy`、`POST /api/admin/retention/purge`）支持按可配天数清理失败报告/回滚事件（默认 90 天）、Tide 小时统计（默认 365 天）、管理审计日志（默认 365 天）、已确认告警（默认 180 天，未确认保留）、已关闭故障报告（默认 180 天，`OPEN` 保留）及锁定窗口外登录失败（Flyway V15 补齐对应清理与查询索引，均支持设为 `0` 关闭）；Crab 清理 30 天调用日志、24 小时幂等与 180 天配置审计 | 暂无冷数据归档导出；MySQL 8.4 索引仅在 H2 实测迁移 |
 | 前端与端到端验收 | 已具备 TypeScript 类型检查、Vite 构建、后端资源路由测试、Vitest/jsdom 组件测试与 `hermit-it` 跨进程模拟站验收 | 缺真实浏览器 E2E、真实第三方生产系统（CAS/OIDC/SAML、外部 OAuth MCP、真实 AI 客户端闭环）及 MySQL/Docker Compose 实机运行验收 |
 | 交付工程化 | 已具备 Maven 多模块构建、独立可执行 Crab fat JAR（内置 Reef 下载）与 Docker 镜像/Compose 配置 | 缺 CI workflow、测试覆盖率门槛与自动依赖漏洞扫描 |
 

@@ -11,6 +11,11 @@ hermit:
     crab-jar-file: ""
     author: ""
     report-retention-days: 90
+    # 0 表示不自动清理；正整数表示保留天数（上限 3650 天）。告警仅清理已确认记录，故障报告仅清理已关闭记录。
+    hourly-count-retention-days: 365
+    audit-retention-days: 365
+    alert-retention-days: 180
+    issue-report-retention-days: 180
     # Spring 六段 cron（含秒），时区固定 UTC。默认每天 03:00。
     retention-cron: "0 0 3 * * *"
     tide:

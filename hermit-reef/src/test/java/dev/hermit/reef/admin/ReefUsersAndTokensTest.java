@@ -168,6 +168,7 @@ class ReefUsersAndTokensTest {
                         .content("{\"reason\":\"go\"}"),
                 post("/api/admin/alerts/1/ack"),
                 get("/api/admin/audit"),
+                get("/api/admin/retention/policy"),
                 post("/api/admin/retention/purge"),
                 get("/api/admin/users"),
                 post("/api/admin/users").contentType(MediaType.APPLICATION_JSON)

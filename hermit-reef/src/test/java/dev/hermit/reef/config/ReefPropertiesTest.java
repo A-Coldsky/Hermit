@@ -275,6 +275,59 @@ class ReefPropertiesTest {
         }
     }
 
+    @Test
+    void retentionDaysValidateDefaultsZeroDisableAndBounds() {
+        ReefProperties defaults = new ReefProperties();
+        defaults.validate();
+        assertThat(defaults.getReportRetentionDays()).isEqualTo(90);
+        assertThat(defaults.getHourlyCountRetentionDays()).isEqualTo(365);
+        assertThat(defaults.getAuditRetentionDays()).isEqualTo(365);
+        assertThat(defaults.getAlertRetentionDays()).isEqualTo(180);
+        assertThat(defaults.getIssueReportRetentionDays()).isEqualTo(180);
+
+        ReefProperties disabled = new ReefProperties();
+        disabled.setReportRetentionDays(1);
+        disabled.setHourlyCountRetentionDays(0);
+        disabled.setAuditRetentionDays(0);
+        disabled.setAlertRetentionDays(0);
+        disabled.setIssueReportRetentionDays(0);
+        disabled.validate();
+
+        ReefProperties upperBound = new ReefProperties();
+        upperBound.setReportRetentionDays(ReefProperties.MAX_RETENTION_DAYS);
+        upperBound.setHourlyCountRetentionDays(ReefProperties.MAX_RETENTION_DAYS);
+        upperBound.setAuditRetentionDays(ReefProperties.MAX_RETENTION_DAYS);
+        upperBound.setAlertRetentionDays(ReefProperties.MAX_RETENTION_DAYS);
+        upperBound.setIssueReportRetentionDays(ReefProperties.MAX_RETENTION_DAYS);
+        upperBound.validate();
+
+        for (int bad : new int[] {0, -1, ReefProperties.MAX_RETENTION_DAYS + 1}) {
+            assertThatThrownBy(() -> {
+                ReefProperties p = new ReefProperties();
+                p.setReportRetentionDays(bad);
+                p.validate();
+            }).isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("hermit.reef.report-retention-days");
+        }
+
+        for (String key : List.of(
+                "hermit.reef.hourly-count-retention-days",
+                "hermit.reef.audit-retention-days",
+                "hermit.reef.alert-retention-days",
+                "hermit.reef.issue-report-retention-days")) {
+            for (int bad : new int[] {-1, ReefProperties.MAX_RETENTION_DAYS + 1}) {
+                runner.withPropertyValues(key + "=" + bad).run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .rootCause()
+                            .isInstanceOf(IllegalStateException.class)
+                            .hasMessageContaining(key);
+                });
+            }
+            runner.withPropertyValues(key + "=0").run(context -> assertThat(context).hasNotFailed());
+        }
+    }
+
     private static List<String> warningTexts(String token) {
         return capture(token).stream()
                 .filter(event -> event.getLevel() == Level.WARN)

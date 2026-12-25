@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { Expand, Fold, Moon, Sunny } from '@element-plus/icons-vue'
 import type { Component } from 'vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { colorMode, toggleColorMode } from '../color-mode'
+import { IconMoon, IconSidebarToggle, IconSun } from '../icons'
 import { useNarrow } from '../narrow'
 import HermitMark from './HermitMark.vue'
 
@@ -85,12 +85,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 </script>
 
 <template>
-  <div class="layout" :class="{ collapsed, 'drawer-open': drawerOpen }">
+  <div class="layout" :class="{ collapsed, 'drawer-open': drawerOpen }" :data-product="mark">
     <aside class="sidebar">
       <div class="brand">
         <HermitMark :variant="mark" :size="34" class="logo" />
         <div class="brand-text">
-          <div class="product">{{ product }}</div>
+          <div class="product-row">
+            <span class="product">{{ product }}</span>
+            <span class="brand-tag">Hermit</span>
+          </div>
           <div class="subtitle">{{ subtitle }}</div>
         </div>
       </div>
@@ -118,6 +121,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           </el-tooltip>
         </template>
       </nav>
+      <!-- 极淡的纯 SVG 潮汐等高线底纹，不占布局与网络请求 -->
+      <svg class="tidal-lines" viewBox="0 0 240 90" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M-10 68 Q 55 40, 125 60 T 255 50" />
+        <path d="M-10 80 Q 65 56, 135 72 T 255 64" />
+        <path d="M-10 54 Q 50 28, 120 46 T 255 36" />
+      </svg>
       <div class="sidebar-foot"><slot name="sidebar-foot" /></div>
     </aside>
     <div class="scrim" @click="drawerOpen = false" />
@@ -131,8 +140,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           :aria-expanded="sidebarOpen"
           @click="toggleSidebar"
         >
-          <el-icon :size="18"><Fold v-if="sidebarOpen" /><Expand v-else /></el-icon>
+          <el-icon :size="17"><IconSidebarToggle /></el-icon>
         </button>
+        <span class="topbar-sep" aria-hidden="true" />
         <span class="section">{{ activeItem?.label }}</span>
         <span class="spacer" />
         <slot name="topbar" />
@@ -143,7 +153,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           :title="colorMode === 'dark' ? '切换到浅色' : '切换到深色'"
           @click="toggleColorMode"
         >
-          <el-icon :size="17"><Sunny v-if="colorMode === 'dark'" /><Moon v-else /></el-icon>
+          <el-icon :size="16"><IconSun v-if="colorMode === 'dark'" /><IconMoon v-else /></el-icon>
         </button>
       </header>
       <div class="banner-slot"><slot name="banner" /></div>
@@ -160,21 +170,30 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
 <style scoped>
 .layout {
-  --sidebar-width: 232px;
+  --sidebar-width: 236px;
+  --product-accent: var(--hm-crab-accent);
+  --product-glow-top: rgba(20, 184, 166, 0.08);
+  --product-glow-bottom: rgba(255, 120, 84, 0.055);
   display: flex;
   min-height: 100%;
 }
 
+.layout[data-product='reef'] {
+  --product-accent: var(--hm-reef-accent);
+  --product-glow-top: rgba(14, 116, 144, 0.09);
+  --product-glow-bottom: rgba(217, 138, 28, 0.05);
+}
+
 .layout.collapsed {
-  --sidebar-width: 68px;
+  --sidebar-width: 66px;
 }
 
 .sidebar {
   width: var(--sidebar-width);
   flex-shrink: 0;
   background:
-    radial-gradient(125% 55% at 0% 0%, rgba(20, 184, 166, 0.16), transparent 62%),
-    radial-gradient(90% 40% at 100% 100%, rgba(56, 189, 248, 0.07), transparent 65%),
+    radial-gradient(125% 42% at 0% 0%, var(--product-glow-top), transparent 65%),
+    radial-gradient(110% 38% at 100% 100%, var(--product-glow-bottom), transparent 68%),
     var(--hm-sidebar);
   color: var(--hm-sidebar-text);
   display: flex;
@@ -182,9 +201,27 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   position: fixed;
   inset: 0 auto 0 0;
   z-index: 30;
-  border-right: 1px solid rgba(255, 255, 255, 0.06);
+  border-right: 1px solid var(--hm-sidebar-line);
   transition: width 0.2s var(--hm-ease);
   overflow: hidden;
+}
+
+.tidal-lines {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 28px;
+  width: 100%;
+  height: 84px;
+  pointer-events: none;
+  z-index: 0;
+  opacity: var(--hm-tidal-opacity);
+}
+
+.tidal-lines path {
+  fill: none;
+  stroke: var(--hm-tidal-stroke);
+  stroke-width: 1.25;
 }
 
 .main {
@@ -197,39 +234,66 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 }
 
 .brand {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 11px;
-  padding: 18px 17px 16px;
+  padding: 15px 15px 14px;
   white-space: nowrap;
   border-bottom: 1px solid var(--hm-sidebar-line);
-  margin-bottom: 4px;
 }
 
 .logo {
   border-radius: 10px;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 6px 18px -6px rgba(20, 184, 166, 0.65);
+  box-shadow: var(--hm-logo-shadow);
+}
+
+.brand-text {
+  min-width: 0;
+}
+
+.product-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .product {
-  color: #fff;
+  color: var(--hm-sidebar-text-strong);
   font-weight: 700;
-  font-size: 16px;
-  letter-spacing: 0.2px;
-  line-height: 1.25;
+  font-size: 15.5px;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.brand-tag {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 1px 5px;
+  border-radius: 5px;
+  color: var(--hm-brand-tag-color);
+  background: var(--hm-brand-tag-bg);
+  line-height: 1.4;
 }
 
 .subtitle {
   font-size: 11.5px;
-  opacity: 0.72;
-  margin-top: 1px;
+  color: var(--hm-sidebar-text);
+  opacity: 0.85;
+  margin-top: 2px;
+  line-height: 1.25;
 }
 
 nav {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 8px 10px 12px;
+  padding: 10px 10px 12px;
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
@@ -238,8 +302,8 @@ nav {
 .nav-section {
   display: flex;
   align-items: center;
-  margin: 12px 6px 4px;
-  padding-top: 10px;
+  margin: 11px 6px 4px;
+  padding-top: 9px;
   border-top: 1px solid var(--hm-sidebar-line);
 }
 
@@ -252,9 +316,9 @@ nav {
 .nav-section-label {
   font-size: 10.5px;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  color: rgba(169, 190, 193, 0.56);
-  padding: 0 7px;
+  letter-spacing: 0.06em;
+  color: var(--hm-sidebar-section);
+  padding: 0 6px;
   white-space: nowrap;
 }
 
@@ -262,48 +326,57 @@ nav {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 11px;
-  height: 38px;
-  padding: 0 13px;
-  border-radius: 10px;
+  gap: 10px;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid transparent;
   color: var(--hm-sidebar-text);
   white-space: nowrap;
   font-size: 13.5px;
-  transition: background 0.15s var(--hm-ease), color 0.15s var(--hm-ease);
+  font-weight: 450;
+  transition: background-color 0.15s var(--hm-ease), color 0.15s var(--hm-ease), border-color 0.15s var(--hm-ease), box-shadow 0.15s var(--hm-ease);
 }
 
 .nav-item .icon {
-  font-size: 17px;
+  font-size: 16.5px;
   flex-shrink: 0;
-  transition: transform 0.15s var(--hm-ease), color 0.15s var(--hm-ease);
+  opacity: 0.82;
+  transition: transform 0.15s var(--hm-ease), color 0.15s var(--hm-ease), opacity 0.15s var(--hm-ease);
 }
 
 .nav-item:hover {
   background: var(--hm-sidebar-hover);
-  color: #fff;
+  color: var(--hm-sidebar-text-strong);
+}
+
+.nav-item:hover .icon {
+  opacity: 1;
 }
 
 .nav-item.active {
-  background: linear-gradient(90deg, rgba(20, 184, 166, 0.24), rgba(20, 184, 166, 0.07));
-  color: #fff;
-  font-weight: 500;
-  box-shadow: inset 0 0 0 1px rgba(45, 212, 191, 0.16);
+  background: var(--hm-sidebar-active);
+  border-color: var(--hm-sidebar-active-border);
+  box-shadow: var(--hm-sidebar-active-shadow);
+  color: var(--hm-sidebar-text-strong);
+  font-weight: 600;
 }
 
 .nav-item.active .icon {
-  color: var(--hm-brand-soft);
+  color: var(--hm-sidebar-active-icon);
+  opacity: 1;
 }
 
 .nav-item.active::before {
   content: '';
   position: absolute;
-  left: -10px;
-  top: 9px;
-  bottom: 9px;
+  left: -11px;
+  top: 8px;
+  bottom: 8px;
   width: 3px;
   border-radius: 0 3px 3px 0;
-  background: #2dd4bf;
-  box-shadow: 0 0 8px rgba(45, 212, 191, 0.7);
+  background: var(--hm-sidebar-active-bar);
+  box-shadow: var(--hm-sidebar-active-bar-glow);
 }
 
 .label {
@@ -314,24 +387,31 @@ nav {
 }
 
 .badge {
-  background: var(--hm-accent);
-  color: #1f1300;
+  background: var(--product-accent);
+  color: #ffffff;
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   border-radius: 999px;
-  padding: 1px 7px;
+  padding: 1px 6.5px;
   line-height: 1.4;
+}
+
+.collapsed .brand {
+  justify-content: center;
+  padding: 15px 10px 14px;
 }
 
 .collapsed .brand-text,
 .collapsed .label,
 .collapsed .sidebar-foot,
-.collapsed .nav-section-label {
+.collapsed .nav-section-label,
+.collapsed .tidal-lines {
   display: none;
 }
 
 .collapsed .nav-section {
-  margin: 8px 10px 6px;
+  margin: 8px 8px 6px;
   padding-top: 0;
 }
 
@@ -347,7 +427,7 @@ nav {
 .collapsed .badge {
   position: absolute;
   top: 5px;
-  right: 8px;
+  right: 7px;
   min-width: 8px;
   height: 8px;
   padding: 0;
@@ -356,10 +436,13 @@ nav {
 }
 
 .sidebar-foot {
-  padding: 14px 18px;
-  font-size: 12px;
+  position: relative;
+  z-index: 1;
+  padding: 12px 16px;
+  font-size: 11.5px;
   line-height: 1.5;
-  opacity: 0.8;
+  color: var(--hm-sidebar-text);
+  opacity: 0.82;
   border-top: 1px solid var(--hm-sidebar-line);
 }
 
@@ -372,17 +455,25 @@ nav {
 }
 
 .topbar {
-  height: 56px;
+  height: 52px;
   background: var(--hm-topbar);
   border-bottom: 1px solid var(--hm-border);
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 20px 0 14px;
+  gap: 8px;
+  padding: 0 22px 0 14px;
   position: sticky;
   top: 0;
   z-index: 20;
   min-width: 0;
+}
+
+.topbar-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--hm-border);
+  flex-shrink: 0;
+  margin: 0 2px;
 }
 
 .icon-btn {
@@ -390,19 +481,21 @@ nav {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 34px;
-  height: 34px;
-  border: none;
+  width: 32px;
+  height: 32px;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--hm-muted);
-  border-radius: 9px;
+  border-radius: 8px;
   cursor: pointer;
-  transition: background 0.15s var(--hm-ease), color 0.15s var(--hm-ease), transform 0.15s var(--hm-ease);
+  transition: background-color 0.15s var(--hm-ease), color 0.15s var(--hm-ease), border-color 0.15s var(--hm-ease), transform 0.12s var(--hm-ease);
 }
 
 .icon-btn:hover {
-  background: var(--el-fill-color-light);
+  background: var(--hm-surface);
+  border-color: var(--hm-border);
   color: var(--hm-text);
+  box-shadow: 0 1px 2px rgba(15, 35, 38, 0.04);
 }
 
 .icon-btn:active {
@@ -411,7 +504,8 @@ nav {
 
 .section {
   font-weight: 600;
-  font-size: 14.5px;
+  font-size: 13.5px;
+  letter-spacing: -0.01em;
   color: var(--hm-text);
   min-width: 0;
   overflow: hidden;
@@ -436,7 +530,7 @@ nav {
 }
 
 .content {
-  padding: 24px 28px 44px;
+  padding: 22px 28px 44px;
   max-width: 1480px;
   width: 100%;
   margin: 0 auto;
@@ -463,15 +557,21 @@ nav {
     gap: 8px;
   }
 
+  .collapsed .brand {
+    justify-content: flex-start;
+    padding: 15px 15px 14px;
+  }
+
   .collapsed .brand-text,
   .collapsed .label,
-  .collapsed .nav-section-label {
+  .collapsed .nav-section-label,
+  .collapsed .tidal-lines {
     display: block;
   }
 
   .collapsed .nav-section {
-    margin: 12px 6px 4px;
-    padding-top: 10px;
+    margin: 11px 6px 4px;
+    padding-top: 9px;
   }
 
   .collapsed .nav-section.first {
@@ -482,7 +582,7 @@ nav {
 
   .collapsed .nav-item {
     justify-content: flex-start;
-    padding: 0 13px;
+    padding: 0 11px;
   }
 
   .collapsed .sidebar-foot:not(:empty) {
@@ -493,7 +593,7 @@ nav {
     position: static;
     min-width: 0;
     height: auto;
-    padding: 1px 7px;
+    padding: 1px 6.5px;
     font-size: 11px;
     box-shadow: none;
   }
@@ -506,8 +606,7 @@ nav {
     display: block;
     position: fixed;
     inset: 0;
-    background: rgba(6, 18, 22, 0.45);
-    backdrop-filter: blur(2px);
+    background: rgba(6, 18, 22, 0.42);
     z-index: 25;
   }
 

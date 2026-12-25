@@ -1,28 +1,28 @@
 <script setup lang="ts">
-import {
-  ArrowDown,
-  Bell,
-  Box,
-  Check,
-  Document,
-  Download,
-  FolderOpened,
-  House,
-  Key,
-  List,
-  Lock,
-  Refresh,
-  Setting,
-  Shop,
-  SwitchButton,
-  Unlock,
-  User,
-  VideoCamera,
-} from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppLayout, { type NavItem } from '@shared/components/AppLayout.vue'
+import {
+  IconAudit,
+  IconCalls,
+  IconCatalog,
+  IconCheck,
+  IconChevronDown,
+  IconConches,
+  IconDownload,
+  IconFiles,
+  IconIdentities,
+  IconKey,
+  IconLock,
+  IconLogout,
+  IconOverview,
+  IconRecorder,
+  IconRefresh,
+  IconSettings,
+  IconTasks,
+  IconUnlock,
+} from '@shared/icons'
 import { notifyError } from '@shared/format'
 import { ApiError } from '@shared/http'
 import { api } from './api'
@@ -48,17 +48,17 @@ const route = useRoute()
 const router = useRouter()
 
 const items = computed<NavItem[]>(() => [
-  { to: '/', label: '概览', icon: House, section: '工作台' },
-  { to: '/tasks', label: '待办事项', icon: Bell, badge: pendingConches.value, section: '工作台' },
-  { to: '/catalog', label: '可订阅规则包', icon: Shop, section: '规则与身份' },
-  { to: '/conches', label: '规则包与账号', icon: Box, section: '规则与身份' },
-  { to: '/identities', label: '授权与身份', icon: User, section: '规则与身份' },
-  { to: '/apikeys', label: 'API Key', icon: Key, section: '调用与开发' },
-  { to: '/calls', label: '调用记录', icon: List, section: '调用与开发' },
-  { to: '/files', label: '文件暂存区', icon: FolderOpened, section: '调用与开发' },
-  { to: '/recorder', label: '浏览器录制', icon: VideoCamera, section: '调用与开发' },
-  { to: '/audit', label: '配置审计', icon: Document, section: '系统' },
-  { to: '/settings', label: '系统设置', icon: Setting, section: '系统' },
+  { to: '/', label: '概览', icon: IconOverview, section: '工作台' },
+  { to: '/tasks', label: '待办事项', icon: IconTasks, badge: pendingConches.value, section: '工作台' },
+  { to: '/catalog', label: '可订阅规则包', icon: IconCatalog, section: '规则与身份' },
+  { to: '/conches', label: '规则包与账号', icon: IconConches, section: '规则与身份' },
+  { to: '/identities', label: '授权与身份', icon: IconIdentities, section: '规则与身份' },
+  { to: '/apikeys', label: 'API Key', icon: IconKey, section: '调用与开发' },
+  { to: '/calls', label: '调用记录', icon: IconCalls, section: '调用与开发' },
+  { to: '/files', label: '文件暂存区', icon: IconFiles, section: '调用与开发' },
+  { to: '/recorder', label: '浏览器录制', icon: IconRecorder, section: '调用与开发' },
+  { to: '/audit', label: '配置审计', icon: IconAudit, section: '系统' },
+  { to: '/settings', label: '系统设置', icon: IconSettings, section: '系统' },
 ])
 const passwordOpen = ref(false)
 const passwordMounted = ref(false)
@@ -317,11 +317,11 @@ onUnmounted(() => {
               class="lease-download-link"
               data-test="lease-download-link"
             >
-              <el-button type="danger" size="small" :icon="Download">前往 Reef 下载新版</el-button>
+              <el-button type="danger" size="small" :icon="IconDownload">前往 Reef 下载新版</el-button>
             </a>
             <el-button
               size="small"
-              :icon="Refresh"
+              :icon="IconRefresh"
               :loading="leaseChecking"
               data-test="lease-recheck-btn"
               @click="handleRecheckLease"
@@ -355,7 +355,7 @@ onUnmounted(() => {
           <div class="lease-banner-actions">
             <el-button
               size="small"
-              :icon="Refresh"
+              :icon="IconRefresh"
               :loading="leaseChecking"
               data-test="lease-recheck-btn"
               @click="handleRecheckLease"
@@ -393,7 +393,7 @@ onUnmounted(() => {
         >
           <span class="reef-dot" :class="{ online: reefStatusState.configured }" aria-hidden="true" />
           <span class="reef-name">{{ activeReefLabel }}</span>
-          <el-icon class="reef-caret"><ArrowDown /></el-icon>
+          <el-icon class="reef-caret"><IconChevronDown /></el-icon>
         </button>
         <template #dropdown>
           <el-dropdown-menu class="reef-switcher-menu">
@@ -411,7 +411,7 @@ onUnmounted(() => {
                     {{ profile.unreadable ? '密钥变化，需重新导入' : profile.url }}
                   </span>
                 </div>
-                <el-icon v-if="profile.active" class="switcher-check"><Check /></el-icon>
+                <el-icon v-if="profile.active" class="switcher-check"><IconCheck /></el-icon>
               </div>
             </el-dropdown-item>
             <el-dropdown-item
@@ -424,7 +424,7 @@ onUnmounted(() => {
                   <span class="switcher-item-name">配置文件（config.yml）</span>
                   <span class="switcher-item-sub mono">{{ reefStatusState.configConnection.url }}</span>
                 </div>
-                <el-icon v-if="reefStatusState.configConnection.active" class="switcher-check"><Check /></el-icon>
+                <el-icon v-if="reefStatusState.configConnection.active" class="switcher-check"><IconCheck /></el-icon>
               </div>
             </el-dropdown-item>
             <el-dropdown-item
@@ -433,11 +433,11 @@ onUnmounted(() => {
               command="__disconnect__"
               data-test="topbar-reef-disconnect"
             >
-              <el-icon><SwitchButton /></el-icon>
+              <el-icon><IconLogout /></el-icon>
               <span>断开连接</span>
             </el-dropdown-item>
             <el-dropdown-item :divided="!reefStatusState.configured" command="__manage__" data-test="topbar-reef-manage">
-              <el-icon><Setting /></el-icon>
+              <el-icon><IconSettings /></el-icon>
               <span>管理 Reef 连接</span>
             </el-dropdown-item>
           </el-dropdown-menu>
@@ -459,7 +459,7 @@ onUnmounted(() => {
         <el-button
           text
           size="small"
-          :icon="Lock"
+          :icon="IconLock"
           title="修改口令"
           class="topbar-action-btn"
           data-test="change-password"
@@ -470,7 +470,7 @@ onUnmounted(() => {
         <el-button
           text
           size="small"
-          :icon="SwitchButton"
+          :icon="IconLogout"
           :loading="loggingOut"
           title="退出登录"
           class="topbar-action-btn"
@@ -484,7 +484,7 @@ onUnmounted(() => {
         v-else
         text
         size="small"
-        :icon="Unlock"
+        :icon="IconUnlock"
         title="设置口令"
         class="topbar-action-btn"
         data-test="setup-password"
@@ -535,16 +535,18 @@ onUnmounted(() => {
 .topbar-reef {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 30px;
-  max-width: 220px;
-  padding: 0 11px;
+  gap: 7px;
+  height: 31px;
+  max-width: 224px;
+  padding: 0 12px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 12.5px;
+  font-weight: 500;
   line-height: 1;
   color: var(--hm-muted);
-  background: var(--el-fill-color-light);
+  background: var(--hm-surface);
   border: 1px solid var(--hm-border);
+  box-shadow: 0 1px 2px rgba(15, 35, 38, 0.03);
   white-space: nowrap;
 }
 
@@ -555,12 +557,12 @@ onUnmounted(() => {
 .topbar-reef-btn {
   cursor: pointer;
   font-family: inherit;
-  transition: border-color 0.15s, background-color 0.15s;
+  transition: border-color 0.15s var(--hm-ease), background-color 0.15s var(--hm-ease), box-shadow 0.15s var(--hm-ease);
 }
 
 .topbar-reef-btn:hover:not(:disabled) {
-  border-color: var(--el-color-primary-light-5);
-  background: var(--el-fill-color);
+  border-color: var(--hm-hover-border);
+  box-shadow: 0 1px 4px rgba(15, 35, 38, 0.06);
 }
 
 .topbar-reef-btn:disabled {
@@ -578,6 +580,7 @@ onUnmounted(() => {
 
 .reef-dot.online {
   background: var(--el-color-success);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--el-color-success) 18%, transparent);
 }
 
 .reef-name {
@@ -589,6 +592,19 @@ onUnmounted(() => {
   font-size: 12px;
   color: var(--hm-muted);
   flex-shrink: 0;
+}
+
+.topbar-action-btn {
+  height: 31px;
+  padding: 0 9px;
+  border-radius: 8px;
+  color: var(--hm-muted);
+  font-weight: 500;
+}
+
+.topbar-action-btn:hover {
+  color: var(--hm-text);
+  background: var(--hm-surface) !important;
 }
 
 .switcher-item {

@@ -7,6 +7,7 @@ import 'element-plus/es/components/message-box/style/css'
 import { createApp, h, type App } from 'vue'
 import type { Router } from 'vue-router'
 import { RouterView } from 'vue-router'
+import './fonts.css'
 import './theme.css'
 import './color-mode'
 

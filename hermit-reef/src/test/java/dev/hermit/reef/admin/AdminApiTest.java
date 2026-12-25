@@ -529,8 +529,25 @@ class AdminApiTest {
         jdbc.update("DELETE FROM hermit_rollback_events");
         jdbc.update("DELETE FROM hermit_admin_login_failures");
         jdbc.update("DELETE FROM hermit_hourly_counts");
+        jdbc.update("DELETE FROM hermit_alerts");
+        jdbc.update("DELETE FROM hermit_issue_reports");
         Instant now = ReefTestConfig.START;
         clock.setInstant(now);
+
+        mockMvc.perform(get("/api/admin/retention/policy"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/admin/retention/policy")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.cron").value("0 0 3 * * *"))
+                .andExpect(jsonPath("$.data.zone").value("UTC"))
+                .andExpect(jsonPath("$.data.reportRetentionDays").value(90))
+                .andExpect(jsonPath("$.data.hourlyCountRetentionDays").value(365))
+                .andExpect(jsonPath("$.data.auditRetentionDays").value(365))
+                .andExpect(jsonPath("$.data.alertRetentionDays").value(180))
+                .andExpect(jsonPath("$.data.issueReportRetentionDays").value(180))
+                .andExpect(jsonPath("$.data.loginFailureLockMinutes").value(15));
+
         Instant reportCutoff = now.minus(Duration.ofDays(90));
         insertFailure(reportCutoff.minusSeconds(1), "old-failure");
         insertFailure(reportCutoff.plusSeconds(1), "new-failure");
@@ -539,11 +556,47 @@ class AdminApiTest {
         Instant loginCutoff = now.minus(LoginService.LOCK_WINDOW);
         insertLoginFailure(loginCutoff.minusSeconds(1));
         insertLoginFailure(loginCutoff.plusSeconds(1));
+        Instant hourlyCutoff = now.minus(Duration.ofDays(365));
+        jdbc.update(
+                "INSERT INTO hermit_hourly_counts (conch, conch_version, action, hour_start, instance_id, success, "
+                        + "failure, avg_millis, p95_millis) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "legacy_oa", "1.0.0", "list_todo", Timestamp.from(hourlyCutoff.minusSeconds(3600)),
+                "123e4567-e89b-12d3-a456-426614174000", 1L, 0L, 10L, 20L);
         jdbc.update(
                 "INSERT INTO hermit_hourly_counts (conch, conch_version, action, hour_start, instance_id, success, "
                         + "failure, avg_millis, p95_millis) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 "legacy_oa", "1.0.0", "list_todo", Timestamp.from(now),
                 "123e4567-e89b-12d3-a456-426614174000", 1L, 0L, 10L, 20L);
+        jdbc.update(
+                "INSERT INTO hermit_audit_log (at, actor, action, conch, version, detail) VALUES (?, ?, ?, ?, ?, ?)",
+                Timestamp.from(hourlyCutoff.minusSeconds(1)), "admin", "UPLOAD", "legacy_oa", "1.0.0", "old-audit");
+        jdbc.update(
+                "INSERT INTO hermit_audit_log (at, actor, action, conch, version, detail) VALUES (?, ?, ?, ?, ?, ?)",
+                Timestamp.from(now.minusSeconds(60)), "admin", "UPLOAD", "legacy_oa", "1.0.1", "new-audit");
+        Instant alertCutoff = now.minus(Duration.ofDays(180));
+        jdbc.update(
+                "INSERT INTO hermit_alerts (created_at, kind, conch, conch_version, detail_json, acknowledged_at, acknowledged_by) "
+                        + "VALUES (?, 'UPSTREAM_ERROR_SURGE', 'legacy_oa', NULL, '{}', ?, 'admin')",
+                Timestamp.from(alertCutoff.minusSeconds(3600)), Timestamp.from(alertCutoff.minusSeconds(1)));
+        jdbc.update(
+                "INSERT INTO hermit_alerts (created_at, kind, conch, conch_version, detail_json, acknowledged_at, acknowledged_by) "
+                        + "VALUES (?, 'UPSTREAM_ERROR_SURGE', 'legacy_oa', NULL, '{}', NULL, NULL)",
+                Timestamp.from(alertCutoff.minusSeconds(3600)));
+        jdbc.update(
+                "INSERT INTO hermit_issue_reports (conch, conch_version, action, trace_id, instance_id, crab_version, "
+                        + "error_code, steps_json, status, resolved_by, resolved_at, occurred_at, created_at) "
+                        + "VALUES ('legacy_oa', '1.0.0', 'list_todo', 'tr-closed-old', '123e4567-e89b-12d3-a456-426614174000', "
+                        + "'1.19.0', 'RULE_MISMATCH', '[]', 'RESOLVED', 'admin', ?, ?, ?)",
+                Timestamp.from(alertCutoff.minusSeconds(1)),
+                Timestamp.from(alertCutoff.minusSeconds(3600)),
+                Timestamp.from(alertCutoff.minusSeconds(3600)));
+        jdbc.update(
+                "INSERT INTO hermit_issue_reports (conch, conch_version, action, trace_id, instance_id, crab_version, "
+                        + "error_code, steps_json, status, occurred_at, created_at) "
+                        + "VALUES ('legacy_oa', '1.0.0', 'list_todo', 'tr-open-old', '123e4567-e89b-12d3-a456-426614174000', "
+                        + "'1.19.0', 'RULE_MISMATCH', '[]', 'OPEN', ?, ?)",
+                Timestamp.from(alertCutoff.minusSeconds(3600)),
+                Timestamp.from(alertCutoff.minusSeconds(3600)));
 
         mockMvc.perform(get("/api/admin/retention/purge").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isMethodNotAllowed())
@@ -564,12 +617,18 @@ class AdminApiTest {
                 .andExpect(jsonPath("$.traceId").value(TRACE))
                 .andExpect(jsonPath("$.data.failureReports").value(1))
                 .andExpect(jsonPath("$.data.rollbackEvents").value(1))
-                .andExpect(jsonPath("$.data.loginFailures").value(1));
+                .andExpect(jsonPath("$.data.loginFailures").value(1))
+                .andExpect(jsonPath("$.data.hourlyCounts").value(1))
+                .andExpect(jsonPath("$.data.auditLogs").value(1))
+                .andExpect(jsonPath("$.data.alerts").value(1))
+                .andExpect(jsonPath("$.data.issueReports").value(1));
         assertThat(jdbc.queryForList("SELECT summary FROM hermit_failure_reports", String.class)).containsExactly("new-failure");
         assertThat(jdbc.queryForList("SELECT reason FROM hermit_rollback_events", String.class)).containsExactly("new-rollback");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM hermit_admin_login_failures", Integer.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM hermit_hourly_counts", Integer.class)).isEqualTo(1);
-        String detail = RetentionController.auditDetail(new PurgeCounts(1, 1, 1));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM hermit_alerts", Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForList("SELECT trace_id FROM hermit_issue_reports", String.class)).containsExactly("tr-open-old");
+        String detail = RetentionController.auditDetail(new PurgeCounts(1, 1, 1, 1, 1, 1, 1));
         assertThat(jdbc.queryForObject(
                 "SELECT actor FROM hermit_audit_log WHERE action = 'RETENTION_PURGE'", String.class))
                 .isEqualTo(TestSecrets.USERNAME);
@@ -582,7 +641,11 @@ class AdminApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.failureReports").value(0))
                 .andExpect(jsonPath("$.data.rollbackEvents").value(0))
-                .andExpect(jsonPath("$.data.loginFailures").value(0));
+                .andExpect(jsonPath("$.data.loginFailures").value(0))
+                .andExpect(jsonPath("$.data.hourlyCounts").value(0))
+                .andExpect(jsonPath("$.data.auditLogs").value(0))
+                .andExpect(jsonPath("$.data.alerts").value(0))
+                .andExpect(jsonPath("$.data.issueReports").value(0));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM hermit_audit_log WHERE action = 'RETENTION_PURGE'", Integer.class))
                 .isEqualTo(2);
     }

@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { CopyDocument, Download, Refresh } from '@element-plus/icons-vue'
+import { CopyDocument, Delete, Download, Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import PageHeader from '@shared/components/PageHeader.vue'
 import { copyText, notifyError, relativeTime } from '@shared/format'
-import { api, type CrabVersionImpact } from '../api'
+import { api, type CrabVersionImpact, type PurgeCounts, type RetentionPolicy } from '../api'
 import { isAdmin } from '../auth'
 import { setSiteMetaAuthor, siteMeta } from '../meta'
 
@@ -40,6 +40,14 @@ let impactTimer: ReturnType<typeof setTimeout> | null = null
 let suppressNextImpactWatch = false
 
 const supportsVersionImpact = computed(() => typeof api.crabVersionImpact === 'function')
+const supportsRetention = computed(
+  () => typeof api.retentionPolicy === 'function' || typeof api.purgeRetention === 'function',
+)
+const retentionLoading = ref(false)
+const retentionLoadFailed = ref(false)
+const retentionPolicy = ref<RetentionPolicy | null>(null)
+const purgingRetention = ref(false)
+const lastPurgeResult = ref<PurgeCounts | null>(null)
 const trimmedMinInput = computed(() => form.minCrabVersion.trim())
 const minInputSyntaxInvalid = computed(
   () => trimmedMinInput.value.length > 0 && !SEMVER_PATTERN.test(trimmedMinInput.value),
@@ -59,6 +67,64 @@ const settingsDirty = computed(
       form.minCrabVersion.trim() !== savedSettings.minCrabVersion ||
       form.offlineGraceHours !== savedSettings.offlineGraceHours),
 )
+
+function formatRetentionDays(days: number): string {
+  return days > 0 ? `${days} 天` : '不自动清理（0）'
+}
+
+function purgeTotal(counts: PurgeCounts): number {
+  return (
+    counts.failureReports +
+    counts.rollbackEvents +
+    counts.loginFailures +
+    counts.hourlyCounts +
+    counts.auditLogs +
+    counts.alerts +
+    counts.issueReports
+  )
+}
+
+async function loadRetentionPolicy() {
+  if (!isAdmin.value || typeof api.retentionPolicy !== 'function') return
+  retentionLoading.value = true
+  try {
+    retentionPolicy.value = await api.retentionPolicy()
+    retentionLoadFailed.value = false
+  } catch (error) {
+    retentionLoadFailed.value = true
+    notifyError(error)
+  } finally {
+    retentionLoading.value = false
+  }
+}
+
+async function purgeNow() {
+  if (!isAdmin.value || purgingRetention.value || typeof api.purgeRetention !== 'function') return
+  try {
+    await ElMessageBox.confirm(
+      '将按当前保留策略立即删除已超过保留期的失败报告、回滚事件、登录失败、小时统计、审计日志、已确认告警及已关闭故障报告（未确认告警与处理中故障报告不会被删除）。操作会记入审计日志。',
+      '确认立即清理过期数据？',
+      {
+        confirmButtonText: '确认清理',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    )
+  } catch {
+    return
+  }
+  purgingRetention.value = true
+  try {
+    const counts = await api.purgeRetention()
+    lastPurgeResult.value = counts
+    const total = purgeTotal(counts)
+    ElMessage.success(total > 0 ? `已清理 ${total} 条过期记录` : '当前没有符合清理条件的过期数据')
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    purgingRetention.value = false
+  }
+}
 
 async function loadImpact(minVersion: string, days = impactDays.value): Promise<CrabVersionImpact | null> {
   if (!isAdmin.value || !supportsVersionImpact.value) return null
@@ -139,6 +205,7 @@ async function loadSettings() {
 async function load() {
   loading.value = true
   const settingsTask = loadSettings()
+  const retentionTask = loadRetentionPolicy()
   try {
     publicKey.value = (await api.signingKey()).publicKey
     loadFailed.value = false
@@ -146,7 +213,7 @@ async function load() {
     loadFailed.value = true
     notifyError(error)
   } finally {
-    await settingsTask
+    await Promise.all([settingsTask, retentionTask])
     loading.value = false
   }
 }
@@ -258,6 +325,7 @@ watch(
 watch(isAdmin, (admin) => {
   if (admin) {
     void loadSettings()
+    void loadRetentionPolicy()
   }
 })
 
@@ -505,6 +573,93 @@ onMounted(load)
       </el-form>
     </div>
 
+    <div
+      v-if="isAdmin && supportsRetention"
+      v-loading="retentionLoading"
+      class="hm-card"
+      data-test="retention-card"
+    >
+      <div class="hm-card-title">
+        <span>数据保留与清理</span>
+        <el-button
+          type="warning"
+          plain
+          :icon="Delete"
+          :loading="purgingRetention"
+          data-test="retention-purge-btn"
+          @click="purgeNow"
+        >
+          立即清理过期数据
+        </el-button>
+      </div>
+      <el-alert
+        v-if="retentionLoadFailed"
+        type="warning"
+        show-icon
+        :closable="false"
+        class="load-failed"
+        title="保留策略读取失败，仍可手动触发清理或重试读取"
+        data-test="retention-load-failed"
+      >
+        <el-button size="small" :loading="retentionLoading" @click="loadRetentionPolicy">重试</el-button>
+      </el-alert>
+      <div v-if="retentionPolicy" class="retention-grid" data-test="retention-policy-grid">
+        <div class="retention-item">
+          <span class="retention-label">定时清理计划</span>
+          <span class="retention-value mono">{{ retentionPolicy.cron }}（{{ retentionPolicy.zone }}）</span>
+        </div>
+        <div class="retention-item">
+          <span class="retention-label">失败报告与版本回滚</span>
+          <span class="retention-value">{{ formatRetentionDays(retentionPolicy.reportRetentionDays) }}</span>
+        </div>
+        <div class="retention-item">
+          <span class="retention-label">Tide 小时统计</span>
+          <span class="retention-value">{{ formatRetentionDays(retentionPolicy.hourlyCountRetentionDays) }}</span>
+        </div>
+        <div class="retention-item">
+          <span class="retention-label">管理审计日志</span>
+          <span class="retention-value">{{ formatRetentionDays(retentionPolicy.auditRetentionDays) }}</span>
+        </div>
+        <div class="retention-item">
+          <span class="retention-label">已确认告警</span>
+          <span class="retention-value">{{ formatRetentionDays(retentionPolicy.alertRetentionDays) }}</span>
+          <span class="retention-note">未确认告警不清理</span>
+        </div>
+        <div class="retention-item">
+          <span class="retention-label">已关闭故障报告</span>
+          <span class="retention-value">{{ formatRetentionDays(retentionPolicy.issueReportRetentionDays) }}</span>
+          <span class="retention-note">处理中报告不清理</span>
+        </div>
+        <div class="retention-item">
+          <span class="retention-label">登录失败记录</span>
+          <span class="retention-value">{{ retentionPolicy.loginFailureLockMinutes }} 分钟锁定窗口外清理</span>
+        </div>
+      </div>
+      <div class="field-hint">
+        保留天数与定时计划由 Reef 启动配置（<code>hermit.reef.*-retention-days</code> / <code>hermit.reef.retention-cron</code>）控制，设为 <code>0</code> 表示该表不自动清理。
+      </div>
+      <el-alert
+        v-if="lastPurgeResult"
+        type="success"
+        show-icon
+        :closable="false"
+        class="retention-result"
+        data-test="retention-purge-result"
+        :title="
+          purgeTotal(lastPurgeResult) > 0
+            ? `本次共清理 ${purgeTotal(lastPurgeResult)} 条过期记录`
+            : '本次清理完成，没有符合条件的过期记录'
+        "
+      >
+        <div class="retention-result-detail">
+          失败报告 {{ lastPurgeResult.failureReports }} · 版本回滚 {{ lastPurgeResult.rollbackEvents }} · 登录失败
+          {{ lastPurgeResult.loginFailures }} · 小时统计 {{ lastPurgeResult.hourlyCounts }} · 审计日志
+          {{ lastPurgeResult.auditLogs }} · 已确认告警 {{ lastPurgeResult.alerts }} · 已关闭故障报告
+          {{ lastPurgeResult.issueReports }}
+        </div>
+      </el-alert>
+    </div>
+
     <el-alert
       v-if="loadFailed"
       type="error"
@@ -674,5 +829,48 @@ onMounted(load)
   margin: 8px 0 0;
   padding-left: 20px;
   line-height: 1.9;
+}
+
+.retention-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px 16px;
+  margin-bottom: 10px;
+}
+
+.retention-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--hm-border);
+  background: var(--hm-subtle);
+}
+
+.retention-label {
+  font-size: 12px;
+  color: var(--hm-muted);
+}
+
+.retention-value {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--hm-text);
+}
+
+.retention-note {
+  font-size: 11.5px;
+  color: var(--hm-muted);
+}
+
+.retention-result {
+  margin-top: 12px;
+}
+
+.retention-result-detail {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.6;
 }
 </style>

@@ -48,6 +48,8 @@ class MigrationHistoryTest {
                 "b5d2f9899f38acf81db29b242fc60ba18eeeefac4d58e1b00b9672a555471c42");
         MERGED.put("V14__conch_owners_and_readmes.sql",
                 "d08bb28df140d5ee44073a16f6224f0b290b5396c8c1af5d27b6fc290825cffd");
+        MERGED.put("V15__retention_indexes.sql",
+                "9c90687a948139bd5ca464fc57d53a21212e7ad806fa72357bd30d3b2d7c0bbd");
     }
 
     @Test
@@ -67,7 +69,8 @@ class MigrationHistoryTest {
      * V11 新增的站点设置表从空开始，不影响存量数据，未写入记录时回退到启动配置；
      * V12 新增的独立拉取实例表与故障报告表从空开始，不影响已有拉取次数与 Tide 上报数据；
      * V13 新增的规则包图标表从空开始、审批表图标列为可空 NULL，不影响存量数据；
-     * V14 新增的规则包负责人表与人工说明表从空开始（存量包暂不回填负责人）、审批表说明列为可空 NULL，不影响存量数据。
+     * V14 新增的规则包负责人表与人工说明表从空开始（存量包暂不回填负责人）、审批表说明列为可空 NULL，不影响存量数据；
+     * V15 仅补充保留清理与高频查询索引，不影响任何存量数据。
      */
     @Test
     void productionDatabaseWithRowsUpgrades() throws Exception {
@@ -140,6 +143,16 @@ class MigrationHistoryTest {
             try (ResultSet conchReadmes = statement.executeQuery("SELECT COUNT(*) FROM hermit_conch_readmes")) {
                 conchReadmes.next();
                 assertThat(conchReadmes.getInt(1)).isZero();
+            }
+            try (ResultSet indexes = statement.executeQuery(
+                    "SELECT COUNT(*) FROM INFORMATION_SCHEMA.INDEXES WHERE LOWER(INDEX_NAME) IN ("
+                            + "'idx_hermit_admin_login_failures_failed_at',"
+                            + "'idx_hermit_hourly_counts_hour_start',"
+                            + "'idx_hermit_alerts_ack_created',"
+                            + "'idx_hermit_alerts_dedup',"
+                            + "'idx_hermit_issue_reports_status_resolved')")) {
+                indexes.next();
+                assertThat(indexes.getInt(1)).isEqualTo(5);
             }
         }
         assertThat(flyway(url, null).validateWithResult().validationSuccessful).isTrue();

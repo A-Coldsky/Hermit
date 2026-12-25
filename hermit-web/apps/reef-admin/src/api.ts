@@ -522,6 +522,21 @@ export interface PurgeCounts {
   failureReports: number
   rollbackEvents: number
   loginFailures: number
+  hourlyCounts: number
+  auditLogs: number
+  alerts: number
+  issueReports: number
+}
+
+export interface RetentionPolicy {
+  cron: string
+  zone: string
+  reportRetentionDays: number
+  hourlyCountRetentionDays: number
+  auditRetentionDays: number
+  alertRetentionDays: number
+  issueReportRetentionDays: number
+  loginFailureLockMinutes: number
 }
 
 export type AnnouncementLevel = 'INFO' | 'WARNING' | 'IMPORTANT'
@@ -761,5 +776,6 @@ export const api = {
     body: { status: IssueReportStatus; resolutionNote?: string; fixedVersion?: string },
   ) => http.post<IssueReport>(`/api/admin/issue-reports/${id}/status`, body),
 
+  retentionPolicy: () => http.get<RetentionPolicy>('/api/admin/retention/policy'),
   purgeRetention: () => http.post<PurgeCounts>('/api/admin/retention/purge'),
 }

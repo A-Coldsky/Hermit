@@ -1362,7 +1362,7 @@ public final class CrabCommand {
                 Arrays.fill(chars, '\0');
             }
         }
-        String line = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8)).readLine();
+        String line = readLineUtf8(in);
         if (line == null || line.isEmpty()) {
             err.println("请提供凭证值。");
             return null;
@@ -1385,12 +1385,41 @@ public final class CrabCommand {
                 Arrays.fill(chars, '\0');
             }
         }
-        String line = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8)).readLine();
+        String line = readLineUtf8(in);
         if (line == null || line.isEmpty()) {
             err.println("请提供口令。");
             return null;
         }
         return line;
+    }
+
+    /**
+     * 逐字节读到第一个 {@code \n}（剥离行尾 {@code \r}），绝不预读后续字节，
+     * 避免管道同时传入「首行口令 + 后续 JSON」时被 {@link BufferedReader} 提前吞掉正文。
+     */
+    private static String readLineUtf8(InputStream in) throws IOException {
+        java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream(64);
+        int b;
+        boolean any = false;
+        while ((b = in.read()) != -1) {
+            any = true;
+            if (b == '\n') {
+                break;
+            }
+            buf.write(b);
+            if (buf.size() > 64 * 1024) {
+                throw new IOException("line too long");
+            }
+        }
+        if (!any) {
+            return null;
+        }
+        byte[] raw = buf.toByteArray();
+        int len = raw.length;
+        if (len > 0 && raw[len - 1] == '\r') {
+            len--;
+        }
+        return new String(raw, 0, len, StandardCharsets.UTF_8);
     }
 
     private static String envPassword(Function<String, String> env, String name, PrintStream err) {

@@ -123,6 +123,12 @@ public final class CrabHttpServer implements AutoCloseable {
                 if (!Loopback.address(ctx.req().getRemoteAddr()) || !"1".equals(ctx.header("X-Hermit-Console"))) {
                     GatewayResponses.writeError(ctx, 403, ErrorCode.FORBIDDEN, "console access denied");
                     ctx.skipRemainingHandlers();
+                } else if (ConsoleApi.apiKeyPresented(ctx)) {
+                    String message = grantConsoleRoute(path)
+                            ? dev.hermit.crab.sync.LocalConches.GRANT_API_KEY
+                            : "API Key 不能调用控制台接口，请在 Crab 控制台操作。";
+                    GatewayResponses.writeError(ctx, 403, ErrorCode.FORBIDDEN, message);
+                    ctx.skipRemainingHandlers();
                 } else if (consoleSessionRequired(ctx)) {
                     GatewayResponses.writeError(ctx, 401, ErrorCode.AUTH_FAILED, ConsoleSessions.LOGIN_REQUIRED);
                     ctx.skipRemainingHandlers();
@@ -1025,6 +1031,12 @@ public final class CrabHttpServer implements AutoCloseable {
 
     private static boolean consoleApi(String path) {
         return "/console/api".equals(path) || path.startsWith("/console/api/");
+    }
+
+    private static boolean grantConsoleRoute(String path) {
+        return (path.startsWith("/console/api/local-conches/") && path.endsWith("/pending/confirm"))
+                || "/console/api/local-conches/grants".equals(path)
+                || path.startsWith("/console/api/local-conches/grants/");
     }
 
     private static boolean consolePage(String path) {

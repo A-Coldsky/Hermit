@@ -292,6 +292,26 @@ class LocalConchHistoryTest {
         }
     }
 
+    @Test
+    void historyAndRestoreRejectSymlinkHistoryParent() throws Exception {
+        try (OpenCrab crab = OpenCrab.open(temp.resolve("hist-sym-parent"))) {
+            LocalConches local = new LocalConches(crab.paths, new ConchRegistry(), crab.dataSource);
+            byte[] v1 = LocalConchBehaviorTest.ping("hist_ping", "1.0.0").getBytes(StandardCharsets.UTF_8);
+            local.importBytes(v1, Actors.CLI);
+
+            java.nio.file.Path outside = temp.resolve("outside-hist").resolve("hist_ping");
+            Files.createDirectories(outside);
+            Files.write(outside.resolve("20261118000000000-0.9.0.yaml"),
+                    LocalConchBehaviorTest.ping("hist_ping", "0.9.0").getBytes(StandardCharsets.UTF_8));
+            Files.createSymbolicLink(crab.paths.localConches().resolve(".history"), outside.getParent());
+
+            assertThat(local.history("hist_ping")).isEmpty();
+            assertThatThrownBy(() -> local.restore("hist_ping", "20261118000000000-0.9.0", Actors.CONSOLE))
+                    .isInstanceOf(LocalConchException.class)
+                    .satisfies(ex -> assertThat(((LocalConchException) ex).status()).isEqualTo(404));
+        }
+    }
+
     private static int auditCount(OpenCrab crab, String kind) throws Exception {
         try (Connection connection = crab.dataSource.getConnection();
              PreparedStatement query = connection.prepareStatement(

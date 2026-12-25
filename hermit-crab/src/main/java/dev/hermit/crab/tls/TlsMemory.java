@@ -137,7 +137,7 @@ final class TlsMemory {
     }
 
     private static String keyHost(String host) {
-        return host.trim().toLowerCase(Locale.ROOT);
+        return TlsTrust.normalizeHost(host);
     }
 
     record Failure(

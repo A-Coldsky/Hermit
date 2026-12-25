@@ -35,7 +35,7 @@ public final class TlsHostStore implements HostPins {
         if (host == null || host.isBlank() || port < 1) {
             return null;
         }
-        String key = host.toLowerCase(Locale.ROOT);
+        String key = TlsTrust.normalizeHost(host);
         return Db.transaction(dataSource, connection -> {
             try (PreparedStatement statement = connection.prepareStatement("""
                     SELECT sha256, not_after FROM tls_trusted_hosts WHERE host = ? AND port = ?
@@ -57,10 +57,13 @@ public final class TlsHostStore implements HostPins {
         return Db.transaction(dataSource, connection -> {
             LinkedHashSet<String> keys = new LinkedHashSet<>();
             try (PreparedStatement statement = connection.prepareStatement(
-                    "SELECT host, port FROM tls_trusted_hosts");
+                    "SELECT host, port, sha256 FROM tls_trusted_hosts");
                  ResultSet rows = statement.executeQuery()) {
                 while (rows.next()) {
-                    keys.add(rows.getString(1) + ":" + rows.getInt(2));
+                    String host = TlsTrust.normalizeHost(rows.getString(1));
+                    String sha = rows.getString(3);
+                    String normalizedSha = sha == null ? "" : sha.strip().toLowerCase(Locale.ROOT);
+                    keys.add(host + ":" + rows.getInt(2) + "=" + normalizedSha);
                 }
             }
             return Set.copyOf(keys);
@@ -72,8 +75,19 @@ public final class TlsHostStore implements HostPins {
     }
 
     public Row save(Row row) {
+        String normalizedHost = TlsTrust.normalizeHost(row.host());
+        String normalizedSha = row.sha256() == null ? "" : row.sha256().strip().toLowerCase(Locale.ROOT);
+        Row normalized = new Row(
+                normalizedHost,
+                row.port(),
+                normalizedSha,
+                row.subject(),
+                row.issuer(),
+                row.notAfter(),
+                row.createdAt(),
+                row.createdBy());
         return Db.transaction(dataSource, connection -> {
-            if (!exists(connection, row.host(), row.port()) && count(connection) >= MAX_HOSTS) {
+            if (!exists(connection, normalized.host(), normalized.port()) && count(connection) >= MAX_HOSTS) {
                 throw new IllegalArgumentException(TOO_MANY);
             }
             try (PreparedStatement statement = connection.prepareStatement("""
@@ -82,22 +96,22 @@ public final class TlsHostStore implements HostPins {
                     KEY (host, port)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """)) {
-                statement.setString(1, row.host());
-                statement.setInt(2, row.port());
-                statement.setString(3, row.sha256());
-                statement.setString(4, row.subject());
-                statement.setString(5, row.issuer());
-                Db.setInstant(statement, 6, row.notAfter());
-                Db.setInstant(statement, 7, row.createdAt());
-                statement.setString(8, row.createdBy());
+                statement.setString(1, normalized.host());
+                statement.setInt(2, normalized.port());
+                statement.setString(3, normalized.sha256());
+                statement.setString(4, normalized.subject());
+                statement.setString(5, normalized.issuer());
+                Db.setInstant(statement, 6, normalized.notAfter());
+                Db.setInstant(statement, 7, normalized.createdAt());
+                statement.setString(8, normalized.createdBy());
                 statement.executeUpdate();
             }
-            return row;
+            return normalized;
         });
     }
 
     public boolean delete(String host, int port) {
-        String key = host == null ? "" : host.toLowerCase(Locale.ROOT);
+        String key = host == null ? "" : TlsTrust.normalizeHost(host);
         return Db.transaction(dataSource, connection -> {
             try (PreparedStatement statement = connection.prepareStatement(
                     "DELETE FROM tls_trusted_hosts WHERE host = ? AND port = ?")) {

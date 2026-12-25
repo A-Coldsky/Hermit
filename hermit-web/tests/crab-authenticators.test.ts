@@ -107,8 +107,9 @@ describe('授权器', () => {
     expect(wrapper.find('[data-test="auth-bind"]').text()).toContain('绑定授权器')
   })
 
-  it('绑定要先检查并确认地址，提交时带上检查时看到的地址', async () => {
+  it('绑定要先检查并确认地址，提交时带上检查时看到的地址与来源', async () => {
     crab.checkAuthBinding.mockResolvedValue({
+      origin: 'OFFICIAL',
       allowed: true,
       problem: null,
       authAccount: { origin: 'OFFICIAL', conch: 'corp_sso', account: 'zhangsan' },
@@ -130,7 +131,14 @@ describe('授权器', () => {
     expect(document.body.textContent).toContain('授权器是本地包')
     ;(document.body.querySelector('[data-test="auth-bind-confirm"]') as HTMLButtonElement).click()
     await flushPromises()
-    expect(crab.bindAuthBinding).toHaveBeenCalledWith('corp_oa', 'default', 'zhangsan', 'https://oa.corp.com')
+    expect(crab.bindAuthBinding).toHaveBeenCalledWith(
+      'corp_oa',
+      'default',
+      'zhangsan',
+      'https://oa.corp.com',
+      'OFFICIAL',
+      'OFFICIAL',
+    )
     expect(wrapper.emitted('changed')).toBeTruthy()
   })
 

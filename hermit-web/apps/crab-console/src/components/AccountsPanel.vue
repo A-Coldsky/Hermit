@@ -104,7 +104,14 @@ async function confirmBinding() {
   }
   binding.saving = true
   try {
-    const result = await api.bindAuthBinding(props.conch, binding.account, binding.authAccount, check.baseUrl)
+    const result = await api.bindAuthBinding(
+      props.conch,
+      binding.account,
+      binding.authAccount,
+      check.baseUrl,
+      check.origin,
+      check.authAccount?.origin,
+    )
     if (!result.allowed) {
       binding.check = result
       return

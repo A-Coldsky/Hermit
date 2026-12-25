@@ -1099,8 +1099,9 @@ final class ConsoleApi {
         return row;
     }
 
-    private static Map<String, Object> authCheckBody(Authenticators.Check check) {
+    private static Map<String, Object> authCheckBody(Origin origin, Authenticators.Check check) {
         LinkedHashMap<String, Object> body = new LinkedHashMap<>();
+        body.put("origin", origin.name());
         body.put("allowed", check.allowed());
         body.put("problem", check.problem());
         body.put("authAccount", check.authenticator() == null ? null : memberKey(check.authenticator()));
@@ -1114,12 +1115,12 @@ final class ConsoleApi {
         Authenticators.Check check = runtime.authenticators().check(
                 active.origin(), active.doc().conch(), ctx.pathParam("account"),
                 requiredText(object(ctx), "authAccount"));
-        GatewayResponses.writeData(ctx, authCheckBody(check));
+        GatewayResponses.writeData(ctx, authCheckBody(active.origin(), check));
     }
 
     /**
      * 绑定要使用者确认这个包的站点地址：请求要带 {@code confirm: true} 和检查时看到的 {@code baseUrl}，
-     * 地址在这之间变了就拒绝。
+     * 地址在这之间变了就拒绝；可选 {@code expectedOrigin} 与 {@code expectedAuthOrigin} 防来源切换竞态。
      */
     private static void bindAuthBinding(CrabRuntime runtime, Context ctx) throws Exception {
         ConchRegistry.Active active = requireActiveConch(runtime, ctx);
@@ -1129,9 +1130,21 @@ final class ConsoleApi {
         if (!bool(body, "confirm", false)) {
             throw new IllegalArgumentException("confirm is required");
         }
+        Origin expectedOrigin = optionalOrigin(body, "expectedOrigin");
+        Origin expectedAuthOrigin = optionalOrigin(body, "expectedAuthOrigin");
+        if (expectedOrigin != null && expectedOrigin != active.origin()) {
+            throw new RequestOnlyException(409, ErrorCode.CONFLICT, "规则包当前生效来源已变化，请重新检查后再绑定。");
+        }
         Authenticators.Check check = runtime.authenticators().bind(
-                active.origin(), active.doc().conch(), ctx.pathParam("account"), authAccount, baseUrl, Actors.CONSOLE);
-        GatewayResponses.writeData(ctx, authCheckBody(check));
+                active.origin(),
+                active.doc().conch(),
+                ctx.pathParam("account"),
+                authAccount,
+                baseUrl,
+                expectedOrigin,
+                expectedAuthOrigin,
+                Actors.CONSOLE);
+        GatewayResponses.writeData(ctx, authCheckBody(active.origin(), check));
     }
 
     private static void unbindAuthBinding(CrabRuntime runtime, Context ctx) {
@@ -2431,6 +2444,7 @@ final class ConsoleApi {
 
     /** 仅限控制台回环会话按 fileId 流式下载暂存区文件，拒绝 API Key 借道读取其他 Key 的文件。 */
     private static void downloadFile(CrabRuntime runtime, Context ctx) throws java.io.IOException {
+        runtime.requireUnlocked();
         if (apiKeyPresented(ctx)) {
             GatewayResponses.writeError(ctx, 403, ErrorCode.FORBIDDEN, "API Key 不能通过控制台下载暂存区文件，请使用下载链接或到 Crab 控制台操作。");
             return;
@@ -2782,15 +2796,24 @@ final class ConsoleApi {
         GatewayResponses.writeData(ctx, Map.of("conch", conch, "revoked", true));
     }
 
-    /** Bearer 或非空 {@code X-Hermit-Key}。控制台会话带着它们也不能执行仅限控制台的敏感操作。 */
+    /** Bearer 或非空 {@code X-Hermit-Key}。控制台会话带着它们也不能执行任何控制台接口。 */
     static boolean apiKeyPresented(Context ctx) {
-        String authorization = ctx.header("Authorization");
-        if (authorization != null && authorization.regionMatches(true, 0, "Bearer ", 0, 7)
-                && !authorization.substring(7).trim().isEmpty()) {
-            return true;
+        java.util.Enumeration<String> authorizations = ctx.req().getHeaders("Authorization");
+        while (authorizations != null && authorizations.hasMoreElements()) {
+            String authorization = authorizations.nextElement();
+            if (authorization != null && authorization.regionMatches(true, 0, "Bearer ", 0, 7)
+                    && !authorization.substring(7).trim().isEmpty()) {
+                return true;
+            }
         }
-        String header = ctx.header("X-Hermit-Key");
-        return header != null && !header.trim().isEmpty();
+        java.util.Enumeration<String> keys = ctx.req().getHeaders("X-Hermit-Key");
+        while (keys != null && keys.hasMoreElements()) {
+            String header = keys.nextElement();
+            if (header != null && !header.trim().isEmpty()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void rejectPending(CrabRuntime runtime, Context ctx) {

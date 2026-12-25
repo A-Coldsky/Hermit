@@ -333,6 +333,143 @@ class TlsConsoleTest {
         }
     }
 
+    @Test
+    void rotatingHostPinDropsIdleSessionsAndRejectsPreviousCertificate() throws Exception {
+        LabCertificates.Material certsA = LabCertificates.generate(temp.resolve("certs-a"));
+        LabCertificates.Material certsB = LabCertificates.generate(temp.resolve("certs-b"));
+        CrabConfig config = CrabConfig.defaults().withListen("127.0.0.1", 0);
+        try (TestServer server = TestServer.open(temp.resolve("pin-rotate"), "HermitPinRotate-91ab", config);
+             LocalHttps https = LocalHttps.start(
+                     new X509Certificate[] {certsA.leaf(), certsA.root()}, certsA.leafKey())) {
+            https.use(new X509Certificate[] {certsA.leaf(), certsA.root()}, certsA.leafKey(), true);
+            register(server, "tls_rotate", https.url());
+
+            String shaA = probeSha(server, https.port());
+            assertThat(server.console(
+                    "POST", "/console/api/tls/trusted-hosts",
+                    body("host", "127.0.0.1", "port", https.port(), "sha256", shaA),
+                    true).status()).isEqualTo(200);
+
+            try (CloseableHttpClient apache = apache()) {
+                // 建立复用连接与 TLS 会话
+                assertThat(status(apache, https.url())).isEqualTo(200);
+
+                // 站点轮换到证书 B，控制台重新探测并原地覆盖登记同一 host:port 的指纹
+                https.use(new X509Certificate[] {certsB.leaf(), certsB.root()}, certsB.leafKey(), true);
+                String shaB = probeSha(server, https.port());
+                assertThat(shaB).isNotEqualTo(shaA);
+                assertThat(server.console(
+                        "POST", "/console/api/tls/trusted-hosts",
+                        body("host", "127.0.0.1", "port", https.port(), "sha256", shaB),
+                        true).status()).isEqualTo(200);
+
+                // 切回旧证书 A：轮换指纹时必须已驱逐空闲连接与 TLS 会话票据，不能凭旧连接继续放行 A
+                https.use(new X509Certificate[] {certsA.leaf(), certsA.root()}, certsA.leafKey(), true);
+                TransportFailure.View rejected = failure(apache, https.url(), https.port());
+                assertThat(rejected.kind()).isEqualTo(TransportFailure.Kind.TLS_UNTRUSTED);
+            }
+        }
+    }
+
+    @Test
+    void configuredBaseUrlAndIpv6TargetsCanBeProbed() throws Exception {
+        LabCertificates.Material certs = LabCertificates.generate(temp.resolve("certs-cfg"));
+        CrabConfig config = CrabConfig.defaults().withListen("127.0.0.1", 0);
+        try (TestServer server = TestServer.open(temp.resolve("cfg-base"), "HermitCfgBase-91ab", config);
+             LocalHttps https = LocalHttps.start(
+                     new X509Certificate[] {certs.leaf(), certs.root()}, certs.leafKey())) {
+            String yaml = LocalConchBehaviorTest.ping("tls_cfg_base", "1.0.0")
+                    .replace("credentials: {}", """
+                            credentials: {}
+                            config:
+                              base_url: { type: url, label: 站点地址, required: false }""");
+            var doc = ConchParser.parse(yaml);
+            server.runtime.registry().put(doc);
+            server.runtime.admin().putConfig(doc, "base_url", https.url(), dev.hermit.crab.store.Actors.CLI);
+
+            String sha = probeSha(server, https.port());
+            assertThat(sha).isEqualTo(TrustCert.sha256(certs.leaf()));
+
+            // IPv6 字面量（带方括号或不带方括号）都能匹配 probeTargets 且通过主机名校验，不会报 400 NOT_ALLOWED / BAD_HOST
+            String ipv6Yaml = LocalConchBehaviorTest.ping("tls_ipv6", "1.0.0")
+                    .replace("base_url: http://127.0.0.1:9/", "base_url: https://[::1]:19443/");
+            server.runtime.registry().put(ConchParser.parse(ipv6Yaml));
+            TestServer.Reply bracketed = server.console(
+                    "POST", "/console/api/tls/probe", body("host", "[::1]", "port", 19443), true);
+            assertThat(bracketed.status()).as(bracketed.body()).isEqualTo(200);
+            assertThat(bracketed.json().path("data").path("host").asText()).isEqualTo("::1");
+            TestServer.Reply unbracketed = server.console(
+                    "POST", "/console/api/tls/probe", body("host", "::1", "port", 19443), true);
+            assertThat(unbracketed.status()).as(unbracketed.body()).isEqualTo(200);
+            assertThat(unbracketed.json().path("data").path("host").asText()).isEqualTo("::1");
+        }
+    }
+
+    @Test
+    void tlsCaRejectsSymlinksAndCountsBrokenFilesTowardMaxFilesLimit() throws Exception {
+        LabCertificates.Material certs = LabCertificates.generate(temp.resolve("certs-sym"));
+        String rootPem = TrustCert.pem(certs.root());
+        CrabConfig config = CrabConfig.defaults().withListen("127.0.0.1", 0);
+        try (TestServer server = TestServer.open(temp.resolve("ca-hardening"), "HermitCaHard-91ab", config)) {
+            Path caDir = server.paths.trustCa();
+            Files.createDirectories(caDir);
+
+            // 1. 目录内存在指向外部文件的符号链接：导入覆盖和删除均拒绝且不动目标文件
+            Path outsideTarget = temp.resolve("outside-secret.txt");
+            Files.writeString(outsideTarget, "keep-me");
+            Path symlinkChild = caDir.resolve("evil.pem");
+            Files.createSymbolicLink(symlinkChild, outsideTarget);
+
+            TestServer.Reply overwriteSym = server.console(
+                    "POST", "/console/api/tls/ca", body("name", "evil.pem", "pem", rootPem), true);
+            assertThat(overwriteSym.status()).isEqualTo(400);
+            assertThat(Files.readString(outsideTarget)).isEqualTo("keep-me");
+            assertThat(Files.isSymbolicLink(symlinkChild)).isTrue();
+
+            TestServer.Reply deleteSym = server.console("DELETE", "/console/api/tls/ca/evil.pem", null, true);
+            assertThat(deleteSym.status()).isEqualTo(400);
+            assertThat(Files.readString(outsideTarget)).isEqualTo("keep-me");
+            Files.deleteIfExists(symlinkChild);
+
+            // 2. 64 个损坏 .pem 文件占满配额时，导入第 65 个有效文件必须返回 400 且不写盘、不写 TLS_CA_ADDED 审计
+            for (int i = 0; i < dev.hermit.crab.tls.CaDirectory.MAX_FILES; i++) {
+                Files.writeString(caDir.resolve(String.format("a-broken-%02d.pem", i)), "broken-pem");
+            }
+            TestServer.Reply overflow = server.console(
+                    "POST", "/console/api/tls/ca", body("name", "z-valid.pem", "pem", rootPem), true);
+            assertThat(overflow.status()).as(overflow.body()).isEqualTo(400);
+            assertThat(overflow.body()).contains("64");
+            assertThat(caDir.resolve("z-valid.pem")).doesNotExist();
+            assertThat(auditCount(server, "TLS_CA_ADDED", "z-valid.pem")).isZero();
+        }
+
+        // 3. CA 目录本身为符号链接时，导入与删除直接拒绝
+        Path outsideDir = temp.resolve("outside-ca-dir");
+        Files.createDirectories(outsideDir);
+        Path symHome = temp.resolve("ca-symlink-home");
+        Files.createDirectories(symHome.resolve("trust"));
+        Files.createSymbolicLink(symHome.resolve("trust").resolve("ca"), outsideDir);
+        try (TestServer server = TestServer.open(symHome, "HermitCaSymDir-91ab", config)) {
+            TestServer.Reply importViaSymDir = server.console(
+                    "POST", "/console/api/tls/ca", body("name", "root.pem", "pem", rootPem), true);
+            assertThat(importViaSymDir.status()).isEqualTo(400);
+            assertThat(outsideDir.resolve("root.pem")).doesNotExist();
+        }
+    }
+
+    private static int auditCount(TestServer server, String kind, String target) throws Exception {
+        try (Connection connection = server.runtime.dataSource().getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT COUNT(*) FROM config_audit WHERE kind = ? AND target = ?")) {
+            statement.setString(1, kind);
+            statement.setString(2, target);
+            try (ResultSet rows = statement.executeQuery()) {
+                assertThat(rows.next()).isTrue();
+                return rows.getInt(1);
+            }
+        }
+    }
+
     private static String probeSha(TestServer server, int port) throws Exception {
         TestServer.Reply probed = server.console(
                 "POST", "/console/api/tls/probe", body("host", "127.0.0.1", "port", port), true);
@@ -365,7 +502,7 @@ class TlsConsoleTest {
 
             @Override
             public Set<String> keys() {
-                return Set.of(key);
+                return Set.of(key + "=" + sha256.strip().toLowerCase(java.util.Locale.ROOT));
             }
         };
     }

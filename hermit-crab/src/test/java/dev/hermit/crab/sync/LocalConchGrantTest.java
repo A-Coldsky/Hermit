@@ -382,6 +382,58 @@ class LocalConchGrantTest {
         }
     }
 
+    @Test
+    void authBoundGrantRefusesUndeterminedDestinations() throws Exception {
+        AtomicBoolean debug = new AtomicBoolean(true);
+        try (OpenCrab crab = OpenCrab.open(temp.resolve("auth-undetermined"))) {
+            LocalConches local = new LocalConches(crab.paths, new ConchRegistry(), crab.dataSource, debug::get);
+            local.onBoundAuthChecks(name -> "auth_bound".equals(name), name -> "auth_bound".equals(name));
+            byte[] initial = """
+                    conch: auth_bound
+                    version: 1.0.0
+                    driver: http
+                    min_crab_version: 1.13.0
+                    base_url: http://127.0.0.1:9/
+                    title: 授权业务包
+                    description: 绑定了授权器。
+                    credentials: {}
+                    auth:
+                      use: corp_sso
+                    actions:
+                      ping:
+                        title: 探测
+                        description: 返回标记。
+                        steps:
+                          - request: { method: GET, path: /ping }
+                        output:
+                          ok: { type: string, description: 结果, value: ok }
+                        examples:
+                          - input: {}
+                            output: { ok: ok }
+                        notes: 本地
+                    """.getBytes(StandardCharsets.UTF_8);
+            local.importBytes(initial, Actors.CONSOLE);
+            // 首次覆盖通过控制台记住免确认授权
+            byte[] v11 = new String(initial, StandardCharsets.UTF_8)
+                    .replace("version: 1.0.0", "version: 1.1.0")
+                    .getBytes(StandardCharsets.UTF_8);
+            LocalConches.PendingOverwrite staged = local.stagePending(v11, Actors.MCP, "agent-key").orElseThrow();
+            local.confirmPending("auth_bound", staged.sha256(), Actors.CONSOLE, true);
+            assertThat(local.grants()).extracting(LocalConches.OverrideGrant::conch).containsExactly("auth_bound");
+
+            // 后续把请求路径改成含模板的外部绝对 URL（边界 undetermined = true），即使有免确认授权也必须拒绝自动写入
+            byte[] undetermined = new String(v11, StandardCharsets.UTF_8)
+                    .replace("version: 1.1.0", "version: 1.2.0")
+                    .replace("credentials: {}", """
+                            credentials: {}
+                            config:
+                              base_url: { type: url, label: 动态地址, required: false }""")
+                    .getBytes(StandardCharsets.UTF_8);
+            assertThat(local.applyIfGranted(undetermined, Actors.MCP, "agent-key")).isEmpty();
+            assertThat(Files.readAllBytes(file(crab, "auth_bound"))).isEqualTo(v11);
+        }
+    }
+
     private static String auditDetail(OpenCrab crab, String kind) throws Exception {
         try (Connection connection = crab.dataSource.getConnection();
              PreparedStatement query = connection.prepareStatement(

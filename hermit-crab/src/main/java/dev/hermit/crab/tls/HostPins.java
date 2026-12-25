@@ -20,9 +20,9 @@ public interface HostPins {
     Pin find(String host, int port);
 
     /**
-     * 当前登记的 {@code host:port}。快照会抄下这一刻的集合，用来判断这次更换有没有删掉指纹。
-     * 删掉指纹后要清掉 TLS 会话和空闲连接。默认空集，调用方不报告键，因此看不出删除。
-     * 会删行的实现必须覆盖这个方法。
+     * 当前登记的指纹键（如 {@code host:port=sha256}）。快照会抄下这一刻的集合，用来判断这次更换有没有删掉或替换指纹。
+     * 删掉或替换指纹后要清掉 TLS 会话和空闲连接。默认空集，调用方不报告键，因此看不出删除。
+     * 会删行或改指纹的实现必须覆盖这个方法。
      */
     default Set<String> keys() {
         return Set.of();

@@ -4,9 +4,11 @@ import dev.hermit.common.pkg.ConchIcon;
 import dev.hermit.common.validate.ConchValidator;
 import dev.hermit.crab.store.CrabPaths;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -290,14 +292,18 @@ public final class ConchIcons {
         if (!ConchValidator.isConchName(conch)) {
             return Optional.empty();
         }
+        if (!safeExistingLocalIconsDir()) {
+            localCache.remove(conch);
+            return Optional.empty();
+        }
         Path file = localIconPath(conch);
         try {
-            if (!Files.isRegularFile(file) || Files.isSymbolicLink(file)) {
+            if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
                 localCache.remove(conch);
                 return Optional.empty();
             }
-            BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class);
-            if (attrs.size() <= 0 || attrs.size() > ConchIcon.MAX_BYTES) {
+            BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (attrs.isSymbolicLink() || !attrs.isRegularFile() || attrs.size() <= 0 || attrs.size() > ConchIcon.MAX_BYTES) {
                 localCache.remove(conch);
                 return Optional.empty();
             }
@@ -306,8 +312,8 @@ public final class ConchIcons {
             if (cached != null && cached.lastModifiedMillis() == mtime && cached.size() == attrs.size()) {
                 return Optional.of(cached.sha256());
             }
-            byte[] bytes = Files.readAllBytes(file);
-            if (ConchIcon.detectContentType(bytes) == null) {
+            byte[] bytes = readLimitedNoFollow(file);
+            if (bytes == null || ConchIcon.detectContentType(bytes) == null) {
                 localCache.remove(conch);
                 return Optional.empty();
             }
@@ -324,22 +330,30 @@ public final class ConchIcons {
         if (!ConchValidator.isConchName(conch)) {
             return Optional.empty();
         }
+        if (!safeExistingLocalIconsDir()) {
+            localCache.remove(conch);
+            return Optional.empty();
+        }
         Path file = localIconPath(conch);
         try {
-            if (!Files.isRegularFile(file) || Files.isSymbolicLink(file)) {
+            if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
                 localCache.remove(conch);
                 return Optional.empty();
             }
-            if (Files.size(file) > ConchIcon.MAX_BYTES) {
+            BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (attrs.isSymbolicLink() || !attrs.isRegularFile() || attrs.size() <= 0 || attrs.size() > ConchIcon.MAX_BYTES) {
+                localCache.remove(conch);
                 return Optional.empty();
             }
-            byte[] bytes = Files.readAllBytes(file);
+            byte[] bytes = readLimitedNoFollow(file);
+            if (bytes == null) {
+                return Optional.empty();
+            }
             String contentType = ConchIcon.detectContentType(bytes);
             if (contentType == null) {
                 return Optional.empty();
             }
             String sha = ConchIcon.sha256Hex(bytes);
-            BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class);
             localCache.put(conch, new LocalMeta(attrs.lastModifiedTime().toMillis(), attrs.size(), sha));
             return Optional.of(new StoredIcon(bytes, contentType, sha));
         } catch (IOException ex) {
@@ -352,11 +366,14 @@ public final class ConchIcons {
             throw new IllegalArgumentException("conch not found");
         }
         ConchIcon.Validated validated = ConchIcon.validate(rawBytes);
+        if (Files.isSymbolicLink(paths.localConches())) {
+            throw new IllegalStateException("local conch directory must not be a symlink");
+        }
         Path dir = ensureDir(localIconsRoot());
         Path target = dir.resolve(conch + ".bin");
         writeAtomic(dir, target, validated.bytes());
         try {
-            BasicFileAttributes attrs = Files.readAttributes(target, BasicFileAttributes.class);
+            BasicFileAttributes attrs = Files.readAttributes(target, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             localCache.put(conch, new LocalMeta(attrs.lastModifiedTime().toMillis(), attrs.size(), validated.sha256()));
         } catch (IOException ignored) {
             localCache.remove(conch);
@@ -375,14 +392,32 @@ public final class ConchIcons {
             return false;
         }
         localCache.remove(conch);
+        if (!safeExistingLocalIconsDir()) {
+            return false;
+        }
         Path file = localIconPath(conch);
         try {
-            if (Files.isSymbolicLink(file)) {
+            if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
                 return false;
             }
             return Files.deleteIfExists(file);
         } catch (IOException ex) {
             return false;
+        }
+    }
+
+    private boolean safeExistingLocalIconsDir() {
+        Path localConches = paths.localConches();
+        Path dir = localIconsRoot();
+        return !Files.isSymbolicLink(localConches)
+                && !Files.isSymbolicLink(dir)
+                && Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    private static byte[] readLimitedNoFollow(Path file) throws IOException {
+        try (InputStream in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+            byte[] bytes = in.readNBytes(ConchIcon.MAX_BYTES + 1);
+            return bytes.length == 0 || bytes.length > ConchIcon.MAX_BYTES ? null : bytes;
         }
     }
 

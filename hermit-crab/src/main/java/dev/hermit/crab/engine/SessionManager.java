@@ -130,6 +130,8 @@ public final class SessionManager implements AutoCloseable {
                 }
                 state.loginPaused = false;
                 state.authFailures = 0;
+                state.relapseClearedAt = null;
+                state.linkedRelogins.clear();
                 carried.remove(key);
                 return;
             } finally {
@@ -181,6 +183,7 @@ public final class SessionManager implements AutoCloseable {
                 bumpInvalidationGen(key);
                 pending.discard(key);
                 state.relapseClearedAt = null;
+                state.linkedRelogins.clear();
                 if (state.jar.identity != null && shared.borrows(key)) {
                     // 借用授权器账号的罐：只作废这个账号自己换来的票，授权器和其它包的会话留着。
                     loginSnapshots.delete(key);
@@ -194,7 +197,7 @@ public final class SessionManager implements AutoCloseable {
                     return;
                 }
                 if (state.jar.identity != null) {
-                    clearJar(state.jar);
+                    clearJar(state.jar, true);
                     if (closed) {
                         states.remove(key, state);
                     }
@@ -281,6 +284,23 @@ public final class SessionManager implements AutoCloseable {
     }
 
     /**
+     * 绑定即将提交前调用：当账号尚未在内存建出状态（如重启后首次绑定）时先删掉遗留的独立登录快照与待输入登录，
+     * 避免并发调用在 {@code store.bind} 与 {@link #rebound} 之间建出共享罐状态时把旧独立快照带进新身份。
+     * 只碰 {@link #keyGate}，不碰 {@link Jar#gate}，避免与外部绑定锁产生交叉锁序。
+     */
+    public void prepareRebind(SessionKey key) {
+        if (states.get(key) != null) {
+            return;
+        }
+        synchronized (keyGate(key)) {
+            if (states.get(key) == null) {
+                loginSnapshots.delete(key);
+                pending.discard(key);
+            }
+        }
+    }
+
+    /**
      * 绑定或解除之后调用：丢掉这个账号在内存里的旧状态，下一次调用按新的绑定重新建。
      * 账号原来自己的 Cookie、登录变量和待输入的验证码都清掉；刚加入身份、而身份还没有 Cookie 时，
      * 它原来的 Cookie 作为身份的初始内容。不同时持有两把锁。
@@ -310,8 +330,28 @@ public final class SessionManager implements AutoCloseable {
                     continue;
                 }
                 if (!stale(key, state)) {
-                    // 状态已经和当前绑定一致（例如已被并发调用先迁移好），不再抹掉它的新会话。
-                    return;
+                    // 并发调用可能在 store.bind 后、rebound 进锁前先建好了新绑定对应的状态（例如重启后首次绑定）：
+                    // 清掉遗留的独立持久化 Cookie（若刚加入共享身份则顺带播种）并在尚未完成新登录时清掉旧登录快照，
+                    // 已完成新登录时不动新会话。
+                    if (state.jar.identity != null) {
+                        long gen = invalidationGen(key);
+                        List<StoredCookie> own = persistence.load(key);
+                        boolean established = own != null && !own.isEmpty() && pending.current(key) == null;
+                        persistence.delete(key);
+                        if (own != null && !own.isEmpty()) {
+                            seed = new Seed(own, established, gen);
+                        }
+                        if (!state.loggedIn) {
+                            loginSnapshots.delete(key);
+                            state.loginSnapshot.clear();
+                            pending.discard(key);
+                        }
+                    } else if (!state.loggedIn) {
+                        loginSnapshots.delete(key);
+                        state.loginSnapshot.clear();
+                        pending.discard(key);
+                    }
+                    break;
                 }
                 seed = evictStaleUnderLock(key, state);
                 break;
@@ -455,7 +495,7 @@ public final class SessionManager implements AutoCloseable {
                 if (jars.get(identity) != jar) {
                     continue;
                 }
-                clearJar(jar);
+                clearJar(jar, true);
                 return;
             } finally {
                 jar.gate.writeLock().unlock();
@@ -491,7 +531,7 @@ public final class SessionManager implements AutoCloseable {
                 if (!shared.members(identity).isEmpty()) {
                     return;
                 }
-                clearJar(jar);
+                clearJar(jar, true);
                 cleared.remove(identity);
                 jars.remove(identity, jar);
                 closeClient(jar);
@@ -570,7 +610,7 @@ public final class SessionManager implements AutoCloseable {
             return;
         }
         cleared.put(state.jar.identity, new Cleared(clock.instant(), key));
-        clearJar(state.jar);
+        clearJar(state.jar, false);
     }
 
     /**
@@ -730,15 +770,16 @@ public final class SessionManager implements AutoCloseable {
     void resetShared(SessionKey key) {
         AccountState state = state(key);
         state.relapseClearedAt = null;
+        state.linkedRelogins.clear();
         if (state.jar.identity != null) {
-            clearJar(state.jar);
+            clearJar(state.jar, true);
         } else {
             markLoggedOut(key);
             pending.discard(key);
         }
     }
 
-    private void clearJar(Jar jar) {
+    private void clearJar(Jar jar, boolean resetReloginLimits) {
         if (jar.cookies != null) {
             jar.cookies.clear();
         }
@@ -753,6 +794,10 @@ public final class SessionManager implements AutoCloseable {
             member.epoch = epochSeq.incrementAndGet();
             member.lastActive = null;
             member.loginSnapshot.clear();
+            if (resetReloginLimits) {
+                member.relapseClearedAt = null;
+                member.linkedRelogins.clear();
+            }
             members.add(entry.getKey());
         }
         for (SessionKey member : members) {

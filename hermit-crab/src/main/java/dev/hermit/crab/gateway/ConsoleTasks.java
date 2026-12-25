@@ -93,6 +93,7 @@ final class ConsoleTasks {
             item.put("account", key.account());
             item.put("apiKeyName", text(entry.apiKeyName()));
             item.put("channel", entry.channel().name());
+            item.put("reason", entry.reason());
             item.put("input", entry.displayInput());
             item.put("createdAt", DateTimeFormatter.ISO_INSTANT.format(entry.createdAt()));
             item.put("expiresAt", DateTimeFormatter.ISO_INSTANT.format(entry.expiresAt()));

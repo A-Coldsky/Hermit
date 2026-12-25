@@ -46,7 +46,8 @@ class ConsoleConfirmHttpTest {
                 title: 财务打款系统
                 description: 验证高风险能力控制台带外强确认。
                 base_url: http://127.0.0.1:9
-                credentials: {}
+                credentials:
+                  api_secret: { type: secret, label: 密钥, required: false }
                 actions:
                   wire_transfer:
                     title: 发起对公转账
@@ -67,6 +68,57 @@ class ConsoleConfirmHttpTest {
                         output: { receipt: "RCPT-Acme-500" }
                     notes: 极端高风险操作。
                     related: []
+                  revoke_payout:
+                    title: 撤销付款单
+                    description: 撤销待发放付款单，自带业务字段 reason。
+                    manual: 撤销已审批付款单，请在控制台核对单号和业务原因。
+                    method: POST
+                    mcp: { expose: true, destructive: true, console_confirm: true }
+                    input:
+                      payout_id: { type: string, required: true, description: 付款单号 }
+                      reason: { type: string, required: true, description: 业务撤销原因 }
+                    steps:
+                      - set: { status: "REVOKED-{{input.payout_id}}-{{input.reason}}" }
+                    output:
+                      status: { type: string, description: 结果, value: "{{status}}" }
+                    examples:
+                      - input: { payout_id: "P1", reason: "duplicate" }
+                        output: { status: "REVOKED-P1-duplicate" }
+                    notes: 业务参数名为 reason，直接模式冲突降级测试。
+                    related: []
+                  delete_draft:
+                    title: 删除草稿
+                    description: 普通敏感能力，不启用 console_confirm。
+                    manual: 删除未提交草稿。
+                    method: POST
+                    mcp: { expose: true, destructive: true }
+                    input:
+                      draft_id: { type: string, required: true, description: 草稿编号 }
+                    steps:
+                      - set: { deleted: "{{input.draft_id}}" }
+                    output:
+                      deleted: { type: string, description: 已删草稿, value: "{{deleted}}" }
+                    examples:
+                      - input: { draft_id: "D1" }
+                        output: { deleted: "D1" }
+                    notes: 普通敏感。
+                    related: []
+                  get_balance:
+                    title: 查询余额
+                    description: 只读查询。
+                    manual: 只读余额查询。
+                    method: GET
+                    mcp: { expose: true, read_only: true }
+                    input: {}
+                    steps:
+                      - set: { balance: "10000" }
+                    output:
+                      balance: { type: string, description: 余额, value: "{{balance}}" }
+                    examples:
+                      - input: {}
+                        output: { balance: "10000" }
+                    notes: 只读。
+                    related: []
                 """.formatted(version);
     }
 
@@ -77,18 +129,25 @@ class ConsoleConfirmHttpTest {
             server.runtime.localConches().importBytes(yaml, Actors.CONSOLE);
             assertThat(server.console("POST", "/console/api/conches/finance_ops/accounts",
                     "{\"name\":\"treasury\"}", true).status()).isEqualTo(200);
+            assertThat(server.console("PUT", "/console/api/conches/finance_ops/accounts/treasury/credentials",
+                    "{\"api_secret\":\"SuperSecretToken999\"}", true).status()).isEqualTo(200);
 
             ConchDoc doc = server.runtime.registry().active("finance_ops").orElseThrow().doc();
             String snap = Invoker.snapshotToken(doc);
             String payload = "{\"recipient\":\"Acme\",\"amount\":50000}";
+            String rawReason = "依据工单 #2026-88 向 Acme 结清 12 月货款（附密钥 SuperSecretToken999 与 1+1）";
+            String encodedReason = java.net.URLEncoder.encode(rawReason, StandardCharsets.UTF_8)
+                    .replace("+", "%20");
 
-            // 1. 即使带上 X-Hermit-Confirm: true 与有效快照令牌，依然拦截并返回 409 CONSOLE_CONFIRM_REQUIRED
+            // 1. 即使带上 X-Hermit-Confirm: true 与有效快照令牌，依然拦截并返回 409 CONSOLE_CONFIRM_REQUIRED；
+            //    同时支持 UTF-8 URL 编码的 X-Hermit-Reason（并脱敏已知密钥、保留字面量 '+'）
             HttpRequest firstReq = HttpRequest.newBuilder(URI.create(server.base() + "/api/finance_ops/wire_transfer"))
                     .timeout(Duration.ofSeconds(10))
                     .header("Authorization", "Bearer " + server.apiKey.plaintext())
                     .header("X-Hermit-Account", "treasury")
                     .header("X-Hermit-Confirm", "true")
                     .header("X-Hermit-Confirm-Token", snap)
+                    .header("X-Hermit-Reason", encodedReason)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(payload))
                     .build();
@@ -98,14 +157,22 @@ class ConsoleConfirmHttpTest {
             assertThat(firstJson.path("error").path("code").asText()).isEqualTo("CONSOLE_CONFIRM_REQUIRED");
             String approvalId = firstJson.path("data").path("approvalId").asText();
             assertThat(approvalId).isNotBlank();
-            assertThat(firstJson.path("data").path("tasksUrl").asText()).endsWith("/console/tasks");
+            assertThat(firstJson.path("data").path("tasksUrl").asText()).endsWith("/console/tasks?tab=realtime");
 
-            // 2. 相同参数重复调用复用同一审批单（去重防刷屏）
-            HttpResponse<String> dup = server.http.send(firstReq, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            // 2. 相同参数重复调用复用同一审批单（去重防刷屏），且已填说明不可被二次请求篡改
+            HttpRequest dupReq = HttpRequest.newBuilder(URI.create(server.base() + "/api/finance_ops/wire_transfer"))
+                    .timeout(Duration.ofSeconds(10))
+                    .header("Authorization", "Bearer " + server.apiKey.plaintext())
+                    .header("X-Hermit-Account", "treasury")
+                    .header("X-Hermit-Reason", "Attempting+to+overwrite")
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(payload))
+                    .build();
+            HttpResponse<String> dup = server.http.send(dupReq, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             assertThat(dup.statusCode()).isEqualTo(409);
             assertThat(ApiJson.tree(dup.body()).path("data").path("approvalId").asText()).isEqualTo(approvalId);
 
-            // 3. 控制台待办事项包含该审批单并计入 realtime 与 badge
+            // 3. 控制台待办事项包含该审批单并计入 realtime 与 badge，reason 已解码、保留 '+' 且已脱敏密钥
             TestServer.Reply tasks = server.console("GET", "/console/api/tasks", null, true);
             assertThat(tasks.status()).isEqualTo(200);
             JsonNode approvals = tasks.json().path("data").path("consoleApprovals");
@@ -113,15 +180,37 @@ class ConsoleConfirmHttpTest {
             assertThat(approvals.get(0).path("id").asText()).isEqualTo(approvalId);
             assertThat(approvals.get(0).path("action").asText()).isEqualTo("wire_transfer");
             assertThat(approvals.get(0).path("input").path("amount").asInt()).isEqualTo(50000);
+            String storedReason = approvals.get(0).path("reason").asText();
+            assertThat(storedReason).contains("依据工单 #2026-88 向 Acme 结清 12 月货款").contains("1+1");
+            assertThat(storedReason).doesNotContain("SuperSecretToken999");
             assertThat(tasks.json().path("data").path("counts").path("realtime").asInt()).isEqualTo(1);
 
-            // 4. 详情接口暴露 consoleConfirm: true，OpenAPI 标注 x-hermit-console-confirm: true
+            // 3.5 日常能力（非 console_confirm）不允许携带 X-Hermit-Reason（返回 400 INVALID_INPUT）
+            HttpRequest dailyWithReason = HttpRequest.newBuilder(URI.create(server.base() + "/api/finance_ops/get_balance"))
+                    .timeout(Duration.ofSeconds(10))
+                    .header("Authorization", "Bearer " + server.apiKey.plaintext())
+                    .header("X-Hermit-Account", "treasury")
+                    .header("X-Hermit-Reason", "routine-check")
+                    .GET()
+                    .build();
+            HttpResponse<String> dailyRes = server.http.send(
+                    dailyWithReason, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            assertThat(dailyRes.statusCode()).isEqualTo(400);
+            assertThat(ApiJson.tree(dailyRes.body()).path("error").path("code").asText()).isEqualTo("INVALID_INPUT");
+            assertThat(ApiJson.tree(dailyRes.body()).path("error").path("message").asText()).contains("X-Hermit-Reason");
+
+            // 4. 详情接口暴露 consoleConfirm: true；OpenAPI 仅在 console_confirm 操作上声明 X-Hermit-Reason
             TestServer.Reply detail = server.console("GET", "/console/api/conches/finance_ops", null, true);
             assertThat(detail.json().path("data").path("capabilities").get(0).path("consoleConfirm").asBoolean()).isTrue();
             TestServer.Reply openapi = server.call("GET", "/openapi.json", server.apiKey.plaintext(), null, null, null);
             assertThat(openapi.status()).isEqualTo(200);
             JsonNode op = openapi.json().path("paths").path("/api/finance_ops/wire_transfer").path("post");
             assertThat(op.path("x-hermit-console-confirm").asBoolean()).isTrue();
+            assertThat(op.path("parameters").toString()).contains("X-Hermit-Reason");
+            JsonNode normalOp = openapi.json().path("paths").path("/api/finance_ops/get_balance").path("get");
+            assertThat(normalOp.path("parameters").toString()).doesNotContain("X-Hermit-Reason");
+            JsonNode normalSensitiveOp = openapi.json().path("paths").path("/api/finance_ops/delete_draft").path("post");
+            assertThat(normalSensitiveOp.path("parameters").toString()).doesNotContain("X-Hermit-Reason");
 
             // 5. API Key 绝不能调用控制台批准接口（403）
             HttpRequest forged = HttpRequest.newBuilder(
@@ -145,7 +234,7 @@ class ConsoleConfirmHttpTest {
             assertThat(tampered.status()).isEqualTo(409);
             assertThat(tampered.json().path("error").path("code").asText()).isEqualTo("CONSOLE_CONFIRM_REQUIRED");
 
-            // 8. 原样参数重试 -> 放行执行成功！
+            // 8. 原样业务参数重试（即使不带 X-Hermit-Reason）-> 照常匹配并放行执行成功！
             TestServer.Reply executed = server.call(
                     "POST", "/api/finance_ops/wire_transfer", server.apiKey.plaintext(), "treasury", null, payload);
             assertThat(executed.status()).isEqualTo(200);
@@ -157,10 +246,11 @@ class ConsoleConfirmHttpTest {
             assertThat(third.status()).isEqualTo(409);
             assertThat(third.json().path("error").path("code").asText()).isEqualTo("CONSOLE_CONFIRM_REQUIRED");
 
-            // 10. 审计日志已记录 CONSOLE_CONFIRM_APPROVED
+            // 10. 审计日志已记录 CONSOLE_CONFIRM_APPROVED，且不落库自由文本 reason
             TestServer.Reply audit = server.console("GET", "/console/api/audit?conch=finance_ops", null, true);
             assertThat(audit.status()).isEqualTo(200);
             assertThat(audit.body()).contains("CONSOLE_CONFIRM_APPROVED");
+            assertThat(audit.body()).doesNotContain("依据工单 #2026-88");
         }
     }
 
@@ -233,15 +323,21 @@ class ConsoleConfirmHttpTest {
     }
 
     @Test
-    void mcpDirectoryModeAndMcpConfigureSupportConsoleConfirm() throws Exception {
+    void mcpDirectoryModeAndMcpConfigureSupportConsoleConfirmAndApprovalOnlyReason() throws Exception {
         try (TestServer server = TestServer.open(temp, PASSWORD, CrabConfig.defaults().withListen("127.0.0.1", 0))) {
             server.runtime.localConches().importBytes(
                     highRiskConchYaml("1.0.0").getBytes(StandardCharsets.UTF_8), Actors.CONSOLE);
             assertThat(server.console("POST", "/console/api/conches/finance_ops/accounts",
                     "{\"name\":\"treasury\"}", true).status()).isEqualTo(200);
 
-            // 初始化 MCP 会话
+            // 初始化 MCP 会话（目录模式）
             String sessionId = initMcp(server);
+
+            // tools/list：只有 call_sensitive_capability 声明 reason，call_capability 与 call_write_capability 不声明
+            JsonNode tools = mcpListTools(server, sessionId, 10);
+            assertThat(findTool(tools, "call_capability").path("inputSchema").path("properties").has("reason")).isFalse();
+            assertThat(findTool(tools, "call_write_capability").path("inputSchema").path("properties").has("reason")).isFalse();
+            assertThat(findTool(tools, "call_sensitive_capability").path("inputSchema").path("properties").has("reason")).isTrue();
 
             // describe_capability 与 search_capabilities 均暴露 consoleConfirm: true
             JsonNode described = mcpToolCall(server, sessionId, 2, "describe_capability",
@@ -251,27 +347,60 @@ class ConsoleConfirmHttpTest {
 
             JsonNode searched = mcpToolCall(server, sessionId, 3, "search_capabilities",
                     Map.of("conch", "finance_ops"));
-            assertThat(searched.path("structuredContent").path("matches").get(0).path("consoleConfirm").asBoolean())
-                    .isTrue();
+            JsonNode wireMatch = null;
+            for (JsonNode m : searched.path("structuredContent").path("matches")) {
+                if ("finance_ops__wire_transfer".equals(m.path("name").asText())) {
+                    wireMatch = m;
+                    break;
+                }
+            }
+            assertThat(wireMatch).isNotNull();
+            assertThat(wireMatch.path("consoleConfirm").asBoolean()).isTrue();
 
-            // 通过 call_sensitive_capability 调用 -> 返回 CONSOLE_CONFIRM_REQUIRED 与审批单号/控制台链接
-            Map<String, Object> callArgs = Map.of(
+            // 日常调用传 reason 一律拒绝（只读入口、普通写入口、以及非 consoleConfirm 的普通敏感能力）
+            JsonNode readReasonErr = mcpToolCall(server, sessionId, 11, "call_capability", Map.of(
+                    "name", "finance_ops__get_balance", "account", "treasury", "reason", "日常查余额"));
+            assertThat(readReasonErr.path("isError").asBoolean()).isTrue();
+            assertThat(readReasonErr.path("structuredContent").path("error").path("code").asText()).isEqualTo("INVALID_INPUT");
+
+            JsonNode normalSensitiveReasonErr = mcpToolCall(server, sessionId, 12, "call_sensitive_capability", Map.of(
+                    "name", "finance_ops__delete_draft", "account", "treasury",
+                    "arguments", Map.of("draft_id", "D1"), "reason", "不需要审批的普通敏感操作"));
+            assertThat(normalSensitiveReasonErr.path("isError").asBoolean()).isTrue();
+            assertThat(normalSensitiveReasonErr.path("structuredContent").path("error").path("code").asText())
+                    .isEqualTo("INVALID_INPUT");
+            assertThat(normalSensitiveReasonErr.path("structuredContent").path("error").path("message").asText())
+                    .contains("不需要控制台强确认");
+
+            // 首次未带 reason 调用 -> 建单且提示可补交 reason；随后带 reason 重调 -> 复用同一审批单并原地补写说明
+            Map<String, Object> callArgsNoReason = Map.of(
                     "name", "finance_ops__wire_transfer",
                     "account", "treasury",
                     "arguments", Map.of("recipient", "Gamma", "amount", 1234));
-            JsonNode blocked = mcpToolCall(server, sessionId, 4, "call_sensitive_capability", callArgs);
+            JsonNode blocked = mcpToolCall(server, sessionId, 4, "call_sensitive_capability", callArgsNoReason);
             assertThat(blocked.path("isError").asBoolean()).isTrue();
             JsonNode err = blocked.path("structuredContent").path("error");
             assertThat(err.path("code").asText()).isEqualTo("CONSOLE_CONFIRM_REQUIRED");
             String approvalId = err.path("approvalId").asText();
             assertThat(approvalId).isNotBlank();
-            assertThat(err.path("tasksUrl").asText()).endsWith("/console/tasks");
-            assertThat(err.path("hint").asText()).contains("批准");
+            assertThat(err.path("tasksUrl").asText()).endsWith("/console/tasks?tab=realtime");
+            assertThat(err.path("hint").asText()).contains("批准").contains("reason");
 
-            // 控制台批准后，原样重试 call_sensitive_capability 成功
+            Map<String, Object> callArgsWithReason = Map.of(
+                    "name", "finance_ops__wire_transfer",
+                    "account", "treasury",
+                    "reason", "用户要求根据合同 #998 支付尾款 1234 元",
+                    "arguments", Map.of("recipient", "Gamma", "amount", 1234));
+            JsonNode enriched = mcpToolCall(server, sessionId, 40, "call_sensitive_capability", callArgsWithReason);
+            assertThat(enriched.path("structuredContent").path("error").path("approvalId").asText()).isEqualTo(approvalId);
+            TestServer.Reply tasks = server.console("GET", "/console/api/tasks", null, true);
+            assertThat(tasks.json().path("data").path("consoleApprovals").get(0).path("reason").asText())
+                    .isEqualTo("用户要求根据合同 #998 支付尾款 1234 元");
+
+            // 控制台批准后，原样业务参数重试（即使省略 reason）成功执行
             assertThat(server.console("POST", "/console/api/approvals/" + approvalId + "/approve", "{}", true).status())
                     .isEqualTo(200);
-            JsonNode ok = mcpToolCall(server, sessionId, 5, "call_sensitive_capability", callArgs);
+            JsonNode ok = mcpToolCall(server, sessionId, 5, "call_sensitive_capability", callArgsNoReason);
             assertThat(ok.path("isError").asBoolean()).isFalse();
             assertThat(ok.path("structuredContent").path("receipt").asText()).isEqualTo("RCPT-Gamma-1234");
         }
@@ -307,6 +436,95 @@ class ConsoleConfirmHttpTest {
         ConchDoc parsed = ConchParser.parse(new String(configured.yaml(), StandardCharsets.UTF_8));
         assertThat(parsed.minCrabVersion().toString()).isEqualTo("1.21.0");
         assertThat(parsed.actions().get("drop_db").mcp().consoleConfirm()).isTrue();
+    }
+
+    @Test
+    void mcpDirectModeExposesReasonOnlyForConsoleConfirmAndUsesHermitReasonOnConflict() throws Exception {
+        CrabConfig directCfg = CrabConfig.defaults().withListen("127.0.0.1", 0).withMcpDirectLimit(20);
+        try (TestServer server = TestServer.open(temp, PASSWORD, directCfg)) {
+            server.runtime.localConches().importBytes(
+                    highRiskConchYaml("1.0.0").getBytes(StandardCharsets.UTF_8), Actors.CONSOLE);
+            assertThat(server.console("POST", "/console/api/conches/finance_ops/accounts",
+                    "{\"name\":\"treasury\"}", true).status()).isEqualTo(200);
+
+            String sessionId = initMcp(server);
+            JsonNode tools = mcpListTools(server, sessionId, 2);
+
+            // 1. 普通能力（只读 / 普通敏感）不暴露 reason 也不暴露 hermit_reason
+            JsonNode balanceProps = findTool(tools, "finance_ops__get_balance").path("inputSchema").path("properties");
+            assertThat(balanceProps.has("reason")).isFalse();
+            assertThat(balanceProps.has("hermit_reason")).isFalse();
+            JsonNode draftProps = findTool(tools, "finance_ops__delete_draft").path("inputSchema").path("properties");
+            assertThat(draftProps.has("reason")).isFalse();
+            assertThat(draftProps.has("hermit_reason")).isFalse();
+
+            // 2. console_confirm 能力无同名业务参数 -> 暴露 reason
+            JsonNode wireProps = findTool(tools, "finance_ops__wire_transfer").path("inputSchema").path("properties");
+            assertThat(wireProps.has("reason")).isTrue();
+            assertThat(wireProps.has("hermit_reason")).isFalse();
+
+            // 3. console_confirm 能力自带业务参数 reason -> 审批说明降级为 hermit_reason（不是 _reason）
+            JsonNode revokeProps = findTool(tools, "finance_ops__revoke_payout").path("inputSchema").path("properties");
+            assertThat(revokeProps.has("reason")).isTrue();
+            assertThat(revokeProps.has("hermit_reason")).isTrue();
+            assertThat(revokeProps.has("_reason")).isFalse();
+
+            // 4. 调用 revoke_payout：业务 reason 与审批 hermit_reason 各自独立传递不冲突
+            JsonNode blocked = mcpToolCall(server, sessionId, 3, "finance_ops__revoke_payout", Map.of(
+                    "account", "treasury",
+                    "payout_id", "P-2026-09",
+                    "reason", "duplicate-invoice",
+                    "hermit_reason", "财务总监口头确认该笔重复出款需立即撤销"));
+            assertThat(blocked.path("isError").asBoolean()).isTrue();
+            JsonNode err = blocked.path("structuredContent").path("error");
+            assertThat(err.path("code").asText()).isEqualTo("CONSOLE_CONFIRM_REQUIRED");
+            String approvalId = err.path("approvalId").asText();
+
+            TestServer.Reply tasks = server.console("GET", "/console/api/tasks", null, true);
+            JsonNode pending = tasks.json().path("data").path("consoleApprovals").get(0);
+            assertThat(pending.path("reason").asText()).isEqualTo("财务总监口头确认该笔重复出款需立即撤销");
+            assertThat(pending.path("input").path("reason").asText()).isEqualTo("duplicate-invoice");
+            assertThat(pending.path("input").has("hermit_reason")).isFalse();
+
+            // 批准后不带 hermit_reason 重试也能顺利执行，且业务 reason 原样到达上游步骤
+            assertThat(server.console("POST", "/console/api/approvals/" + approvalId + "/approve", "{}", true).status())
+                    .isEqualTo(200);
+            JsonNode ok = mcpToolCall(server, sessionId, 4, "finance_ops__revoke_payout", Map.of(
+                    "account", "treasury",
+                    "payout_id", "P-2026-09",
+                    "reason", "duplicate-invoice"));
+            assertThat(ok.path("isError").asBoolean()).isFalse();
+            assertThat(ok.path("structuredContent").path("status").asText())
+                    .isEqualTo("REVOKED-P-2026-09-duplicate-invoice");
+        }
+    }
+
+    private static JsonNode mcpListTools(TestServer server, String sessionId, int id) throws Exception {
+        String body = ApiJson.write(Map.of(
+                "jsonrpc", "2.0",
+                "id", id,
+                "method", "tools/list",
+                "params", Map.of()));
+        HttpRequest req = HttpRequest.newBuilder(URI.create(server.base() + "/mcp"))
+                .header("Authorization", "Bearer " + server.apiKey.plaintext())
+                .header("Mcp-Session-Id", sessionId)
+                .header("MCP-Protocol-Version", "2025-11-25")
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json, text/event-stream")
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .build();
+        HttpResponse<String> res = server.http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        assertThat(res.statusCode()).isEqualTo(200);
+        return ApiJson.tree(res.body()).path("result").path("tools");
+    }
+
+    private static JsonNode findTool(JsonNode tools, String name) {
+        for (JsonNode tool : tools) {
+            if (name.equals(tool.path("name").asText())) {
+                return tool;
+            }
+        }
+        throw new AssertionError("tool not found: " + name);
     }
 
     private static String initMcp(TestServer server) throws Exception {

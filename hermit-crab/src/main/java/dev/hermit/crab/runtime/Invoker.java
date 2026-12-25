@@ -75,6 +75,8 @@ public final class Invoker {
     public static final String CONFIRM_HEADER = "X-Hermit-Confirm";
     /** 当前规则包的快照令牌。不是秘密，只放在这次 409 的响应头和 message 里。 */
     public static final String CONFIRM_TOKEN_HEADER = "X-Hermit-Confirm-Token";
+    /** 高风险能力（mcp.console_confirm: true）的可选调用原因请求头；日常能力禁止携带。 */
+    public static final String REASON_HEADER = "X-Hermit-Reason";
     /** 装在本机但当前校验不让载入的包。不是「不存在」，409 CONCH_DISABLED。 */
     public static final String RULE_DISABLED_CALL =
             "规则包已停用：这版规则没有通过当前校验，所有账号暂时都不能调用。到 Crab 控制台的规则包详情里更新、退回或改好后重新导入，再调用。";
@@ -363,6 +365,7 @@ public final class Invoker {
         Origin confirmedOrigin = request.confirmedOrigin();
         String confirmToken = request.confirmToken();
         String httpMethod = request.httpMethod();
+        String consoleConfirmReason = request.consoleConfirmReason();
         try {
             clientLeaseCheck.run();
         } catch (ClientLockedException ex) {
@@ -424,6 +427,12 @@ public final class Invoker {
         if (recorded == CallChannel.MCP && capability.kind() != CapabilityKind.READ && confirmedAgainst == null) {
             return requestOnly(traceId, ErrorCode.CONFLICT, CHANGED_AFTER_CONFIRM);
         }
+        if (!capability.mcp().consoleConfirm() && consoleConfirmReason != null && !consoleConfirmReason.isBlank()) {
+            String msg = recorded == CallChannel.HTTP
+                    ? "该能力不需要控制台强确认，日常调用请勿传请求头 " + REASON_HEADER + "。"
+                    : "该能力不需要控制台强确认（consoleConfirm 为 false），日常调用请勿传 reason。";
+            return requestOnly(traceId, ErrorCode.INVALID_INPUT, msg);
+        }
         Account resolved;
         try {
             resolved = accounts.resolve(origin, conch, account == null ? Optional.empty() : account);
@@ -468,7 +477,8 @@ public final class Invoker {
                 }
             }
             InvokeOutcome pending = consoleConfirm(
-                    principal, doc, origin, capability, resolved, rawInput, secrets, recorded, traceId);
+                    principal, doc, origin, capability, resolved, rawInput, secrets, recorded,
+                    consoleConfirmReason, traceId);
             if (pending != null) {
                 return pending;
             }
@@ -790,8 +800,15 @@ public final class Invoker {
             Map<String, Object> rawInput,
             Map<String, String> secrets,
             CallChannel channel,
+            String rawReason,
             String traceId
     ) {
+        String normalizedReason;
+        try {
+            normalizedReason = ConsoleApprovals.normalizeReason(rawReason);
+        } catch (IllegalArgumentException ex) {
+            return requestOnly(traceId, ErrorCode.INVALID_INPUT, ex.getMessage());
+        }
         ConsoleApprovals approvals = this.consoleApprovals;
         if (approvals == null) {
             return requestOnly(traceId, ErrorCode.CONSOLE_CONFIRM_REQUIRED,
@@ -816,8 +833,10 @@ public final class Invoker {
         if (approvals.consumeApproved(key).isPresent()) {
             return null;
         }
+        Set<String> activeSecrets = secretValues(secrets);
         Map<String, Object> displayInput = ConsoleApprovals.displayInput(
-                capability, rawInput, scope, secretValues(secrets));
+                capability, rawInput, scope, activeSecrets);
+        String safeReason = ConsoleApprovals.redactReason(normalizedReason, activeSecrets);
         ConsoleApprovals.Metadata meta = new ConsoleApprovals.Metadata(
                 doc.title(),
                 doc.driver(),
@@ -825,7 +844,8 @@ public final class Invoker {
                 ConsoleApprovals.manualExcerpt(capability.manual()),
                 principal.name(),
                 channel,
-                displayInput);
+                displayInput,
+                safeReason);
         ConsoleApprovals.PendingApproval pending;
         try {
             pending = approvals.requestOrReuse(key, meta);
@@ -837,8 +857,8 @@ public final class Invoker {
             base = fileBase;
         }
         String tasksUrl = base == null || base.isBlank()
-                ? "/console/tasks"
-                : (base.endsWith("/") ? base + "console/tasks" : base + "/console/tasks");
+                ? "/console/tasks?tab=realtime"
+                : (base.endsWith("/") ? base + "console/tasks?tab=realtime" : base + "/console/tasks?tab=realtime");
         java.util.LinkedHashMap<String, Object> data = new java.util.LinkedHashMap<>();
         data.put("approvalId", pending.id());
         data.put("conch", doc.conch());
@@ -846,6 +866,7 @@ public final class Invoker {
         data.put("account", resolved.account());
         data.put("expiresAt", pending.expiresAt().toString());
         data.put("tasksUrl", tasksUrl);
+        data.put("hasReason", pending.reason() != null);
         String message = "该能力属于高风险操作（console_confirm），必须在 Crab 控制台「待办事项」中由真人核对入参并手动批准后才能执行。"
                 + "请打开 " + tasksUrl + " 批准审批单 " + pending.id() + "，批准后再用完全相同的参数重新调用。";
         return requestOnly(traceId, ErrorCode.CONSOLE_CONFIRM_REQUIRED, message, data);

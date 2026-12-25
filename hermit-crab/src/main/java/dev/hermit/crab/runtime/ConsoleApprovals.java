@@ -54,6 +54,8 @@ public final class ConsoleApprovals {
     public static final int MAX_PENDING = 50;
     public static final int MAX_PENDING_PER_KEY = 10;
     public static final int MAX_APPROVED = 100;
+    /** 调用方（AI / HTTP）填写的审批理由最大字符数（纯文本，仅内存保存，不落库）。 */
+    public static final int MAX_REASON_LENGTH = 300;
     private static final int DISPLAY_STRING_LIMIT = 1_500;
     private static final int DISPLAY_COLLECTION_LIMIT = 50;
     private static final int DISPLAY_MAX_DEPTH = 6;
@@ -117,8 +119,20 @@ public final class ConsoleApprovals {
             String actionManualExcerpt,
             String apiKeyName,
             CallChannel channel,
-            Map<String, Object> displayInput
+            Map<String, Object> displayInput,
+            String reason
     ) {
+        public Metadata(
+                String conchTitle,
+                String driver,
+                String actionTitle,
+                String actionManualExcerpt,
+                String apiKeyName,
+                CallChannel channel,
+                Map<String, Object> displayInput
+        ) {
+            this(conchTitle, driver, actionTitle, actionManualExcerpt, apiKeyName, channel, displayInput, null);
+        }
     }
 
     public record PendingApproval(
@@ -131,6 +145,7 @@ public final class ConsoleApprovals {
             String apiKeyName,
             CallChannel channel,
             Map<String, Object> displayInput,
+            String reason,
             Instant createdAt,
             Instant expiresAt
     ) {
@@ -165,14 +180,35 @@ public final class ConsoleApprovals {
 
     /**
      * 创建新的待审批记录，若同一 {@link Key} 已存在未过期记录则直接复用（防止重复调用刷爆待办）。
-     * 超出全局或单 Key 上限时抛出 {@link LimitExceededException}。
+     * 若已有待审批记录未填写 {@code reason} 且新请求补交了说明，则原地补写一次；已存在说明时保持不可变，
+     * 避免审核中途被覆盖篡改。超出全局或单 Key 上限时抛出 {@link LimitExceededException}。
      */
     public synchronized PendingApproval requestOrReuse(Key key, Metadata meta) {
         dropExpired();
+        String incomingReason = meta == null || meta.reason() == null || meta.reason().isBlank()
+                ? null
+                : meta.reason();
         String existingId = pendingIdByKey.get(key);
         if (existingId != null) {
             PendingApproval existing = pendingById.get(existingId);
             if (existing != null) {
+                if (existing.reason() == null && incomingReason != null) {
+                    PendingApproval enriched = new PendingApproval(
+                            existing.id(),
+                            existing.key(),
+                            existing.conchTitle(),
+                            existing.driver(),
+                            existing.actionTitle(),
+                            existing.actionManualExcerpt(),
+                            existing.apiKeyName(),
+                            existing.channel(),
+                            existing.displayInput(),
+                            incomingReason,
+                            existing.createdAt(),
+                            existing.expiresAt());
+                    pendingById.put(existingId, enriched);
+                    return enriched;
+                }
                 return existing;
             }
             pendingIdByKey.remove(key);
@@ -200,6 +236,7 @@ public final class ConsoleApprovals {
                 meta == null ? "" : nullToEmpty(meta.apiKeyName()),
                 meta == null || meta.channel() == null ? CallChannel.HTTP : meta.channel(),
                 meta == null || meta.displayInput() == null ? Map.of() : meta.displayInput(),
+                incomingReason,
                 now,
                 now.plus(pendingTtl));
         pendingById.put(id, entry);
@@ -488,6 +525,75 @@ public final class ConsoleApprovals {
             return compact;
         }
         return compact.substring(0, MANUAL_EXCERPT_LIMIT).trim() + "…";
+    }
+
+    /**
+     * 规范化调用方（AI / HTTP）填写的高风险调用说明：
+     * <ul>
+     *   <li>允许普通文本与单换行，统一 CRLF/CR 为 LF、制表符为空格，折叠连续空行；</li>
+     *   <li>拒绝其它 C0/C1 控制字符与 Unicode BiDi 方向覆盖字符（防止审核界面的视觉欺骗）；</li>
+     *   <li>最长 {@link #MAX_REASON_LENGTH} 个字符，空白返回 {@code null}。</li>
+     * </ul>
+     */
+    public static String normalizeReason(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        StringBuilder out = new StringBuilder(Math.min(raw.length(), MAX_REASON_LENGTH + 16));
+        boolean prevNewline = false;
+        for (int i = 0; i < raw.length(); i++) {
+            char ch = raw.charAt(i);
+            if (ch == '\r') {
+                if (i + 1 < raw.length() && raw.charAt(i + 1) == '\n') {
+                    i++;
+                }
+                if (!prevNewline) {
+                    out.append('\n');
+                    prevNewline = true;
+                }
+                continue;
+            }
+            if (ch == '\n') {
+                if (!prevNewline) {
+                    out.append('\n');
+                    prevNewline = true;
+                }
+                continue;
+            }
+            if (ch == '\t') {
+                out.append(' ');
+                prevNewline = false;
+                continue;
+            }
+            if (ch < 0x20 || ch == 0x7F || (ch >= 0x80 && ch <= 0x9F) || isBidiControl(ch)) {
+                throw new IllegalArgumentException("调用说明不能包含控制字符或方向控制符。");
+            }
+            out.append(ch);
+            prevNewline = false;
+        }
+        String trimmed = out.toString().trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        if (trimmed.length() > MAX_REASON_LENGTH) {
+            throw new IllegalArgumentException("调用说明最长 " + MAX_REASON_LENGTH + " 个字符，请精简后重试。");
+        }
+        return trimmed;
+    }
+
+    /** 用当前已知秘密对调用说明脱敏，防止调用方误把口令或凭证拼进审批说明里。 */
+    public static String redactReason(String normalized, Set<String> secrets) {
+        if (normalized == null || normalized.isEmpty()) {
+            return null;
+        }
+        if (secrets == null || secrets.isEmpty()) {
+            return normalized;
+        }
+        return Redactor.of(secrets).redact(normalized);
+    }
+
+    private static boolean isBidiControl(char ch) {
+        return (ch >= '\u202A' && ch <= '\u202E') || (ch >= '\u2066' && ch <= '\u2069');
     }
 
     private static String sha256Hex(byte[] bytes) {

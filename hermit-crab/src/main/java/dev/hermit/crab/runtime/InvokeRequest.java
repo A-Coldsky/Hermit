@@ -35,41 +35,54 @@ public record InvokeRequest(
         ConchDoc confirmedAgainst,
         Origin confirmedOrigin,
         String confirmToken,
-        String httpMethod
+        String httpMethod,
+        String consoleConfirmReason
 ) {
     public static InvokeRequest of(
             ApiKeyPrincipal principal, String conch, String action, Map<String, Object> input, String traceId) {
         return new InvokeRequest(principal, conch, action, input, Optional.empty(), Optional.empty(),
-                null, CallChannel.HTTP, traceId, false, null, null, null, null);
+                null, CallChannel.HTTP, traceId, false, null, null, null, null, null);
     }
 
     public InvokeRequest account(Optional<String> value) {
         return new InvokeRequest(principal, conch, action, input, value, idempotencyKey,
-                bodySha256, channel, traceId, httpConfirmed, confirmedAgainst, confirmedOrigin, confirmToken, httpMethod);
+                bodySha256, channel, traceId, httpConfirmed, confirmedAgainst, confirmedOrigin, confirmToken,
+                httpMethod, consoleConfirmReason);
     }
 
     public InvokeRequest idempotency(Optional<String> key, String sha256) {
         return new InvokeRequest(principal, conch, action, input, account, key,
-                sha256, channel, traceId, httpConfirmed, confirmedAgainst, confirmedOrigin, confirmToken, httpMethod);
+                sha256, channel, traceId, httpConfirmed, confirmedAgainst, confirmedOrigin, confirmToken,
+                httpMethod, consoleConfirmReason);
     }
 
     public InvokeRequest channel(CallChannel value) {
         return new InvokeRequest(principal, conch, action, input, account, idempotencyKey,
-                bodySha256, value, traceId, httpConfirmed, confirmedAgainst, confirmedOrigin, confirmToken, httpMethod);
+                bodySha256, value, traceId, httpConfirmed, confirmedAgainst, confirmedOrigin, confirmToken,
+                httpMethod, consoleConfirmReason);
     }
 
     public InvokeRequest httpConfirm(boolean confirmed, String token) {
         return new InvokeRequest(principal, conch, action, input, account, idempotencyKey,
-                bodySha256, channel, traceId, confirmed, confirmedAgainst, confirmedOrigin, token, httpMethod);
+                bodySha256, channel, traceId, confirmed, confirmedAgainst, confirmedOrigin, token,
+                httpMethod, consoleConfirmReason);
     }
 
     public InvokeRequest confirmedAgainst(ConchDoc doc, Origin origin) {
         return new InvokeRequest(principal, conch, action, input, account, idempotencyKey,
-                bodySha256, channel, traceId, httpConfirmed, doc, origin, confirmToken, httpMethod);
+                bodySha256, channel, traceId, httpConfirmed, doc, origin, confirmToken,
+                httpMethod, consoleConfirmReason);
     }
 
     public InvokeRequest httpMethod(String method) {
         return new InvokeRequest(principal, conch, action, input, account, idempotencyKey,
-                bodySha256, channel, traceId, httpConfirmed, confirmedAgainst, confirmedOrigin, confirmToken, method);
+                bodySha256, channel, traceId, httpConfirmed, confirmedAgainst, confirmedOrigin, confirmToken,
+                method, consoleConfirmReason);
+    }
+
+    public InvokeRequest consoleConfirmReason(String reason) {
+        return new InvokeRequest(principal, conch, action, input, account, idempotencyKey,
+                bodySha256, channel, traceId, httpConfirmed, confirmedAgainst, confirmedOrigin, confirmToken,
+                httpMethod, reason);
     }
 }

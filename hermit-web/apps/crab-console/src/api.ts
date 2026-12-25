@@ -2160,6 +2160,7 @@ export interface TaskConsoleApproval {
   account: string
   apiKeyName: string
   channel: 'MCP' | 'HTTP' | string
+  reason?: string | null
   input: Record<string, unknown>
   createdAt: string
   expiresAt: string

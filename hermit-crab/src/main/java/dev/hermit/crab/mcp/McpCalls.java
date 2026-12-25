@@ -44,6 +44,10 @@ final class McpCalls {
             "这个能力不支持 idempotencyKey（describe_capability 的 supportsIdempotencyKey 为 false），本次没有执行。"
                     + "请去掉该参数再调用；调用超时或断连后，先查询确认上一次是否已生效再重试。";
     private static final List<String> WRITE_CALL_FIELDS = List.of("name", "arguments", "account", "idempotencyKey");
+    private static final List<String> SENSITIVE_CALL_FIELDS =
+            List.of("name", "arguments", "account", "idempotencyKey", "reason");
+    static final String REASON_UNSUPPORTED =
+            "该能力不需要控制台强确认（consoleConfirm 为 false），日常调用请勿传 reason。";
     /** 入参里有 account 的开发者工具：目录调用的顶层 account 与请求头 X-Hermit-Account 转给它们。 */
     private static final Set<String> DEV_ACCOUNT_TOOLS =
             Set.of(McpCatalog.TRIAL_RUN, McpCatalog.TEST_LOGIN, McpCatalog.MCP_REFRESH);
@@ -536,10 +540,22 @@ final class McpCalls {
                     "只读调用（call_capability）不需要也不接受 idempotencyKey，请省略该参数。",
                     "idempotencyKey");
         }
-        List<String> allowedFields = entry == CapabilityKind.READ ? READ_CALL_FIELDS : WRITE_CALL_FIELDS;
-        String fieldHint = entry == CapabilityKind.READ
-                ? "只接受 name、arguments、account；能力参数要放进 arguments。"
-                : "只接受 name、arguments、account、idempotencyKey；能力参数要放进 arguments。";
+        if (entry != CapabilityKind.SENSITIVE && arguments.containsKey("reason")) {
+            String msg = entry == CapabilityKind.READ
+                    ? "只读调用（call_capability）不需要控制台强确认，日常调用请勿传 reason。"
+                    : "普通写调用（call_write_capability）不需要控制台强确认，日常调用请勿传 reason。";
+            return failAsRequest(attempt, "INVALID_INPUT", msg, "reason");
+        }
+        List<String> allowedFields = switch (entry) {
+            case READ -> READ_CALL_FIELDS;
+            case WRITE -> WRITE_CALL_FIELDS;
+            case SENSITIVE -> SENSITIVE_CALL_FIELDS;
+        };
+        String fieldHint = switch (entry) {
+            case READ -> "只接受 name、arguments、account；能力参数要放进 arguments。";
+            case WRITE -> "只接受 name、arguments、account、idempotencyKey；能力参数要放进 arguments。";
+            case SENSITIVE -> "只接受 name、arguments、account、idempotencyKey、reason（reason 仅限 consoleConfirm 能力）；能力参数要放进 arguments。";
+        };
         McpSchema.CallToolResult unknown = unknownField(arguments, allowedFields, fieldHint, attempt);
         if (unknown != null) {
             return unknown;
@@ -560,10 +576,27 @@ final class McpCalls {
                         "idempotencyKey");
             }
         }
+        String reason = null;
+        if (entry == CapabilityKind.SENSITIVE && arguments.containsKey("reason")
+                && arguments.get("reason") != null) {
+            Object rawReason = arguments.get("reason");
+            if (!(rawReason instanceof String str)) {
+                return failAsRequest(attempt, "INVALID_INPUT", "reason 必须是字符串。", "reason");
+            }
+            try {
+                reason = dev.hermit.crab.runtime.ConsoleApprovals.normalizeReason(str);
+            } catch (IllegalArgumentException ex) {
+                return failAsRequest(attempt, "INVALID_INPUT", ex.getMessage(), "reason");
+            }
+        }
         if (McpCatalog.devToolName(text)) {
             if (idempotencyKey.isPresent()) {
                 return failAsRequest(
                         attempt, "INVALID_INPUT", "内置工具不支持 idempotencyKey，请省略该参数。", "idempotencyKey");
+            }
+            if (reason != null) {
+                return failAsRequest(
+                        attempt, "INVALID_INPUT", "内置工具不需要控制台强确认，请勿传 reason。", "reason");
             }
             Object raw = arguments.get("arguments");
             Map<String, Object> devInput = copyObject(raw);
@@ -584,6 +617,10 @@ final class McpCalls {
             if (idempotencyKey.isPresent()) {
                 return failAsRequest(
                         attempt, "INVALID_INPUT", "内置工具不支持 idempotencyKey，请省略该参数。", "idempotencyKey");
+            }
+            if (reason != null) {
+                return failAsRequest(
+                        attempt, "INVALID_INPUT", "内置工具不需要控制台强确认，请勿传 reason。", "reason");
             }
             Object raw = arguments.get("arguments");
             Map<String, Object> uploadInput = copyObject(raw);
@@ -624,7 +661,10 @@ final class McpCalls {
             // 不能接受了却不生效：调用方会以为带着同一个键重试是安全的。
             return failAsRequest(attempt, "INVALID_INPUT", IDEMPOTENCY_UNSUPPORTED, "idempotencyKey");
         }
-        return invoke(principal, found.get(), input, account, idempotencyKey, attempt);
+        if (reason != null && !found.get().action().mcp().consoleConfirm()) {
+            return failAsRequest(attempt, "INVALID_INPUT", REASON_UNSUPPORTED, "reason");
+        }
+        return invoke(principal, found.get(), input, account, idempotencyKey, reason, attempt);
     }
 
     /** 签发一次性免 Key 文件上传票据：与 POST /api/-/files 共用动态上传权限判定。 */
@@ -687,7 +727,7 @@ final class McpCalls {
             Attempt attempt
     ) {
         LinkedHashMap<String, Object> input = new LinkedHashMap<>(arguments);
-        // 账号选择和幂等键不是能力入参。校验前先拿掉，避免被当成未声明字段。
+        // 账号选择、幂等键与审批说明不是能力入参。校验前先拿掉，避免被当成未声明字段。
         String selector = McpCatalog.hasAccountParam(ref.action()) ? "_account" : "account";
         Object rawAccount = input.remove(selector);
         Optional<String> account = account(headerAccount, rawAccount);
@@ -711,7 +751,24 @@ final class McpCalls {
                 }
             }
         }
-        return invoke(principal, ref, input, account, idempotencyKey, attempt);
+        String reason = null;
+        if (ref.action().mcp().consoleConfirm()) {
+            String reasonField = McpCatalog.directReasonField(ref.action());
+            if (input.containsKey(reasonField)) {
+                Object rawReason = input.remove(reasonField);
+                if (rawReason != null) {
+                    if (!(rawReason instanceof String str)) {
+                        return failAsRequest(attempt, "INVALID_INPUT", reasonField + " 必须是字符串。", reasonField);
+                    }
+                    try {
+                        reason = dev.hermit.crab.runtime.ConsoleApprovals.normalizeReason(str);
+                    } catch (IllegalArgumentException ex) {
+                        return failAsRequest(attempt, "INVALID_INPUT", ex.getMessage(), reasonField);
+                    }
+                }
+            }
+        }
+        return invoke(principal, ref, input, account, idempotencyKey, reason, attempt);
     }
 
     private static final String CAPABILITY_NAME_PREFIX_HINT =
@@ -1173,6 +1230,7 @@ final class McpCalls {
             Map<String, Object> input,
             Optional<String> account,
             Optional<String> idempotencyKey,
+            String consoleConfirmReason,
             Attempt attempt
     ) {
         InvokeOutcome outcome;
@@ -1183,7 +1241,8 @@ final class McpCalls {
                             principal, ref.conch().conch(), ref.action().name(), input, attempt.traceId())
                     .account(account)
                     .channel(CallChannel.MCP)
-                    .confirmedAgainst(ref.conch(), ref.origin());
+                    .confirmedAgainst(ref.conch(), ref.origin())
+                    .consoleConfirmReason(consoleConfirmReason);
             if (idempotencyKey != null && idempotencyKey.isPresent()
                     && CapabilityHttp.method(ref.action()) == dev.hermit.common.model.HttpMethod.POST) {
                 request = request.idempotency(idempotencyKey, canonicalInputSha256(input));
@@ -1273,7 +1332,8 @@ final class McpCalls {
         LinkedHashMap<String, Object> patched = new LinkedHashMap<>((Map<String, Object>) error);
         String tasksUrl = data.path("tasksUrl").asText("");
         String approvalId = data.path("approvalId").asText("");
-        patched.put("hint", McpErrors.consoleConfirmHint(tasksUrl, approvalId));
+        boolean hasReason = data.path("hasReason").asBoolean(false);
+        patched.put("hint", McpErrors.consoleConfirmHint(tasksUrl, approvalId, hasReason));
         if (!approvalId.isBlank()) {
             patched.put("approvalId", approvalId);
         }

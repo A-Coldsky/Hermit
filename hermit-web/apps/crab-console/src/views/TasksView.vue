@@ -4,15 +4,17 @@ import {
   Bell,
   Clock,
   Refresh,
+  Search,
   Upload,
   WarningFilled,
 } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import ConchAvatar from '@shared/components/ConchAvatar.vue'
 import CountdownText from '@shared/components/CountdownText.vue'
 import HmEmptyState from '@shared/components/HmEmptyState.vue'
+import HmSegmented, { type HmSegmentOption } from '@shared/components/HmSegmented.vue'
 import KindBadge from '@shared/components/KindBadge.vue'
 import PageHeader from '@shared/components/PageHeader.vue'
 import { errorText, formatTime, notifyError } from '@shared/format'
@@ -37,6 +39,20 @@ import * as statusStore from '../status'
 import { repairConch, updateConch } from '../update'
 
 const router = useRouter()
+const route = useRoute()
+
+type TaskCategory = 'all' | 'realtime' | 'attention' | 'updates'
+
+function parseCategory(raw: unknown): TaskCategory {
+  const val = Array.isArray(raw) ? raw[0] : raw
+  if (val === 'realtime' || val === 'attention' || val === 'updates') {
+    return val
+  }
+  return 'all'
+}
+
+const activeCategory = ref<TaskCategory>(parseCategory(route.query.tab))
+const keyword = ref('')
 
 const loading = ref(true)
 const loadFailed = ref(false)
@@ -58,17 +74,6 @@ const now = ref(Date.now())
 let clockTimer: ReturnType<typeof setInterval> | null = null
 let mounted = true
 
-const hasAnyTask = computed(
-  () =>
-    consoleApprovals.value.length > 0 ||
-    loginInputs.value.length > 0 ||
-    localOverwrites.value.length > 0 ||
-    accountIssues.value.length > 0 ||
-    conchIssues.value.length > 0 ||
-    contentions.value.length > 0 ||
-    updates.value.length > 0,
-)
-
 const ACCOUNT_REASON_LABELS: Record<string, string> = {
   NO_ACCOUNT: '未建账号',
   MISSING_CONFIG: '缺少必填配置',
@@ -82,6 +87,200 @@ const ACCOUNT_REASON_LABELS: Record<string, string> = {
 function reasonLabel(code: string): string {
   return ACCOUNT_REASON_LABELS[code] ?? code
 }
+
+const hasAnyTask = computed(
+  () =>
+    consoleApprovals.value.length > 0 ||
+    loginInputs.value.length > 0 ||
+    localOverwrites.value.length > 0 ||
+    accountIssues.value.length > 0 ||
+    conchIssues.value.length > 0 ||
+    contentions.value.length > 0 ||
+    updates.value.length > 0,
+)
+
+const normalizedKeyword = computed(() => keyword.value.trim().toLowerCase())
+
+function matchesKeyword(fields: Array<string | null | undefined>): boolean {
+  const q = normalizedKeyword.value
+  if (!q) return true
+  return fields.some((field) => (field ?? '').toLowerCase().includes(q))
+}
+
+const filteredConsoleApprovals = computed(() =>
+  consoleApprovals.value.filter((row) =>
+    matchesKeyword([
+      row.conch,
+      row.title,
+      row.action,
+      row.actionTitle,
+      row.account,
+      row.apiKeyName,
+      row.channel,
+      row.reason,
+      row.actionManual,
+    ]),
+  ),
+)
+
+const filteredLoginInputs = computed(() =>
+  loginInputs.value.filter((row) =>
+    matchesKeyword([row.conch, row.title, row.account, row.label, row.hint]),
+  ),
+)
+
+const filteredLocalOverwrites = computed(() =>
+  localOverwrites.value.filter((row) =>
+    matchesKeyword([row.conch, row.keyName, ...(row.addedDestinations ?? [])]),
+  ),
+)
+
+const filteredAccountIssues = computed(() =>
+  accountIssues.value.filter((row) =>
+    matchesKeyword([
+      row.conch,
+      row.title,
+      ...row.reasons,
+      ...row.reasons.map((code) => reasonLabel(code)),
+    ]),
+  ),
+)
+
+const filteredConchIssues = computed(() =>
+  conchIssues.value.filter((row) =>
+    matchesKeyword([
+      row.conch,
+      row.title,
+      row.reason,
+      row.reason ? syncReasonLabels[row.reason] : null,
+      row.message,
+      row.fixHint,
+    ]),
+  ),
+)
+
+const filteredContentions = computed(() =>
+  contentions.value.filter((pair) => matchesKeyword([pair.site, ...pair.conches])),
+)
+
+const filteredUpdates = computed(() =>
+  updates.value.filter((row) =>
+    matchesKeyword([
+      row.conch,
+      row.title,
+      row.installedVersion,
+      row.latestVersion,
+      ...(row.newRequiredCredentials ?? []),
+    ]),
+  ),
+)
+
+const realtimeTotal = computed(
+  () => consoleApprovals.value.length + loginInputs.value.length + localOverwrites.value.length,
+)
+const attentionTotal = computed(
+  () => accountIssues.value.length + conchIssues.value.length + contentions.value.length,
+)
+const updatesTotal = computed(() => updates.value.length)
+const allTotal = computed(() => realtimeTotal.value + attentionTotal.value + updatesTotal.value)
+
+const categoryOptions = computed<HmSegmentOption<TaskCategory>[]>(() => [
+  { value: 'all', label: '全部', count: allTotal.value },
+  {
+    value: 'realtime',
+    label: '实时等待',
+    count: realtimeTotal.value,
+    dot: realtimeTotal.value > 0 ? 'danger' : undefined,
+  },
+  {
+    value: 'attention',
+    label: '异常与待配置',
+    count: attentionTotal.value,
+    dot: attentionTotal.value > 0 ? 'warn' : undefined,
+  },
+  {
+    value: 'updates',
+    label: '可选更新',
+    count: updatesTotal.value,
+    dot: updatesTotal.value > 0 ? 'brand' : undefined,
+  },
+])
+
+const filteredRealtimeCount = computed(
+  () =>
+    filteredConsoleApprovals.value.length +
+    filteredLoginInputs.value.length +
+    filteredLocalOverwrites.value.length,
+)
+const filteredAttentionCount = computed(
+  () =>
+    filteredAccountIssues.value.length +
+    filteredConchIssues.value.length +
+    filteredContentions.value.length,
+)
+const filteredUpdatesCount = computed(() => filteredUpdates.value.length)
+
+const showRealtimeSection = computed(
+  () =>
+    (activeCategory.value === 'all' || activeCategory.value === 'realtime') &&
+    filteredRealtimeCount.value > 0,
+)
+const showAttentionSection = computed(
+  () =>
+    (activeCategory.value === 'all' || activeCategory.value === 'attention') &&
+    filteredAttentionCount.value > 0,
+)
+const showUpdatesSection = computed(
+  () =>
+    (activeCategory.value === 'all' || activeCategory.value === 'updates') &&
+    filteredUpdatesCount.value > 0,
+)
+
+const hasFilteredTask = computed(
+  () => showRealtimeSection.value || showAttentionSection.value || showUpdatesSection.value,
+)
+
+const filterEmptyDescription = computed(() => {
+  if (normalizedKeyword.value) {
+    return `没有找到包含「${keyword.value.trim()}」的待办事项，可以换个关键词或切换分类。`
+  }
+  const label =
+    activeCategory.value === 'realtime'
+      ? '实时等待'
+      : activeCategory.value === 'attention'
+        ? '异常与待配置'
+        : '可选更新'
+  return `当前「${label}」分类下没有待办事项，可切换到「全部」查看其它项。`
+})
+
+function onCategoryChange(next: string | number) {
+  const cat = parseCategory(next)
+  activeCategory.value = cat
+  const current = parseCategory(route.query.tab)
+  if (cat !== current) {
+    const query = { ...route.query }
+    if (cat === 'all') {
+      delete query.tab
+    } else {
+      query.tab = cat
+    }
+    void router.replace({ query })
+  }
+}
+
+function clearFilters() {
+  keyword.value = ''
+  if (activeCategory.value !== 'all') {
+    onCategoryChange('all')
+  }
+}
+
+watch(
+  () => route.query.tab,
+  (val) => {
+    activeCategory.value = parseCategory(val)
+  },
+)
 
 function versionLabel(version: string | null | undefined): string {
   return version ? `v${version}` : '读不出来'
@@ -616,9 +815,43 @@ watch(reefConnectedSeq, () => {
       <el-button type="primary" plain @click="router.push('/conches')">查看规则包与账号</el-button>
     </HmEmptyState>
 
+    <!-- 筛选栏（仅在存在待办事项时出现） -->
+    <div
+      v-if="!loading && !loadFailed && hasAnyTask"
+      class="tasks-filter-bar"
+      data-test="tasks-filter-bar"
+    >
+      <HmSegmented
+        v-model="activeCategory"
+        :options="categoryOptions"
+        aria-label="按待办类型筛选"
+        data-test="tasks-filter-tabs"
+        @change="onCategoryChange"
+      />
+      <el-input
+        v-model="keyword"
+        clearable
+        :prefix-icon="Search"
+        placeholder="搜索规则包、能力、账号或说明…"
+        class="tasks-search"
+        data-test="tasks-search"
+      />
+    </div>
+
+    <HmEmptyState
+      v-if="!loading && !loadFailed && hasAnyTask && !hasFilteredTask"
+      scene="search"
+      compact
+      title="没有匹配的待办事项"
+      :description="filterEmptyDescription"
+      data-test="tasks-filter-empty"
+    >
+      <el-button data-test="tasks-clear-filter" @click="clearFilters">清除筛选</el-button>
+    </HmEmptyState>
+
     <!-- 一、实时等待 -->
     <section
-      v-if="consoleApprovals.length || loginInputs.length || localOverwrites.length"
+      v-if="showRealtimeSection"
       class="task-section"
       data-test="section-realtime"
     >
@@ -626,14 +859,14 @@ watch(reefConnectedSeq, () => {
         <div class="section-title">
           <el-icon class="icon-danger"><Bell /></el-icon>
           <h2>实时等待</h2>
-          <el-tag type="danger" effect="dark" size="small" round>{{ counts.realtime }}</el-tag>
+          <el-tag type="danger" effect="dark" size="small" round>{{ filteredRealtimeCount }}</el-tag>
         </div>
       </div>
 
       <div class="task-list">
         <!-- 高风险能力调用：带外控制台强确认 -->
         <article
-          v-for="row in consoleApprovals"
+          v-for="row in filteredConsoleApprovals"
           :key="`approval:${row.id}`"
           class="hm-card task-card urgent approval-card"
           data-test="task-console-approval"
@@ -658,6 +891,13 @@ watch(reefConnectedSeq, () => {
                   调用 Key <b>{{ row.apiKeyName || 'API Key' }}</b>
                 </div>
                 <p v-if="row.actionManual" class="approval-manual hm-muted">{{ row.actionManual }}</p>
+                <div v-if="row.reason" class="approval-reason-box" data-test="approval-reason">
+                  <div class="approval-reason-head">
+                    <span class="approval-reason-title">调用方说明</span>
+                    <span class="approval-reason-badge">AI 提供 · 仅供参考，请以实际参数为准</span>
+                  </div>
+                  <p class="approval-reason-text">{{ row.reason }}</p>
+                </div>
                 <div class="approval-input-box">
                   <div class="approval-input-head">
                     <span>调用参数（已脱敏，批准后仅对完全一致的参数生效一次）</span>
@@ -695,7 +935,7 @@ watch(reefConnectedSeq, () => {
 
         <!-- 待输入验证码 -->
         <article
-          v-for="row in loginInputs"
+          v-for="row in filteredLoginInputs"
           :key="`captcha:${row.source}:${row.conch}:${row.account}`"
           class="hm-card task-card urgent"
           data-test="task-login-input"
@@ -746,7 +986,7 @@ watch(reefConnectedSeq, () => {
 
         <!-- 开发模式待确认本地覆盖 -->
         <article
-          v-for="row in localOverwrites"
+          v-for="row in filteredLocalOverwrites"
           :key="`overwrite:${row.conch}:${row.sha256}`"
           class="hm-card task-card urgent overwrite-card"
           data-test="task-local-overwrite"
@@ -827,7 +1067,7 @@ watch(reefConnectedSeq, () => {
 
     <!-- 二、异常与待配置 -->
     <section
-      v-if="accountIssues.length || conchIssues.length || contentions.length"
+      v-if="showAttentionSection"
       class="task-section"
       data-test="section-attention"
     >
@@ -835,14 +1075,14 @@ watch(reefConnectedSeq, () => {
         <div class="section-title">
           <el-icon class="icon-warn"><WarningFilled /></el-icon>
           <h2>异常与待配置</h2>
-          <el-tag type="warning" effect="dark" size="small" round>{{ counts.attention }}</el-tag>
+          <el-tag type="warning" effect="dark" size="small" round>{{ filteredAttentionCount }}</el-tag>
         </div>
       </div>
 
       <div class="task-list">
         <!-- 账号与配置异常 -->
         <article
-          v-for="row in accountIssues"
+          v-for="row in filteredAccountIssues"
           :key="`account:${row.source}:${row.conch}`"
           class="hm-card task-card warn"
           data-test="task-account-issue"
@@ -885,7 +1125,7 @@ watch(reefConnectedSeq, () => {
 
         <!-- 规则包需修复 / 校验停用 / 本地损坏 -->
         <article
-          v-for="row in conchIssues"
+          v-for="row in filteredConchIssues"
           :key="`issue:${row.kind}:${row.source}:${row.conch}`"
           class="hm-card task-card warn"
           data-test="task-conch-issue"
@@ -946,7 +1186,7 @@ watch(reefConnectedSeq, () => {
 
         <!-- 登录互踢告警 -->
         <article
-          v-for="pair in contentions"
+          v-for="pair in filteredContentions"
           :key="`contention:${pair.site}:${pair.conches.join('|')}`"
           class="hm-card task-card warn"
           data-test="task-contention"
@@ -987,19 +1227,19 @@ watch(reefConnectedSeq, () => {
     </section>
 
     <!-- 三、可选更新（不计入侧栏红点） -->
-    <section v-if="updates.length" class="task-section" data-test="section-updates">
+    <section v-if="showUpdatesSection" class="task-section" data-test="section-updates">
       <div class="section-head">
         <div class="section-title">
           <el-icon class="icon-info"><Upload /></el-icon>
           <h2>可选更新</h2>
-          <el-tag type="info" effect="plain" size="small" round>{{ counts.updates }}</el-tag>
+          <el-tag type="info" effect="plain" size="small" round>{{ filteredUpdatesCount }}</el-tag>
         </div>
         <span class="hm-muted section-hint">按需手动更新，不影响当前使用</span>
       </div>
 
       <div class="task-list">
         <article
-          v-for="row in updates"
+          v-for="row in filteredUpdates"
           :key="`update:${row.conch}`"
           class="hm-card task-card"
           data-test="task-update"
@@ -1153,6 +1393,25 @@ watch(reefConnectedSeq, () => {
   margin: 0;
 }
 
+.tasks-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.tasks-search {
+  width: 280px;
+  max-width: 100%;
+}
+
+@media (max-width: 720px) {
+  .tasks-search {
+    width: 100%;
+  }
+}
+
 .empty-state {
   text-align: center;
   padding: 44px 24px;
@@ -1277,6 +1536,46 @@ watch(reefConnectedSeq, () => {
   font-size: 12.5px;
   line-height: 1.55;
   white-space: pre-line;
+}
+
+.approval-reason-box {
+  margin-top: 4px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--el-color-warning) 35%, var(--hm-border));
+  background: color-mix(in srgb, var(--el-color-warning) 7%, var(--hm-surface));
+  overflow: hidden;
+}
+
+.approval-reason-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: 11.5px;
+  border-bottom: 1px solid color-mix(in srgb, var(--el-color-warning) 24%, var(--hm-border));
+  background: color-mix(in srgb, var(--el-color-warning) 11%, var(--hm-subtle));
+}
+
+.approval-reason-title {
+  font-weight: 600;
+  color: var(--hm-text);
+}
+
+.approval-reason-badge {
+  font-size: 11px;
+  color: var(--hm-muted);
+}
+
+.approval-reason-text {
+  margin: 0;
+  padding: 9px 12px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--hm-text);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .approval-input-box {

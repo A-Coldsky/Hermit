@@ -70,8 +70,11 @@ describe('高风险能力控制台强确认（mcp.console_confirm）', () => {
     expect(configAuditLabels.CONSOLE_CONFIRM_REJECTED?.text).toBe('拒绝高风险调用')
   })
 
-  it('Crab 待办事项展示高风险审批卡片，支持核对脱敏参数后批准与拒绝', async () => {
-    const approval = sampleApproval('appr-abcd1234')
+  it('Crab 待办事项展示高风险审批卡片与纯文本调用方说明（防 HTML/Markdown 注入），支持批准与拒绝', async () => {
+    const approval = {
+      ...sampleApproval('appr-abcd1234'),
+      reason: '按审批单 #2026-88 向 Acme 支付 12 月货款 <img src=x onerror=alert(1)>',
+    }
     crab.tasks
       .mockResolvedValueOnce({
         ...emptyTasks(),
@@ -95,6 +98,12 @@ describe('高风险能力控制台强确认（mcp.console_confirm）', () => {
     expect(card.text()).toContain('控制台强确认')
     expect(card.text()).toContain('treasury')
     expect(card.text()).toContain('agent-prod')
+    const reasonBox = card.get('[data-test="approval-reason"]')
+    expect(reasonBox.text()).toContain('调用方说明')
+    expect(reasonBox.text()).toContain('AI 提供 · 仅供参考，请以实际参数为准')
+    expect(reasonBox.text()).toContain('按审批单 #2026-88 向 Acme 支付 12 月货款')
+    expect(reasonBox.text()).toContain('<img src=x onerror=alert(1)>')
+    expect(reasonBox.find('img').exists()).toBe(false)
     expect(card.get('[data-test="approval-input"]').text()).toContain('Acme Corp')
     expect(card.get('[data-test="approval-input"]').text()).toContain('50000')
     expect(pendingConches.value).toBe(1)
@@ -105,11 +114,12 @@ describe('高风险能力控制台强确认（mcp.console_confirm）', () => {
     expect(crab.approveConsoleCall).toHaveBeenCalledWith('appr-abcd1234')
     expect(wrapper.find('[data-test="task-console-approval"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="tasks-empty"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="tasks-filter-bar"]').exists()).toBe(false)
     expect(pendingConches.value).toBe(0)
     wrapper.unmount()
   })
 
-  it('Crab 待办事项点击拒绝会调用 rejectConsoleCall 并刷新队列', async () => {
+  it('未传 reason 时审批卡片不渲染调用方说明区块，且点击拒绝会调用 rejectConsoleCall', async () => {
     const approval = sampleApproval('appr-reject99')
     crab.tasks
       .mockResolvedValueOnce({
@@ -128,11 +138,86 @@ describe('高风险能力控制台强确认（mcp.console_confirm）', () => {
     const wrapper = await mountPage(TasksView, { path: '/tasks' })
     await flushPromises()
 
+    expect(wrapper.find('[data-test="approval-reason"]').exists()).toBe(false)
     await wrapper.get('[data-test="task-approval-reject"]').trigger('click')
     await flushPromises()
 
     expect(crab.rejectConsoleCall).toHaveBeenCalledWith('appr-reject99')
     expect(wrapper.find('[data-test="tasks-empty"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('Crab 待办事项支持分类分段筛选、?tab=realtime 直达、关键词搜索与清除筛选', async () => {
+    const approval = {
+      ...sampleApproval('appr-filter01'),
+      reason: '紧急结清 12 月供应商货款',
+    }
+    crab.tasks.mockResolvedValue({
+      ...emptyTasks(),
+      consoleApprovals: [approval],
+      accountIssues: [
+        {
+          conch: 'crm_oa',
+          title: '客户系统',
+          source: 'REEF' as const,
+          driver: 'http',
+          isAuthenticator: false,
+          accountCount: 1,
+          loginPaused: true,
+          reasons: ['LOGIN_PAUSED'],
+          targetTab: 'accounts' as const,
+        },
+      ],
+      updates: [
+        {
+          conch: 'hr_oa',
+          title: '人事系统',
+          driver: 'http',
+          isAuthenticator: false,
+          installedVersion: '1.0.0',
+          latestVersion: '1.2.0',
+          newRequiredCredentials: [],
+        },
+      ],
+      counts: { realtime: 1, attention: 1, updates: 1, badge: 2 },
+    })
+
+    // 1. 携带 ?tab=realtime 直达时仅展示实时等待分区
+    const wrapper = await mountPage(TasksView, { path: '/tasks?tab=realtime' })
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="tasks-filter-bar"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="section-realtime"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="section-attention"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="section-updates"]').exists()).toBe(false)
+
+    // 2. 切换分段至「全部」，三个分区同时出现
+    await wrapper.get('[data-test="tasks-filter-tabs"] button[data-value="all"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="section-realtime"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="section-attention"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="section-updates"]').exists()).toBe(true)
+
+    // 3. 按调用方说明关键词搜索，精准命中审批卡片
+    const searchInput = wrapper.get('input[data-test="tasks-search"]')
+    await searchInput.setValue('供应商货款')
+    await flushPromises()
+    expect(wrapper.find('[data-test="section-realtime"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="section-attention"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="section-updates"]').exists()).toBe(false)
+
+    // 4. 无匹配关键词展示搜索空态，点击「清除筛选」恢复全部
+    await searchInput.setValue('不存在的关键词xyz')
+    await flushPromises()
+    expect(wrapper.find('[data-test="tasks-filter-empty"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="section-realtime"]').exists()).toBe(false)
+
+    await wrapper.get('[data-test="tasks-clear-filter"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="tasks-filter-empty"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="section-realtime"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="section-attention"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="section-updates"]').exists()).toBe(true)
     wrapper.unmount()
   })
 

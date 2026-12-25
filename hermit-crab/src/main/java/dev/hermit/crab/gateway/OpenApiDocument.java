@@ -196,7 +196,7 @@ public final class OpenApiDocument {
         }
         if (action.mcp().consoleConfirm()) {
             description = (description.isBlank() ? "" : description + "\n\n")
-                    + "高风险操作（console_confirm）：首次调用将返回 409 CONSOLE_CONFIRM_REQUIRED 并在 Crab 控制台「待办事项」生成审批单，须由真人在控制台核对入参并点击批准后，以完全相同的参数重新调用。";
+                    + "高风险操作（console_confirm）：首次调用将返回 409 CONSOLE_CONFIRM_REQUIRED 并在 Crab 控制台「待办事项」生成审批单，须由真人在控制台核对入参并点击批准后，以完全相同的参数重新调用。可通过请求头 X-Hermit-Reason 简要说明调用原因（仅此类操作支持，日常调用请勿携带）。";
         }
         return description;
     }
@@ -215,6 +215,12 @@ public final class OpenApiDocument {
         }
         if (method == HttpMethod.POST) {
             parameters.add(parameter("Idempotency-Key", "header", false, Map.of("type", "string", "maxLength", 128)));
+        }
+        if (action.mcp().consoleConfirm()) {
+            parameters.add(parameter(dev.hermit.crab.runtime.Invoker.REASON_HEADER, "header", false, Map.of(
+                    "type", "string",
+                    "maxLength", dev.hermit.crab.runtime.ConsoleApprovals.MAX_REASON_LENGTH,
+                    "description", "可选（仅 console_confirm 高风险能力可携带，日常调用传了会返回 400 INVALID_INPUT）。向 Crab 控制台审核人简要说明本次调用原因，最多 300 字；含中文或非 ASCII 字符请做 UTF-8 URL 编码（percent-encoding）。")));
         }
         if (action.effectiveDestructive() && !action.mcp().consoleConfirm()) {
             parameters.add(parameter("X-Hermit-Confirm", "header", true, Map.of(

@@ -368,12 +368,20 @@ final class McpErrors {
     }
 
     static String consoleConfirmHint(String tasksUrl, String approvalId) {
+        return consoleConfirmHint(tasksUrl, approvalId, true);
+    }
+
+    static String consoleConfirmHint(String tasksUrl, String approvalId, boolean hasReason) {
         if (tasksUrl == null || tasksUrl.isBlank()) {
             return toolHint("CONSOLE_CONFIRM_REQUIRED", "", false);
         }
         String suffix = approvalId == null || approvalId.isBlank() ? "" : "（审批单 " + approvalId + "）";
+        String reasonNote = hasReason
+                ? ""
+                : "（若需附带调用说明方便审核，可在用户批准前带上 reason/hermit_reason 重调一次补充说明；不重复建单。）";
         return "该高风险能力必须在 Crab 控制台人工核对入参并批准" + suffix
-                + "。请告知用户打开 " + tasksUrl + " 核对参数并点击「批准本次调用」，待用户确认后再以完全相同的参数重新调用（请勿擅自修改参数重试）。";
+                + "。请告知用户打开 " + tasksUrl + " 核对参数并点击「批准本次调用」" + reasonNote
+                + "待用户确认后再以完全相同的业务参数重新调用（请勿擅自修改参数重试）。";
     }
 
     private static String notConfiguredHint(String message) {

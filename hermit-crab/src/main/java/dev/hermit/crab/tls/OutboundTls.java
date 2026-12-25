@@ -82,6 +82,20 @@ public final class OutboundTls {
         return context;
     }
 
+    /**
+     * 给控制台按需检测用：复用同一份信任快照，但使用独立的一次性 {@link SSLContext}，
+     * 避免复用或污染全局 TLS 会话票据缓存（站点刚轮换证书时，恢复旧会话会看不到新证书）。
+     */
+    public SSLContext freshProbeContext() {
+        try {
+            SSLContext probe = SSLContext.getInstance("TLS");
+            probe.init(null, new javax.net.ssl.TrustManager[] {new DelegatingTrustManager(snapshot)}, null);
+            return probe;
+        } catch (GeneralSecurityException ex) {
+            throw new IllegalStateException("outbound TLS probe context could not be initialized", ex);
+        }
+    }
+
     /** {@code HostnameVerificationPolicy.BUILTIN}。指纹命中时由信任库直接返回，不再做主机名校验。 */
     public TlsSocketStrategy tlsStrategy() {
         return new DefaultClientTlsStrategy(context);

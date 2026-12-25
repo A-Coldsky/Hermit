@@ -205,7 +205,7 @@ DELETE /api/-/login-inputs/{token}         放弃本次登录等待并立即作�
 
 ## Crab 本机管理 API
 
-下列路由前缀 `/console/api`，全部需要回环连接和控制台头：
+下列路由前缀 `/console/api`，全部需要回环连接与 `X-Hermit-Console: 1` 头（若已设置控制台口令还需控制台会话 Cookie），且统一拒绝携带 `Authorization: Bearer` 或 `X-Hermit-Key`（403 `FORBIDDEN`）：
 
 | 方法 | 路径 | 输入/用途 |
 | --- | --- | --- |
@@ -460,8 +460,8 @@ Reef 上传时的 `SAME_AUTH` 和 `AUTH_ORIGIN_ADDED` 警告见规则包参考�
 | POST | `/console/api/identities/{id}/members` | 正文 `{conch, account, confirm: true}`，可选 `expectedOrigin`（`OFFICIAL` 或 `LOCAL`，检查时由 `/check` 返回的生效来源；控制台总是带上）。没有 `confirm: true` 返回 400；检查不通过返回 400，`message` 是原因；带了 `expectedOrigin` 而同名包的生效来源已变化时返回 409 `CONFLICT`，控制台会重新读取规则包列表与当前包的账号列表并重新检查。成功返回 200 `{origin, allowed, problem, peers, warnings}`（`origin` 为本次实际绑定的规则包生效来源 `OFFICIAL` 或 `LOCAL`，结构与 `/check` 相同） |
 | DELETE | `/console/api/identities/{id}/members/{origin}/{conch}/{account}` | 解除绑定。`origin` 是 `OFFICIAL` 或 `LOCAL` |
 | GET | `/console/api/authenticators` | 本机生效的授权器（只在控制台，规则包列表、OpenAPI、MCP 里没有），并追加已订阅、验签通过但因当前校验停用的正式授权器行（`ruleDisabled: true`，附 `message`、`fixHint`，`accounts` 为空数组）。返回 `{authenticators: [{conch, version, title, description, source, owner, iconSha256, readmeSha256, origins, allowHosts, exports, subscribed, accountCount, needsConfiguration, loginPaused, switchedOff, ruleDisabled, localVersion, reefVersion, reefDisabled, reefDisabledAt, officialOffline, sourceReefLabel, updateAvailable, latestVersion, newRequiredCredentials, previousVersion, previousDisabled, previousPresent, previousUpdatedAt, updatedAt, accounts}]}`（各状态与版本字段含义同规则包列表）；`accounts[]`：`name`、`needsConfiguration`、`loginPaused`、`loginInputRequired`、`consumers`（绑到它的业务包账号 `{origin, conch, account}`） |
-| POST | `/console/api/conches/{conch}/accounts/{account}/authenticator/check` | 正文 `{authAccount}`，只检查不绑定。返回 `{allowed, problem, authAccount, baseUrl, warnings}`；`baseUrl` 是要使用者确认的站点地址 |
-| PUT | `/console/api/conches/{conch}/accounts/{account}/authenticator` | 正文 `{authAccount, baseUrl, confirm: true}`。没有 `confirm: true`、检查不通过或 `baseUrl` 和现在的站点地址不一致返回 400 |
+| POST | `/console/api/conches/{conch}/accounts/{account}/authenticator/check` | 正文 `{authAccount}`，只检查不绑定。返回 `{origin, allowed, problem, authAccount, baseUrl, warnings}`；`origin` 为本次检查时业务包的生效来源（`LOCAL`/`OFFICIAL`），`authAccount.origin` 为授权器来源，`baseUrl` 是要使用者确认的站点地址 |
+| PUT | `/console/api/conches/{conch}/accounts/{account}/authenticator` | 正文 `{authAccount, baseUrl, confirm: true, expectedOrigin?, expectedAuthOrigin?}`。没有 `confirm: true`、检查不通过或 `baseUrl` 和现在的站点地址不一致返回 400；传入的可选 `expectedOrigin` 或 `expectedAuthOrigin` 与当前生效来源不一致时返回 409 `CONFLICT` |
 | DELETE | `/console/api/conches/{conch}/accounts/{account}/authenticator` | 解除绑定，返回 `{unbound}` |
 
 授权器的账号、凭证、测试登录和验证码回答用规则包的同名接口（`/console/api/conches/{授权器}/accounts/...`）。`GET /console/api/conches/{conch}` 多了 `isAuthenticator`（是不是授权器）和 `authUse`（`{conch, minVersion, installed, version, source}` 或 null）；账号列表每行多了 `authBinding`（绑定：`origin`、`conch`、`account`、`baseUrl`、`boundAt`、`loginInputRequired`、`loginPaused`、`ready`（boolean）、`problem`（string | null），或 null），授权器的账号行多了 `consumers`。授权器绑定与解除写入配置审计 `AUTH_BOUND` / `AUTH_UNBOUND`（`target` 为 `来源/包名/账号`），支持在 `GET /console/api/audit` 与 CLI `audit list` 按包名与账号筛选，并在 `fields` 中展示绑定/自动解绑的原因（不含凭证或导出值）。

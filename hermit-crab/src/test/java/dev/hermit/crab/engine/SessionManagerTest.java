@@ -1370,6 +1370,135 @@ class SessionManagerTest {
         }
     }
 
+    @Test
+    void invalidateAndResetSharedClearLinkedReloginsAndPeerRelapseWindow() throws Exception {
+        MemoryShared shared = new MemoryShared();
+        SessionKey auth = new SessionKey(Origin.OFFICIAL, "sso_auth", "zhang");
+        SessionKey bizA = new SessionKey(Origin.OFFICIAL, "biz_a", "default");
+        SessionKey bizB = new SessionKey(Origin.OFFICIAL, "biz_b", "default");
+        SessionKey bizC = new SessionKey(Origin.OFFICIAL, "biz_c", "default");
+        shared.bind("auth:OFFICIAL/sso_auth/zhang", auth, bizA, bizB, bizC);
+        try (SessionManager sessions = new SessionManager(
+                new NopSessionPersistence(), new NopLoginSnapshotStore(), shared,
+                EngineSettings.defaults(), Clock.systemUTC())) {
+            for (SessionKey k : List.of(auth, bizA, bizB, bizC)) {
+                assertThat(sessions.tryLock(k, System.nanoTime() + TimeUnit.SECONDS.toNanos(5))).isTrue();
+                sessions.unlock(k);
+            }
+            assertThat(sessions.tryLock(bizA, System.nanoTime() + TimeUnit.SECONDS.toNanos(5))).isTrue();
+            try {
+                // 同一授权器在窗口内最多允许 2 次联动重登，bizA 自己最多 1 次
+                assertThat(sessions.allowBoundRelogin(bizA, auth)).isTrue();
+                assertThat(sessions.allowBoundRelogin(bizA, auth)).isFalse();
+                assertThat(sessions.allowBoundRelogin(bizB, auth)).isTrue();
+                assertThat(sessions.allowBoundRelogin(bizC, auth)).isFalse();
+
+                // test-login 调用 resetShared(auth) 清空共享罐后，授权器与所有下游成员的限流计数一并重置
+                sessions.resetShared(auth);
+                assertThat(sessions.allowBoundRelogin(bizA, auth)).isTrue();
+                assertThat(sessions.allowBoundRelogin(bizB, auth)).isTrue();
+                assertThat(sessions.allowBoundRelogin(bizC, auth)).isFalse();
+            } finally {
+                sessions.unlock(bizA);
+            }
+
+            // 修改授权器凭证触发 invalidate(auth) 后同样清掉授权器的 linkedRelogins 和下游 relapseClearedAt
+            sessions.invalidate(auth);
+            assertThat(sessions.tryLock(bizA, System.nanoTime() + TimeUnit.SECONDS.toNanos(5))).isTrue();
+            try {
+                assertThat(sessions.allowBoundRelogin(bizA, auth)).isTrue();
+                assertThat(sessions.allowBoundRelogin(bizC, auth)).isTrue();
+            } finally {
+                sessions.unlock(bizA);
+            }
+        }
+    }
+
+    @Test
+    void postRestartBindRaceClearsStaleStandaloneSnapshotAndSeedsIdentityCookies() throws Exception {
+        MemoryShared shared = new MemoryShared();
+        SessionKey key = new SessionKey(Origin.OFFICIAL, "oa_restart", "alice");
+        java.util.concurrent.ConcurrentHashMap<SessionKey, List<StoredCookie>> persisted =
+                new java.util.concurrent.ConcurrentHashMap<>();
+        java.util.concurrent.ConcurrentHashMap<SessionKey, Map<String, String>> snapshots =
+                new java.util.concurrent.ConcurrentHashMap<>();
+        SessionPersistence persistence = new SessionPersistence() {
+            @Override
+            public List<StoredCookie> load(SessionKey k) {
+                return persisted.getOrDefault(k, List.of());
+            }
+
+            @Override
+            public void save(SessionKey k, List<StoredCookie> cookies) {
+                persisted.put(k, List.copyOf(cookies));
+            }
+
+            @Override
+            public void delete(SessionKey k) {
+                persisted.remove(k);
+            }
+        };
+        LoginSnapshotStore snapshotStore = new LoginSnapshotStore() {
+            @Override
+            public void save(SessionKey k, Map<String, String> snapshot) {
+                snapshots.put(k, Map.copyOf(snapshot));
+            }
+
+            @Override
+            public Map<String, String> load(SessionKey k) {
+                return snapshots.get(k);
+            }
+
+            @Override
+            public void delete(SessionKey k) {
+                snapshots.remove(k);
+            }
+        };
+
+        StoredCookie oldCookie = new StoredCookie("sid", "standalone-cookie", "127.0.0.1", "/", null, false, false);
+        persisted.put(key, List.of(oldCookie));
+        snapshots.put(key, Map.of("csrf", "stale-standalone-token"));
+
+        try (SessionManager sessions = new SessionManager(
+                persistence, snapshotStore, shared, EngineSettings.defaults(), Clock.systemUTC())) {
+            // 1. 模拟重启后未调用 prepareRebind 的极端竞态：store.bind 已写入、并发请求先建出未登录的共享罐状态
+            shared.bind("id-race", key);
+            assertThat(sessions.tryLock(key, System.nanoTime() + TimeUnit.SECONDS.toNanos(5))).isTrue();
+            sessions.unlock(key);
+
+            // rebound 发现 state 已在共享罐但尚未登录：必须清掉旧独立快照、删掉独立持久化并播种共享身份 Cookie
+            sessions.rebound(key);
+            assertThat(persisted).doesNotContainKey(key);
+            assertThat(snapshots).doesNotContainKey(key);
+            assertThat(shared.load("id-race")).extracting(StoredCookie::value).containsExactly("standalone-cookie");
+            assertThat(sessions.tryLock(key, System.nanoTime() + TimeUnit.SECONDS.toNanos(5))).isTrue();
+            try {
+                assertThat(sessions.loginSnapshot(key)).isEmpty();
+            } finally {
+                sessions.unlock(key);
+            }
+        }
+
+        // 2. 验证 prepareRebind 在重启后 store.bind 之前就清掉独立登录快照，并发调用在 rebound 前也读不到旧快照
+        persisted.put(key, List.of(oldCookie));
+        snapshots.put(key, Map.of("csrf", "stale-before-bind"));
+        shared.unbind(key);
+        try (SessionManager sessions = new SessionManager(
+                persistence, snapshotStore, shared, EngineSettings.defaults(), Clock.systemUTC())) {
+            sessions.prepareRebind(key);
+            shared.bind("id-prepare", key);
+            assertThat(sessions.tryLock(key, System.nanoTime() + TimeUnit.SECONDS.toNanos(5))).isTrue();
+            try {
+                assertThat(sessions.loginSnapshot(key)).isEmpty();
+            } finally {
+                sessions.unlock(key);
+            }
+            sessions.rebound(key);
+            assertThat(persisted).doesNotContainKey(key);
+            assertThat(shared.load("id-prepare")).extracting(StoredCookie::value).containsExactly("standalone-cookie");
+        }
+    }
+
     private static final class MemoryShared implements SharedSessions {
         private final java.util.concurrent.ConcurrentHashMap<SessionKey, String> bound =
                 new java.util.concurrent.ConcurrentHashMap<>();

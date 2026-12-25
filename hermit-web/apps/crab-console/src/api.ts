@@ -465,6 +465,7 @@ export interface AuthenticatorView {
 
 /** 绑定授权器账号前的检查结果。 */
 export interface AuthBindingCheck {
+  origin?: 'LOCAL' | 'OFFICIAL'
   allowed: boolean
   problem: string | null
   authAccount: AuthConsumer | null
@@ -1575,9 +1576,22 @@ export const api = {
   authenticators: () => http.get<{ authenticators: AuthenticatorView[] }>(`${base}/authenticators`),
   checkAuthBinding: (conch: string, account: string, authAccount: string) =>
     http.post<AuthBindingCheck>(`${accountPath(conch, account)}/authenticator/check`, { authAccount }),
-  /** `baseUrl` 是检查时看到的地址；这之间地址变了会被拒绝。 */
-  bindAuthBinding: (conch: string, account: string, authAccount: string, baseUrl: string) =>
-    http.put<AuthBindingCheck>(`${accountPath(conch, account)}/authenticator`, { authAccount, baseUrl, confirm: true }),
+  /** `baseUrl` 是检查时看到的地址；`expectedOrigin` / `expectedAuthOrigin` 防来源切换竞态。 */
+  bindAuthBinding: (
+    conch: string,
+    account: string,
+    authAccount: string,
+    baseUrl: string,
+    expectedOrigin?: 'LOCAL' | 'OFFICIAL',
+    expectedAuthOrigin?: 'LOCAL' | 'OFFICIAL',
+  ) =>
+    http.put<AuthBindingCheck>(`${accountPath(conch, account)}/authenticator`, {
+      authAccount,
+      baseUrl,
+      confirm: true,
+      ...(expectedOrigin ? { expectedOrigin } : {}),
+      ...(expectedAuthOrigin ? { expectedAuthOrigin } : {}),
+    }),
   unbindAuthBinding: (conch: string, account: string) =>
     http.del<{ unbound: boolean }>(`${accountPath(conch, account)}/authenticator`),
   identities: () => http.get<{ identities: Identity[] }>(`${base}/identities`),

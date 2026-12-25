@@ -109,7 +109,7 @@ final class DelegatingTrustManager extends X509ExtendedTrustManager {
         if (host == null || host.isBlank() || port < 0) {
             return false;
         }
-        HostPins.Pin pin = current.pins().find(host.toLowerCase(Locale.ROOT), port);
+        HostPins.Pin pin = current.pins().find(TlsTrust.normalizeHost(host), port);
         if (pin == null || !pin.sha256().equalsIgnoreCase(TrustCert.sha256(chain[0]))) {
             return false;
         }

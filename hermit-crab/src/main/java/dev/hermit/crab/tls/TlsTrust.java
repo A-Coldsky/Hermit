@@ -1,10 +1,12 @@
 package dev.hermit.crab.tls;
 
 import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.cert.Certificate;
@@ -19,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiPredicate;
 import java.util.regex.Pattern;
 
@@ -127,14 +130,14 @@ public final class TlsTrust {
             throw new IllegalArgumentException(file + "：超过 64 KiB，已跳过");
         }
         List<X509Certificate> parsed = parse(file, bytes);
-        reserveRoom(file, parsed.size());
         Path directory = directory();
-        Path target = directory.resolve(file);
-        byte[] previous = Files.isRegularFile(target) ? readQuiet(target) : null;
+        Path target = resolveTarget(directory, file);
+        reserveRoom(directory, file, parsed.size());
+        byte[] previous = Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) ? readQuiet(target) : null;
         write(directory, target, bytes);
         reloadSnapshot();
-        if (failedToLoad(file)) {
-            restore(target, previous);
+        if (failedToLoad(file) || !loadedFile(file)) {
+            restore(directory, target, previous);
             reloadSnapshot();
             throw new IllegalArgumentException(errorFor(file));
         }
@@ -148,7 +151,8 @@ public final class TlsTrust {
     public Map<String, Object> deleteCa(String name) {
         synchronized (mutation) {
             String file = fileName(name);
-            Path target = directory().resolve(file);
+            Path directory = directory();
+            Path target = resolveTarget(directory, file);
             List<Map<String, Object>> certificates = certificatesIn(target);
             boolean deleted;
             try {
@@ -291,7 +295,7 @@ public final class TlsTrust {
     }
 
     private SSLContext sslContext() {
-        return tls.sslContext();
+        return tls.freshProbeContext();
     }
 
     private void reloadSnapshot() {
@@ -299,33 +303,59 @@ public final class TlsTrust {
     }
 
     private Path directory() {
+        if (Files.isSymbolicLink(caDir)) {
+            throw new IllegalArgumentException("不能是符号链接：" + caDir.getFileName());
+        }
         try {
             Files.createDirectories(caDir);
         } catch (java.io.IOException ex) {
             throw new IllegalArgumentException("读不到目录");
         }
-        if (!Files.isDirectory(caDir)) {
+        if (Files.isSymbolicLink(caDir) || !Files.isDirectory(caDir, LinkOption.NOFOLLOW_LINKS)) {
             throw new IllegalArgumentException("不是目录：" + caDir.getFileName());
         }
         return caDir;
     }
 
-    private void reserveRoom(String file, int incoming) {
-        CaDirectory.Result current = CaDirectory.load(caDir);
+    private static Path resolveTarget(Path directory, String file) {
+        Path normalizedDir = directory.toAbsolutePath().normalize();
+        Path target = normalizedDir.resolve(file).normalize();
+        if (!target.startsWith(normalizedDir) || !normalizedDir.equals(target.getParent())) {
+            throw new IllegalArgumentException(BAD_NAME);
+        }
+        if (Files.isSymbolicLink(target)) {
+            throw new IllegalArgumentException(file + "：不能是符号链接");
+        }
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) && !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalArgumentException(file + "：不是普通文件");
+        }
+        return target;
+    }
+
+    private void reserveRoom(Path directory, String file, int incoming) {
+        Set<String> rawFiles = CaDirectory.acceptedRegularFileNames(directory);
+        if (!rawFiles.contains(file) && rawFiles.size() >= CaDirectory.MAX_FILES) {
+            throw new IllegalArgumentException("证书文件超过 64 个，其余未加载");
+        }
+        CaDirectory.Result current = CaDirectory.load(directory);
         int replaced = 0;
-        boolean known = false;
         for (CaDirectory.FileEntry entry : current.files()) {
             if (entry.name().equals(file)) {
-                known = true;
                 replaced = entry.certificates().size();
             }
-        }
-        if (!known && current.files().size() >= CaDirectory.MAX_FILES) {
-            throw new IllegalArgumentException("证书文件超过 64 个，其余未加载");
         }
         if (current.certificates().size() - replaced + incoming > CaDirectory.MAX_CERTIFICATES) {
             throw new IllegalArgumentException("证书超过 256 张，其余未加载");
         }
+    }
+
+    private boolean loadedFile(String file) {
+        for (CaDirectory.FileEntry entry : tls.caFiles()) {
+            if (file.equals(entry.name())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean failedToLoad(String file) {
@@ -340,6 +370,11 @@ public final class TlsTrust {
     private String errorFor(String file) {
         for (String error : tls.loadErrors()) {
             if (error.startsWith(file + "：")) {
+                return error;
+            }
+        }
+        for (String error : tls.loadErrors()) {
+            if (error.startsWith("证书文件超过 ") || error.startsWith("证书超过 ")) {
                 return error;
             }
         }
@@ -464,30 +499,46 @@ public final class TlsTrust {
     }
 
     private static void write(Path directory, Path target, byte[] bytes) {
-        Path temporary = directory.resolve(target.getFileName().toString() + ".writing");
+        if (Files.isSymbolicLink(target)) {
+            throw new IllegalArgumentException(target.getFileName() + "：不能是符号链接");
+        }
+        Path temporary = null;
+        boolean moved = false;
         try {
+            temporary = Files.createTempFile(directory, ".ca-", ".tmp");
             Files.write(temporary, bytes);
+            if (Files.isSymbolicLink(target)) {
+                throw new IllegalArgumentException(target.getFileName() + "：不能是符号链接");
+            }
             try {
                 Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } catch (AtomicMoveNotSupportedException ex) {
                 Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
             }
+            moved = true;
+        } catch (IllegalArgumentException ex) {
+            throw ex;
         } catch (java.io.IOException ex) {
-            try {
-                Files.deleteIfExists(temporary);
-            } catch (java.io.IOException ignored) {
-                // 临时文件留在目录里也不会被加载：加载只认证书扩展名。
-            }
             throw new IllegalArgumentException("读不到目录");
+        } finally {
+            if (!moved && temporary != null) {
+                try {
+                    Files.deleteIfExists(temporary);
+                } catch (java.io.IOException ignored) {
+                    // 临时文件留在目录里也不会被加载：加载只认证书扩展名。
+                }
+            }
         }
     }
 
-    private static void restore(Path target, byte[] previous) {
+    private static void restore(Path directory, Path target, byte[] previous) {
         try {
             if (previous == null) {
-                Files.deleteIfExists(target);
+                if (!Files.isSymbolicLink(target)) {
+                    Files.deleteIfExists(target);
+                }
             } else {
-                Files.write(target, previous);
+                write(directory, target, previous);
             }
         } catch (java.io.IOException ex) {
             throw new IllegalArgumentException("读不到目录");
@@ -496,7 +547,13 @@ public final class TlsTrust {
 
     private static byte[] readQuiet(Path target) {
         try {
-            return Files.readAllBytes(target);
+            if (Files.isSymbolicLink(target) || !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+                return null;
+            }
+            try (InputStream in = Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS)) {
+                byte[] bytes = in.readNBytes(CaDirectory.MAX_FILE_BYTES + 1);
+                return bytes.length > CaDirectory.MAX_FILE_BYTES ? null : bytes;
+            }
         } catch (java.io.IOException ex) {
             return null;
         }
@@ -508,11 +565,14 @@ public final class TlsTrust {
 
     private static List<Map<String, Object>> certificatesIn(Path target) {
         try {
-            if (!Files.isRegularFile(target) || Files.size(target) > CaDirectory.MAX_FILE_BYTES) {
+            if (Files.isSymbolicLink(target) || !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
                 return List.of();
             }
-            byte[] bytes = Files.readAllBytes(target);
-            if (CaDirectory.containsPrivateKey(bytes)) {
+            byte[] bytes;
+            try (InputStream in = Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS)) {
+                bytes = in.readNBytes(CaDirectory.MAX_FILE_BYTES + 1);
+            }
+            if (bytes.length > CaDirectory.MAX_FILE_BYTES || CaDirectory.containsPrivateKey(bytes)) {
                 return List.of();
             }
             return certificateDetails(parseQuiet(bytes));
@@ -561,15 +621,30 @@ public final class TlsTrust {
         return file;
     }
 
+    /** 规范化主机名与 IPv6 字面量：去首尾空白、剥离包裹 IPv6 的方括号并转小写。 */
+    public static String normalizeHost(String host) {
+        if (host == null) {
+            return "";
+        }
+        String value = host.trim();
+        if (value.length() >= 2 && value.startsWith("[") && value.endsWith("]")) {
+            String inner = value.substring(1, value.length() - 1);
+            if (inner.indexOf(':') >= 0) {
+                value = inner;
+            }
+        }
+        return value.toLowerCase(Locale.ROOT);
+    }
+
     static Endpoint endpoint(String host, int port) {
-        String value = host == null ? "" : host.trim();
+        String value = normalizeHost(host);
         if (!HOST.matcher(value).matches() || value.contains("..")) {
             throw new IllegalArgumentException(BAD_HOST);
         }
         if (port < 1 || port > 65535) {
             throw new IllegalArgumentException(BAD_PORT);
         }
-        return new Endpoint(value.toLowerCase(Locale.ROOT), port);
+        return new Endpoint(value, port);
     }
 
     private static String fingerprint(String sha256) {

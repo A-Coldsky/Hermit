@@ -356,10 +356,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
                 paths, registry.scoped(Origin.LOCAL), database.dataSource(), () -> debug.get().enabled(), clock);
         this.localConches.onWidened(this::clearWidenedSessions);
         this.localConches.onAuthSpecChanged(this::invalidateLocalAuthSnapshots);
-        this.localConches.onDeleted((name, actor) -> {
-            identities.packageRemoved(Origin.LOCAL, name, actor);
-            icons.deleteLocal(name);
-        });
+        this.localConches.onDeleted((name, actor) -> identities.packageRemoved(Origin.LOCAL, name, actor));
         this.localConches.onLocalIcon(
                 name -> icons.readLocal(name).map(ConchIcons.StoredIcon::bytes),
                 icons::saveLocal,
@@ -455,9 +452,9 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         return tlsTrust;
     }
 
-    /** 检测只允许已加载规则的 base_url、认证地址、MCP 上游和 OAuth 端点，以及 Reef 地址。 */
+    /** 检测只允许已加载规则的 base_url（含 config.base_url）、认证地址、MCP 上游和 OAuth 端点，以及 Reef 地址。 */
     private boolean probeAllowed(String host, int port) {
-        return probeTargets().contains(host + ":" + port);
+        return probeTargets().contains(TlsTrust.normalizeHost(host) + ":" + port);
     }
 
     private Set<String> probeTargets() {
@@ -470,12 +467,21 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
             }
             ConchDoc doc = active.doc();
             addProbeTarget(targets, doc.baseUrl());
+            for (String site : SiteAddress.declared(doc)) {
+                addProbeTarget(targets, site);
+            }
+            Map<String, String> merged = null;
+            if (!"mcp".equals(doc.driver()) && (doc.config().containsKey("base_url") || AuthOrigins.used(doc))) {
+                merged = DeclaredSettings.mergedConfig(doc, conchConfig.all(active.origin(), name));
+            }
+            if (merged != null) {
+                addProbeTarget(targets, SiteAddress.effective(doc, merged.get("base_url")));
+            }
             // 登录步骤也会连认证地址，那边的证书同样要能检测和信任（包括已停用包的配置项认证地址）。
             for (String origin : AuthOrigins.declared(doc)) {
                 addProbeTarget(targets, origin);
             }
-            if (AuthOrigins.used(doc)) {
-                Map<String, String> merged = DeclaredSettings.mergedConfig(doc, conchConfig.all(active.origin(), name));
+            if (AuthOrigins.used(doc) && merged != null) {
                 for (String origin : AuthOrigins.effective(doc, merged)) {
                     addProbeTarget(targets, origin);
                 }
@@ -527,7 +533,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
         if (port < 1) {
             return;
         }
-        targets.add(uri.getHost().toLowerCase(Locale.ROOT) + ":" + port);
+        targets.add(TlsTrust.normalizeHost(uri.getHost()) + ":" + port);
     }
 
     private static int portOf(String raw) {
@@ -556,19 +562,41 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
             return;
         }
         String value = raw.trim();
+        if (value.startsWith("[")) {
+            int close = value.indexOf(']');
+            if (close > 1) {
+                String host = TlsTrust.normalizeHost(value.substring(0, close + 1));
+                String rest = value.substring(close + 1);
+                if (rest.isEmpty()) {
+                    targets.add(host + ":" + upstreamPort);
+                    return;
+                }
+                if (rest.startsWith(":") && rest.length() > 1 && rest.substring(1).chars().allMatch(Character::isDigit)) {
+                    try {
+                        int port = Integer.parseInt(rest.substring(1));
+                        if (port >= 1 && port <= 65535) {
+                            targets.add(host + ":" + port);
+                        }
+                    } catch (NumberFormatException ex) {
+                        targets.add(host + ":" + upstreamPort);
+                    }
+                    return;
+                }
+            }
+        }
         int split = value.lastIndexOf(':');
         if (split > 0 && value.indexOf(':') == split && value.substring(split + 1).chars().allMatch(Character::isDigit)) {
             try {
                 int port = Integer.parseInt(value.substring(split + 1));
                 if (port >= 1 && port <= 65535) {
-                    targets.add(value.substring(0, split).toLowerCase(Locale.ROOT) + ":" + port);
+                    targets.add(TlsTrust.normalizeHost(value.substring(0, split)) + ":" + port);
                 }
             } catch (NumberFormatException ex) {
-                targets.add(value.toLowerCase(Locale.ROOT) + ":" + upstreamPort);
+                targets.add(TlsTrust.normalizeHost(value) + ":" + upstreamPort);
             }
             return;
         }
-        targets.add(value.toLowerCase(Locale.ROOT) + ":" + upstreamPort);
+        targets.add(TlsTrust.normalizeHost(value) + ":" + upstreamPort);
     }
 
     /** 地址范围扩大的本地覆盖：先丢掉待输入登录，移出共享身份，再清每个账号的会话和登录快照（授权器绑定由 onAuthOverwrite 独立判定）。 */

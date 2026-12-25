@@ -273,6 +273,7 @@ public final class Identities {
                 seen.put(key, addresses(origin, conch));
                 return check;
             }
+            sessions.prepareRebind(key);
             store.bind(id, key, actor);
             seen.put(key, addresses(origin, conch));
         }

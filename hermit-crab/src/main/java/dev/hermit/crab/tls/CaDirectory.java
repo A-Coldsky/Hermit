@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
@@ -12,8 +13,10 @@ import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * 从目录读取附加信任锚。坏文件只跳过这一个，不阻止启动。
@@ -32,22 +35,41 @@ public final class CaDirectory {
         if (directory == null) {
             return Result.empty();
         }
-        if (!Files.exists(directory)) {
+        if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
             return Result.errors(List.of("目录不存在：" + directory.getFileName()));
         }
-        if (!Files.isDirectory(directory)) {
+        if (Files.isSymbolicLink(directory)) {
+            return Result.errors(List.of("不能是符号链接：" + directory.getFileName()));
+        }
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
             return Result.errors(List.of("不是目录：" + directory.getFileName()));
         }
-        List<Path> files;
+        Path normalizedDir = directory.toAbsolutePath().normalize();
+        List<Path> candidates;
         try (var stream = Files.list(directory)) {
-            files = stream.filter(Files::isRegularFile).filter(CaDirectory::accepted).sorted().toList();
+            candidates = stream.filter(CaDirectory::accepted).sorted().toList();
         } catch (IOException ex) {
             return Result.errors(List.of("读不到目录"));
         }
         ArrayList<String> errors = new ArrayList<>();
+        ArrayList<Path> files = new ArrayList<>();
+        for (Path child : candidates) {
+            Path normalizedChild = child.toAbsolutePath().normalize();
+            if (!normalizedChild.startsWith(normalizedDir) || !normalizedDir.equals(normalizedChild.getParent())) {
+                continue;
+            }
+            if (Files.isSymbolicLink(child)) {
+                errors.add(child.getFileName().toString() + "：不能是符号链接，已跳过");
+                continue;
+            }
+            if (!Files.isRegularFile(child, LinkOption.NOFOLLOW_LINKS)) {
+                continue;
+            }
+            files.add(child);
+        }
         if (files.size() > MAX_FILES) {
             errors.add("证书文件超过 " + MAX_FILES + " 个，其余未加载");
-            files = files.subList(0, MAX_FILES);
+            files = new ArrayList<>(files.subList(0, MAX_FILES));
         }
         ArrayList<X509Certificate> certificates = new ArrayList<>();
         ArrayList<FileEntry> entries = new ArrayList<>();
@@ -62,21 +84,56 @@ public final class CaDirectory {
                 errors.add("证书超过 " + MAX_CERTIFICATES + " 张，其余未加载");
                 break;
             }
-            loadFile(factory, file, certificates, entries, errors);
+            loadFile(factory, normalizedDir, file, certificates, entries, errors);
         }
         return new Result(List.copyOf(certificates), List.copyOf(entries), List.copyOf(errors));
     }
 
+    /** 统计目录中所有符合证书后缀的普通文件（含解析失败的坏文件），用于导入前检查 {@link #MAX_FILES} 上限。 */
+    static Set<String> acceptedRegularFileNames(Path directory) {
+        if (directory == null
+                || Files.isSymbolicLink(directory)
+                || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            return Set.of();
+        }
+        Path normalizedDir = directory.toAbsolutePath().normalize();
+        LinkedHashSet<String> names = new LinkedHashSet<>();
+        try (var stream = Files.list(directory)) {
+            for (Path child : stream.filter(CaDirectory::accepted).sorted().toList()) {
+                Path normalizedChild = child.toAbsolutePath().normalize();
+                if (!normalizedChild.startsWith(normalizedDir) || !normalizedDir.equals(normalizedChild.getParent())) {
+                    continue;
+                }
+                if (Files.isSymbolicLink(child) || !Files.isRegularFile(child, LinkOption.NOFOLLOW_LINKS)) {
+                    continue;
+                }
+                names.add(child.getFileName().toString());
+            }
+        } catch (IOException ex) {
+            return Set.of();
+        }
+        return Set.copyOf(names);
+    }
+
     private static void loadFile(
             CertificateFactory factory,
+            Path normalizedDir,
             Path file,
             List<X509Certificate> certificates,
             List<FileEntry> entries,
             List<String> errors
     ) {
         String name = file.getFileName().toString();
+        Path normalizedFile = file.toAbsolutePath().normalize();
+        if (!normalizedFile.startsWith(normalizedDir)
+                || !normalizedDir.equals(normalizedFile.getParent())
+                || Files.isSymbolicLink(file)
+                || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+            errors.add(name + "：不能是符号链接，已跳过");
+            return;
+        }
         byte[] bytes;
-        try (InputStream in = Files.newInputStream(file)) {
+        try (InputStream in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
             bytes = in.readNBytes(MAX_FILE_BYTES + 1);
         } catch (IOException ex) {
             errors.add(name + "：读不到");

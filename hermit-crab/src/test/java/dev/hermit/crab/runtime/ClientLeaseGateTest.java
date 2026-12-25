@@ -301,6 +301,40 @@ class ClientLeaseGateTest {
         }
     }
 
+    @Test
+    void lockedClientBlocksConsoleFileDownloadAndLocalConchWriteHelpers() throws Exception {
+        MutableClock clock = new MutableClock(T0);
+        CrabConfig cfg = localConfig();
+        try (CrabRuntime runtime = CrabRuntime.open(new CrabPaths(temp.resolve("locked-defense")), cfg, name -> null, clock, true);
+             dev.hermit.crab.gateway.CrabHttpServer server = new dev.hermit.crab.gateway.CrabHttpServer(runtime)) {
+            server.start();
+            assertThat(runtime.leaseGuard().status().locked()).isTrue();
+
+            // 1. 即使暂存区已有文件，锁定态下 GET /console/api/files/{fileId}/download 也必须返回 423
+            dev.hermit.crab.files.StagedFile staged = runtime.fileStage().store(
+                    new java.io.ByteArrayInputStream("hello".getBytes(StandardCharsets.UTF_8)),
+                    "demo.txt",
+                    "text/plain",
+                    null);
+            HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+            HttpResponse<String> download = console(
+                    http, server.port(), "GET", "/console/api/files/" + staged.fileId() + "/download", null);
+            assertThat(download.statusCode()).isEqualTo(423);
+
+            // 2. LocalConches 写辅助入口同样受 clientLockCheck 保护
+            byte[] yaml = sampleLocalConch("locked_helper", "1.0.0").getBytes(StandardCharsets.UTF_8);
+            org.assertj.core.api.Assertions.assertThatThrownBy(
+                    () -> runtime.localConches().replaceIfSameBoundary(yaml, Actors.MCP, "dev-key"))
+                    .isInstanceOf(ClientLockedException.class);
+            org.assertj.core.api.Assertions.assertThatThrownBy(
+                    () -> runtime.localConches().stagePending(yaml, Actors.MCP, "dev-key"))
+                    .isInstanceOf(ClientLockedException.class);
+            org.assertj.core.api.Assertions.assertThatThrownBy(
+                    () -> runtime.localConches().applyIfGranted(yaml, Actors.MCP, "dev-key"))
+                    .isInstanceOf(ClientLockedException.class);
+        }
+    }
+
     private static String sampleLocalConch(String name, String version) {
         return """
                 conch: %s

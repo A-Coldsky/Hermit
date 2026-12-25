@@ -347,6 +347,7 @@ public final class LocalConches {
      * 否则抛 {@link LocalConchException#replaceRequired(String)}，不写文件。判断和写入在同一把锁里。
      */
     public ImportResult replaceIfSameBoundary(byte[] raw, String actor, String keyName) {
+        clientLockCheck.run();
         String checked = actor(actor);
         requireRaw(raw);
         synchronized (lock) {
@@ -370,6 +371,7 @@ public final class LocalConches {
      * 已经是同一边界且无需确认，或包已经不在了，返回 empty，不写文件。
      */
     public Optional<PendingOverwrite> stagePending(byte[] raw, String actor, String submittedBy) {
+        clientLockCheck.run();
         String checked = actor(actor);
         requireRaw(raw);
         synchronized (lock) {
@@ -486,10 +488,11 @@ public final class LocalConches {
     /**
      * 这个包在本次开发者模式里已被授权自动确认时，在同一把锁里走与确认相同的校验、大小、摘要和路径检查，
      * 并写入历史。没有授权、开发者模式已关闭、已绑定共享身份、新增或更换授权器/认证方式、扩大本地授权器
-     * {@code auth.origins}，或已绑定授权器的包新增了未授权目标/触发授权器解绑时返回 empty，要求重新确认。
+     * {@code auth.origins}，或已绑定授权器的包目标边界扩大/无法确定/触发授权器解绑时返回 empty，要求重新确认。
      * 校验失败抛出，授权还在，文件不动。
      */
     public Optional<ImportResult> applyIfGranted(byte[] raw, String actor, String keyName) {
+        clientLockCheck.run();
         String checked = actor(actor);
         requireRaw(raw);
         synchronized (lock) {
@@ -508,8 +511,11 @@ public final class LocalConches {
             if (boundary.authChanged() || ConchDestinations.authOriginsWidened(before, parsed.doc())) {
                 return Optional.empty();
             }
+            boolean newBaseUrlConfig = before == null
+                    || (!before.config().containsKey("base_url") && parsed.doc().config().containsKey("base_url"));
             if (boundToAnyAuth.test(conch)
-                    && (!boundary.addedDestinations().isEmpty()
+                    && (newBaseUrlConfig
+                            || !boundary.addedDestinations().isEmpty()
                             || authUnbindCheck.wouldUnbind(conch, before, parsed.doc()))) {
                 return Optional.empty();
             }
@@ -572,8 +578,15 @@ public final class LocalConches {
     /** 最近的在前。包已经删掉时，只要历史还在就能列出来。 */
     public List<HistoryEntry> history(String conch) {
         synchronized (lock) {
+            Path localRoot = paths.localConches().toAbsolutePath().normalize();
             Path dir = historyDir(conch);
-            if (Files.isSymbolicLink(dir) || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+            Path historyRoot = dir.getParent();
+            if (Files.isSymbolicLink(localRoot)
+                    || historyRoot == null
+                    || Files.isSymbolicLink(historyRoot)
+                    || !Files.isDirectory(historyRoot, LinkOption.NOFOLLOW_LINKS)
+                    || Files.isSymbolicLink(dir)
+                    || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
                 return List.of();
             }
             ArrayList<Path> files = new ArrayList<>();
@@ -626,6 +639,9 @@ public final class LocalConches {
         List<FileResult> results;
         synchronized (lock) {
             results = scan(checked, true, deleted);
+            for (String conch : deleted) {
+                deleteLocalIconQuietly(conch);
+            }
         }
         for (String conch : deleted) {
             onDeleted.accept(conch, checked);
@@ -676,6 +692,7 @@ public final class LocalConches {
                 } catch (IOException ex) {
                     throw new IllegalStateException("local conch file was not deleted");
                 }
+                deleteLocalIconQuietly(conch);
                 if (loaded) {
                     registry.remove(conch);
                 }
@@ -690,12 +707,23 @@ public final class LocalConches {
         return result;
     }
 
+    private void deleteLocalIconQuietly(String conch) {
+        try {
+            iconDeleter.accept(conch);
+        } catch (RuntimeException ex) {
+            LOG.warning("local conch icon was not deleted: " + ex.getClass().getName());
+        }
+    }
+
     /** 列出回收站里尚未过期的本地规则包（最新删除在前），并附带与当前本地包/正式包的实时冲突状态。 */
     public List<TrashEntry> trash() {
         synchronized (lock) {
             pruneTrashUnlocked();
+            Path localRoot = paths.localConches().toAbsolutePath().normalize();
             Path root = trashRoot();
-            if (Files.isSymbolicLink(root) || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+            if (Files.isSymbolicLink(localRoot)
+                    || Files.isSymbolicLink(root)
+                    || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
                 return List.of();
             }
             Instant now = clock.instant();
@@ -733,7 +761,7 @@ public final class LocalConches {
                 if (localConflict) {
                     byte[] currentBytes = readIfRegular(conch);
                     ConchDoc currentDoc = baseline(conch, currentBytes);
-                    localBroken = broken.containsKey(conch) || (currentBytes != null && currentDoc == null);
+                    localBroken = broken.containsKey(conch) || currentDoc == null;
                     currentLocalVersion = currentDoc == null ? null : currentDoc.version().toString();
                     if (currentBytes != null && meta.sha256() != null && !meta.sha256().isBlank()) {
                         sameAsCurrentLocal = meta.sha256().equals(sha256(currentBytes));
@@ -806,10 +834,18 @@ public final class LocalConches {
                 DeleteResult displaced = null;
                 Path displacedDir = null;
                 if (exists) {
+                    Path currentFile = yamlPath(conch);
+                    if (Files.isSymbolicLink(currentFile)) {
+                        throw LocalConchException.invalid("local conch path is a symlink");
+                    }
+                    if (Files.exists(currentFile, LinkOption.NOFOLLOW_LINKS)
+                            && !Files.isRegularFile(currentFile, LinkOption.NOFOLLOW_LINKS)) {
+                        throw LocalConchException.invalid("local conch path is not a regular file");
+                    }
                     byte[] previous = readIfRegular(conch);
                     String currentSha = previous == null ? "" : sha256(previous);
                     ConchDoc before = baseline(conch, previous);
-                    boolean localBroken = broken.containsKey(conch) || (previous != null && before == null);
+                    boolean localBroken = broken.containsKey(conch) || before == null;
                     if (!confirm) {
                         ConchDestinations.Boundary boundary = boundaryBetween(before, parsed.doc());
                         boolean widened = !boundary.sameBoundary()
@@ -846,7 +882,7 @@ public final class LocalConches {
                         conflict.put("upstreamHostChanged", upstreamHostChanged);
                         conflict.put("trashHasIcon", loaded.iconBytes() != null);
                         conflict.put("currentHasIcon", hasIconCheck.test(conch));
-                        String message = localBroken
+                        String message = (localBroken || before == null)
                                 ? "本机已存在同名损坏本地文件 " + conch + "，请选择保留当前文件或恢复回收站版本（当前文件将移入回收站保留 3 天）。"
                                 : "本机已存在同名本地规则包 " + conch + "（当前 v" + before.version()
                                         + "），请选择保留当前版本或恢复回收站版本（当前版本将移入回收站保留 3 天）。";
@@ -854,10 +890,6 @@ public final class LocalConches {
                     }
                     if (normalizedExpectedSha != null && !normalizedExpectedSha.equals(currentSha)) {
                         throw LocalConchException.stale();
-                    }
-                    Path currentFile = yamlPath(conch);
-                    if (Files.isSymbolicLink(currentFile)) {
-                        throw LocalConchException.invalid("local conch path is a symlink");
                     }
                     displaced = archiveToTrash(conch, before, localBroken, currentFile, checked);
                     if (displaced.trashId() != null) {
@@ -919,14 +951,24 @@ public final class LocalConches {
     public void purgeTrash(String id, String actor) {
         String checked = actor(actor);
         synchronized (lock) {
+            Path localRoot = paths.localConches().toAbsolutePath().normalize();
             Path dir = trashEntryDir(id);
-            if (Files.isSymbolicLink(dir) || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+            Path trashRoot = dir.getParent();
+            if (Files.isSymbolicLink(localRoot)
+                    || trashRoot == null
+                    || Files.isSymbolicLink(trashRoot)
+                    || !Files.isDirectory(trashRoot, LinkOption.NOFOLLOW_LINKS)
+                    || Files.isSymbolicLink(dir)
+                    || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
                 throw LocalConchException.trashMissing();
             }
             TrashMeta meta = readTrashMeta(dir);
+            if (meta == null) {
+                throw LocalConchException.trashMissing();
+            }
             deleteDirectoryQuietly(dir);
-            String conch = meta != null ? meta.conch() : id;
-            String version = meta != null && meta.version() != null ? meta.version() : "";
+            String conch = meta.conch();
+            String version = meta.version() != null ? meta.version() : "";
             audit(checked, AuditKind.LOCAL_CONCH_TRASH_PURGED, conch, version);
         }
     }
@@ -935,8 +977,11 @@ public final class LocalConches {
     public int emptyTrash(String actor) {
         String checked = actor(actor);
         synchronized (lock) {
+            Path localRoot = paths.localConches().toAbsolutePath().normalize();
             Path root = trashRoot();
-            if (Files.isSymbolicLink(root) || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+            if (Files.isSymbolicLink(localRoot)
+                    || Files.isSymbolicLink(root)
+                    || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
                 return 0;
             }
             int removed = 0;
@@ -1925,7 +1970,17 @@ public final class LocalConches {
                 || !id.matches("[0-9A-Za-z._-]+") || !ConchFiles.safeSegment(id)) {
             throw LocalConchException.invalid("历史编号无效。");
         }
+        Path localRoot = paths.localConches().toAbsolutePath().normalize();
         Path dir = historyDir(conch);
+        Path historyRoot = dir.getParent();
+        if (Files.isSymbolicLink(localRoot)
+                || historyRoot == null
+                || Files.isSymbolicLink(historyRoot)
+                || !Files.isDirectory(historyRoot, LinkOption.NOFOLLOW_LINKS)
+                || Files.isSymbolicLink(dir)
+                || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+            throw LocalConchException.historyMissing();
+        }
         Path file = dir.resolve(id + SUFFIX).normalize();
         if (!file.startsWith(dir) || !dir.equals(file.getParent())) {
             throw LocalConchException.invalid("历史编号无效。");
@@ -1933,11 +1988,12 @@ public final class LocalConches {
         if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
             throw LocalConchException.historyMissing();
         }
-        try {
-            if (Files.size(file) > MAX_BYTES) {
+        try (InputStream in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+            byte[] bytes = in.readNBytes(MAX_BYTES + 1);
+            if (bytes.length > MAX_BYTES) {
                 throw LocalConchException.invalid("yaml exceeds 1 MiB");
             }
-            return Files.readAllBytes(file);
+            return bytes;
         } catch (LocalConchException ex) {
             throw ex;
         } catch (IOException ex) {
@@ -2508,8 +2564,9 @@ public final class LocalConches {
         } catch (IOException ex) {
             return new DeleteResult(conch, null, null);
         }
+        Path localRoot = paths.localConches().toAbsolutePath().normalize();
         Path root = trashRoot();
-        if (Files.isSymbolicLink(root)) {
+        if (Files.isSymbolicLink(localRoot) || Files.isSymbolicLink(root)) {
             throw LocalConchException.invalid("local conch trash path is a symlink");
         }
         try {
@@ -2596,9 +2653,13 @@ public final class LocalConches {
     }
 
     private LoadedTrash loadTrashItem(String id) {
+        Path localRoot = paths.localConches().toAbsolutePath().normalize();
         Path dir = trashEntryDir(id);
         Path root = dir.getParent();
-        if (root != null && Files.isSymbolicLink(root)) {
+        if (Files.isSymbolicLink(localRoot)
+                || root == null
+                || Files.isSymbolicLink(root)
+                || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
             throw LocalConchException.trashMissing();
         }
         if (Files.isSymbolicLink(dir) || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
@@ -2690,8 +2751,11 @@ public final class LocalConches {
 
     private void pruneTrashUnlocked() {
         try {
+            Path localRoot = paths.localConches().toAbsolutePath().normalize();
             Path root = trashRoot();
-            if (Files.isSymbolicLink(root) || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+            if (Files.isSymbolicLink(localRoot)
+                    || Files.isSymbolicLink(root)
+                    || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
                 return;
             }
             Instant now = clock.instant();

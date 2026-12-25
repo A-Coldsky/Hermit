@@ -103,4 +103,33 @@ class CaDirectoryTest {
         assertThat(result.files().get(0).certificates().get(0).ca()).isFalse();
         assertThat(result.errors()).isEmpty();
     }
+
+    @Test
+    void rejectsSymlinkDirectoryAndSymlinkCertificateFiles(@TempDir Path dir) throws Exception {
+        Path outside = dir.resolve("outside");
+        Files.createDirectories(outside);
+        Path outsidePem = outside.resolve("root.pem");
+        LabCertificates.writePem(outsidePem, certs.root());
+
+        // 1. 整个 CA 目录为符号链接时拒绝加载
+        Path symlinkDir = dir.resolve("linked-ca");
+        Files.createSymbolicLink(symlinkDir, outside);
+        CaDirectory.Result dirResult = CaDirectory.load(symlinkDir);
+        assertThat(dirResult.certificates()).isEmpty();
+        assertThat(dirResult.files()).isEmpty();
+        assertThat(dirResult.errors()).anyMatch(error -> error.contains("符号链接"));
+        assertThat(CaDirectory.acceptedRegularFileNames(symlinkDir)).isEmpty();
+
+        // 2. 真实目录中的符号链接证书文件被跳过并记录错误，真实普通文件照常加载
+        Path realDir = dir.resolve("real-ca");
+        Files.createDirectories(realDir);
+        LabCertificates.writePem(realDir.resolve("good.pem"), certs.leaf());
+        Files.createSymbolicLink(realDir.resolve("evil.pem"), outsidePem);
+
+        CaDirectory.Result childResult = CaDirectory.load(realDir);
+        assertThat(childResult.certificates()).containsExactly(certs.leaf());
+        assertThat(childResult.files()).extracting(CaDirectory.FileEntry::name).containsExactly("good.pem");
+        assertThat(childResult.errors()).anyMatch(error -> error.contains("evil.pem") && error.contains("符号链接"));
+        assertThat(CaDirectory.acceptedRegularFileNames(realDir)).containsExactly("good.pem");
+    }
 }

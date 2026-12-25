@@ -361,6 +361,98 @@ class LocalConchTrashTest {
         assertThat(emptyOut.toString(StandardCharsets.UTF_8)).contains("purged 2");
     }
 
+    @Test
+    void trashAndIconsRejectSymlinksAndRestoreGuardsNonRegularOrOversizedFiles() throws Exception {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-15T00:00:00Z"));
+        try (OpenCrab crab = OpenCrab.open(temp.resolve("hardening"))) {
+            ConchRegistry registry = new ConchRegistry();
+            ConchIcons icons = new ConchIcons(crab.paths);
+            LocalConches local = new LocalConches(crab.paths, registry.scoped(Origin.LOCAL), crab.dataSource, () -> false, clock);
+            AtomicBoolean iconAlreadyGoneInOnDeleted = new AtomicBoolean(false);
+            local.onDeleted((name, actor) -> iconAlreadyGoneInOnDeleted.set(icons.localSha256(name).isEmpty()));
+            local.onLocalIcon(
+                    name -> icons.readLocal(name).map(ConchIcons.StoredIcon::bytes),
+                    icons::saveLocal,
+                    icons::deleteLocal,
+                    name -> icons.localSha256(name).isPresent());
+
+            // 1. 删除时在锁内先清本地图标，再触发 onDeleted 回调，消除释放锁后删图标的竞态窗口
+            local.importBytes(pingAt("race_oa", "1.0.0", "https://oa.example").getBytes(StandardCharsets.UTF_8), Actors.CONSOLE);
+            icons.saveLocal("race_oa", tinyPng());
+            LocalConches.DeleteResult deleted = local.deleteToTrash("race_oa", Actors.CONSOLE);
+            assertThat(iconAlreadyGoneInOnDeleted).isTrue();
+            assertThat(icons.localSha256("race_oa")).isEmpty();
+
+            // 2. .trash 下没有合法 meta.json 的陌生目录：purgeTrash 报 404 且绝不删除
+            Path rogueDir = crab.paths.localConches().resolve(".trash").resolve("rogue_entry");
+            Files.createDirectories(rogueDir);
+            Files.writeString(rogueDir.resolve("keep.txt"), "do-not-delete");
+            assertThatThrownBy(() -> local.purgeTrash("rogue_entry", Actors.CONSOLE))
+                    .isInstanceOf(LocalConchException.class)
+                    .satisfies(ex -> assertThat(((LocalConchException) ex).status()).isEqualTo(404));
+            assertThat(rogueDir.resolve("keep.txt")).exists();
+
+            // 3. restoreFromTrash(confirm=false) 面对磁盘同名符号链接 / 目录 / 超 1 MiB 文件时均不得抛 NPE
+            Path targetPath = crab.paths.localConches().resolve("race_oa.yaml");
+            Path outsideYaml = temp.resolve("outside-race.yaml");
+            Files.writeString(outsideYaml, pingAt("race_oa", "9.9.9", "https://outside.example"));
+            Files.createSymbolicLink(targetPath, outsideYaml);
+            assertThatThrownBy(() -> local.restoreFromTrash(deleted.trashId(), Actors.CONSOLE, false))
+                    .isInstanceOf(LocalConchException.class)
+                    .satisfies(ex -> assertThat(((LocalConchException) ex).status()).isEqualTo(400));
+            Files.deleteIfExists(targetPath);
+
+            Files.createDirectories(targetPath);
+            assertThatThrownBy(() -> local.restoreFromTrash(deleted.trashId(), Actors.CONSOLE, false))
+                    .isInstanceOf(LocalConchException.class)
+                    .satisfies(ex -> assertThat(((LocalConchException) ex).status()).isEqualTo(400));
+            Files.deleteIfExists(targetPath);
+
+            Files.write(targetPath, new byte[LocalConches.MAX_BYTES + 16]);
+            assertThatThrownBy(() -> local.restoreFromTrash(deleted.trashId(), Actors.CONSOLE, false))
+                    .isInstanceOf(LocalConchException.class)
+                    .satisfies(ex -> {
+                        LocalConchException lce = (LocalConchException) ex;
+                        assertThat(lce.status()).isEqualTo(409);
+                        assertThat(lce.conflictData().get("localBroken")).isEqualTo(true);
+                    });
+            Files.deleteIfExists(targetPath);
+
+            // 4. .trash 父目录被替换成符号链接时，trash/purgeTrash/emptyTrash 拒绝穿越且不动外部目录
+            Path outsideTrash = temp.resolve("outside-trash");
+            Path outsideEntry = outsideTrash.resolve(deleted.trashId());
+            Files.createDirectories(outsideEntry);
+            Files.writeString(outsideEntry.resolve("sentinel.txt"), "safe");
+            Path realTrash = crab.paths.localConches().resolve(".trash");
+            Path backupTrash = temp.resolve("real-trash-backup");
+            Files.move(realTrash, backupTrash);
+            Files.createSymbolicLink(realTrash, outsideTrash);
+            assertThat(local.trash()).isEmpty();
+            assertThat(local.emptyTrash(Actors.CONSOLE)).isZero();
+            assertThatThrownBy(() -> local.purgeTrash(deleted.trashId(), Actors.CONSOLE))
+                    .isInstanceOf(LocalConchException.class)
+                    .satisfies(ex -> assertThat(((LocalConchException) ex).status()).isEqualTo(404));
+            assertThat(outsideEntry.resolve("sentinel.txt")).exists();
+
+            // 5. ConchIcons 对 .icons 符号链接在读/写/删全路径拒绝且不动外部文件
+            Path outsideIcons = temp.resolve("outside-icons");
+            Files.createDirectories(outsideIcons);
+            Path outsideIcon = outsideIcons.resolve("race_oa.bin");
+            Files.write(outsideIcon, tinyPng());
+            Path iconsDir = crab.paths.localConches().resolve(".icons");
+            if (Files.exists(iconsDir)) {
+                Files.deleteIfExists(iconsDir);
+            }
+            Files.createSymbolicLink(iconsDir, outsideIcons);
+            assertThat(icons.localSha256("race_oa")).isEmpty();
+            assertThat(icons.readLocal("race_oa")).isEmpty();
+            assertThat(icons.deleteLocal("race_oa")).isFalse();
+            assertThat(outsideIcon).exists();
+            assertThatThrownBy(() -> icons.saveLocal("race_oa", tinyPng()))
+                    .isInstanceOf(IllegalStateException.class);
+        }
+    }
+
     private static int runCli(
             Function<String, String> env,
             ByteArrayOutputStream out,

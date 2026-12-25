@@ -276,4 +276,78 @@ class ConsoleHttpTest {
             assertThat(compat.status()).as(compat.body()).isEqualTo(200);
         }
     }
+
+    @Test
+    void consoleApiRejectsApiKeyAcrossAllRoutesAndMultiHeaders() throws Exception {
+        try (TestServer server = TestServer.open(
+                temp.resolve("console-apikey-block"), PASSWORD, CrabConfig.defaults().withListen("127.0.0.1", 0))) {
+            String key = server.apiKey.plaintext();
+            String keyId = server.apiKey.id();
+
+            // 1. 此前未逐个路由加守卫的高危控制台路由，携带 Bearer 或 X-Hermit-Key 时即使带 X-Hermit-Console: 1 也一律 403
+            record Probe(String method, String path, String body) {}
+            java.util.List<Probe> routes = java.util.List.of(
+                    new Probe("POST", "/console/api/apikeys", "{\"name\":\"escalate\",\"all\":true}"),
+                    new Probe("DELETE", "/console/api/apikeys/" + keyId, null),
+                    new Probe("GET", "/console/api/tls/trust", null),
+                    new Probe("POST", "/console/api/identities", "{\"name\":\"id1\"}"),
+                    new Probe("POST", "/console/api/debug", "{\"enabled\":true}"),
+                    new Probe("POST", "/console/api/conches/legacy_oa/source", "{\"source\":\"REEF\",\"copy\":false}")
+            );
+            for (Probe route : routes) {
+                java.net.http.HttpResponse<String> withBearer = sendWithHeaders(
+                        server, route.method(), route.path(), route.body(),
+                        "X-Hermit-Console", "1", "Authorization", "Bearer " + key);
+                assertThat(withBearer.statusCode()).as(route.method() + " " + route.path() + " bearer").isEqualTo(403);
+                assertThat(dev.hermit.crab.runtime.ApiJson.tree(withBearer.body()).path("error").path("code").asText())
+                        .isEqualTo("FORBIDDEN");
+
+                java.net.http.HttpResponse<String> withHeaderKey = sendWithHeaders(
+                        server, route.method(), route.path(), route.body(),
+                        "X-Hermit-Console", "1", "X-Hermit-Key", key);
+                assertThat(withHeaderKey.statusCode()).as(route.method() + " " + route.path() + " x-hermit-key").isEqualTo(403);
+            }
+
+            // 2. 多值 Authorization 头（首个 Basic + 第二个 Bearer）同样拦截，防止多头绕过
+            java.net.http.HttpResponse<String> multiAuth = server.http.send(
+                    java.net.http.HttpRequest.newBuilder(java.net.URI.create(server.base() + "/console/api/apikeys"))
+                            .header("X-Hermit-Console", "1")
+                            .header("Authorization", "Basic dXNlcjpwYXNz")
+                            .header("Authorization", "Bearer " + key)
+                            .POST(java.net.http.HttpRequest.BodyPublishers.ofString("{\"name\":\"smuggle\",\"all\":true}"))
+                            .build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString(java.nio.charset.StandardCharsets.UTF_8));
+            assertThat(multiAuth.statusCode()).isEqualTo(403);
+
+            // 3. pending/confirm 即使 remember=false 也拒绝 API Key，且保持 GRANT_API_KEY 文案
+            java.net.http.HttpResponse<String> confirmNoRemember = sendWithHeaders(
+                    server, "POST", "/console/api/local-conches/legacy_oa/pending/confirm",
+                    "{\"sha256\":\"" + "0".repeat(64) + "\",\"remember\":false}",
+                    "X-Hermit-Console", "1", "Authorization", "Bearer " + key);
+            assertThat(confirmNoRemember.statusCode()).isEqualTo(403);
+            assertThat(confirmNoRemember.body()).contains(dev.hermit.crab.sync.LocalConches.GRANT_API_KEY);
+
+            // 确认上面的尝试未创建任何新 API Key 也未吊销已有 Key
+            assertThat(server.runtime.admin().listApiKeys()).hasSize(1);
+            assertThat(server.runtime.admin().listApiKeys().get(0).id()).isEqualTo(keyId);
+            assertThat(server.runtime.debug().get().enabled()).isFalse();
+        }
+    }
+
+    private static java.net.http.HttpResponse<String> sendWithHeaders(
+            TestServer server, String method, String path, String body, String... headers) throws Exception {
+        java.net.http.HttpRequest.Builder builder = java.net.http.HttpRequest.newBuilder(
+                java.net.URI.create(server.base() + path));
+        for (int i = 0; i + 1 < headers.length; i += 2) {
+            builder.header(headers[i], headers[i + 1]);
+        }
+        if ("GET".equals(method)) {
+            builder.GET();
+        } else if ("DELETE".equals(method)) {
+            builder.DELETE();
+        } else {
+            builder.method(method, java.net.http.HttpRequest.BodyPublishers.ofString(body == null ? "" : body));
+        }
+        return server.http.send(builder.build(), java.net.http.HttpResponse.BodyHandlers.ofString(java.nio.charset.StandardCharsets.UTF_8));
+    }
 }

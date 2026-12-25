@@ -283,7 +283,7 @@ class OutboundTlsTest {
 
             @Override
             public Set<String> keys() {
-                return Set.of(key);
+                return Set.of(key + "=" + sha256.strip().toLowerCase(java.util.Locale.ROOT));
             }
         };
     }

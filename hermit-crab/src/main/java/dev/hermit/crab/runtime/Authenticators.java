@@ -355,15 +355,36 @@ public final class Authenticators implements AuthBindings {
         return new Check(null, new SessionKey(active.origin(), active.doc().conch(), authAccount), site, warnings);
     }
 
-    /** 绑定或改绑。条件不满足时抛 {@link IllegalArgumentException}，消息就是原因。 */
+    /** 绑定或改绑。条件不满足时抛 {@link IllegalArgumentException}，来源冲突抛 409 {@link RequestOnlyException}。 */
     public Check bind(
             Origin origin, String conch, String account, String authAccount, String confirmedBaseUrl, String actor) {
+        return bind(origin, conch, account, authAccount, confirmedBaseUrl, null, null, actor);
+    }
+
+    /** 绑定或改绑，并可选校验检查时看到的业务包来源 {@code expectedOrigin} 与授权器来源 {@code expectedAuthOrigin}。 */
+    public Check bind(
+            Origin origin,
+            String conch,
+            String account,
+            String authAccount,
+            String confirmedBaseUrl,
+            Origin expectedOrigin,
+            Origin expectedAuthOrigin,
+            String actor) {
         SessionKey key = new SessionKey(origin, conch, account);
         Check check;
         synchronized (judging) {
+            if (expectedOrigin != null && registry.origin(conch) != expectedOrigin) {
+                throw new RequestOnlyException(
+                        409, dev.hermit.common.error.ErrorCode.CONFLICT, "规则包当前生效来源已变化，请重新检查后再绑定。");
+            }
             check = check(origin, conch, account, authAccount);
             if (!check.allowed()) {
                 throw new IllegalArgumentException(check.problem());
+            }
+            if (expectedAuthOrigin != null && check.authenticator().origin() != expectedAuthOrigin) {
+                throw new RequestOnlyException(
+                        409, dev.hermit.common.error.ErrorCode.CONFLICT, "授权器当前生效来源已变化，请重新检查后再绑定。");
             }
             if (!check.baseUrl().equals(confirmedBaseUrl)) {
                 throw new IllegalArgumentException("规则包的站点地址已变化，请重新检查后再绑定");
@@ -373,6 +394,7 @@ public final class Authenticators implements AuthBindings {
                     && current.boundBaseUrl().equals(check.baseUrl())) {
                 return check;
             }
+            sessions.prepareRebind(key);
             store.bind(key, check.authenticator(), check.baseUrl(), actor);
         }
         sessions.rebound(key);

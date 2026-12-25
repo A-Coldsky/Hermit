@@ -124,6 +124,7 @@ final class TrustSnapshot {
     private static String directoryError(List<String> errors) {
         for (String error : errors) {
             if (error.startsWith("目录不存在")
+                    || error.startsWith("不能是符号链接")
                     || error.startsWith("不是目录")
                     || "读不到目录".equals(error)
                     || "证书解析不可用".equals(error)) {

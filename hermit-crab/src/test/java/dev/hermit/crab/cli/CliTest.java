@@ -1186,6 +1186,63 @@ class CliTest {
     }
 
     @Test
+    void debugRunReadsPasswordLineWithoutConsumingPipedJsonInput() throws Exception {
+        Path root = temp.resolve("debug-run-stdin");
+        Function<String, String> env = env(root);
+        String password = "CliPipePassword-91ab";
+
+        // 1. 设置控制台口令、开启开发者模式、导入本地 echo 包并建号
+        assertThat(run(env, new ByteArrayInputStream((password + "\n").getBytes(StandardCharsets.UTF_8)),
+                "console", "password")).isZero();
+        assertThat(run(env, new ByteArrayInputStream((password + "\n").getBytes(StandardCharsets.UTF_8)),
+                "debug", "on")).isZero();
+
+        String echoYaml = """
+                conch: pipe_echo
+                version: 1.0.0
+                driver: http
+                min_crab_version: 1.0.0
+                base_url: http://127.0.0.1:9/
+                title: 管道回显
+                description: 验证 CLI 首行口令与后续 JSON 输入。
+                credentials: {}
+                actions:
+                  echo:
+                    title: 回显
+                    description: 直接返回输入参数。
+                    input:
+                      msg: { type: string, description: 消息, required: true }
+                    steps:
+                      - set:
+                          echoed: "{{input.msg}}"
+                    output:
+                      echoed: { type: string, description: 回显 }
+                    examples:
+                      - input: { msg: hi }
+                        output: { echoed: hi }
+                    notes: 测试
+                """;
+        Files.createDirectories(root.resolve("local-conches"));
+        Files.writeString(root.resolve("local-conches").resolve("pipe_echo.yaml"), echoYaml, StandardCharsets.UTF_8);
+        assertThat(run(env, InputStream.nullInputStream(), "account", "add", "pipe_echo", "alice")).isZero();
+
+        // 2. 通过单个 stdin 管道传入「首行口令(\r\n) + 第二行 JSON」：口令校验通过且 JSON 完整送达能力输入
+        String piped = password + "\r\n{\"msg\":\"from-piped-json\"}";
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        int exit = new CrabCommand().run(
+                new String[] {"debug", "run", "pipe_echo", "echo", "--account", "alice"},
+                env,
+                new ByteArrayInputStream(piped.getBytes(StandardCharsets.UTF_8)),
+                stdout(out),
+                stderr(err));
+        assertThat(exit).as("stderr=" + err.toString(StandardCharsets.UTF_8)).isZero();
+        String output = out.toString(StandardCharsets.UTF_8);
+        assertThat(output).contains("traceId=").contains("from-piped-json");
+        SecretChecks.absent(output, password);
+    }
+
+    @Test
     void clientMessageKeepsTheFirstLineAndDropsStacks() {
         assertThat(CrabCommand.clientMessage(new IllegalArgumentException("字".repeat(201))))
                 .isEqualTo("字".repeat(200) + "…");

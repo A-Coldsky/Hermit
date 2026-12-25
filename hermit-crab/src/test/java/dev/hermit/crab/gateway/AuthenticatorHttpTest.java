@@ -374,6 +374,168 @@ class AuthenticatorHttpTest {
                 .as("离线删除本地 YAML 后启动时自动解绑").isNull();
     }
 
+    @Test
+    void bindAuthenticatorValidatesOptionalExpectedOriginAndAuthOrigin() throws Exception {
+        installAll();
+        // /authenticator/check 返回业务包生效来源 origin 与授权器来源 authAccount.origin
+        JsonNode checked = console("POST", "/console/api/conches/pkg_a/accounts/default/authenticator/check",
+                "{\"authAccount\":\"zhang\"}");
+        assertThat(checked.path("origin").asText()).isEqualTo("OFFICIAL");
+        assertThat(checked.path("authAccount").path("origin").asText()).isEqualTo("OFFICIAL");
+        assertThat(checked.path("allowed").asBoolean()).isTrue();
+
+        // 业务包 expectedOrigin 不匹配 -> 409 CONFLICT
+        Reply wrongConsumerOrigin = send("PUT", "/console/api/conches/pkg_a/accounts/default/authenticator",
+                "{\"authAccount\":\"zhang\",\"baseUrl\":\"" + appUrl
+                        + "\",\"confirm\":true,\"expectedOrigin\":\"LOCAL\",\"expectedAuthOrigin\":\"OFFICIAL\"}");
+        assertThat(wrongConsumerOrigin.status).isEqualTo(409);
+        assertThat(wrongConsumerOrigin.json.path("error").path("code").asText()).isEqualTo("CONFLICT");
+
+        // 授权器 expectedAuthOrigin 不匹配 -> 409 CONFLICT
+        Reply wrongAuthOrigin = send("PUT", "/console/api/conches/pkg_a/accounts/default/authenticator",
+                "{\"authAccount\":\"zhang\",\"baseUrl\":\"" + appUrl
+                        + "\",\"confirm\":true,\"expectedOrigin\":\"OFFICIAL\",\"expectedAuthOrigin\":\"LOCAL\"}");
+        assertThat(wrongAuthOrigin.status).isEqualTo(409);
+        assertThat(wrongAuthOrigin.json.path("error").path("code").asText()).isEqualTo("CONFLICT");
+        assertThat(runtime.authenticators().find(new SessionKey(Origin.OFFICIAL, "pkg_a", "default"))).isNull();
+
+        // 两者匹配 -> 200 成功绑定
+        Reply matched = send("PUT", "/console/api/conches/pkg_a/accounts/default/authenticator",
+                "{\"authAccount\":\"zhang\",\"baseUrl\":\"" + appUrl
+                        + "\",\"confirm\":true,\"expectedOrigin\":\"OFFICIAL\",\"expectedAuthOrigin\":\"OFFICIAL\"}");
+        assertThat(matched.status).as(String.valueOf(matched.json)).isEqualTo(200);
+        assertThat(matched.json.path("data").path("origin").asText()).isEqualTo("OFFICIAL");
+        assertThat(runtime.authenticators().find(new SessionKey(Origin.OFFICIAL, "pkg_a", "default"))).isNotNull();
+    }
+
+    @Test
+    void switchSourceCopyingAuthenticatorCredentialsResetsDownstreamConsumerLoginPause() throws Exception {
+        java.util.concurrent.atomic.AtomicBoolean exchangeReady = new java.util.concurrent.atomic.AtomicBoolean(false);
+        AtomicInteger exchangeHits = new AtomicInteger();
+        HttpServer exApp = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        exApp.createContext("/exchange", exchange -> {
+            exchangeHits.incrementAndGet();
+            if (!exchangeReady.get()) {
+                respond(exchange, 401, "{}");
+                return;
+            }
+            respond(exchange, 200, "{\"app_token\":\"app-tok-ok\"}");
+        });
+        exApp.createContext("/data", exchange -> {
+            boolean ok = "Bearer app-tok-ok".equals(exchange.getRequestHeaders().getFirst("Authorization"));
+            respond(exchange, ok ? 200 : 401, "{\"echo\":\"switched-ok\"}");
+        });
+        exApp.start();
+        try {
+            String exUrl = "http://127.0.0.1:" + exApp.getAddress().getPort();
+            // 1. 正式版授权器 + 本地版同名授权器并存；业务包 pkg_ex 绑到正式版授权器
+            ConchDoc officialAuth = authenticator();
+            runtime.registry().put(officialAuth, Origin.OFFICIAL);
+            runtime.admin().createAccount(Origin.OFFICIAL, "corp_sso", "zhang", Actors.CLI);
+            runtime.admin().writeCredentials(
+                    Origin.OFFICIAL, officialAuth, "zhang",
+                    Map.of("username", "zhang", "password", PASSWORD), Actors.CLI);
+
+            String localAuthYaml = """
+                    conch: corp_sso
+                    version: 1.2.1
+                    driver: auth
+                    min_crab_version: 1.13.0
+                    title: 公司统一登录（本地）
+                    description: 本地调试版 SSO
+                    credentials:
+                      username: { type: text, label: 用户名, required: true }
+                      password: { type: secret, label: 密码, required: true }
+                    auth:
+                      origins: ["SSO"]
+                      steps:
+                        - request:
+                            method: POST
+                            url: SSO/login
+                            form: { username: "{{credential.username}}", password: "{{credential.password}}" }
+                        - assert: { status: 200 }
+                        - extract: { access_token: { jsonpath: "$.token" } }
+                      alive_check:
+                        request: { method: GET, url: SSO/me }
+                      exports:
+                        access_token: { description: 访问令牌 }
+                    """.replace("SSO", ssoUrl);
+            runtime.localConches().importBytes(localAuthYaml.getBytes(StandardCharsets.UTF_8), Actors.CONSOLE);
+            runtime.admin().createAccount(Origin.LOCAL, "corp_sso", "zhang", Actors.CLI);
+            runtime.admin().writeCredentials(
+                    Origin.LOCAL, ConchParser.parse(localAuthYaml), "zhang",
+                    Map.of("username", "zhang", "password", PASSWORD), Actors.CLI);
+
+            ConchDoc pkgEx = ConchParser.parse("""
+                    conch: pkg_ex
+                    version: 1.0.0
+                    driver: http
+                    min_crab_version: 1.13.0
+                    base_url: %s
+                    title: 换票应用
+                    description: 通过 auth.exchange 换取应用令牌。
+                    auth:
+                      use: corp_sso
+                      min_version: 1.2.0
+                      exchange:
+                        - request:
+                            method: POST
+                            path: /exchange
+                            headers: { Authorization: "Bearer {{auth.access_token}}" }
+                        - assert: { status: 200 }
+                        - extract: { app_token: { jsonpath: "$.app_token" } }
+                    actions:
+                      read:
+                        title: 读
+                        description: 读数据。
+                        idempotent: true
+                        steps:
+                          - request:
+                              method: GET
+                              path: /data
+                              headers: { Authorization: "Bearer {{login.app_token}}" }
+                          - extract: { echo: { jsonpath: "$.echo" } }
+                        output:
+                          echo: { type: string, description: 回显 }
+                        examples:
+                          - input: {}
+                            output: { echo: ok }
+                        notes: 无
+                        related: []
+                    """.formatted(exUrl));
+            runtime.registry().put(pkgEx, Origin.OFFICIAL);
+            runtime.admin().createAccount(Origin.OFFICIAL, "pkg_ex", "default", Actors.CLI);
+            console("PUT", "/console/api/conches/pkg_ex/accounts/default/authenticator",
+                    "{\"authAccount\":\"zhang\",\"baseUrl\":\"" + exUrl + "\",\"confirm\":true}");
+
+            // 2. 连续 3 次换票失败触发业务包 pkg_ex 的自动登录暂停（第 4 次不再打 /exchange）
+            for (int i = 0; i < 3; i++) {
+                Reply failed = call("pkg_ex");
+                assertThat(failed.status).isEqualTo(422);
+                assertThat(failed.json.path("error").path("code").asText()).isEqualTo("AUTH_FAILED");
+            }
+            int hitsWhenPaused = exchangeHits.get();
+            Reply paused = call("pkg_ex");
+            assertThat(paused.status).isEqualTo(422);
+            assertThat(paused.json.path("error").path("code").asText()).isEqualTo("AUTH_FAILED");
+            assertThat(paused.json.path("error").path("message").asText()).contains("暂停");
+            assertThat(exchangeHits.get()).isEqualTo(hitsWhenPaused);
+
+            // 3. 修复换票端点后，切换授权器来源到 REEF 并 copy=true 复制凭证：必须联动解除下游 pkg_ex 的登录暂停
+            exchangeReady.set(true);
+            JsonNode switched = console("POST", "/console/api/conches/corp_sso/source",
+                    "{\"source\":\"REEF\",\"copy\":true}");
+            assertThat(switched.path("copied").asBoolean()).isTrue();
+            assertThat(switched.path("copiedAccounts").asInt()).isEqualTo(1);
+
+            Reply recovered = call("pkg_ex");
+            assertThat(recovered.status).as(String.valueOf(recovered.json)).isEqualTo(200);
+            assertThat(recovered.json.path("data").path("echo").asText()).isEqualTo("switched-ok");
+        } finally {
+            exApp.stop(0);
+        }
+    }
+
     private void installAll() {
         registerAll();
         ConchDoc authenticator = authenticator();

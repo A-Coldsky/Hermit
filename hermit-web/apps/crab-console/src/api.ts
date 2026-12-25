@@ -236,8 +236,42 @@ export interface SubmittedLocalConch {
   warnings?: string[]
 }
 
+export interface HealthCheckDecl {
+  action: string
+  title?: string
+  input?: Record<string, unknown>
+}
+
+export interface HealthCheckItemResult {
+  action: string
+  title: string
+  input: Record<string, unknown>
+  status: 'PASSED' | 'FAILED' | 'SKIPPED'
+  durationMillis: number
+  traceId: string | null
+  errorCode: string | null
+  message: string | null
+}
+
+export interface HealthCheckResult {
+  conch: string
+  version: string
+  source: string
+  account: string
+  passed: boolean
+  loginInputRequired: boolean
+  passedCount: number
+  failedCount: number
+  skippedCount: number
+  totalDurationMillis: number
+  checkedAt: string
+  items: HealthCheckItemResult[]
+}
+
 export interface ConchDetail {
   conch: string
+  /** 规则包声明的 health_check 只读检查项；未声明、非 HTTP 或授权器为空数组。 */
+  healthChecks?: HealthCheckDecl[]
   /** 本机当前是否已连接 Reef 服务（连接时本地包详情页提供手动「提交到 Reef 审批」入口）。 */
   reefConnected?: boolean
   /** 这是一个授权器（`driver: auth`）：只负责登录，没有能力，不能被调用。 */
@@ -1449,6 +1483,8 @@ export const api = {
     http.put<{ updated: boolean }>(`${accountPath(conch, account)}/credentials`, values),
   testLogin: (conch: string, account: string) =>
     http.post<TestLoginResult>(`${accountPath(conch, account)}/test-login`),
+  healthCheck: (conch: string, account: string) =>
+    http.post<HealthCheckResult>(`${accountPath(conch, account)}/health-check`),
   /**
    * 待输入登录。路径接在账号接口下：
    * `GET/POST/DELETE /console/api/conches/{conch}/accounts/{account}/login-input`，

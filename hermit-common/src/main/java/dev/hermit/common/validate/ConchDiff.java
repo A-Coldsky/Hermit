@@ -41,7 +41,10 @@ public record ConchDiff(
         List<ActionGroupChange> actionGroupChanges,
         List<String> addedExports,
         List<String> removedExports,
-        List<String> authChanges
+        List<String> authChanges,
+        List<String> addedHealthChecks,
+        List<String> removedHealthChecks,
+        List<String> changedHealthChecks
 ) {
     public ConchDiff {
         addedActions = List.copyOf(addedActions);
@@ -65,6 +68,9 @@ public record ConchDiff(
         addedExports = addedExports == null ? List.of() : List.copyOf(addedExports);
         removedExports = removedExports == null ? List.of() : List.copyOf(removedExports);
         authChanges = authChanges == null ? List.of() : List.copyOf(authChanges);
+        addedHealthChecks = addedHealthChecks == null ? List.of() : List.copyOf(addedHealthChecks);
+        removedHealthChecks = removedHealthChecks == null ? List.of() : List.copyOf(removedHealthChecks);
+        changedHealthChecks = changedHealthChecks == null ? List.of() : List.copyOf(changedHealthChecks);
     }
 
     public ConchDiff(
@@ -93,6 +99,40 @@ public record ConchDiff(
                 addedConfig, removedConfig, configDefaultChanges, newRequiredCredentials,
                 toolChanges, addedScripts, removedScripts, changedScripts,
                 addedGroups, removedGroups, changedGroups, actionGroupChanges,
+                List.of(), List.of(), List.of(),
+                List.of(), List.of(), List.of());
+    }
+
+    public ConchDiff(
+            List<String> addedActions,
+            List<String> removedActions,
+            List<ActionChange> changedActions,
+            List<String> addedCredentials,
+            List<String> removedCredentials,
+            List<CredentialRequiredChange> credentialRequiredChanges,
+            List<String> addedConfig,
+            List<String> removedConfig,
+            List<ConfigDefaultChange> configDefaultChanges,
+            List<String> newRequiredCredentials,
+            List<ToolChange> toolChanges,
+            List<String> addedScripts,
+            List<String> removedScripts,
+            List<String> changedScripts,
+            List<String> addedGroups,
+            List<String> removedGroups,
+            List<String> changedGroups,
+            List<ActionGroupChange> actionGroupChanges,
+            List<String> addedExports,
+            List<String> removedExports,
+            List<String> authChanges
+    ) {
+        this(
+                addedActions, removedActions, changedActions,
+                addedCredentials, removedCredentials, credentialRequiredChanges,
+                addedConfig, removedConfig, configDefaultChanges, newRequiredCredentials,
+                toolChanges, addedScripts, removedScripts, changedScripts,
+                addedGroups, removedGroups, changedGroups, actionGroupChanges,
+                addedExports, removedExports, authChanges,
                 List.of(), List.of(), List.of());
     }
 
@@ -102,6 +142,7 @@ public record ConchDiff(
         ScriptDiff scripts = scriptDiff(oldDoc, newDoc);
         GroupDiff groups = groupDiff(oldDoc, newDoc);
         AuthDiff auth = authDiff(oldDoc, newDoc, scripts.affectingSteps());
+        HealthCheckDiff health = healthCheckDiff(oldDoc, newDoc);
         List<String> addedActions = new ArrayList<>();
         List<String> removedActions = new ArrayList<>();
         List<ActionChange> changedActions = new ArrayList<>();
@@ -185,7 +226,41 @@ public record ConchDiff(
                 toolChanges(oldDoc, newDoc),
                 scripts.added(), scripts.removed(), scripts.changed(),
                 groups.added(), groups.removed(), groups.changed(), actionGroupChanges,
-                auth.addedExports(), auth.removedExports(), auth.changes());
+                auth.addedExports(), auth.removedExports(), auth.changes(),
+                health.added(), health.removed(), health.changed());
+    }
+
+    private static HealthCheckDiff healthCheckDiff(ConchDoc oldDoc, ConchDoc newDoc) {
+        Map<String, List<Map<String, Object>>> oldMap = groupHealthChecks(oldDoc);
+        Map<String, List<Map<String, Object>>> newMap = groupHealthChecks(newDoc);
+        List<String> added = new ArrayList<>();
+        List<String> removed = new ArrayList<>();
+        List<String> changed = new ArrayList<>();
+        for (Map.Entry<String, List<Map<String, Object>>> entry : oldMap.entrySet()) {
+            List<Map<String, Object>> next = newMap.get(entry.getKey());
+            if (next == null) {
+                removed.add(entry.getKey());
+            } else if (!Objects.equals(entry.getValue(), next)) {
+                changed.add(entry.getKey());
+            }
+        }
+        for (String action : newMap.keySet()) {
+            if (!oldMap.containsKey(action)) {
+                added.add(action);
+            }
+        }
+        return new HealthCheckDiff(added, removed, changed);
+    }
+
+    private static Map<String, List<Map<String, Object>>> groupHealthChecks(ConchDoc doc) {
+        Map<String, List<Map<String, Object>>> grouped = new java.util.LinkedHashMap<>();
+        for (HealthCheckChecks.Entry entry : HealthCheckChecks.entries(doc)) {
+            grouped.computeIfAbsent(entry.action(), k -> new ArrayList<>()).add(entry.input());
+        }
+        return grouped;
+    }
+
+    private record HealthCheckDiff(List<String> added, List<String> removed, List<String> changed) {
     }
 
     private static AuthDiff authDiff(ConchDoc oldDoc, ConchDoc newDoc, Set<String> changedScripts) {

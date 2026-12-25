@@ -127,6 +127,7 @@ final class ConsoleApi {
         get(app, "/console/api/conches/{conch}/accounts/{account}/credentials", ctx -> credentialNames(runtime, ctx));
         put(app, "/console/api/conches/{conch}/accounts/{account}/credentials", ctx -> writeCredentials(runtime, ctx));
         post(app, "/console/api/conches/{conch}/accounts/{account}/test-login", ctx -> testLogin(runtime, ctx));
+        post(app, "/console/api/conches/{conch}/accounts/{account}/health-check", ctx -> healthCheck(runtime, ctx));
         get(app, "/console/api/conches/{conch}/accounts/{account}/login-input", ctx -> loginInput(runtime, ctx));
         get(app, "/console/api/conches/{conch}/accounts/{account}/login-input/image", ctx -> loginInputImage(runtime, ctx));
         post(app, "/console/api/conches/{conch}/accounts/{account}/login-input", ctx -> submitLoginInput(runtime, ctx));
@@ -387,6 +388,7 @@ final class ConsoleApi {
         body.put("config", List.of());
         body.put("groups", List.of());
         body.put("capabilities", List.of());
+        body.put("healthChecks", List.of());
         body.put("subscribed", true);
         body.put("needsConfiguration", false);
         body.put("loginPaused", false);
@@ -424,6 +426,7 @@ final class ConsoleApi {
         body.put("config", List.of());
         body.put("groups", List.of());
         body.put("capabilities", List.of());
+        body.put("healthChecks", List.of());
         body.put("declarationsLoaded", false);
         ConchDoc readable = runtime.conchSync() == null
                 ? null
@@ -556,6 +559,7 @@ final class ConsoleApi {
         body.put("config", List.of());
         body.put("groups", List.of());
         body.put("capabilities", List.of());
+        body.put("healthChecks", List.of());
         body.put("declarationsLoaded", false);
         ConchDoc readable = runtime.localConches() == null
                 ? null
@@ -617,6 +621,25 @@ final class ConsoleApi {
             capabilities.add(row);
         }
         body.put("capabilities", capabilities);
+        body.put("healthChecks", healthCheckDecls(doc));
+    }
+
+    private static List<Map<String, Object>> healthCheckDecls(ConchDoc doc) {
+        List<dev.hermit.common.validate.HealthCheckChecks.Entry> entries =
+                dev.hermit.common.validate.HealthCheckChecks.entries(doc);
+        if (entries.isEmpty()) {
+            return List.of();
+        }
+        ArrayList<Map<String, Object>> list = new ArrayList<>(entries.size());
+        for (dev.hermit.common.validate.HealthCheckChecks.Entry entry : entries) {
+            Action action = doc.actions().get(entry.action());
+            LinkedHashMap<String, Object> item = new LinkedHashMap<>();
+            item.put("action", entry.action());
+            item.put("title", action == null ? "" : text(action.title()));
+            item.put("input", entry.input());
+            list.add(item);
+        }
+        return list;
     }
 
     private static List<Map<String, Object>> actionInputs(Action action) {
@@ -1294,6 +1317,23 @@ final class ConsoleApi {
         ExecutionResult result = runtime.admin().testLogin(
                 active.origin(), active.doc(), ctx.pathParam("account"), GatewayResponses.trace(ctx), Actors.CONSOLE);
         writeLoginResult(runtime, ctx, result);
+    }
+
+    static final String HEALTH_CHECK_DISABLED = "规则包已停用，暂时不能运行健康检查。更新到能通过校验的版本后再试。";
+    static final String HEALTH_CHECK_DISABLED_LOCAL = "规则包已停用，暂时不能运行健康检查。改好规则重新导入后再试。";
+
+    private static void healthCheck(CrabRuntime runtime, Context ctx) {
+        String name = ctx.pathParam("conch");
+        ConchRegistry.Active live = runtime.registry().installed(name).orElse(null);
+        if (live == null && runtime.ruleDisabled(name)) {
+            GatewayResponses.writeRequestError(ctx, 409, ErrorCode.CONCH_DISABLED,
+                    runtime.localRuleDisabled(name) ? HEALTH_CHECK_DISABLED_LOCAL : HEALTH_CHECK_DISABLED);
+            return;
+        }
+        ConchRegistry.Active active = live != null ? live : requireActiveConch(runtime, ctx);
+        dev.hermit.crab.runtime.HealthCheckResult result =
+                runtime.runHealthCheck(active.origin(), active.doc(), ctx.pathParam("account"));
+        GatewayResponses.writeData(ctx, result);
     }
 
     private static void loginInput(CrabRuntime runtime, Context ctx) {

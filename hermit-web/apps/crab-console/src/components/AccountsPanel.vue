@@ -5,7 +5,16 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ApiError } from '@shared/http'
 import { copyText, errorCodeLabels, errorText, formatTime, notifyError } from '@shared/format'
 import { useNarrow } from '@shared/narrow'
-import { api, type Account, type AuthBindingCheck, type AuthUse, type CredentialField, type LoginInput } from '../api'
+import {
+  api,
+  type Account,
+  type AuthBindingCheck,
+  type AuthUse,
+  type CredentialField,
+  type HealthCheckDecl,
+  type HealthCheckResult,
+  type LoginInput,
+} from '../api'
 import CredentialDialog from './CredentialDialog.vue'
 import TrustJump from './TrustJump.vue'
 
@@ -25,6 +34,8 @@ const props = defineProps<{
   authUse?: AuthUse | null
   /** 这个包本身是授权器：每个账号列出绑到它的业务包账号。 */
   isAuthenticator?: boolean
+  /** 规则包声明的 health_check 只读检查项；非空且支持时展示按需「健康检查」入口。 */
+  healthChecks?: HealthCheckDecl[]
 }>()
 const emit = defineEmits<{ changed: [] }>()
 
@@ -326,6 +337,59 @@ async function testLogin(account: Account) {
     }
   }
 }
+
+const canHealthCheck = computed(
+  () =>
+    !props.ruleDisabled &&
+    !props.isAuthenticator &&
+    props.driver !== 'mcp' &&
+    (props.healthChecks?.length ?? 0) > 0 &&
+    typeof api.healthCheck === 'function',
+)
+
+const healthResult = reactive({
+  open: false,
+  account: '',
+  result: null as HealthCheckResult | null,
+  errorMessage: '',
+  errorCode: '',
+})
+
+async function runHealthCheck(account: Account) {
+  if (!canHealthCheck.value || busy.value) return
+  busy.value = account.name
+  let openedCaptcha = false
+  try {
+    const data = await api.healthCheck(props.conch, account.name)
+    if (data.loginInputRequired && !props.authUse) {
+      openedCaptcha = true
+      delete suppressed[account.name]
+      await openLoginInput(account.name, true)
+      return
+    }
+    healthResult.account = account.name
+    healthResult.result = data
+    healthResult.errorMessage = ''
+    healthResult.errorCode = ''
+    healthResult.open = true
+    if (data.failedCount > 0 || data.loginInputRequired) {
+      emit('changed')
+    }
+  } catch (error) {
+    healthResult.account = account.name
+    healthResult.result = null
+    healthResult.errorMessage = errorText(error)
+    healthResult.errorCode = error instanceof ApiError ? error.code : ''
+    healthResult.open = true
+  } finally {
+    busy.value = null
+    if (openedCaptcha) {
+      emit('changed')
+    }
+  }
+}
+
+defineExpose({ runHealthCheck })
 
 function editCredentials(account: Account) {
   editing.account = account.name
@@ -887,7 +951,12 @@ async function disconnect(account: Account) {
           </template>
         </template>
       </el-table-column>
-      <el-table-column label="操作" :width="narrow ? 104 : usesOAuth ? 420 : 300" align="right" :fixed="narrow ? false : 'right'">
+      <el-table-column
+        label="操作"
+        :width="narrow ? 104 : usesOAuth ? 420 : canHealthCheck ? 360 : 300"
+        align="right"
+        :fixed="narrow ? false : 'right'"
+      >
         <template #default="{ row }">
           <div class="ops" :class="{ stacked: narrow }">
             <template v-if="row.oauth">
@@ -919,6 +988,14 @@ async function disconnect(account: Account) {
               :loading="busy === row.name"
               @click="testLogin(row)"
             >测试登录</el-button>
+            <el-button
+              v-if="canHealthCheck"
+              link
+              type="primary"
+              data-test="health-check"
+              :loading="busy === row.name"
+              @click="runHealthCheck(row)"
+            >健康检查</el-button>
             <el-button v-if="!row.default" link @click="makeDefault(row)">设为默认</el-button>
             <el-button link type="danger" @click="remove(row)">删除</el-button>
           </div>
@@ -1173,6 +1250,83 @@ async function disconnect(account: Account) {
       </template>
     </el-result>
   </el-dialog>
+
+  <el-dialog
+    v-model="healthResult.open"
+    :title="`健康检查 · ${healthResult.account}`"
+    width="min(620px, 94vw)"
+    data-test="health-check-dialog"
+  >
+    <el-alert
+      v-if="healthResult.errorMessage"
+      type="error"
+      show-icon
+      :closable="false"
+      :title="healthResult.errorCode ? (errorCodeLabels[healthResult.errorCode] ?? '健康检查无法执行') : '健康检查失败'"
+      data-test="health-check-error"
+    >
+      <div>{{ healthResult.errorMessage }}</div>
+      <TrustJump :message="healthResult.errorMessage" />
+    </el-alert>
+    <template v-else-if="healthResult.result">
+      <el-alert
+        :type="healthResult.result.passed ? 'success' : 'error'"
+        show-icon
+        :closable="false"
+        class="hc-summary"
+        data-test="health-check-summary"
+        :title="
+          healthResult.result.passed
+            ? `全部通过（${healthResult.result.passedCount} 项，耗时 ${healthResult.result.totalDurationMillis} ms）`
+            : `检查未通过：通过 ${healthResult.result.passedCount} · 失败 ${healthResult.result.failedCount}${healthResult.result.skippedCount ? ` · 跳过 ${healthResult.result.skippedCount}` : ''}（耗时 ${healthResult.result.totalDurationMillis} ms）`
+        "
+      >
+        <div v-if="healthResult.result.loginInputRequired && authUse" class="hc-auth-hint">
+          授权器 <span class="mono">{{ authUse.conch }}</span> 的账号正在等待验证码，请先到授权器的账号页输入后再重新检查。
+        </div>
+      </el-alert>
+      <div class="hc-list" data-test="health-check-items">
+        <div
+          v-for="(item, index) in healthResult.result.items"
+          :key="`${item.action}-${index}`"
+          class="hc-item"
+        >
+          <div class="hc-item-head">
+            <div class="hc-item-name">
+              <el-tag
+                size="small"
+                :type="item.status === 'PASSED' ? 'success' : item.status === 'SKIPPED' ? 'info' : 'danger'"
+                effect="plain"
+              >
+                {{ item.status === 'PASSED' ? '通过' : item.status === 'SKIPPED' ? '已跳过' : '失败' }}
+              </el-tag>
+              <span class="mono strong">{{ item.action }}</span>
+              <span v-if="item.title" class="hm-muted">{{ item.title }}</span>
+            </div>
+            <span v-if="item.status !== 'SKIPPED'" class="hm-muted hc-duration">{{ item.durationMillis }} ms</span>
+          </div>
+          <div v-if="item.input && Object.keys(item.input).length" class="hm-muted hc-meta mono">
+            入参：{{ JSON.stringify(item.input) }}
+          </div>
+          <div v-if="item.message" class="hc-msg">
+            <span v-if="item.errorCode" class="mono hc-code">{{ item.errorCode }}</span>
+            <span>{{ item.message }}</span>
+            <TrustJump :message="item.message" />
+          </div>
+          <div v-if="item.traceId" class="hc-trace">
+            <span class="hm-muted">追踪编号</span>
+            <router-link :to="{ path: '/calls', query: { trace: item.traceId } }" class="mono" @click="healthResult.open = false">
+              {{ item.traceId }}
+            </router-link>
+            <el-button link :icon="CopyDocument" aria-label="复制追踪编号" @click="copyText(item.traceId, '追踪编号已复制')" />
+          </div>
+        </div>
+      </div>
+    </template>
+    <template #footer>
+      <el-button @click="healthResult.open = false">关闭</el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <style scoped>
@@ -1256,5 +1410,73 @@ div.note {
 
 .bind-note {
   margin-top: 12px;
+}
+
+.hc-summary {
+  margin-bottom: 12px;
+}
+
+.hc-auth-hint {
+  margin-top: 4px;
+  font-size: 12.5px;
+}
+
+.hc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hc-item {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--hm-border);
+  background: var(--hm-subtle);
+}
+
+.hc-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hc-item-name {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hc-duration {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.hc-meta {
+  margin-top: 6px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.hc-msg {
+  margin-top: 6px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.hc-code {
+  margin-right: 6px;
+  color: var(--el-color-danger);
+}
+
+.hc-trace {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
 }
 </style>

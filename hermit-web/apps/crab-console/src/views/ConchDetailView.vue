@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Clock, Delete, Document, Download, Picture, Refresh, Upload, User } from '@element-plus/icons-vue'
+import { CircleCheck, Clock, Delete, Document, Download, Picture, Refresh, Upload, User } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -47,6 +47,8 @@ const loading = ref(true)
 const missing = ref(false)
 const detail = ref<ConchDetail | null>(null)
 const accounts = ref<Account[]>([])
+const accountsPanelRef = ref<{ runHealthCheck: (account: Account) => Promise<void> } | null>(null)
+const healthChecking = ref(false)
 const config = ref<Record<string, ConfigValue>>({})
 const partsFailed = ref(false)
 const localHistory = ref<LocalConchHistoryEntry[]>([])
@@ -56,6 +58,39 @@ const restoringId = ref<string | null>(null)
 const iconInputRef = ref<HTMLInputElement | null>(null)
 const iconBusy = ref(false)
 const readmeState = reactive({ loading: false, failed: false, expanded: false, markdown: '' })
+
+const canRunHealthCheck = computed(
+  () =>
+    !!detail.value &&
+    !detail.value.isAuthenticator &&
+    detail.value.driver !== 'mcp' &&
+    !detail.value.ruleDisabled &&
+    !detail.value.switchedOff &&
+    !detail.value.repairRequired &&
+    (detail.value.healthChecks?.length ?? 0) > 0 &&
+    typeof api.healthCheck === 'function',
+)
+
+async function runDefaultHealthCheck() {
+  if (!canRunHealthCheck.value || healthChecking.value) return
+  if (!accounts.value.length) {
+    tab.value = 'accounts'
+    ElMessage.info('请先新建账号并配置凭证，再运行健康检查')
+    return
+  }
+  const target = accounts.value.find((a) => a.default) ?? (accounts.value.length === 1 ? accounts.value[0] : null)
+  if (!target) {
+    tab.value = 'accounts'
+    ElMessage.info('请在下方账号列表选择要检查的账号')
+    return
+  }
+  healthChecking.value = true
+  try {
+    await accountsPanelRef.value?.runHealthCheck(target)
+  } finally {
+    healthChecking.value = false
+  }
+}
 
 const missingConfig = computed(() => Object.entries(config.value).filter(([, f]) => f.missing).map(([name]) => name))
 const incompleteAccounts = computed(() =>
@@ -817,6 +852,16 @@ watch(reefConnectedSeq, () => {
         @change="onLocalIconSelected"
       />
       <el-button :icon="Refresh" @click="load">刷新</el-button>
+      <el-button
+        v-if="canRunHealthCheck"
+        type="primary"
+        plain
+        :icon="CircleCheck"
+        :loading="healthChecking"
+        :disabled="working"
+        data-test="conch-health-check-btn"
+        @click="runDefaultHealthCheck"
+      >健康检查</el-button>
       <template v-if="detail && detail.switchedOff !== undefined">
         <el-button v-if="detail.switchedOff" type="primary" :disabled="working" data-test="conch-enable" @click="setEnabled(true)">启用规则包</el-button>
         <el-button v-else type="warning" plain :disabled="working" data-test="conch-disable" @click="setEnabled(false)">停用规则包</el-button>
@@ -1205,6 +1250,7 @@ watch(reefConnectedSeq, () => {
         </el-tabs>
         <!-- 账号面板不放进标签页：未选中的页是 display:none，会把验证码弹窗一起藏起来。卡片自己按标签显隐，弹窗一直挂着。 -->
         <AccountsPanel
+          ref="accountsPanelRef"
           :conch="conch"
           :driver="detail.driver"
           :accounts="accounts"
@@ -1213,6 +1259,7 @@ watch(reefConnectedSeq, () => {
           :shown="tab === 'accounts'"
           :auth-use="detail.authUse ?? null"
           :is-authenticator="detail.isAuthenticator === true"
+          :health-checks="detail.healthChecks ?? []"
           @changed="reloadParts"
         />
       </div>

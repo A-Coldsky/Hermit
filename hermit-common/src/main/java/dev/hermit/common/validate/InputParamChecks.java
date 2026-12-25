@@ -39,6 +39,7 @@ final class InputParamChecks {
         checkEnum(paramPath, spec, target);
         if (spec.defaultValue() != null) {
             checkValue(
+                    ValidationCodes.INPUT_SCHEMA,
                     paramPath + ".default",
                     "default",
                     spec.defaultValue(),
@@ -49,6 +50,31 @@ final class InputParamChecks {
                     spec.items(),
                     target);
         }
+    }
+
+    /** 校验声明在规则中的静态入参值（如 {@code health_check[i].input.<param>}）是否满足参数 schema。 */
+    static void checkStaticValue(
+            String code,
+            String path,
+            String label,
+            Object value,
+            ParamSpec spec,
+            List<ValidationIssue> target
+    ) {
+        if (spec == null || target == null) {
+            return;
+        }
+        checkValue(
+                code,
+                path,
+                label,
+                value,
+                spec.type(),
+                spec.minimum(),
+                spec.maximum(),
+                spec.enumValues(),
+                spec.items(),
+                target);
     }
 
     private static void checkItemBounds(String path, Object itemsSchema, List<ValidationIssue> target) {
@@ -88,12 +114,13 @@ final class InputParamChecks {
                     target.add(issue(itemPath, label + " 必须是有限数字"));
                     continue;
                 }
-                checkBounds(itemPath, label, num, spec.minimum(), spec.maximum(), target);
+                checkBounds(ValidationCodes.INPUT_SCHEMA, itemPath, label, num, spec.minimum(), spec.maximum(), target);
             }
         }
     }
 
     private static void checkValue(
+            String code,
             String path,
             String label,
             Object value,
@@ -105,18 +132,18 @@ final class InputParamChecks {
             List<ValidationIssue> target
     ) {
         if (type != null && !matchesType(type, value)) {
-            target.add(issue(path, typeMismatchMessage(label, type, value)));
+            target.add(new ValidationIssue(code, path, typeMismatchMessage(label, type, value)));
             return;
         }
         if (value instanceof Number num) {
             if (!isFinite(num)) {
-                target.add(issue(path, label + " 必须是有限数字"));
+                target.add(new ValidationIssue(code, path, label + " 必须是有限数字"));
                 return;
             }
-            checkBounds(path, label, num, minimum, maximum, target);
+            checkBounds(code, path, label, num, minimum, maximum, target);
         }
         if (enumValues != null && !enumValues.isEmpty() && !containsJsonValue(enumValues, value)) {
-            target.add(issue(path, label + " 值不在 enum 允许值内"));
+            target.add(new ValidationIssue(code, path, label + " 值不在 enum 允许值内"));
         }
         if ("array".equals(type) && value instanceof List<?> list && itemsSchema instanceof Map<?, ?> itemMap) {
             String itemType = itemMap.get("type") instanceof String s ? s : null;
@@ -126,6 +153,7 @@ final class InputParamChecks {
             Object nestedItems = itemMap.get("items");
             for (int i = 0; i < list.size(); i++) {
                 checkValue(
+                        code,
                         path + "[" + i + "]",
                         label + "[" + i + "]",
                         list.get(i),
@@ -140,6 +168,7 @@ final class InputParamChecks {
     }
 
     private static void checkBounds(
+            String code,
             String path,
             String label,
             Number value,
@@ -151,10 +180,10 @@ final class InputParamChecks {
             return;
         }
         if (minimum != null && isFinite(minimum) && compareNumber(value, minimum) < 0) {
-            target.add(issue(path, label + " 值 " + value + " 小于 minimum " + minimum));
+            target.add(new ValidationIssue(code, path, label + " 值 " + value + " 小于 minimum " + minimum));
         }
         if (maximum != null && isFinite(maximum) && compareNumber(value, maximum) > 0) {
-            target.add(issue(path, label + " 值 " + value + " 大于 maximum " + maximum));
+            target.add(new ValidationIssue(code, path, label + " 值 " + value + " 大于 maximum " + maximum));
         }
     }
 

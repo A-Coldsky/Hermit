@@ -193,6 +193,9 @@ public class AdminUiController {
         if (lower.endsWith(".webp")) {
             return "image/webp";
         }
+        if (lower.endsWith(".woff2")) {
+            return "font/woff2";
+        }
         return MediaTypeFactory.getMediaType(file).map(MediaType::toString).orElse(MediaType.APPLICATION_OCTET_STREAM_VALUE);
     }
 

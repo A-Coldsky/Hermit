@@ -307,7 +307,9 @@ final class ConfigAudit {
 
     private static boolean capabilityKind(String kind) {
         return AuditKind.CAPABILITY_ENABLED.name().equals(kind)
-                || AuditKind.CAPABILITY_DISABLED.name().equals(kind);
+                || AuditKind.CAPABILITY_DISABLED.name().equals(kind)
+                || AuditKind.CONSOLE_CONFIRM_APPROVED.name().equals(kind)
+                || AuditKind.CONSOLE_CONFIRM_REJECTED.name().equals(kind);
     }
 
     private record TargetView(String origin, String conch, String account, String capability) {

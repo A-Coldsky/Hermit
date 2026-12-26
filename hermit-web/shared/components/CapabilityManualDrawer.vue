@@ -8,6 +8,7 @@ export interface CapabilityManualItem {
   title?: string | null
   groupTitle?: string | null
   kind?: 'read' | 'write' | 'sensitive'
+  consoleConfirm?: boolean
   manual?: string | null
 }
 
@@ -52,6 +53,9 @@ const kindTag = computed<{ label: string; type: 'success' | 'warning' | 'danger'
         <div class="drawer-meta">
           <code class="drawer-code">{{ item.name }}</code>
           <el-tag v-if="kindTag" :type="kindTag.type" size="small" effect="plain">{{ kindTag.label }}</el-tag>
+          <el-tag v-if="item.consoleConfirm" type="danger" size="small" effect="dark" data-test="cap-manual-console-confirm">
+            控制台确认
+          </el-tag>
           <el-tag v-if="item.groupTitle" size="small" effect="plain">{{ item.groupTitle }}</el-tag>
           <el-tag size="small" type="info" effect="plain" data-test="cap-manual-human-only">
             仅人工阅读

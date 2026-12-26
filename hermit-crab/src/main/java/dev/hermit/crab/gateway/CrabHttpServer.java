@@ -887,14 +887,84 @@ public final class CrabHttpServer implements AutoCloseable {
             return;
         }
         Optional<String> accountName = headerAccount.isPresent() ? headerAccount : queryAccount;
+        Optional<String> reason;
+        try {
+            reason = decodeReasonHeader(ctx.header(Invoker.REASON_HEADER));
+        } catch (IllegalArgumentException ex) {
+            if (writeEarlierRejection(ctx, caller, conch, action, method)) {
+                return;
+            }
+            GatewayResponses.writeError(ctx, 400, ErrorCode.INVALID_INPUT, ex.getMessage());
+            return;
+        }
         InvokeOutcome outcome = runtime.invoker().invoke(
                 InvokeRequest.of(caller, conch, action, input, GatewayResponses.trace(ctx))
                         .account(accountName)
                         .idempotency(idempotency, bodySha256)
                         .channel(CallChannel.HTTP)
                         .httpConfirm(confirmed(ctx), confirmToken(ctx))
-                        .httpMethod(method));
+                        .httpMethod(method)
+                        .consoleConfirmReason(reason.orElse(null)));
         GatewayResponses.writeOutcome(ctx, outcome);
+    }
+
+    /**
+     * 解析 {@code X-Hermit-Reason} 请求头：支持纯 ASCII 及 RFC 3986 UTF-8 百分号编码（用于中文说明）。
+     * 保留字面量 {@code +}，拒绝非法百分号转义或非法 UTF-8 字节序列。
+     */
+    static Optional<String> decodeReasonHeader(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Optional.empty();
+        }
+        if (raw.indexOf('%') < 0) {
+            return Optional.of(raw);
+        }
+        StringBuilder out = new StringBuilder(raw.length());
+        java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+        java.nio.charset.CharsetDecoder utf8 = java.nio.charset.StandardCharsets.UTF_8
+                .newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT);
+        int i = 0;
+        while (i < raw.length()) {
+            char ch = raw.charAt(i);
+            if (ch == '%') {
+                if (i + 2 >= raw.length()) {
+                    throw new IllegalArgumentException("请求头 " + Invoker.REASON_HEADER + " 的 URL 编码不合法。");
+                }
+                int hi = Character.digit(raw.charAt(i + 1), 16);
+                int lo = Character.digit(raw.charAt(i + 2), 16);
+                if (hi < 0 || lo < 0) {
+                    throw new IllegalArgumentException("请求头 " + Invoker.REASON_HEADER + " 的 URL 编码不合法。");
+                }
+                buf.write((hi << 4) | lo);
+                i += 3;
+            } else {
+                flushUtf8Bytes(buf, utf8, out);
+                out.append(ch);
+                i++;
+            }
+        }
+        flushUtf8Bytes(buf, utf8, out);
+        String decoded = out.toString();
+        return decoded.isBlank() ? Optional.empty() : Optional.of(decoded);
+    }
+
+    private static void flushUtf8Bytes(
+            java.io.ByteArrayOutputStream buf,
+            java.nio.charset.CharsetDecoder utf8,
+            StringBuilder out
+    ) {
+        if (buf.size() == 0) {
+            return;
+        }
+        try {
+            utf8.reset();
+            out.append(utf8.decode(java.nio.ByteBuffer.wrap(buf.toByteArray())));
+            buf.reset();
+        } catch (java.nio.charset.CharacterCodingException ex) {
+            throw new IllegalArgumentException("请求头 " + Invoker.REASON_HEADER + " 不是合法的 UTF-8 编码。");
+        }
     }
 
     /**
@@ -1036,7 +1106,9 @@ public final class CrabHttpServer implements AutoCloseable {
     private static boolean grantConsoleRoute(String path) {
         return (path.startsWith("/console/api/local-conches/") && path.endsWith("/pending/confirm"))
                 || "/console/api/local-conches/grants".equals(path)
-                || path.startsWith("/console/api/local-conches/grants/");
+                || path.startsWith("/console/api/local-conches/grants/")
+                || "/console/api/approvals".equals(path)
+                || path.startsWith("/console/api/approvals/");
     }
 
     private static boolean consolePage(String path) {

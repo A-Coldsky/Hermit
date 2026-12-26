@@ -1,0 +1,5 @@
+The offline Latin font subsets in this directory are derived from:
+- Inter Variable 4.0 (Copyright 2020 The Inter Project Authors) — SIL Open Font License 1.1
+- JetBrains Mono 2.304 (Copyright 2020 JetBrains s.r.o.) — SIL Open Font License 1.1
+
+Both files are subsetted to Basic Latin, Latin-1 punctuation, tabular digits, and UI symbols for zero-CDN offline deployment.

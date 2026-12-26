@@ -115,6 +115,10 @@ final class ConsoleApi {
         get(app, "/console/api/engine/settings", ctx -> engineSettings(runtime, ctx));
         put(app, "/console/api/engine/settings", ctx -> updateEngineSettings(runtime, ctx));
         get(app, "/console/api/tasks", ctx -> GatewayResponses.writeData(ctx, ConsoleTasks.build(runtime)));
+        get(app, "/console/api/approvals", ctx -> GatewayResponses.writeData(
+                ctx, Map.of("approvals", ConsoleTasks.collectConsoleApprovals(runtime))));
+        post(app, "/console/api/approvals/{id}/approve", ctx -> approveConsoleCall(runtime, ctx));
+        post(app, "/console/api/approvals/{id}/reject", ctx -> rejectConsoleCall(runtime, ctx));
         get(app, "/console/api/conches", ctx -> conches(runtime, ctx));
         get(app, "/console/api/conches/{conch}", ctx -> conch(runtime, ctx));
         get(app, "/console/api/conches/{conch}/icon", ctx -> conchIcon(runtime, ctx));
@@ -615,6 +619,7 @@ final class ConsoleApi {
             row.put("readOnly", CapabilityHttp.readOnly(action));
             row.put("kind", action.kind().wire());
             row.put("destructive", action.effectiveDestructive());
+            row.put("consoleConfirm", action.mcp().consoleConfirm());
             row.put("disabled", runtime.capabilityDisabled(doc.conch(), action.name()));
             row.put("group", action.group());
             row.put("input", actionInputs(action));
@@ -3713,6 +3718,48 @@ final class ConsoleApi {
             throw new IllegalArgumentException(AuditLog.LIMIT_OUT_OF_RANGE);
         }
         return limit;
+    }
+
+    private static void approveConsoleCall(CrabRuntime runtime, Context ctx) {
+        String id = ctx.pathParam("id").trim();
+        var decision = runtime.approveConsoleCall(id).orElse(null);
+        if (decision == null) {
+            GatewayResponses.writeError(ctx, 404, ErrorCode.NOT_FOUND, "审批单不存在或已过期。");
+            return;
+        }
+        LinkedHashMap<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("id", decision.approval().id());
+        body.put("conch", decision.approval().key().conch());
+        body.put("action", decision.approval().key().action());
+        body.put("expiresAt", decision.ticketExpiresAt().toString());
+        GatewayResponses.writeData(ctx, body);
+    }
+
+    private static void rejectConsoleCall(CrabRuntime runtime, Context ctx) {
+        String id = ctx.pathParam("id").trim();
+        String reason = null;
+        String raw = ctx.body();
+        if (raw != null && !raw.isBlank()) {
+            JsonNode body = ApiJson.tree(raw);
+            if (body != null && body.isObject()) {
+                JsonNode r = body.get("reason");
+                if (r != null && r.isTextual()) {
+                    reason = r.asText();
+                }
+            }
+        }
+        var rejected = runtime.rejectConsoleCall(id, reason).orElse(null);
+        if (rejected == null) {
+            GatewayResponses.writeError(ctx, 404, ErrorCode.NOT_FOUND, "审批单不存在或已过期。");
+            return;
+        }
+        LinkedHashMap<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("id", rejected.id());
+        body.put("conch", rejected.key().conch());
+        body.put("action", rejected.key().action());
+        GatewayResponses.writeData(ctx, body);
     }
 
     static String clientMessage(RuntimeException ex) {

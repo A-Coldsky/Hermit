@@ -2093,7 +2093,8 @@ final class AuthoringCalls {
             switch (code) {
                 case "PARSE" -> {
                     if (isActionConfirmOrMcpPath(path)) {
-                        hints.add("actions.<name>.mcp 只支持 expose、read_only、destructive 三个键，键名是 read_only 不是 readOnly。能力上没有 confirm 字段：调用前需要用户同意的敏感操作写 mcp.destructive: true。");
+                        hints.add("actions.<name>.mcp 支持 expose、read_only、destructive、console_confirm 四个键（snake_case，不是 readOnly / consoleConfirm）。能力上没有 confirm 字段：一般敏感操作写 mcp.destructive: true，极端高风险需在 Crab 控制台页面手动批准的操作写 mcp.console_confirm: true（须 min_crab_version >= "
+                                + dev.hermit.common.validate.V121Checks.MIN_CRAB_VERSION + "）。");
                         sections.add("http_semantics");
                     }
                     hints.add("YAML 解析或层级结构有误：请检查缩进、冒号、引号（含 {{...}} 模板值建议加双引号）以及是否写了该层不支持的键；min_crab_version >= "
@@ -2101,6 +2102,11 @@ final class AuthoringCalls {
                             + " 禁止使用 YAML 锚点/别名（&/*/<<），请直接展开字段，可对照 hermit_dev__guide(section=\"starter\") 核对骨架。");
                     sections.add(AuthoringGuide.STARTER_SECTION);
                     sections.add("fields");
+                }
+                case ValidationCodes.CONSOLE_CONFIRM -> {
+                    hints.add("mcp.console_confirm: true 仅用于极端高风险的敏感能力：不能与 mcp.read_only: true 或显式 mcp.destructive: false 共存，且顶层 min_crab_version 须不低于 "
+                            + dev.hermit.common.validate.V121Checks.MIN_CRAB_VERSION + "。");
+                    sections.add("http_semantics");
                 }
                 case ValidationCodes.DUPLICATE_KEY -> {
                     hints.add("YAML 同一映射中出现重复键（min_crab_version >= " + V118Checks.MIN_CRAB_VERSION

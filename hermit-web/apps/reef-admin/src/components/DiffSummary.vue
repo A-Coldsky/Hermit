@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { ActionChange, ConchDiff, ToolChange } from '../api'
+import type { ConchDiff, ToolChange } from '../api'
 
 const props = defineProps<{ diff: Partial<ConchDiff> | null }>()
 
-const changeParts: { key: keyof Omit<ActionChange, 'name'>; label: string }[] = [
+const changeParts: { key: 'input' | 'output' | 'steps' | 'method' | 'mcp'; label: string }[] = [
   { key: 'input', label: '输入' },
   { key: 'output', label: '输出' },
   { key: 'steps', label: '步骤' },
@@ -46,6 +46,21 @@ const toolsAdded = computed(() => d.value.toolChanges?.filter((c) => c.kind === 
 const toolsRemoved = computed(() => d.value.toolChanges?.filter((c) => c.kind === 'removed') ?? [])
 const toolsChanged = computed(() => d.value.toolChanges?.filter((c) => c.kind === 'changed') ?? [])
 
+const removedConsoleConfirmNames = computed(() => {
+  const names = new Set<string>()
+  for (const c of d.value.changedActions ?? []) {
+    if (c.previousConsoleConfirm === true && c.consoleConfirm === false) {
+      names.add(c.name)
+    }
+  }
+  for (const c of toolsChanged.value) {
+    if (c.previousConsoleConfirm === true && c.consoleConfirm === false) {
+      names.add(c.name)
+    }
+  }
+  return Array.from(names)
+})
+
 /** 变了的方面；只列有变化的项。 */
 function toolParts(change: ToolChange): string[] {
   const parts: string[] = []
@@ -64,6 +79,13 @@ function toolParts(change: ToolChange): string[] {
   if (change.previousDestructive !== change.destructive) {
     parts.push(change.destructive ? '改为敏感' : '不再敏感')
   }
+  if (
+    typeof change.previousConsoleConfirm === 'boolean' &&
+    typeof change.consoleConfirm === 'boolean' &&
+    change.previousConsoleConfirm !== change.consoleConfirm
+  ) {
+    parts.push(change.consoleConfirm ? '新增控制台确认' : '移除控制台确认')
+  }
   return parts
 }
 
@@ -74,6 +96,14 @@ function show(value: unknown): string {
 
 <template>
   <div class="diff">
+    <el-alert
+      v-if="removedConsoleConfirmNames.length"
+      type="error"
+      :closable="false"
+      show-icon
+      data-test="diff-console-confirm-removed"
+      :title="`注意：移除了控制台强确认（${removedConsoleConfirmNames.join('、')}）。发布前请务必确认是否允许 AI 或调用方绕过控制台人工放行。`"
+    />
     <el-alert
       v-if="d.newRequiredCredentials?.length"
       type="warning"
@@ -95,6 +125,24 @@ function show(value: unknown): string {
             <span class="hm-muted">变更了</span>
             <el-tag v-for="part in changeParts.filter((p) => change[p.key])" :key="part.key" size="small" type="warning" effect="plain">
               {{ part.label }}
+            </el-tag>
+            <el-tag
+              v-if="change.previousConsoleConfirm === false && change.consoleConfirm === true"
+              size="small"
+              type="danger"
+              effect="dark"
+              data-test="diff-action-console-confirm-added"
+            >
+              新增控制台确认
+            </el-tag>
+            <el-tag
+              v-else-if="change.previousConsoleConfirm === true && change.consoleConfirm === false"
+              size="small"
+              type="danger"
+              effect="plain"
+              data-test="diff-action-console-confirm-removed"
+            >
+              移除控制台确认
             </el-tag>
           </li>
         </ul>
@@ -145,11 +193,14 @@ function show(value: unknown): string {
           <li v-for="change in toolsChanged" :key="change.name">
             <span class="mono">~ {{ change.name }}</span>
             <span class="hm-muted">变更了</span>
-            <el-tag v-for="part in toolParts(change)" :key="part" size="small" type="warning" effect="plain">{{ part }}</el-tag>
+            <el-tag v-for="part in toolParts(change)" :key="part" size="small" :type="part.includes('控制台确认') ? 'danger' : 'warning'" effect="plain">{{ part }}</el-tag>
           </li>
         </ul>
         <p v-if="toolsAdded.some((c) => c.destructive) || toolsChanged.some((c) => c.destructive && !c.previousDestructive)" class="warn">
           有新的敏感工具（调用前需要用户同意）。发布前请核对工具说明和它是否真的敏感。
+        </p>
+        <p v-if="toolsAdded.some((c) => c.consoleConfirm) || toolsChanged.some((c) => c.consoleConfirm && !c.previousConsoleConfirm)" class="warn" data-test="diff-tool-console-confirm-added">
+          有新增需要「控制台强确认」的高风险工具（调用前须由真人在 Crab 控制台核对参数并手动批准）。
         </p>
       </section>
       <section v-if="d.addedCredentials?.length || d.removedCredentials?.length || d.credentialRequiredChanges?.length">

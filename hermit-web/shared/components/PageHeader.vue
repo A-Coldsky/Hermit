@@ -24,7 +24,7 @@ defineProps<{ title: string; description?: string }>()
   align-items: flex-end;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 22px;
+  margin-bottom: 20px;
   flex-wrap: wrap;
 }
 
@@ -42,10 +42,10 @@ defineProps<{ title: string; description?: string }>()
 
 h1 {
   margin: 0;
-  font-size: 23px;
+  font-size: 22px;
   font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.3;
+  letter-spacing: -0.025em;
+  line-height: 1.28;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -57,12 +57,12 @@ h1 {
 .title-row {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 13px;
 }
 
 p {
-  margin: 6px 0 0;
-  font-size: 13.5px;
+  margin: 5px 0 0;
+  font-size: 13px;
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
@@ -73,8 +73,8 @@ p {
 
 .crumbs {
   overflow-wrap: anywhere;
-  margin-bottom: 8px;
-  font-size: 12.5px;
+  margin-bottom: 7px;
+  font-size: 12px;
   color: var(--hm-muted);
 }
 

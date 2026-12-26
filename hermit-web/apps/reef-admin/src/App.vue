@@ -1,23 +1,23 @@
 <script setup lang="ts">
-import {
-  ArrowDown,
-  Bell,
-  Box,
-  Checked,
-  DataLine,
-  Document,
-  Download,
-  House,
-  Key,
-  Reading,
-  Setting,
-  Tickets,
-  User,
-} from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppLayout, { type NavItem } from '@shared/components/AppLayout.vue'
+import {
+  IconAlerts,
+  IconAudit,
+  IconChevronDown,
+  IconConches,
+  IconDownload,
+  IconGuide,
+  IconKey,
+  IconOverview,
+  IconSettings,
+  IconSubmissions,
+  IconTide,
+  IconTokens,
+  IconUsers,
+} from '@shared/icons'
 import { api } from './api'
 import { isAdmin, session, setRole, signedIn, signOut } from './auth'
 import { openAlerts, refreshOpenAlerts } from './alerts'
@@ -36,35 +36,36 @@ const passwordOpen = ref(false)
 const aboutOpen = ref(false)
 
 const items = computed<NavItem[]>(() => [
-  { to: '/', label: '概览', icon: House, section: '工作台' },
-  { to: '/conches', label: '规则包目录', icon: Box, section: '工作台' },
+  { to: '/', label: '概览', icon: IconOverview, section: '工作台' },
+  { to: '/conches', label: '规则包目录', icon: IconConches, section: '工作台' },
   {
     to: '/submissions',
     label: isAdmin.value ? '规则审批' : '规则提交',
-    icon: Checked,
+    icon: IconSubmissions,
     badge: pendingSubmissions.value,
     section: '工作台',
   },
-  { to: '/tide', label: 'Tide 统计', icon: DataLine, section: '观测与接入' },
-  { to: '/alerts', label: '告警', icon: Bell, badge: openAlerts.value, section: '观测与接入' },
-  { to: '/tokens', label: '我的令牌', icon: Tickets, section: '观测与接入' },
-  { to: '/crab', label: '下载 Crab', icon: Download, section: '客户端与文档' },
-  { to: '/guide', label: '使用教程', icon: Reading, section: '客户端与文档' },
+  { to: '/tide', label: 'Tide 统计', icon: IconTide, section: '观测与接入' },
+  { to: '/alerts', label: '告警', icon: IconAlerts, badge: openAlerts.value, section: '观测与接入' },
+  { to: '/tokens', label: '我的令牌', icon: IconTokens, section: '观测与接入' },
+  { to: '/crab', label: '下载 Crab', icon: IconDownload, section: '客户端与文档' },
+  { to: '/guide', label: '使用教程', icon: IconGuide, section: '客户端与文档' },
   ...(isAdmin.value
     ? [
-        { to: '/users', label: '用户管理', icon: User, section: '平台管理' },
-        { to: '/audit', label: '审计日志', icon: Document, section: '平台管理' },
+        { to: '/users', label: '用户管理', icon: IconUsers, section: '平台管理' },
+        { to: '/audit', label: '审计日志', icon: IconAudit, section: '平台管理' },
       ]
     : []),
   {
     to: '/settings',
     label: isAdmin.value ? '系统设置' : '签名公钥',
-    icon: isAdmin.value ? Setting : Key,
+    icon: isAdmin.value ? IconSettings : IconKey,
     section: '平台管理',
   },
 ])
 
 const roleLabel = computed(() => (session.role === 'ADMIN' ? '管理员' : session.role === 'USER' ? '普通用户' : ''))
+const userInitial = computed(() => (session.user?.trim().slice(0, 1).toUpperCase() || '?'))
 
 function onCommand(command: string) {
   if (command === 'password') passwordOpen.value = true
@@ -128,9 +129,10 @@ function logout() {
     <template #topbar>
       <el-dropdown trigger="click" @command="onCommand">
         <el-button text class="account-btn" data-test="account-menu">
+          <span class="account-avatar" aria-hidden="true">{{ userInitial }}</span>
           <span class="account-name" :title="session.user ?? undefined">{{ session.user }}</span>
           <el-tag v-if="roleLabel" size="small" effect="plain" :type="isAdmin ? 'primary' : 'info'" class="role">{{ roleLabel }}</el-tag>
-          <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+          <el-icon class="el-icon--right account-caret"><IconChevronDown /></el-icon>
         </el-button>
         <template #dropdown>
           <el-dropdown-menu>
@@ -154,11 +156,42 @@ function logout() {
 
 <style scoped>
 .account-btn {
-  max-width: 240px;
+  max-width: 260px;
+  height: 32px;
+  padding: 0 10px 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--hm-border);
+  background: var(--hm-surface);
+  box-shadow: 0 1px 2px rgba(15, 35, 38, 0.03);
+  transition: border-color 0.15s var(--hm-ease), background-color 0.15s var(--hm-ease), box-shadow 0.15s var(--hm-ease);
+}
+
+.account-btn:hover {
+  border-color: var(--hm-hover-border);
+  background: var(--hm-surface) !important;
+  box-shadow: 0 1px 4px rgba(15, 35, 38, 0.06);
+}
+
+.account-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  margin-right: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+  flex-shrink: 0;
 }
 
 .account-name {
   max-width: 120px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--hm-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -167,6 +200,11 @@ function logout() {
 .role {
   margin-left: 6px;
   flex-shrink: 0;
+}
+
+.account-caret {
+  font-size: 12px;
+  color: var(--hm-muted);
 }
 
 @media (max-width: 640px) {

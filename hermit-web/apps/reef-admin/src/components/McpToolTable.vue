@@ -68,6 +68,7 @@ function openManual(row: ToolDisplayRow) {
     title: row.title || row.name,
     groupTitle: row.groupText || null,
     kind,
+    consoleConfirm: Boolean(row.consoleConfirm),
     manual: row.manual,
   }
 }
@@ -113,11 +114,22 @@ function openManual(row: ToolDisplayRow) {
         <span class="mono" :class="{ 'hm-muted': row.upstreamName === row.name }">{{ row.upstreamName ?? '—' }}</span>
       </template>
     </el-table-column>
-    <el-table-column label="类型" width="110">
+    <el-table-column label="类型" width="156">
       <template #default="{ row }">
-        <el-tag v-if="row.destructive" size="small" type="danger" effect="plain">敏感</el-tag>
-        <el-tag v-else-if="row.readOnly" size="small" type="success" effect="plain">只读</el-tag>
-        <el-tag v-else size="small" effect="plain">写入</el-tag>
+        <div class="kind-tags">
+          <el-tag v-if="row.destructive" size="small" type="danger" effect="plain">敏感</el-tag>
+          <el-tag v-else-if="row.readOnly" size="small" type="success" effect="plain">只读</el-tag>
+          <el-tag v-else size="small" effect="plain">写入</el-tag>
+          <el-tag
+            v-if="row.consoleConfirm"
+            size="small"
+            type="danger"
+            effect="dark"
+            data-test="mcp-tool-console-confirm"
+          >
+            控制台确认
+          </el-tag>
+        </div>
       </template>
     </el-table-column>
     <el-table-column label="上游注解" min-width="190">
@@ -175,6 +187,13 @@ function openManual(row: ToolDisplayRow) {
 
 .small {
   font-size: 12px;
+}
+
+.kind-tags {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 :deep(tr.mcp-row-clickable > td) {

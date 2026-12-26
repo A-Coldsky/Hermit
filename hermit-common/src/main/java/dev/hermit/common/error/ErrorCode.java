@@ -38,6 +38,11 @@ public enum ErrorCode {
      */
     LOGIN_INPUT_REQUIRED,
     /**
+     * 能力声明了 {@code mcp.console_confirm: true}，须由真人在 Crab 控制台「待办事项」核对入参并手动批准后，
+     * 再以完全相同的参数重试调用。HTTP 409。不是规则失配，不触发回滚，同一幂等键不缓存这次响应。
+     */
+    CONSOLE_CONFIRM_REQUIRED,
+    /**
      * 受控模式下客户端被锁定（版本低于 Reef 最低要求、未连接 Reef 激活、令牌失效或离线超时）。
      * HTTP 423 Locked（不返回 401，避免触发 MCP 客户端 OAuth 重定向或 mcp-stdio 退出）。
      */

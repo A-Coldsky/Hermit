@@ -71,7 +71,7 @@ public final class ConchParser {
             "use", "min_version", "exports", "allow_hosts", "exchange");
     private static final Set<String> EXPORT_KEYS = Set.of("description");
     private static final Set<String> ALIVE_KEYS = Set.of("request", "expect_not_redirect", "expect");
-    private static final Set<String> MCP_KEYS = Set.of("expose", "read_only", "destructive");
+    private static final Set<String> MCP_KEYS = Set.of("expose", "read_only", "destructive", "console_confirm");
     private static final Set<String> EXAMPLE_KEYS = Set.of("input", "output");
     private static final Set<String> UPSTREAM_KEYS = Set.of(
             "url", "transport", "auth", "headers", "timeout_ms", "allowed_hosts");
@@ -540,11 +540,14 @@ public final class ConchParser {
         ObjectNode obj = object(node, path);
         rejectUnknown(obj, path, MCP_KEYS);
         boolean destructiveSpecified = obj.has("destructive") && !obj.get("destructive").isNull();
+        boolean consoleConfirmDeclared = obj.has("console_confirm");
         return new McpHints(
                 bool(obj.get("expose"), child(path, "expose"), true),
                 bool(obj.get("read_only"), child(path, "read_only"), false),
                 bool(obj.get("destructive"), child(path, "destructive"), false),
-                destructiveSpecified);
+                destructiveSpecified,
+                bool(obj.get("console_confirm"), child(path, "console_confirm"), false),
+                consoleConfirmDeclared);
     }
 
     private static McpUpstream upstream(JsonNode node, String path) {

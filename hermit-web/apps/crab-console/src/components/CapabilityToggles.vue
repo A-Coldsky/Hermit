@@ -5,6 +5,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { errorText, notifyError } from '@shared/format'
 import { buildGroupTree, groupDisplayTitle, type GroupDef, type GroupTreeNode } from '@shared/groups'
 import CapabilityManualDrawer, { type CapabilityManualItem } from '@shared/components/CapabilityManualDrawer.vue'
+import HmEmptyState from '@shared/components/HmEmptyState.vue'
 import { api, type ActionYamlSlice, type CapabilityState } from '../api'
 import ActionYamlDrawer, { type ActionYamlTarget } from './ActionYamlDrawer.vue'
 import CapabilityToggleTable from './CapabilityToggleTable.vue'
@@ -136,6 +137,7 @@ function inspect(cap: CapabilityState) {
     title: cap.title,
     groupTitle: cap.group ? groupDisplayTitle(props.groups, cap.group) : null,
     kind: capKind(cap),
+    consoleConfirm: Boolean(cap.consoleConfirm),
     manual: cap.manual,
   }
 }
@@ -338,9 +340,13 @@ async function toggleGroup(node: GroupTreeNode<CapabilityState>, enabled: boolea
       </el-radio-group>
     </div>
 
-    <div v-if="isFiltering && !filteredCapabilities.length" class="filter-empty hm-muted" data-test="cap-filter-empty">
-      没有匹配的能力
-    </div>
+    <HmEmptyState
+      v-if="isFiltering && !filteredCapabilities.length"
+      scene="search"
+      compact
+      title="没有匹配的能力"
+      data-test="cap-filter-empty"
+    />
 
     <CapabilityToggleTable
       v-else-if="!grouped.hasGroups"

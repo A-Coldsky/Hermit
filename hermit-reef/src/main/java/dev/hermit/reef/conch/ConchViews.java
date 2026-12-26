@@ -116,10 +116,14 @@ record ExampleView(Object input, Object output) {
     }
 }
 
-record McpView(boolean expose, boolean readOnly, boolean destructive) {
+record McpView(boolean expose, boolean readOnly, boolean destructive, boolean consoleConfirm) {
 
     static McpView from(McpHints hints) {
-        return new McpView(hints.expose(), hints.readOnly(), hints.destructive());
+        return new McpView(
+                hints.expose(),
+                hints.readOnly(),
+                hints.destructive() || hints.consoleConfirm(),
+                hints.consoleConfirm());
     }
 }
 
@@ -326,6 +330,7 @@ record ToolView(
         String group,
         boolean readOnly,
         boolean destructive,
+        boolean consoleConfirm,
         Map<String, Object> upstreamAnnotations,
         String schemaSha256) {
 }

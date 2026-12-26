@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { CopyDocument, Lock, Moon, Sunny } from '@element-plus/icons-vue'
+import { CopyDocument } from '@element-plus/icons-vue'
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { colorMode, toggleColorMode } from '@shared/color-mode'
 import { copyText, errorText } from '@shared/format'
 import { ApiError } from '@shared/http'
+import { IconLock, IconMoon, IconSun } from '@shared/icons'
 import HermitMark from '@shared/components/HermitMark.vue'
+import HmStatusDot from '@shared/components/HmStatusDot.vue'
 import { api } from '../api'
 import { markSignedIn, refreshSession, safeRedirect } from '../session'
 
@@ -46,6 +48,14 @@ async function submit() {
 
 <template>
   <div class="login">
+    <svg class="tidal-backdrop" viewBox="0 0 1200 720" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <path d="M-40 520 Q 260 440, 560 510 T 1240 470" />
+      <path d="M-40 580 Q 320 510, 640 575 T 1240 535" />
+      <path d="M-40 640 Q 280 585, 600 635 T 1240 600" />
+      <path d="M760 -20 Q 920 140, 1240 120" />
+      <path d="M840 -20 Q 990 110, 1240 70" />
+    </svg>
+
     <button
       type="button"
       class="theme-btn"
@@ -54,22 +64,25 @@ async function submit() {
       @click="toggleColorMode"
     >
       <el-icon :size="15">
-        <Sunny v-if="colorMode === 'dark'" />
-        <Moon v-else />
+        <IconSun v-if="colorMode === 'dark'" />
+        <IconMoon v-else />
       </el-icon>
     </button>
 
     <el-form class="form" label-position="top" size="large" @submit.prevent="submit">
       <div class="form-head">
         <HermitMark variant="crab" :size="52" intro class="mark" />
-        <span class="loopback-pill">仅限本机访问</span>
+        <span class="loopback-pill">
+          <HmStatusDot tone="ok" pulse />
+          仅限本机访问
+        </span>
       </div>
       <h2>Crab 本地控制台</h2>
       <p class="lead">输入控制台口令以继续</p>
       <el-form-item label="控制台口令">
         <el-input
           v-model="password"
-          :prefix-icon="Lock"
+          :prefix-icon="IconLock"
           type="password"
           show-password
           placeholder="请输入控制台口令"
@@ -130,20 +143,34 @@ async function submit() {
 .login {
   position: relative;
   min-height: 100vh;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 48px 16px;
   background:
-    radial-gradient(640px 380px at 88% 8%, rgba(20, 184, 166, 0.14), transparent 62%),
-    radial-gradient(520px 340px at 12% 92%, rgba(245, 158, 11, 0.08), transparent 60%),
+    radial-gradient(680px 420px at 86% 10%, color-mix(in srgb, var(--hm-brand) 16%, transparent), transparent 64%),
+    radial-gradient(540px 360px at 14% 90%, color-mix(in srgb, var(--hm-accent) 10%, transparent), transparent 62%),
     var(--hm-bg);
+}
+
+.tidal-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  fill: none;
+  stroke: var(--hm-brand);
+  stroke-width: 1.4;
+  opacity: 0.14;
 }
 
 .theme-btn {
   position: fixed;
   top: 18px;
   right: 18px;
+  z-index: 2;
   width: 34px;
   height: 34px;
   border-radius: 10px;
@@ -166,9 +193,10 @@ async function submit() {
 
 .form {
   position: relative;
+  z-index: 1;
   overflow: hidden;
   width: 100%;
-  max-width: 400px;
+  max-width: 408px;
   background: var(--hm-surface);
   border: 1px solid var(--hm-border);
   border-radius: 18px;
@@ -189,7 +217,7 @@ async function submit() {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .mark {
@@ -199,7 +227,8 @@ async function submit() {
 .loopback-pill {
   display: inline-flex;
   align-items: center;
-  padding: 3px 10px;
+  gap: 6px;
+  padding: 4px 10px;
   border-radius: 999px;
   font-size: 11.5px;
   font-weight: 500;
@@ -211,7 +240,9 @@ async function submit() {
 .form h2 {
   margin: 0;
   font-size: 22px;
+  font-weight: 600;
   letter-spacing: -0.02em;
+  color: var(--hm-text);
 }
 
 .lead {
@@ -261,14 +292,6 @@ async function submit() {
 .forgot-link:hover {
   color: var(--el-color-primary-dark-2);
   text-decoration: underline;
-}
-
-:global(html.dark) .forgot-link {
-  color: var(--hm-brand-soft);
-}
-
-:global(html.dark) .forgot-link:hover {
-  color: var(--el-color-primary-dark-2);
 }
 
 .forgot-body {

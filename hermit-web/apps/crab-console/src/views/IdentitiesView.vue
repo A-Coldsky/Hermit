@@ -2,6 +2,7 @@
 import { Delete, Edit, Plus, Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import HmEmptyState from '@shared/components/HmEmptyState.vue'
 import PageHeader from '@shared/components/PageHeader.vue'
 import TimeText from '@shared/components/TimeText.vue'
 import { notifyError } from '@shared/format'
@@ -454,10 +455,13 @@ onMounted(load)
       <el-button size="small" :loading="loading" @click="load">重试</el-button>
     </el-alert>
 
-    <div v-if="!loading && !loadFailed && !identities.length" class="hm-card empty-card" data-test="identity-empty">
-      <p class="hm-muted empty">还没有身份。</p>
-      <p class="hm-muted empty-sub">在上方输入名字新建身份，把同站点或同 SSO 的同一人账号绑在一起共用 Cookie。</p>
-    </div>
+    <HmEmptyState
+      v-if="!loading && !loadFailed && !identities.length"
+      scene="shell"
+      title="还没有身份。"
+      description="在上方输入名字新建身份，把同站点或同 SSO 的同一人账号绑在一起共用 Cookie。"
+      data-test="identity-empty"
+    />
 
     <div v-for="identity in identities" :key="identity.id" class="hm-card" data-test="identity-card">
       <div class="hm-card-title">

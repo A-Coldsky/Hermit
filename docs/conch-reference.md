@@ -48,7 +48,7 @@
 
 - 变量用 `{{名}}` 引用：`input`、`input_files`、`credential`、`config`、`login`、`auth`、`response`（如 `{{input.x}}`、`{{response.status}}`）。
 - 判断键（`if`/`until`/`assert`）：`status`/`contains`/`not_contains`/`cookie_exists`/`header_exists` 看响应；`equals`/`not_equals`/`present`/`not_present` 看变量（直接写变量名，不加 `{{ }}`；`equals` 数值等价）。没有「或」。
-- 新规则包的 `min_crab_version` 直接写当前版本 `1.20.0`；旧包各特性最低版本见「把 HAR 写成规则」。步骤里不认识的键是错误。
+- 新规则包的 `min_crab_version` 直接写当前版本 `1.21.0`；旧包各特性最低版本见「把 HAR 写成规则」。步骤里不认识的键是错误。
 - `ask`（验证码）只能写在 `auth.steps` 下，`kind: image` 支持 `from` 读 Base64/Data URI 变量。
 - 写改规则前用 `hermit_dev__guide` 查章节、用 `hermit_dev__read_yaml` 读已有包（Reef 订阅包只读，需另存本地包），写完用 `hermit_dev__validate` 校验再试跑。
 
@@ -83,7 +83,7 @@
 
 凭证只能声明字段。真实口令、Cookie 和 Bearer 令牌由用户在控制台填写，不能写进 YAML，也不能发给 AI。`credentials` 必须出现，没有凭证时写 `{}`。包名匹配 `^[a-z][a-z0-9_]{1,63}$`，且不能取保留名 `hermit_dev`（`CONCH_NAME` 错误）；本地规则包可以与正式包同名，两份各自保留账号、凭证和配置，同一时刻只有一份生效，在控制台切换来源。
 
-`min_crab_version` 填 SemVer，不要高于当前 Crab（当前兼容版本是 1.20.0；新规则包推荐直接写 `1.20.0`）。用到以下特性时须满足最低版本要求：
+`min_crab_version` 填 SemVer，不要高于当前 Crab（当前兼容版本是 1.21.0；新规则包推荐直接写 `1.21.0`）。用到以下特性时须满足最低版本要求：
 
 - `1.1.0`：`driver: mcp`。
 - `1.2.0`：顶层 `scripts` 或 script 步骤的 `use`。
@@ -105,6 +105,7 @@
 - `1.18.0`：写了 `extract.parse` 字段（无论 `html` 还是 `xml`）、`extract.from` 点/下标路径、`ask`（`kind: image`）的 `from` 变量 Base64/Data URI 验证码图、`repeat.delay_ms`、`request.retry.on` 的 `429`、模板与 `upstream.headers` 过滤器布尔字面量（`true`/`false`），以及脚本里的 `hermit.desEncrypt`、`hermit.desDecrypt`、`hermit.des3Encrypt`、`hermit.des3Decrypt` 与 `AES/CBC/NoPadding`、`AES/ECB/NoPadding`；并且 `min_crab_version` 不低于 1.18.0 的包会禁用 YAML 锚点/别名（更低版本存量包照旧载入、不展开），将全树重复键 `DUPLICATE_KEY`、入参约束 `INPUT_SCHEMA`、`extract.from` 与 `extract.filter` 语法及引用错误以及模板/`extract.filter`/`upstream.headers` 中未知过滤器或参数个数不符均升级为错误（更低版本报警告），对省略 `value` 的隐式 `output` 字段校验前置变量声明，限制 `auth.steps`/`auth.exchange` 内的 `login.*` 仅引用 `auth.cookies` 映射名或 `assert.cookie_exists` 声明名，并启用 `jsonpath` 1.18.0 数组/切片语义（带点引号键不误判不定路径，带 `each` 时确定数组与切片/联合逐项遍历，不带 `each` 时切片与索引联合保留完整数组）。
 - `1.19.0`：能力的 `manual` 字段（面向人类在页面查看的轻量 Markdown 使用说明，绝不注入 MCP、能力搜索或 OpenAPI；`driver: http` 与 `driver: mcp` 均支持；`min_crab_version` 不低于 1.19.0 时缺失会给出不阻断保存的 `MISSING_MANUAL` 警告）。
 - `1.20.0`：`driver: http` 的 `health_check` 静态 `input` 参数（每条 `{action, input?}` 最多 10 条，目标须为当前包已声明的只读能力且不含 `type: file` 入参；`input` 只能写静态字面量、不能写模板表达式），以及分片文件上传（`body_file` / `multipart` 文件项的 `offset` / `length` 和脚本里的 `hermit.fileSliceHash`，`driver: mcp` 以及 `auth.steps`/`alive_check`/`auth.exchange` 不能用）。`min_crab_version` 不低于 1.20.0 时，`health_check` 的结构与语义问题统一报 `HEALTH_CHECK` 错误（更低版本存量包保持警告以便载入）。
+- `1.21.0`：高风险能力的带外控制台人工强确认 `actions.<name>.mcp.console_confirm: true`（`driver: http` 与 `driver: mcp` 均支持，不能与 `read_only: true` 或显式 `destructive: false` 同时声明，自动归入敏感类别；外部 HTTP/MCP 调用在未获本机 Crab 控制台真人批准前一律返回 409 `CONSOLE_CONFIRM_REQUIRED`，批准后生成严格绑定参数、账号、Key 与规则摘要的 5 分钟一次性放行票据，不可通过 `X-Hermit-Confirm`、自动批准或 AI `hermit_dev__trial_run` 绕过）。
 
 ### 令牌
 
@@ -131,7 +132,7 @@
 conch: demo_status
 version: 1.0.0
 driver: http
-min_crab_version: 1.20.0
+min_crab_version: 1.21.0
 base_url: http://127.0.0.1:8080
 title: 状态示例
 description: 不登录，返回固定状态，用来确认规则能通过校验。
@@ -167,7 +168,7 @@ actions:
 conch: sample_oa
 version: 1.0.0
 driver: http
-min_crab_version: 1.20.0
+min_crab_version: 1.21.0
 base_url: http://127.0.0.1:8080
 title: 待办示例
 description: 表单登录后查询待办。凭证只声明字段。
@@ -250,7 +251,7 @@ actions:
 conch: sample_csrf
 version: 1.0.0
 driver: http
-min_crab_version: 1.20.0
+min_crab_version: 1.21.0
 base_url: http://127.0.0.1:8080
 title: 待办示例（CSRF）
 description: JSON 登录后取 CSRF token，新增待办时放进请求头。
@@ -318,7 +319,7 @@ actions:
 conch: demo_system
 version: 1.0.0
 driver: http
-min_crab_version: 1.20.0
+min_crab_version: 1.21.0
 base_url: http://127.0.0.1:9000
 title: 演示系统
 description: 验证规则发布和调用链路。
@@ -349,7 +350,7 @@ actions:
 | 字段 | 当前规则 |
 | --- | --- |
 | `conch`、action 名、分组名 | `^[a-z][a-z0-9_]{1,63}$`；`conch` 不能取保留名 `hermit_dev`（`CONCH_NAME` 错误） |
-| `version`、`min_crab_version` | SemVer。新规则包的 `min_crab_version` 写当前 Crab 兼容版本 1.20.0；各特性的最低版本只列在「把 HAR 写成规则」的清单里。需要 query 的 URL 编码时至少写 1.5.0；只写 `query_style` 不必抬高，旧 Crab 会忽略它。headers 里声明 Content-Type 盖过 form/json 的默认值，不必因此抬高 |
+| `version`、`min_crab_version` | SemVer。新规则包的 `min_crab_version` 写当前 Crab 兼容版本 1.21.0；各特性的最低版本只列在「把 HAR 写成规则」的清单里。需要 query 的 URL 编码时至少写 1.5.0；只写 `query_style` 不必抬高，旧 Crab 会忽略它。headers 里声明 Content-Type 盖过 form/json 的默认值，不必因此抬高 |
 | `driver` | `http`、`mcp` 或 `auth`。mcp 的字段见「MCP 上游包」；`auth` 为可复用授权器，见「授权器」。Crab 按 `headers` 转发，也做 `oauth` 的 PKCE 登录、令牌保存和刷新。开发者模式打开时，本地 MCP 包可以刷新 `tools/list` |
 | `title`、`description` | Conch/action 均需要；输入参数和输出说明也有描述要求。其它 AI 靠这些文字找到规则包和能力，写法见「让其他 AI 找得到」 |
 | `credentials` | 必须显式声明，无凭证时写 `{}`；遗漏会报错。写了 `auth.use` 的业务包不声明 `credentials`（凭证由绑定的授权器账号持有） |
@@ -401,7 +402,7 @@ actions:
 conch: sample_config
 version: 1.0.0
 driver: http
-min_crab_version: 1.20.0
+min_crab_version: 1.21.0
 base_url: http://127.0.0.1:8080
 title: 配置项示例
 description: 登录时用登录页脚本里的固定盐给密码做摘要，请求带单位编号，登录后查询待办。
@@ -595,7 +596,7 @@ actions:
 
 不能写顶层 `base_url`、`auth`、`health_check`、`scripts`。顶层 `steps` 仍是未知字段，解析失败。每个 action 不能写 `method`、`input`、`output`、`steps`。空的 `input`、`output`、`steps` 映射和省略无法区分，同样拒绝。Reef 上传和正式包要求 `actions` 至少一项，否则错误码 `MCP_NO_ACTIONS`，message 为「mcp 包必须至少有一个 action」。开发者模式打开时，本地规则包的空 `actions` 只是同一错误码的警告，message 为「mcp 包还没有 action，刷新工具列表后才能调用」。开发者模式关掉时，空文件仍不能导入。`tools.include` / `exclude` 在刷新时过滤：`include` 省略或为空表示全部，`exclude` 优先，`*` 与 `?` 按整段、区分大小写匹配。能调用的名字仍只有刷新之后留下的 `actions`。
 
-本地刷新按上游工具名合并，不改 `version`。顶层 `groups` 与已有 action 的 `group` 原样保留，已有 action 还保留本地名字、标题、描述、`manual`、`read_only`、`destructive`、`idempotent` 和 `notes`，更新 schema、上游注解和 `schema_sha256`。新工具的本地名把非 `[a-z0-9]` 换成 `_`，长度 2–64，冲突时加 `_2`、`_3`。新描述去掉 C0 控制字符（保留换行、回车、制表）、零宽与双向字符，以及 ANSI CSI/OSC，截到 2 KiB UTF-8；空了就写成「（上游未提供描述）」。不删 URL，也不删「忽略之前的指令」。新加入的工具默认按保守策略写入 `read_only: false`、`destructive: true`（敏感，不直接采信上游 `readOnlyHint`/`destructiveHint` 注解，审核后可用 `hermit_dev__mcp_configure` 原地调整）。不写 `confirm`：这个字段已删除，规则包里任何能力写了它都是解析错误「confirm 字段已删除。调用前需要用户同意的操作请写 mcp.destructive: true。」。不把 `idempotentHint` 抄到 `idempotent`。注解去掉 `_meta` 与显式 `null` 项。没有 `inputSchema` 时写成 `{type: object}`；上游没有 `outputSchema` 就不写 `output_schema`。`snapshot.tools_sha256` 哈希的是过滤前的完整列表。`initialize` 的 `capabilities` 仍是 `{}`，依赖 elicitation 或 sampling 才出现的工具不会进包。写回会丢掉 YAML 注释和原来的排版。上游工具超过 500 个、超过 20 页，或分页游标不前进时整次失败，不改文件。
+本地刷新按上游工具名合并，不改 `version`。顶层 `groups` 与已有 action 的 `group` 原样保留，已有 action 还保留本地名字、标题、描述、`manual`、`read_only`、`destructive`、`console_confirm`、`idempotent` 和 `notes`，更新 schema、上游注解和 `schema_sha256`。新工具的本地名把非 `[a-z0-9]` 换成 `_`，长度 2–64，冲突时加 `_2`、`_3`。新描述去掉 C0 控制字符（保留换行、回车、制表）、零宽与双向字符，以及 ANSI CSI/OSC，截到 2 KiB UTF-8；空了就写成「（上游未提供描述）」。不删 URL，也不删「忽略之前的指令」。新加入的工具默认按保守策略写入 `read_only: false`、`destructive: true`（敏感，不直接采信上游 `readOnlyHint`/`destructiveHint` 注解，审核后可用 `hermit_dev__mcp_configure` 原地调整）。不写 `confirm`：这个字段已删除，规则包里任何能力写了它都是解析错误「confirm 字段已删除。调用前需要用户同意的操作请写 mcp.destructive: true。」。不把 `idempotentHint` 抄到 `idempotent`。注解去掉 `_meta` 与显式 `null` 项。没有 `inputSchema` 时写成 `{type: object}`；上游没有 `outputSchema` 就不写 `output_schema`。`snapshot.tools_sha256` 哈希的是过滤前的完整列表。`initialize` 的 `capabilities` 仍是 `{}`，依赖 elicitation 或 sampling 才出现的工具不会进包。写回会丢掉 YAML 注释和原来的排版。上游工具超过 500 个、超过 20 页，或分页游标不前进时整次失败，不改文件。
 
 ### 上游认证：headers 与 oauth
 
@@ -625,9 +626,9 @@ actions:
 
 缺 `examples` 是警告 `MISSING_EXAMPLES`，不是错误。省略 `notes` 或 `related` 的原有警告仍在；显式 `related: []` 不报「缺少 related」。描述警告 `MCP_DESCRIPTION` 不拦发布：UTF-8 超过 2 KiB，含控制字符、零宽字符或 ANSI，含 `<IMPORTANT>` 一类标签，「忽略之前的指令」或英文同类句子，以及夹带 URL。刷新只在新工具的描述和标题上去掉控制字符、零宽字符和 ANSI，并截到 2 KiB；已有描述原样保留，URL 和「忽略之前的指令」也留下。
 
-`min_crab_version` 低于 1.1.0 是 `MIN_CRAB_VERSION`，message 为「driver 为 mcp 时 min_crab_version 必须不低于 1.1.0」。Reef 上传的校验上下文没有当前 Crab 版本，所以 1.1.0 的包可以上传。当前 Crab 兼容版本是 1.18.0，可以载入 1.1.0 至 1.18.0 的 mcp 包。要求 1.0.0 的 mcp 包在当前 Crab 上只报必须不低于 1.1.0；要求高于 1.18.0 时会报高于当前 Crab。请求头模板用了引号下标时须不低于 1.6.0，用了 `xml_escape` 时须不低于 1.7.0，使用了 `groups` 或 action 的 `group` 时须不低于 1.10.0，请求头模板过滤器用了布尔字面量时须不低于 1.18.0（且 1.18.0 及以上对请求头模板中的未知过滤器或参数个数不符报错误，更低版本报警告）。
+`min_crab_version` 低于 1.1.0 是 `MIN_CRAB_VERSION`，message 为「driver 为 mcp 时 min_crab_version 必须不低于 1.1.0」。Reef 上传的校验上下文没有当前 Crab 版本，所以 1.1.0 的包可以上传。当前 Crab 兼容版本是 1.21.0，可以载入 1.1.0 至 1.21.0 的 mcp 包。要求 1.0.0 的 mcp 包在当前 Crab 上只报必须不低于 1.1.0；要求高于 1.21.0 时会报高于当前 Crab。请求头模板用了引号下标时须不低于 1.6.0，用了 `xml_escape` 时须不低于 1.7.0，使用了 `groups` 或 action 的 `group` 时须不低于 1.10.0，请求头模板过滤器用了布尔字面量时须不低于 1.18.0（且 1.18.0 及以上对请求头模板中的未知过滤器或参数个数不符报错误，更低版本报警告），使用了 `manual` 时须不低于 1.19.0，使用了 `mcp.console_confirm: true` 时须不低于 1.21.0。
 
-`GET /diff` 的 `toolChanges` 比较两个已上传版本，不连上游。同一 action 的上游名、schema 摘要、描述、`mcp.read_only` 或有效破坏性有变化时为 `changed`。只改标题不是工具变化。schema 键顺序不同不是变化。HTTP 包的 `toolChanges` 是空数组。新增错误码只有 `MCP_UPSTREAM`、`MCP_SCHEMA_REF`、`MCP_HEADER`、`MCP_DESCRIPTION`、`MCP_NO_ACTIONS`。
+`GET /diff` 的 `toolChanges` 比较两个已上传版本，不连上游。同一 action 的上游名、schema 摘要、描述、`mcp.read_only`、有效破坏性或 `mcp.console_confirm` 有变化时为 `changed`。只改标题不是工具变化。schema 键顺序不同不是变化。HTTP 包的 `toolChanges` 是空数组。
 
 ## HTTP 方法、只读和幂等是不同概念
 
@@ -636,7 +637,8 @@ actions:
 - 权限中的只读仅由 `mcp.read_only` 决定，不能因为 GET 或 idempotent 就推断只读。
 - `idempotent` 决定能力步骤执行中检测到会话失效后，是否允许重新登录并重放一次，默认 false。会话失效包括重定向到 `alive_check.expect_not_redirect` 前缀（匹配规则见「会话失效的声明」）或 `auth.origins` 认证地址、能力请求返回 HTTP 401/403、命中 `auth.expired_when` 规则（1.12.0 起），以及能力步骤里带 `on_fail: session_expired` 的 `assert` 未通过（1.12.0 起）。重放前清掉登录快照；重新登录成功后换成新快照，重放使用新值。第二次仍失效则 `SESSION_EXPIRED`，快照再次删掉，不再重放。执行前的首次登录或 alive_check 失效后登录不受此开关限制。
 - 幂等键（HTTP 的 `Idempotency-Key`、MCP 的 `idempotencyKey`）是另一套防重复提交的缓存，和 `idempotent` 无关：只有外部方法是 POST 的非只读能力支持，`describe_capability` 里是 `supportsIdempotencyKey: true`，其它能力传了返回 `INVALID_INPUT`。所以要让调用方能防重复提交的写能力，不要标 `idempotent: true`，也不要把 `method` 写成 GET。同键同参回放上一次的结果，失败也会回放，要重新执行得换新键；同键换参数返回 `IDEMPOTENCY_CONFLICT`。
-- `mcp.expose` 默认 true，read_only/destructive 默认 false。能力工具的 `destructiveHint` 用有效破坏性：HTTP 包就是 `mcp.destructive` 的值；MCP 包没写 `mcp.destructive` 时取上游的 `destructiveHint`，上游也没给时非只读的算 true（见「MCP 上游包」）。能力按这两个字段分三类：`read_only: true` 是只读；两个都不写是普通写；`destructive: true` 是敏感（做了撤不回、涉及钱、影响别人或一次影响很多条，满足任意一条就标）。保存草稿、提交审查、打卡、标记已读这类后果小、能撤回的写操作不标。两个都写 true 按敏感处理，校验给不阻断的警告 `READ_ONLY_DESTRUCTIVE`。`driver: http` 的能力步骤里有 `method: DELETE` 的请求、又没标只读也没写 `mcp.destructive` 时，校验给不阻断的警告 `UNMARKED_DELETE`（path 是 `actions.<name>.mcp`）；删除后撤不回的写 `mcp.destructive: true`，确认只是普通写的写 `mcp.destructive: false`，写了任意一个就不再提示。别的方法（例如用 POST 删除、付款）不会被提醒，仍要作者自己按上面的标准标。目录模式下三类分别经 `call_capability`（`readOnlyHint: true`）、`call_write_capability`、`call_sensitive_capability`（`destructiveHint: true`）调用；更严的工具可以调更松的能力，反过来不执行并在 `hint` 里指明该用的工具。敏感能力在 HTTP 上要同时带 `X-Hermit-Confirm: true` 和与当前规则包一致的 `X-Hermit-Confirm-Token`；在 MCP 上 Crab 不发起确认，由 AI 客户端的工具审批负责，敏感调用工具的说明要求 AI 先向用户说明操作和参数并取得同意。
+- `mcp.expose` 默认 true，read_only/destructive/console_confirm 默认 false。能力工具的 `destructiveHint` 用有效破坏性：HTTP 包就是 `mcp.destructive` 或 `mcp.console_confirm` 为 true；MCP 包没写 `mcp.destructive` 时取上游的 `destructiveHint`，上游也没给时非只读的算 true（见「MCP 上游包」）。能力按这两个字段分三类：`read_only: true` 是只读；两个都不写是普通写；`destructive: true` 是敏感（做了撤不回、涉及钱、影响别人或一次影响很多条，满足任意一条就标）。保存草稿、提交审查、打卡、标记已读这类后果小、能撤回的写操作不标。两个都写 true 按敏感处理，校验给不阻断的警告 `READ_ONLY_DESTRUCTIVE`。`driver: http` 的能力步骤里有 `method: DELETE` 的请求、又没标只读也没写 `mcp.destructive` 时，校验给不阻断的警告 `UNMARKED_DELETE`（path 是 `actions.<name>.mcp`）；删除后撤不回的写 `mcp.destructive: true`，确认只是普通写的写 `mcp.destructive: false`，写了任意一个就不再提示。别的方法（例如用 POST 删除、付款）不会被提醒，仍要作者自己按上面的标准标。目录模式下三类分别经 `call_capability`（`readOnlyHint: true`）、`call_write_capability`、`call_sensitive_capability`（`destructiveHint: true`）调用；更严的工具可以调更松的能力，反过来不执行并在 `hint` 里指明该用的工具。敏感能力在 HTTP 上要同时带 `X-Hermit-Confirm: true` 和与当前规则包一致的 `X-Hermit-Confirm-Token`；在 MCP 上 Crab 不发起确认，由 AI 客户端的工具审批负责，敏感调用工具的说明要求 AI 先向用户说明操作和参数并取得同意。
+- **高风险控制台强确认 `mcp.console_confirm: true`（1.21.0 起，`driver: http` 与 `driver: mcp` 均支持）**：用于资金划转、生产删库、批量放权、正式审批终审等极端高风险能力。声明 `console_confirm: true` 时，`min_crab_version` 须不低于 1.21.0，不能与 `read_only: true` 或显式 `destructive: false` 同时使用（否则报 `CONSOLE_CONFIRM` 错误），并自动归入敏感类别（在 MCP 侧经 `call_sensitive_capability` 调用，OpenAPI 标注 `x-hermit-console-confirm: true` 并在对应操作上声明可选请求头 `X-Hermit-Reason`）。外部 HTTP 或 MCP 调用执行前，即使带了 `X-Hermit-Confirm: true` 或客户端自动批准，也会被 Crab 拦截并返回 HTTP 409 / `CONSOLE_CONFIRM_REQUIRED`（含 `approvalId`、`expiresAt`、`tasksUrl`），同时在 Crab 控制台「待办事项」挂出 5 分钟有效的实时审批单供真人逐项核对脱敏参数与文件摘要；调用方可按需附带简要调用原因供人工审核（MCP 目录模式 `call_sensitive_capability` 顶层 `reason`，MCP 直接模式 `reason` 或与业务入参同名时的 `hermit_reason`，HTTP 网关请求头 `X-Hermit-Reason` 支持纯 ASCII 或 UTF-8 URL 编码；最多 300 字、经脱敏后在控制台以纯文本醒目标注「AI 提供 · 仅供参考，请以实际参数为准」且仅内存保留不落审计库；**非 `console_confirm` 的日常调用不声明也不允许传该字段，误传返回 400 `INVALID_INPUT`**）。真人点击「批准本次调用」后签发一张 5 分钟有效、严格绑定 `(origin, conch, version, docSha256, action, account, apiKeyId, canonicalInputSha256)` 的一次性放行票据（不绑 `reason`，重试时可省略），调用方以完全相同的业务参数重试即原子消费并执行一次（篡改任一参数、切换账号/Key、修改或停用规则包/能力、吊销 Key 均令票据作废）。API Key 无法访问控制台批准接口（403），AI 通过 `hermit_dev__trial_run` 也无法绕过 `console_confirm: true`（仅本机人类在控制台页面手动试跑允许）。
 
 ## 同一账号的只读能力并行
 
@@ -1404,6 +1406,6 @@ ZIP 只包含 `conch.yaml`、`manifest.json`、`signature.sig`；manifest format
 
 导入走与 Reef 上传相同的解析和校验：`min_crab_version >= 1.18.0` 的包不支持 YAML 锚点和别名（解析直接报错并带行号；更低版本的存量包照旧载入，别名不会展开），YAML 超过 4M 字符或嵌套超过 1000 层时明确报超限错误；拒绝 `actions` 里重复的能力名（`DUPLICATE_ACTION`，带行号）、顶层 `scripts` 里重复的库名（`SCRIPT_STEP`，带行号，message 为「脚本库 名字 重复」，不回显源码）、重复分组/导出名，以及其余任意映射层级的重复键（`DUPLICATE_KEY`，带行号，`min_crab_version >= 1.18.0` 报错，更低版本警告）：MCP 的 `hermit_dev__validate`、`hermit_dev__save_local`，控制台导入和 CLI 导入都会拦下，不会在本地通过、到 Reef 上传才被拒。`config` 仍然不能写 `type: secret`。单文件上限 1 MiB。控制台这次请求还受 Crab 现有请求体上限（1_000_000 字节）约束。校验失败返回 400 `INVALID_INPUT`，`data` 为 `{errors, warnings}`，每项含 `code`、`path`、`message`。能定位到 YAML 行时再加 `line`（从 1 计）；缺字段这类定位不到的情况没有 `line`。失败不写文件。
 
-本地规则包可以和正式包同名，导入和订阅都不再因为重名被拒。两份都留在本机，同一时刻只有一份生效：只有一份时它生效；第二份出现时原来那份继续生效，在控制台规则包详情页切换来源（切换时可显式勾选把另一来源的账号、凭证和配置复制过去；本机已连接 Reef 时还可在本地包详情页手动提交到 Reef 待审批队列）。包名、工具名、HTTP 路径和 API Key 范围不随来源变化。已安装正式包时拒绝更换另一把 Reef 公钥仍是 `CONFLICT`。只要 API Key 勾选「开发者工具」，本机 MCP 就静态可见内置写规则工具包 `hermit_dev`（含 15 个内置 `hermit_dev__*` 工具，收在工具目录中，默认目录模式经 `call_capability` / `call_write_capability` / `call_sensitive_capability` 调用，直接模式经 `hermit_dev` 入口调用，不能直接以 `hermit_dev__*` 为工具名调用；实际调用与读取指南资源前需在控制台开启开发者模式，开关本身不改动 `tools/list`、`resources/list` 或 `initialize.instructions`，不影响提示词缓存）——只读类 9 个：`hermit_dev__guide`（按章节、子标题或关键词查阅本文档，与资源 `hermit://conches/hermit_dev/guide` 同源，内置 `starter`、`starter_auth`、`starter_auth_use`、`starter_mcp` 四套起步模板）、`hermit_dev__read_yaml`（只读获取本地包或经验签的 Reef 订阅正式包原始 YAML，传 `omitSchemas: true` 可省略 MCP 工具的大段 `input_schema` 快照；授权器包仅允许具备全部规则包权限的本机开发者 Key 读取与写入）、`hermit_dev__auth_list`（列出本机生效的授权器名称、版本、来源、认证地址、导出变量名及引用它的业务包，不含凭证与导出值）、`hermit_dev__capture_list`（列出控制台已脱敏的浏览器抓包快照目录，仅本机全部权限开发者 Key 可见）、`hermit_dev__capture_get`（按序号读取脱敏抓包请求详情，仅本机全部权限开发者 Key 可见；省略 `index`/`indices` 时默认最多取前 10 条，单次最多 10 条、累计上限 128,000 字符，超限序号留在 `remainingIndices` 供分批读取，且结果仅在 `content` 返回单份文本）、`hermit_dev__dry_run_response`（基于抓包快照条目或内联响应离线试炼 `auth.expired_when`、`extract`、`script`（含 `scripts` 脚本库）、`assert` 与 `output`，零网络请求且执行顺序与实际引擎完全一致）、`hermit_dev__validate`（按与控制台/CLI 相同的规则校验 YAML 并给出修正建议与推荐章节，不写文件）、`hermit_dev__debug_trace`（按 `traceId` 读取本地包脱敏开发追踪，含能力试跑、测试登录、验证码续登与 MCP 刷新；非本机开发者 Key 仅可读自身追踪）与 `hermit_dev__debug_trace_list`（列出最近本地包开发追踪摘要、当前生效能力超时上限及在途占锁调用 `activeCalls`）；写与执行类 6 个：`hermit_dev__save_local`（保存通过校验的本地规则包 YAML，不修改 Reef 正式包）、`hermit_dev__test_login`（验证本地 `driver: http` 或 `driver: auth` 规则包登录并记录开发追踪；测试 `driver: auth` 时还会立即执行 `alive_check` 并核对已声明的 `auth.exports` 均已导出非空文本，只返回导出变量名，不暴露值；测试 `auth.use` 业务包时验证换票）、`hermit_dev__mcp_refresh`（连接本地 `driver: mcp` 规则包的上游拉取工具表并写回本地快照与 `actions`）、`hermit_dev__mcp_configure`（在不改动工具 schema 与 `schema_sha256` 的前提下原地批量整理分组、过滤与 `read_only`/`destructive` 元数据）、`hermit_dev__stage_text_file`（向文件暂存区写入不超过 64 KiB 的纯文本测试文件返回 `fileId`，供 `type: file` 入参试跑）与 `hermit_dev__trial_run`（真实试跑已保存的本地规则包能力；目录模式标为普通写，实际按被试跑能力的只读/普通写/敏感类别走对应调用工具）。Reef 订阅的正式包只读、绝对不能直接修改；如需改动，请基于读出的 YAML 修改后通过 `hermit_dev__save_local` 保存为本地规则包（可另起新包名立即生效，或沿用同名保存为本地副本后再到控制台切换来源）。与已有本地规则包同名（含未能载入的坏包，或目录里已经有同名 yaml）时：控制台不带 `confirm=true` 是 409 `CONFLICT`，CLI 不带 `--replace` 退出 1；通过 MCP `hermit_dev__save_local` 覆盖时，已绑定共享身份的本地包无论是否扩大地址边界都必须经用户确认（支持 elicitation + SSE 时弹窗确认，否则在控制台确认；不提供「本次开发者模式内不再询问」选项），确认覆盖后自动将其移出共享身份；已绑定授权器的本地业务包或本地授权器在同源、同授权器修改时保留已有授权器绑定（绑定本地授权器时同源直接保存，绑定正式授权器时首次覆盖需经用户确认一次并可勾选「本次开发者模式内不再询问」，后续同源同授权器迭代免确认且保留绑定），一旦新增、更换或移除 `auth.use`、修改 `base_url`（含缩小范围或改路径）、切换 `driver`、扩大目标地址、本地授权器扩大 `auth.origins` 或收紧 `allow_hosts` 排除已绑业务包，即便已有免确认授权也必须重新确认，且在绑定实际失效（修改 `base_url`、更换或移除 `auth.use`、切换 `driver`、扩大本地授权器 `auth.origins` 或收紧 `allow_hosts` 排除已绑业务包）时精确解除对应授权器绑定。确认后版本以 YAML 为准。账号和凭证留在 `(LOCAL, conch, account)` 上，删除本地规则包也不清它们。
+本地规则包可以和正式包同名，导入和订阅都不再因为重名被拒。两份都留在本机，同一时刻只有一份生效：只有一份时它生效；第二份出现时原来那份继续生效，在控制台规则包详情页切换来源（切换时可显式勾选把另一来源的账号、凭证和配置复制过去；本机已连接 Reef 时还可在本地包详情页手动提交到 Reef 待审批队列）。包名、工具名、HTTP 路径和 API Key 范围不随来源变化。已安装正式包时拒绝更换另一把 Reef 公钥仍是 `CONFLICT`。只要 API Key 勾选「开发者工具」，本机 MCP 就静态可见内置写规则工具包 `hermit_dev`（含 15 个内置 `hermit_dev__*` 工具，收在工具目录中，默认目录模式经 `call_capability` / `call_write_capability` / `call_sensitive_capability` 调用，直接模式经 `hermit_dev` 入口调用，不能直接以 `hermit_dev__*` 为工具名调用；实际调用与读取指南资源前需在控制台开启开发者模式，开关本身不改动 `tools/list`、`resources/list` 或 `initialize.instructions`，不影响提示词缓存）——只读类 9 个：`hermit_dev__guide`（按章节、子标题或关键词查阅本文档，与资源 `hermit://conches/hermit_dev/guide` 同源，内置 `starter`、`starter_auth`、`starter_auth_use`、`starter_mcp` 四套起步模板）、`hermit_dev__read_yaml`（只读获取本地包或经验签的 Reef 订阅正式包原始 YAML，传 `omitSchemas: true` 可省略 MCP 工具的大段 `input_schema` 快照；授权器包仅允许具备全部规则包权限的本机开发者 Key 读取与写入）、`hermit_dev__auth_list`（列出本机生效的授权器名称、版本、来源、认证地址、导出变量名及引用它的业务包，不含凭证与导出值）、`hermit_dev__capture_list`（列出控制台已脱敏的浏览器抓包快照目录，仅本机全部权限开发者 Key 可见）、`hermit_dev__capture_get`（按序号读取脱敏抓包请求详情，仅本机全部权限开发者 Key 可见；省略 `index`/`indices` 时默认最多取前 10 条，单次最多 10 条、累计上限 128,000 字符，超限序号留在 `remainingIndices` 供分批读取，且结果仅在 `content` 返回单份文本）、`hermit_dev__dry_run_response`（基于抓包快照条目或内联响应离线试炼 `auth.expired_when`、`extract`、`script`（含 `scripts` 脚本库）、`assert` 与 `output`，零网络请求且执行顺序与实际引擎完全一致）、`hermit_dev__validate`（按与控制台/CLI 相同的规则校验 YAML 并给出修正建议与推荐章节，不写文件）、`hermit_dev__debug_trace`（按 `traceId` 读取本地包脱敏开发追踪，含能力试跑、测试登录、验证码续登与 MCP 刷新；非本机开发者 Key 仅可读自身追踪）与 `hermit_dev__debug_trace_list`（列出最近本地包开发追踪摘要、当前生效能力超时上限及在途占锁调用 `activeCalls`）；写与执行类 6 个：`hermit_dev__save_local`（保存通过校验的本地规则包 YAML，不修改 Reef 正式包）、`hermit_dev__test_login`（验证本地 `driver: http` 或 `driver: auth` 规则包登录并记录开发追踪；测试 `driver: auth` 时还会立即执行 `alive_check` 并核对已声明的 `auth.exports` 均已导出非空文本，只返回导出变量名，不暴露值；测试 `auth.use` 业务包时验证换票）、`hermit_dev__mcp_refresh`（连接本地 `driver: mcp` 规则包的上游拉取工具表并写回本地快照与 `actions`）、`hermit_dev__mcp_configure`（在不改动工具 schema 与 `schema_sha256` 的前提下原地批量整理分组、过滤、`manual` 与 `read_only`/`destructive`/`console_confirm` 元数据）、`hermit_dev__stage_text_file`（向文件暂存区写入不超过 64 KiB 的纯文本测试文件返回 `fileId`，供 `type: file` 入参试跑）与 `hermit_dev__trial_run`（真实试跑已保存的本地规则包能力；目录模式标为普通写，实际按被试跑能力的只读/普通写/敏感类别走对应调用工具，对声明了 `mcp.console_confirm: true` 的能力拒绝 AI 试跑以防绕过控制台确认，仅允许人类在控制台页面手动试跑）。Reef 订阅的正式包只读、绝对不能直接修改；如需改动，请基于读出的 YAML 修改后通过 `hermit_dev__save_local` 保存为本地规则包（可另起新包名立即生效，或沿用同名保存为本地副本后再到控制台切换来源）。与已有本地规则包同名（含未能载入的坏包，或目录里已经有同名 yaml）时：控制台不带 `confirm=true` 是 409 `CONFLICT`，CLI 不带 `--replace` 退出 1；通过 MCP `hermit_dev__save_local` 覆盖时，已绑定共享身份的本地包无论是否扩大地址边界都必须经用户确认（支持 elicitation + SSE 时弹窗确认，否则在控制台确认；不提供「本次开发者模式内不再询问」选项），确认覆盖后自动将其移出共享身份；已绑定授权器的本地业务包或本地授权器在同源、同授权器修改时保留已有授权器绑定（绑定本地授权器时同源直接保存，绑定正式授权器时首次覆盖需经用户确认一次并可勾选「本次开发者模式内不再询问」，后续同源同授权器迭代免确认且保留绑定），一旦新增、更换或移除 `auth.use`、修改 `base_url`（含缩小范围或改路径）、切换 `driver`、扩大目标地址、本地授权器扩大 `auth.origins` 或收紧 `allow_hosts` 排除已绑业务包，即便已有免确认授权也必须重新确认，且在绑定实际失效（修改 `base_url`、更换或移除 `auth.use`、切换 `driver`、扩大本地授权器 `auth.origins` 或收紧 `allow_hosts` 排除已绑业务包）时精确解除对应授权器绑定。确认后版本以 YAML 为准。账号和凭证留在 `(LOCAL, conch, account)` 上，删除本地规则包也不清它们。
 
 导出的是磁盘上的原始字节，`Content-Type` 为 `application/yaml`。本地规则包可以经 HTTP 和 MCP 调用。全部权限，以及更早存下来、`conches` 与 `actions` 都为空的 Key 可以调用；写了 `conches` 或 `actions` 的 Key 仍要在 `conches` 里点名。只读限制仍然有效。MCP 工具和资源说明以 `[本地] ` 开头。调用记录的 `source` 为 `LOCAL`，不会进入 Tide 上报。同步不会下载、覆盖或卸下本地规则包。

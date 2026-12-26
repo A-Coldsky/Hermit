@@ -87,6 +87,8 @@ export interface ActionChange {
   steps: boolean
   method: boolean
   mcp: boolean
+  previousConsoleConfirm?: boolean | null
+  consoleConfirm?: boolean | null
 }
 
 export interface ToolChange {
@@ -102,6 +104,8 @@ export interface ToolChange {
   readOnly: boolean | null
   previousDestructive: boolean | null
   destructive: boolean | null
+  previousConsoleConfirm?: boolean | null
+  consoleConfirm?: boolean | null
 }
 
 export interface ActionGroupChange {
@@ -166,6 +170,7 @@ export interface McpToolRow {
   group?: string | null
   readOnly: boolean
   destructive: boolean
+  consoleConfirm?: boolean
   upstreamAnnotations: Record<string, unknown>
   schemaSha256: string
 }
@@ -275,7 +280,7 @@ export interface Capability {
   examples: { input: unknown; output: unknown }[]
   notes: string | null
   related: string[]
-  mcp: { expose: boolean; readOnly: boolean; destructive: boolean }
+  mcp: { expose: boolean; readOnly: boolean; destructive: boolean; consoleConfirm?: boolean }
 }
 
 export interface ConchDetail {

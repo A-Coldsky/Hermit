@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { isAdmin } from '../auth'
-import { Check, CircleCheckFilled, Refresh } from '@element-plus/icons-vue'
+import { Check, Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { onMounted, ref, watch } from 'vue'
+import HmEmptyState from '@shared/components/HmEmptyState.vue'
 import JsonBlock from '@shared/components/JsonBlock.vue'
 import PageHeader from '@shared/components/PageHeader.vue'
 import { formatTime, notifyError, relativeTime } from '@shared/format'
@@ -110,10 +111,12 @@ onMounted(() => load())
         @row-click="toggleRow"
       >
         <template #empty>
-          <div v-if="!loading && loaded" class="clear-empty">
-            <el-icon v-if="status === 'open'" :size="34" class="ok-icon"><CircleCheckFilled /></el-icon>
-            <span>{{ status === 'open' ? '没有未处理的告警' : '还没有告警' }}</span>
-          </div>
+          <HmEmptyState
+            v-if="!loading && loaded"
+            scene="calm"
+            compact
+            :title="status === 'open' ? '没有未处理的告警' : '还没有告警'"
+          />
         </template>
         <el-table-column type="expand">
           <template #default="{ row }">

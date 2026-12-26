@@ -256,7 +256,7 @@ final class AuthoringGuide {
             "4. 复制本次返回的 starterTemplate（授权器、引用授权器、MCP 包按 section 取 starter_auth / starter_auth_use / starter_mcp）按确认过的业务功能编写能力"
                     + "（不必严格一接口一能力：同一 base_url 下的固定多步联动用 steps 串联，需中途人工选择、读写安全级别不同或跨站点时拆成多个能力/包并用 related 与 notes 衔接，详见 section=from_har），对照 pitfalls；"
                     + "拿不准的语法用 section 或 query 查对应章节。每个能力写清 title、description 与面向人类阅读的 manual（仅页面展示、不注入 MCP，用通俗中文写清做什么、适用场景、会不会改数据和需要准备什么信息），并标类别："
-                    + "不改数据写 mcp.read_only: true；撤不回、涉及钱、影响别人或一次影响很多条的写 mcp.destructive: true；其余写操作 driver: http 的包两个都不写，"
+                    + "不改数据写 mcp.read_only: true；撤不回、涉及钱、影响别人或一次影响很多条的写 mcp.destructive: true（其中极端高风险、需要真人在 Crab 控制台逐项核对入参再批准的额外加 mcp.console_confirm: true，详见指南）；其余写操作 driver: http 的包两个都不写，"
                     + "driver: mcp 的包要明确写 mcp.destructive: false（刷新出的工具默认是敏感）。",
             "5. 用 hermit_dev__validate 校验到没有错误，失败按 fixHints 和 suggestedSections 修正。"
                     + "写操作或不便重放的接口，可用 hermit_dev__dry_run_response 基于抓包或模拟响应离线验证 expired_when、extract、script（含 scripts 脚本库）、assert 和 output。",

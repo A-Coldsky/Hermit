@@ -1,0 +1,18 @@
+/* 离线拉丁 + 等宽数字子集字体（总计 ~29 KB），严格限定 unicode-range，中文直走系统高清字体零闪烁、零外网依赖。 */
+@font-face {
+  font-family: 'Hermit Inter';
+  src: url('./assets/fonts/inter-latin.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0020-007E, U+00A0-00FF, U+2013-2014, U+2018-201D, U+2022, U+2026, U+2039-203A, U+2190-2193, U+2212, U+00B7;
+}
+
+@font-face {
+  font-family: 'Hermit Mono';
+  src: url('./assets/fonts/jetbrains-mono-latin.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0020-007E, U+00A0-00FF, U+2013-2014, U+2026, U+2190-2193, U+2212, U+00B7;
+}

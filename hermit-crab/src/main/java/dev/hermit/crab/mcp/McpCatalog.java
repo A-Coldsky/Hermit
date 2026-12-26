@@ -101,7 +101,7 @@ final class McpCatalog {
                     + "确认方法：工具列表里有 list_systems 时，先用它看有哪些系统（Key 勾选开发者工具时，内置写规则工具包 hermit_dev 也会出现在这里；调用其工具前需在控制台打开开发者模式），再用 search_capabilities 找能力、"
                     + "describe_capability 看参数和类别，最后用它返回的 callWith 指明的工具调用："
                     + "只读用 call_capability，会修改数据用 call_write_capability，敏感操作用 call_sensitive_capability。"
-                    + "调用敏感操作前，先向用户说明要做什么和参数，得到明确同意。"
+                    + "调用敏感操作前，先向用户说明要做什么和参数，得到明确同意；若能力标记了 consoleConfirm: true，可在调用时附带简要 reason（直接模式若与业务入参同名则为 hermit_reason）说明本次调用原因供人工审核，发起后会返回 CONSOLE_CONFIRM_REQUIRED 与审批单号，需请用户在 Crab 控制台「待办事项」核对入参并手动批准后，再用完全相同的参数重试（非 consoleConfirm 的日常调用请勿传 reason）。"
                     + "注意：客户端可能会在会话工具名前自动加上服务前缀（如 hermit_list_systems 或 mcp__hermit__call_capability），但协议原始工具名与传给 name 参数的能力名（形如「系统__能力」）都不带服务前缀；所有业务能力和内置开发者工具都必须按当前模式的入口调用，不要绕过目录工具直调能力名，也无需另写脚本直连 /mcp。"
                     + "describe_capability 返回 supportsIdempotencyKey 为 true 的写操作或敏感操作可传可选 idempotencyKey（没收到结果就超时或断连时，用同一个随机键重试以防重复提交；已经收到失败结果后要重新执行就换新键；新操作换新键或省略）；为 false 的不要传。"
                     + "没有 list_systems 时，工具列表里的每个工具就是一个能力，名字是「系统__能力」，直接调用（内置开发者工具通过入口工具 hermit_dev 调用，调用前需在控制台打开开发者模式）。\n"
@@ -680,6 +680,7 @@ final class McpCatalog {
         body.put("related", related(ref, visible));
         body.put("readOnly", CapabilityHttp.readOnly(action));
         putKind(body, action.kind());
+        body.put("consoleConfirm", action.mcp().consoleConfirm());
         body.put("idempotent", action.idempotent());
         body.put("supportsIdempotencyKey", directSupportsIdempotency(action));
         body.put("inputSchema", action.inputJsonSchema());
@@ -907,8 +908,9 @@ final class McpCatalog {
                     + "（试跑敏感能力用 call_sensitive_capability）。",
                     writeCallSchema(), null, false, false, false));
             tools.add(tool(CALL_SENSITIVE, "调用敏感能力（kind 为 sensitive）：做了撤不回、涉及钱、影响别人或一次影响很多条。"
-                    + "调用前必须先向用户说明要做什么、用哪些参数，得到用户明确同意后再调用；用户没同意就不要调用。" + WRITE_CALL_ARGS,
-                    writeCallSchema(), null, false, false, true));
+                    + "调用前必须先向用户说明要做什么、用哪些参数，得到用户明确同意后再调用；用户没同意就不要调用。" + WRITE_CALL_ARGS
+                    + "仅当能力标记了 consoleConfirm: true（需控制台强确认）时可额外传顶层 reason 简要说明调用原因供审核，日常调用请勿传 reason。",
+                    sensitiveCallSchema(), null, false, false, true));
         }
         return tools;
     }
@@ -1318,10 +1320,10 @@ final class McpCatalog {
                 "type", "object",
                 "description", "可选。上游工具过滤规则 { include?: string[], exclude?: string[] }"));
         properties.put("defaults", Map.of(
-                "description", "可选。按通配符批量设置能力权限与分组（单个对象或数组）：[{ match: 'list_*', readOnly: true, destructive: false, group: 'query' }]"));
+                "description", "可选。按通配符批量设置能力权限与分组（单个对象或数组）：[{ match: 'list_*', readOnly: true, destructive: false, consoleConfirm?: false, group: 'query' }]"));
         properties.put("actions", Map.of(
                 "type", "object",
-                "description", "可选。按本地能力名精细覆盖：{ 能力名: { title?, description?, manual?, group?, expose?, readOnly?, destructive?, notes?, related? } }（manual 为面向人类在页面查看的 Markdown 说明，不注入 MCP）"));
+                "description", "可选。按本地能力名精细覆盖：{ 能力名: { title?, description?, manual?, group?, expose?, readOnly?, destructive?, consoleConfirm?, notes?, related? } }（manual 为面向人类在页面查看的 Markdown 说明，不注入 MCP；consoleConfirm 仅用于极端高风险敏感能力）"));
         LinkedHashMap<String, Object> schema = objectSchema(properties);
         schema.put("required", List.of("conch"));
         schema.put("additionalProperties", false);
@@ -1582,6 +1584,7 @@ final class McpCatalog {
         item.put("summary", Map.of("type", "string"));
         item.put("readOnly", Map.of("type", "boolean"));
         putKindSchema(item);
+        item.put("consoleConfirm", Map.of("type", "boolean"));
         item.put("params", arraySchema(Map.of("type", "string")));
         item.put("required", arraySchema(Map.of("type", "string")));
         item.put("paramsTruncated", Map.of("type", "boolean"));
@@ -1630,6 +1633,7 @@ final class McpCatalog {
         properties.put("related", arraySchema(Map.of("type", "string")));
         properties.put("readOnly", Map.of("type", "boolean"));
         putKindSchema(properties);
+        properties.put("consoleConfirm", Map.of("type", "boolean"));
         properties.put("idempotent", Map.of("type", "boolean"));
         properties.put("supportsIdempotencyKey", Map.of("type", "boolean"));
         properties.put("inputSchema", Map.of("type", "object"));
@@ -1654,13 +1658,19 @@ final class McpCatalog {
     }
 
     static final String SENSITIVE_NOTE = "敏感操作：调用前先向用户说明要做什么和参数，得到同意后再调用。";
+    static final String CONSOLE_CONFIRM_NOTE =
+            "高风险强确认：调用后会返回 CONSOLE_CONFIRM_REQUIRED 并在 Crab 控制台「待办事项」生成审批单，须由真人在控制台核对入参并手动批准后，再用完全相同的业务参数重试。调用时可填 reason（若与业务参数同名则为 hermit_reason）简要说明调用原因供人工审核。";
     static final String DOWNLOAD_FILE_NOTE =
             "下载文件约定：返回对象含 url 和 fileId。交给用户查看或保存请直接发 url 让用户点击下载（有效期内免 API Key）；"
                     + "转给另一个上传能力请直接传 fileId（不要传 url）；除非用户明确要求分析文件内容或指定本地保存路径，否则不要自行下载或静默写入用户本地磁盘。";
 
     /** 有的客户端不把 destructiveHint 给模型看，直接模式的敏感能力在说明里再写一遍。 */
     private static String sensitiveMark(Action action, String description) {
-        return action.kind() == CapabilityKind.SENSITIVE ? description + "\n" + SENSITIVE_NOTE : description;
+        if (action.kind() != CapabilityKind.SENSITIVE) {
+            return description;
+        }
+        String base = description + "\n" + SENSITIVE_NOTE;
+        return action.mcp().consoleConfirm() ? base + "\n" + CONSOLE_CONFIRM_NOTE : base;
     }
 
     /** 含 download 步骤的能力在说明里写明暂存文件消费约定，防止客户端忽略 initialize.instructions 后静默落盘。 */
@@ -1761,6 +1771,26 @@ final class McpCatalog {
         return false;
     }
 
+    static boolean hasReasonParam(Action action) {
+        if (action == null) {
+            return false;
+        }
+        Object raw = action.inputJsonSchema().get("properties");
+        if (raw instanceof Map<?, ?> map) {
+            for (Object key : map.keySet()) {
+                if ("reason".equals(String.valueOf(key))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** 直接模式下审批理由字段名：默认 {@code reason}，与业务入参冲突时统一加 {@code hermit_} 前缀为 {@code hermit_reason}。 */
+    static String directReasonField(Action action) {
+        return hasReasonParam(action) ? "hermit_reason" : "reason";
+    }
+
     static boolean directSupportsIdempotency(Action action) {
         return action != null
                 && action.kind() != CapabilityKind.READ
@@ -1782,11 +1812,14 @@ final class McpCatalog {
                     hasIdempotencyKeyParam(action) ? "_idempotency_key" : "idempotencyKey",
                     directIdempotencyKeySchema());
         }
+        if (action.mcp().consoleConfirm()) {
+            properties.put(directReasonField(action), directReasonSchema());
+        }
         LinkedHashMap<String, Object> schema = new LinkedHashMap<>();
         schema.put("type", "object");
         schema.put("properties", properties);
         if (action.tool() == null) {
-            // HTTP 能力入参拒绝未声明字段。校验前会先把这里的账号选择和幂等键拿掉。
+            // HTTP 能力入参拒绝未声明字段。校验前会先把这里的账号选择、幂等键和审批说明拿掉。
             schema.put("additionalProperties", false);
         } else {
             for (Map.Entry<String, Object> entry : action.inputJsonSchema().entrySet()) {
@@ -1845,6 +1878,24 @@ final class McpCatalog {
         return schema;
     }
 
+    private static Map<String, Object> reasonSchema() {
+        LinkedHashMap<String, Object> schema = new LinkedHashMap<>();
+        schema.put("type", "string");
+        schema.put("maxLength", dev.hermit.crab.runtime.ConsoleApprovals.MAX_REASON_LENGTH);
+        schema.put("description",
+                "可选。仅当目标能力的 consoleConfirm 为 true（需控制台强确认）时填写，向 Crab 控制台审核人简要说明本次调用原因、业务依据或用户指令（纯文本，最多 300 字，勿含口令/密钥）；其他无需控制台审批的日常调用请勿传此字段，传了会被拒绝。");
+        return schema;
+    }
+
+    private static Map<String, Object> directReasonSchema() {
+        LinkedHashMap<String, Object> schema = new LinkedHashMap<>();
+        schema.put("type", "string");
+        schema.put("maxLength", dev.hermit.crab.runtime.ConsoleApprovals.MAX_REASON_LENGTH);
+        schema.put("description",
+                "可选。该能力需要 Crab 控制台人工强确认，可简要说明本次调用原因、业务依据或用户指令（纯文本，最多 300 字，勿含口令/密钥），方便审核人核对；批准后重试时可省略或保持一致。");
+        return schema;
+    }
+
     private static LinkedHashMap<String, Object> objectSchema(Map<String, Object> properties) {
         LinkedHashMap<String, Object> schema = new LinkedHashMap<>();
         schema.put("type", "object");
@@ -1894,6 +1945,19 @@ final class McpCatalog {
         properties.put("arguments", Map.of("type", "object", "description", ARGUMENTS_DESCRIPTION));
         properties.put("account", accountSchema("可选。选择命名账号，覆盖请求头 X-Hermit-Account。账号选择只写在这里，不放进 arguments。"));
         properties.put("idempotencyKey", idempotencyKeySchema());
+        LinkedHashMap<String, Object> schema = objectSchema(properties);
+        schema.put("required", List.of("name"));
+        schema.put("additionalProperties", false);
+        return schema;
+    }
+
+    private static Map<String, Object> sensitiveCallSchema() {
+        LinkedHashMap<String, Object> properties = new LinkedHashMap<>();
+        properties.put("name", Map.of("type", "string", "description", "能力名，形如 conch__action"));
+        properties.put("arguments", Map.of("type", "object", "description", ARGUMENTS_DESCRIPTION));
+        properties.put("account", accountSchema("可选。选择命名账号，覆盖请求头 X-Hermit-Account。账号选择只写在这里，不放进 arguments。"));
+        properties.put("idempotencyKey", idempotencyKeySchema());
+        properties.put("reason", reasonSchema());
         LinkedHashMap<String, Object> schema = objectSchema(properties);
         schema.put("required", List.of("name"));
         schema.put("additionalProperties", false);

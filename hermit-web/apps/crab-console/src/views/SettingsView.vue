@@ -93,7 +93,7 @@ function isActive(tab: SettingsTab): boolean {
   font-weight: 600;
 }
 
-:global(html.dark) .settings-tab.active {
+html.dark .settings-tab.active {
   color: var(--hm-brand-soft);
 }
 

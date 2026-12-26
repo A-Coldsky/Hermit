@@ -69,7 +69,10 @@ export function webBuild(outDir: string): BuildEnvironmentOptions {
               test: /[\\/]hermit-web[\\/]shared[\\/]/,
             },
             {
+              // 按实际使用入口拆分共享依赖，避免按钮、浮层等把整张表格拉进概览。
               name: 'el-table',
+              entriesAware: true,
+              entriesAwareMergeThreshold: 24 * 1024,
               priority: 35,
               test: /[\\/]node_modules[\\/]element-plus[\\/](es[\\/]components[\\/]table|theme-chalk[\\/]el-table)/,
             },

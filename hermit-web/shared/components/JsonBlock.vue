@@ -104,7 +104,7 @@ const displayed = computed(() =>
   background: var(--hm-surface-2);
 }
 
-:global(html.dark) .fold-btn {
+html.dark .fold-btn {
   color: var(--hm-brand-soft);
 }
 

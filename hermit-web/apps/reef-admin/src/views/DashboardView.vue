@@ -1,10 +1,7 @@
 <script setup lang="ts">
 import { isAdmin } from '../auth'
 import {
-  Bell,
-  Box,
   CircleCheckFilled,
-  DataLine,
   Delete,
   Edit,
   Plus,
@@ -13,8 +10,10 @@ import {
   Warning,
 } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, onMounted, reactive, ref } from 'vue'
-import BarChart from '@shared/components/BarChart.vue'
+import { computed, onMounted, reactive, ref, shallowRef } from 'vue'
+import { IconAlerts, IconConches, IconTide } from '@shared/icons'
+import ConchAvatar from '@shared/components/ConchAvatar.vue'
+import OverviewTrend from '../components/OverviewTrend.vue'
 import PageHeader from '@shared/components/PageHeader.vue'
 import StatCard from '@shared/components/StatCard.vue'
 import { errorCodeLabels, notifyError, percent, relativeTime } from '@shared/format'
@@ -35,8 +34,8 @@ import { toBars, totals } from '../tide'
 
 const loading = ref(true)
 const loadFailed = ref(false)
-const conches = ref<ConchSummary[]>([])
-const tide = ref<TideSummary | null>(null)
+const conches = shallowRef<ConchSummary[]>([])
+const tide = shallowRef<TideSummary | null>(null)
 const alerts = ref<Alert[]>([])
 const rollbacks = ref<RollbackEvent[]>([])
 const announcements = ref<Announcement[]>([])
@@ -62,6 +61,17 @@ const noticeForm = reactive<{
 const published = computed(() => conches.value.filter((s) => s.version).length)
 const week = computed(() => totals(tide.value?.series ?? []))
 const bars = computed(() => toBars(tide.value?.series ?? [], 'day', tide.value?.from, tide.value?.to))
+const ranking = computed(() => {
+  const meta = new Map(conches.value.map(s => [s.conch, s.title]))
+  const counts = new Map<string, number>()
+  const byFailure = week.value.failures > 0
+  for (const point of tide.value?.series ?? []) {
+    const n = byFailure ? point.failure : point.success + point.failure
+    if (n) counts.set(point.conch, (counts.get(point.conch) ?? 0) + n)
+  }
+  return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 4)
+    .map(([name, count]) => ({ name, count, title: meta.get(name) || name, known: meta.has(name) }))
+})
 const showNoticeCard = computed(() => announcements.value.length > 0)
 
 function rollbackKey(row: RollbackEvent): string {
@@ -196,7 +206,7 @@ onMounted(load)
 
 <template>
   <div v-loading="loading">
-    <PageHeader title="概览" description="近 7 天发布与调用概览">
+    <PageHeader title="运行概览" description="近 7 天的规则包发布与调用情况">
       <el-button :icon="Refresh" @click="load">刷新</el-button>
       <el-button
         v-if="isAdmin && !announcements.length"
@@ -278,41 +288,66 @@ onMounted(load)
     </div>
 
     <div class="hm-grid cols-4">
-      <StatCard label="规则包总数" :value="conches.length" :hint="`已发布 ${published} 个`" :icon="Box" to="/conches" />
-      <StatCard label="7 天调用" :value="week.calls" hint="各 Crab 汇总上报" tone="ok" :icon="DataLine" to="/tide" />
+      <StatCard label="规则包总数" :value="tide ? conches.length : '—'" :hint="tide ? `已发布 ${published} 个` : ''" :icon="IconConches" to="/conches" />
+      <StatCard label="7 天调用" :value="tide ? week.calls.toLocaleString('zh-CN') : '—'" hint="各 Crab 汇总上报" tone="info" :icon="IconTide" to="/tide" />
       <StatCard
         label="7 天失败率"
-        :value="percent(week.rate)"
-        :hint="`失败 ${week.failures} 次`"
-        :tone="week.rate > 0.1 ? 'danger' : week.rate > 0.02 ? 'warn' : 'ok'"
+        :value="week.calls ? percent(week.rate) : '—'"
+        :hint="!tide ? '' : week.calls ? `失败 ${week.failures} 次` : '暂无调用'"
+        :tone="!week.calls ? 'neutral' : week.rate > 0.1 ? 'danger' : week.rate > 0.02 ? 'warn' : 'ok'"
         :icon="Warning"
         to="/tide"
       />
       <StatCard
         label="未处理告警"
-        :value="alerts.length"
+        :value="tide ? alerts.length : '—'"
         :tone="loadFailed || loading ? 'neutral' : alerts.length ? 'danger' : 'ok'"
         :hint="loadFailed ? '读取失败' : loading ? '加载中…' : alerts.length ? '待人工确认' : '一切正常'"
-        :icon="Bell"
+        :icon="IconAlerts"
         to="/alerts"
       />
     </div>
 
-    <div class="hm-grid cols-2 row">
-      <div class="hm-card">
+    <div class="hm-grid row trend-row">
+      <OverviewTrend :points="bars" :loading="loading" :failed="loadFailed" />
+      <section class="hm-card ranking" data-test="dashboard-ranking">
         <div class="hm-card-title">
-          <span>每日调用量</span>
-          <router-link to="/tide" class="more">查看 Tide</router-link>
+          <span>{{ week.failures ? '失败次数排行' : '调用量排行' }}</span>
+          <router-link to="/conches" class="more">规则包目录</router-link>
         </div>
-        <BarChart :points="bars" :height="220" :loading="loading || loadFailed" />
-      </div>
+        <div v-if="!ranking.length" class="no-ranking hm-muted">
+          {{ loading ? '正在汇总…' : loadFailed ? '未能读取排行' : '暂无调用记录' }}
+        </div>
+        <component
+          :is="item.known ? 'router-link' : 'div'"
+          v-for="item in ranking" :key="item.name"
+          :to="item.known ? '/conches/' + encodeURIComponent(item.name) : undefined"
+          class="rank-item"
+        >
+          <ConchAvatar :name="item.name" :title="item.title" :size="34" />
+          <div class="rank-info">
+            <div>
+              <span :title="item.title">{{ item.title }}</span>
+              <b>{{ item.count.toLocaleString('zh-CN') }} 次</b>
+            </div>
+            <div class="track"><span :style="{ width: (100 * item.count / ranking[0].count) + '%' }" /></div>
+          </div>
+        </component>
+      </section>
+    </div>
 
-      <div class="hm-card">
+    <div v-if="!alerts.length && !loading" class="hm-card quiet row">
+      <span v-if="loadFailed" class="hm-muted">没有读到告警数据</span>
+      <span v-else><el-icon class="ok-icon"><CircleCheckFilled /></el-icon>当前没有未处理的告警</span>
+      <span v-if="!loadFailed && !rollbacks.length" class="hm-muted">7 天内没有 Crab 切换版本</span>
+      <router-link to="/alerts" class="more">全部告警</router-link>
+    </div>
+    <div v-if="alerts.length" class="hm-card row">
         <div class="hm-card-title">
           <span>未处理告警</span>
           <router-link to="/alerts" class="more">全部告警</router-link>
         </div>
-        <ul v-if="alerts.length" class="list">
+        <ul class="list">
           <li v-for="alert in alerts.slice(0, 6)" :key="alert.id">
             <el-tag type="danger" size="small" effect="plain">{{ alertKindLabels[alert.kind] ?? alert.kind }}</el-tag>
             <router-link :to="`/conches/${encodeURIComponent(alert.conch)}`" class="mono">{{ alert.conch }}</router-link>
@@ -321,15 +356,9 @@ onMounted(load)
             <span class="hm-muted">{{ relativeTime(alert.createdAt) }}</span>
           </li>
         </ul>
-        <div v-else-if="!loading && !loadFailed" class="clear">
-          <el-icon :size="40" class="ok-icon"><CircleCheckFilled /></el-icon>
-          <strong>一切正常</strong>
-          <span class="hm-muted">当前没有未处理的告警</span>
-        </div>
-        <div v-else-if="!loading && loadFailed" class="clear">
-          <span class="hm-muted">没有读到告警数据</span>
-        </div>
-      </div>
+    </div>
+    <div v-if="alerts.length && !rollbacks.length && !loading && !loadFailed" class="hm-muted no-switch row">
+      7 天内没有 Crab 切换版本
     </div>
 
     <div v-if="openIssues.length" class="hm-card row" data-test="dashboard-open-issues">
@@ -364,30 +393,20 @@ onMounted(load)
       </ul>
     </div>
 
-    <div class="hm-card row">
+    <div v-if="rollbacks.length" class="hm-card row">
       <div class="hm-card-title"><span>最近的版本切换</span></div>
-      <el-table :data="rollbacks.slice(0, 10)" :row-key="rollbackKey">
-        <template #empty>{{ loading || loadFailed ? '' : '7 天内没有 Crab 切换版本' }}</template>
-        <el-table-column label="规则包" min-width="160">
-          <template #default="{ row }">
-            <router-link :to="`/conches/${encodeURIComponent(row.conch)}`" class="mono">{{ row.conch }}</router-link>
-          </template>
-        </el-table-column>
-        <el-table-column label="版本变化" min-width="160">
-          <template #default="{ row }">
-            <span class="mono">{{ row.fromVersion }} → {{ row.toVersion }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="原因" min-width="220" show-overflow-tooltip>
-          <template #default="{ row }">{{ versionChangeReasons[row.reason] ?? row.reason }}</template>
-        </el-table-column>
-        <el-table-column label="Crab" min-width="200" show-overflow-tooltip>
-          <template #default="{ row }">{{ crabLabel(row) }}</template>
-        </el-table-column>
-        <el-table-column label="时间" width="120">
-          <template #default="{ row }">{{ relativeTime(row.occurredAt) }}</template>
-        </el-table-column>
-      </el-table>
+      <table class="switches">
+        <thead><tr><th>规则包</th><th>版本变化</th><th>原因</th><th>Crab</th><th>时间</th></tr></thead>
+        <tbody>
+          <tr v-for="event in rollbacks.slice(0, 10)" :key="rollbackKey(event)">
+            <td><router-link :to="`/conches/${encodeURIComponent(event.conch)}`" class="mono">{{ event.conch }}</router-link></td>
+            <td class="mono">{{ event.fromVersion }} → {{ event.toVersion }}</td>
+            <td>{{ versionChangeReasons[event.reason] ?? event.reason }}</td>
+            <td>{{ crabLabel(event) }}</td>
+            <td>{{ relativeTime(event.occurredAt) }}</td>
+          </tr>
+        </tbody>
+      </table>
     </div>
 
     <el-dialog
@@ -569,21 +588,29 @@ onMounted(load)
   flex: 1;
 }
 
-.clear {
-  height: 220px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  text-align: center;
-}
-
-.ok-icon {
-  color: var(--hm-success);
-  margin-bottom: 4px;
-  filter: drop-shadow(0 6px 14px color-mix(in srgb, var(--hm-success) 32%, transparent));
-}
+.trend-row { grid-template-columns: minmax(0, 1.78fr) minmax(282px, 1fr); }
+.ranking { display: flex; flex-direction: column; min-width: 0; }
+.ranking .hm-card-title { margin-block: 4px 11px; }
+.rank-item { display: flex; gap: 12px; align-items: center; padding: 10px 0; color: var(--hm-text); }
+a.rank-item:hover { color: var(--el-color-primary); }
+.rank-info { min-width: 0; flex: 1; display: grid; gap: 8px; }
+.rank-info > div:first-child { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 13px; }
+.rank-info b { flex: none; font-weight: 600; }
+.rank-info span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.track { height: 6px; border-radius: 6px; background: var(--hm-subtle); }
+.track span { display: block; height: 100%; border-radius: inherit; background: var(--hm-data-bright); }
+.no-ranking { margin: auto; font-size: 13px; }
+.quiet, .quiet span { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; font-size: 13px; }
+.quiet { gap: 12px 26px; padding-block: 15px; }
+.quiet .more { margin-left: auto; }
+.ok-icon { color: var(--hm-success); font-size: 17px; }
+.no-switch { font-size: 13px; }
+.switches { width: 100%; border-collapse: collapse; text-align: left; table-layout: fixed; font-size: 13px; }
+.switches th { color: var(--hm-muted); background: var(--hm-surface-2); font-size: 12px; font-weight: 550; }
+.switches th, .switches td { padding: 11px; overflow-wrap: anywhere; }
+.switches tr + tr { border-top: 1px solid var(--hm-border); }
+.switches tbody tr:hover { background: var(--hm-row-hover); }
+@media (max-width: 800px) { .trend-row { grid-template-columns: minmax(0, 1fr); } }
 
 .issue-card-title {
   display: inline-flex;

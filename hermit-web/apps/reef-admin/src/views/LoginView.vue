@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { errorText } from '@shared/format'
 import { ApiError } from '@shared/http'
 import { IconConches, IconIdentities, IconLock, IconTide } from '@shared/icons'
+import SeaContours from '@shared/components/SeaContours.vue'
 import HermitMark from '@shared/components/HermitMark.vue'
 import { api, type LoginFailureData } from '../api'
 import { consumeExpiredRedirect, setRole, signIn } from '../auth'
@@ -63,13 +64,7 @@ async function submit() {
 
 <template>
   <div class="login">
-    <svg class="tidal-backdrop" viewBox="0 0 1280 760" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-      <path d="M-40 560 Q 280 470, 620 550 T 1320 500" />
-      <path d="M-40 620 Q 340 540, 680 615 T 1320 570" />
-      <path d="M-40 680 Q 300 615, 640 675 T 1320 635" />
-      <path d="M-40 160 Q 220 70, 500 130" />
-      <path d="M840 -20 Q 1020 150, 1320 120" />
-    </svg>
+    <SeaContours />
 
     <div class="stage-shell">
       <section class="brand">
@@ -79,7 +74,7 @@ async function submit() {
           </div>
           <div class="brand-title-wrap">
             <h1>Hermit <span class="accent">Reef</span></h1>
-            <div class="brand-sub">存量业务系统零改造接入 AI 与 OpenAPI</div>
+            <div class="brand-sub">管理团队的规则包、版本发布与运行情况</div>
           </div>
         </div>
 
@@ -87,22 +82,22 @@ async function submit() {
           <li>
             <span class="point-icon"><el-icon><IconConches /></el-icon></span>
             <span>
-              <b>声明式封装 MCP 与 OpenAPI</b>
-              无需改动原系统源码，快速对接存量内网系统与单点登录
+              <b>接入 MCP 与 OpenAPI</b>
+              通过规则包连接现有业务系统，无需改动系统源码。
             </span>
           </li>
           <li>
             <span class="point-icon"><el-icon><IconIdentities /></el-icon></span>
             <span>
               <b>签名分发与本地凭证隔离</b>
-              版本经数字签名发布、客户端验签并由使用者手动更新，账号密码只存本地
+              客户端验签后由使用者手动更新，账号密码保存在本机。
             </span>
           </li>
           <li>
             <span class="point-icon"><el-icon><IconTide /></el-icon></span>
             <span>
-              <b>轻量可观测</b>
-              仅回收调用量、耗时与异常告警，不采集业务正文与敏感数据
+              <b>查看运行状态</b>
+              查看调用量、耗时及告警，统计中不包含业务正文。
             </span>
           </li>
         </ul>
@@ -123,7 +118,7 @@ async function submit() {
             show-icon
           />
           <el-form class="form" label-position="top" size="large" @submit.prevent="submit">
-            <h2>登录</h2>
+            <h2>登录 Reef</h2>
             <p class="lead">请输入你的 Reef 账号和密码</p>
             <el-form-item label="用户名">
               <el-input v-model="form.username" :prefix-icon="User" placeholder="输入用户名" autocomplete="username" autofocus />
@@ -152,26 +147,10 @@ async function submit() {
   position: relative;
   min-height: 100vh;
   overflow: hidden;
-  background:
-    radial-gradient(760px 480px at 14% 12%, rgba(45, 212, 191, 0.16), transparent 68%),
-    radial-gradient(620px 440px at 88% 86%, rgba(14, 116, 144, 0.16), transparent 70%),
-    linear-gradient(155deg, #061014 0%, #0a181e 52%, #071116 100%);
   color: #e6f0f2;
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-.tidal-backdrop {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  fill: none;
-  stroke: #2dd4bf;
-  stroke-width: 1.4;
-  opacity: 0.12;
 }
 
 .stage-shell {
@@ -217,7 +196,7 @@ async function submit() {
 
 .brand h1 {
   margin: 0;
-  font-size: 36px;
+  font-size: 40px;
   font-weight: 700;
   line-height: 1.15;
   letter-spacing: -0.025em;
@@ -225,13 +204,13 @@ async function submit() {
 }
 
 .brand h1 .accent {
-  color: #5eead4;
+  color: #85d8ff;
 }
 
 .brand-sub {
   margin-top: 6px;
   font-size: 14.5px;
-  color: #93b3ba;
+  color: #bed3df;
 }
 
 .points {
@@ -248,9 +227,9 @@ async function submit() {
   display: flex;
   gap: 14px;
   align-items: flex-start;
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.65;
-  color: #8faab2;
+  color: #aac4d5;
 }
 
 .point-icon {
@@ -263,14 +242,14 @@ async function submit() {
   justify-content: center;
   background: rgba(45, 212, 191, 0.08);
   border: 1px solid rgba(94, 234, 212, 0.16);
-  color: #5eead4;
+  color: #85d8ff;
   font-size: 16px;
   margin-top: 2px;
 }
 
 .points b {
   display: block;
-  margin-bottom: 2px;
+  margin-bottom: 4px;
   color: #edf5f7;
   font-weight: 600;
   font-size: 14px;
@@ -298,89 +277,32 @@ async function submit() {
   gap: 14px;
 }
 
-.panel-stack :deep(.el-alert--warning.is-light) {
-  background: rgba(245, 158, 11, 0.14);
-  border-color: rgba(245, 158, 11, 0.35);
-  color: #fde68a;
-}
-
-.panel-stack :deep(.el-alert--error.is-light) {
-  background: rgba(239, 68, 68, 0.15);
-  border-color: rgba(248, 113, 113, 0.38);
-  color: #fecaca;
-}
-
 .form {
-  position: relative;
-  overflow: hidden;
   width: 100%;
-  background: #101b20;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 18px;
-  padding: 34px 32px 30px;
-  box-shadow: 0 24px 56px -20px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-
-  --el-text-color-regular: #d9eaee;
-  --el-text-color-primary: #f8fafc;
-  --el-text-color-placeholder: #6b8790;
-  --el-fill-color-blank: rgba(255, 255, 255, 0.04);
-  --el-border-color: rgba(255, 255, 255, 0.14);
-  --el-border-color-hover: rgba(94, 234, 212, 0.42);
-  --el-color-primary: #14b8a6;
-}
-
-.form::before {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto;
-  height: 3px;
-  background: linear-gradient(90deg, #0d9488, #2dd4bf);
+  background: var(--hm-surface);
+  border: 1px solid var(--hm-border);
+  border-radius: 20px;
+  padding: 36px;
+  box-shadow: 0 24px 80px -20px rgb(0 8 32 / 52%);
+  color: var(--hm-text);
 }
 
 .form h2 {
   margin: 0;
-  font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  color: #f8fafc;
+  font-size: 25px;
+  font-weight: 680;
+  letter-spacing: -.02em;
 }
 
 .lead {
-  margin: 6px 0 24px;
-  color: #8ba8b0;
-  font-size: 13.5px;
+  margin: 6px 0 26px;
+  color: var(--hm-muted);
+  font-size: 14px;
 }
 
 .form :deep(.el-form-item__label) {
-  color: #c2d8de;
+  color: var(--hm-text);
   font-weight: 500;
-}
-
-.form :deep(.el-input__wrapper) {
-  background-color: rgba(255, 255, 255, 0.04);
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14) inset;
-  border-radius: 10px;
-  transition: box-shadow 0.15s var(--hm-ease), background-color 0.15s var(--hm-ease);
-}
-
-.form :deep(.el-input__wrapper:hover) {
-  box-shadow: 0 0 0 1px rgba(94, 234, 212, 0.36) inset;
-}
-
-.form :deep(.el-input__wrapper.is-focus) {
-  background-color: rgba(20, 184, 166, 0.07);
-  box-shadow:
-    0 0 0 1px #2dd4bf inset,
-    0 0 0 3px rgba(45, 212, 191, 0.2);
-}
-
-.form :deep(.el-input__inner) {
-  color: #f8fafc;
-}
-
-.form :deep(.el-input__prefix-inner),
-.form :deep(.el-input__suffix-inner) {
-  color: #7999a2;
 }
 
 .failure {
@@ -395,13 +317,6 @@ async function submit() {
   border-radius: 10px;
   font-size: 14.5px;
   font-weight: 600;
-  --el-button-text-color: #ffffff;
-  --el-button-bg-color: #0f766e;
-  --el-button-hover-text-color: #ffffff;
-  --el-button-hover-bg-color: #118a80;
-  --el-button-active-text-color: #ffffff;
-  --el-button-active-bg-color: #0d665f;
-  --el-button-disabled-text-color: rgba(255, 255, 255, 0.72);
 }
 
 @media (max-width: 960px) {

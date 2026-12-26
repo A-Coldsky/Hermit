@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { isAdmin } from '../auth'
 import { ArrowRight, Grid, List, Refresh, Search, Upload } from '@element-plus/icons-vue'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '@shared/components/PageHeader.vue'
 import ConchAvatar from '@shared/components/ConchAvatar.vue'
@@ -18,7 +18,7 @@ const router = useRouter()
 const loading = ref(true)
 /** 读取失败和目录为空要分开：失败时不能让人以为规则包没了。 */
 const loadFailed = ref(false)
-const conches = ref<ConchSummary[]>([])
+const conches = shallowRef<ConchSummary[]>([])
 
 const queryString = (val: unknown) => (typeof val === 'string' ? val : '')
 const initTab = queryString(route.query.tab) === 'authenticators' ? 'authenticators' : 'packages'
@@ -51,18 +51,27 @@ watch(mode, (value) => {
 /** 页签：可调用的规则包，或只负责登录的授权器。类型筛选只在规则包页签里。 */
 const tab = ref<'packages' | 'authenticators'>(initTab)
 
-watch([tab, kind, sortBy, keyword], () => {
+const pageSize = 24
+const page = ref(1)
+const pageStart = ref<HTMLElement>()
+const initialPage = Number(queryString(route.query.page))
+if (Number.isSafeInteger(initialPage) && initialPage > 1) page.value = initialPage
+
+watch([tab, kind, sortBy, keyword], () => { page.value = 1 })
+watch([tab, kind, sortBy, keyword, page], () => {
   const nextQuery: Record<string, string> = {}
   if (tab.value !== 'packages') nextQuery.tab = tab.value
   if (tab.value === 'packages' && kind.value !== 'all') nextQuery.kind = kind.value
   if (sortBy.value !== 'name') nextQuery.sort = sortBy.value
   const q = keyword.value.trim()
   if (q) nextQuery.q = q
+  if (page.value > 1) nextQuery.page = String(page.value)
   const curTab = queryString(route.query.tab)
   const curKind = queryString(route.query.kind)
   const curSort = queryString(route.query.sort)
   const curQ = queryString(route.query.q)
   if (
+    (nextQuery.page ?? '') !== queryString(route.query.page) ||
     (nextQuery.tab ?? '') !== curTab ||
     (nextQuery.kind ?? '') !== curKind ||
     (nextQuery.sort ?? '') !== curSort ||
@@ -141,6 +150,19 @@ const filtered = computed(() => {
   return sorted.map((item) => item.row)
 })
 
+// 卡片和表格使用同一页，翻页时只挂载当页的图标和组件。
+const pageRows = computed(() => filtered.value.slice((page.value - 1) * pageSize, page.value * pageSize))
+watch(filtered, rows => {
+  page.value = Math.min(page.value, Math.max(1, Math.ceil(rows.length / pageSize)))
+})
+
+async function turnPage(value: number) {
+  page.value = value
+  await nextTick()
+  pageStart.value?.focus({ preventScroll: true })
+  pageStart.value?.scrollIntoView?.({ block: 'start' })
+}
+
 /** 目录本身为空才提示上传；筛选零匹配用另一句，两种视图共用。 */
 const emptyText = computed(() => {
   if (loadFailed.value && !conches.value.length) {
@@ -186,13 +208,21 @@ onMounted(load)
       <el-button v-else type="primary" :icon="Upload" data-test="user-submit-btn" @click="router.push('/submissions')">提交规则包</el-button>
     </PageHeader>
 
-    <el-radio-group v-model="tab" class="tabs" data-test="kind-tabs">
-      <el-radio-button value="packages">规则包 {{ packages.length }}</el-radio-button>
-      <el-radio-button value="authenticators">授权器 {{ authenticators.length }}</el-radio-button>
-    </el-radio-group>
+    <div ref="pageStart" class="hm-toolbar directory" tabindex="-1">
+      <el-radio-group v-model="tab" class="tabs" data-test="kind-tabs">
+        <el-radio-button value="packages">规则包 {{ packages.length }}</el-radio-button>
+        <el-radio-button value="authenticators">授权器 {{ authenticators.length }}</el-radio-button>
+      </el-radio-group>
+      <span class="spacer" />
+      <span v-if="!loading && !(loadFailed && !conches.length)" class="hm-muted count-pill" data-test="conch-count">共 {{ filtered.length }} 个</span>
+      <el-radio-group v-model="mode" data-test="view-switch">
+        <el-radio-button value="cards" aria-label="卡片视图"><el-icon><Grid /></el-icon></el-radio-button>
+        <el-radio-button value="table" aria-label="列表视图"><el-icon><List /></el-icon></el-radio-button>
+      </el-radio-group>
+    </div>
 
     <div class="hm-toolbar bar">
-      <el-input v-model="keyword" :prefix-icon="Search" placeholder="按名称、标题、负责人或标签筛选" clearable class="search" />
+      <el-input v-model="keyword" aria-label="筛选规则包或授权器" :prefix-icon="Search" placeholder="按名称、标题、负责人或标签筛选" clearable class="search" />
       <el-radio-group v-if="tab === 'packages'" v-model="kind" data-test="kind-filter">
         <el-radio-button value="all">全部</el-radio-button>
         <el-radio-button value="mcp">原生 MCP</el-radio-button>
@@ -205,11 +235,11 @@ onMounted(load)
         <el-option value="published" label="最近发布" />
       </el-select>
       <span class="spacer" />
-      <span v-if="!loading && !(loadFailed && !conches.length)" class="hm-muted count-pill" data-test="conch-count">共 {{ filtered.length }} 个</span>
-      <el-radio-group v-model="mode" data-test="view-switch">
-        <el-radio-button value="cards" aria-label="卡片视图"><el-icon><Grid /></el-icon></el-radio-button>
-        <el-radio-button value="table" aria-label="列表视图"><el-icon><List /></el-icon></el-radio-button>
-      </el-radio-group>
+      <el-pagination
+        v-if="filtered.length > pageSize" v-model:current-page="page" size="small"
+        layout="prev, pager, next" :pager-count="5" :page-size="pageSize" :total="filtered.length"
+        data-test="conch-pages"
+      />
     </div>
 
     <el-alert
@@ -239,19 +269,21 @@ onMounted(load)
 
     <template v-else-if="mode === 'cards'">
       <div v-if="filtered.length" class="cards">
-        <RouterLink v-for="row in filtered" :key="row.conch" :to="`/conches/${encodeURIComponent(row.conch)}`" class="hm-card conch" :class="{ off: row.disabled }">
+        <RouterLink v-for="row in pageRows" :key="row.conch" :to="`/conches/${encodeURIComponent(row.conch)}`" class="hm-card conch" :class="{ off: row.disabled }">
           <div class="top">
             <ConchAvatar :name="row.conch" :title="row.title" :icon-path="conchIconPath(row.conch)" :icon-hash="row.iconSha256" />
             <div class="name">
               <strong :title="row.title || row.conch">{{ row.title || row.conch }}</strong>
-              <span class="mono hm-muted">{{ row.conch }}</span>
+              <div class="identifier">
+                <span class="mono hm-muted" :title="row.conch">{{ row.conch }}</span>
+                <span v-if="row.version" class="version" :title="row.version">v{{ row.version }}</span>
+              </div>
             </div>
-            <el-tag v-if="row.disabled" type="warning" effect="light" round>已停用</el-tag>
-            <el-tag v-if="row.version" :type="row.disabled ? 'info' : 'success'" effect="light" round class="mono">v{{ row.version }}</el-tag>
-            <el-tag v-else type="info" effect="light" round>未发布</el-tag>
+            <DriverBadge :driver="row.driver" />
           </div>
           <div class="kind">
-            <DriverBadge :driver="row.driver" />
+            <el-tag v-if="row.disabled" type="warning" size="small">已停用</el-tag>
+            <el-tag v-if="!row.version" type="info" size="small">未发布</el-tag>
             <el-tag
               v-if="(row.openIssueCount ?? 0) > 0"
               type="warning"
@@ -268,10 +300,10 @@ onMounted(load)
             <span v-if="row.driver === 'auth' && consumersOf(row.conch).length" class="mono hm-muted host" data-test="used-by">被引用：{{ consumersOf(row.conch).join('、') }}</span>
           </div>
           <p class="desc">{{ row.description || '暂无简介' }}</p>
-          <div class="tags">
-            <el-tag v-for="tag in row.tags" :key="tag" size="small" effect="plain" round>{{ tag }}</el-tag>
+          <div v-if="row.tags.length" class="tags">
+            <el-tag v-for="tag in row.tags" :key="tag" size="small" type="info" effect="light">{{ tag }}</el-tag>
           </div>
-          <KindShell :kind="row.driver" :size="56" class="hm-kind-water" aria-hidden="true" />
+          <KindShell :kind="row.driver" :size="34" class="hm-kind-water" aria-hidden="true" />
           <div class="foot hm-muted">
             <div class="foot-stats">
               <span v-if="row.driver !== 'auth'"><b class="num">{{ row.capabilityCount }}</b> 个{{ isMcp(row) ? '工具' : '能力' }}</span>
@@ -297,69 +329,82 @@ onMounted(load)
       </HmEmptyState>
     </template>
 
-    <div v-else class="hm-card">
-      <el-table v-loading="loading" :data="filtered" row-key="conch" row-class-name="clickable" @row-click="open">
+    <div v-else class="hm-card directory-table">
+      <el-table v-loading="loading" :data="pageRows" row-key="conch" row-class-name="clickable" @row-click="open">
         <template #empty>{{ emptyText }}</template>
-        <el-table-column label="规则包" min-width="200">
+        <el-table-column label="规则包" min-width="165">
           <template #default="{ row }">
             <div class="row-name">
               <ConchAvatar :name="row.conch" :title="row.title" :size="32" :icon-path="conchIconPath(row.conch)" :icon-hash="row.iconSha256" />
               <div class="name">
-                <strong>{{ row.title || row.conch }}</strong>
-                <span class="mono hm-muted">{{ row.conch }}</span>
+                <strong :title="row.title || row.conch">{{ row.title || row.conch }}</strong>
+                <span class="mono hm-muted" :title="row.conch">{{ row.conch }}</span>
               </div>
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="类型" width="180">
+        <el-table-column label="类型" min-width="106" show-overflow-tooltip>
           <template #default="{ row }">
             <DriverBadge :driver="row.driver" />
             <div v-if="isMcp(row)" class="mono hm-muted host">{{ hostOf(row) ?? '上游地址未填' }}</div>
             <div v-if="row.driver === 'auth' && consumersOf(row.conch).length" class="mono hm-muted host">被引用：{{ consumersOf(row.conch).join('、') }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="当前版本" width="140">
+        <el-table-column label="当前版本" min-width="98">
           <template #default="{ row }">
-            <el-tag v-if="row.version" :type="row.disabled ? 'info' : 'success'" effect="plain" class="mono">v{{ row.version }}</el-tag>
+            <span v-if="row.version" class="mono">v{{ row.version }}</span>
             <el-tag v-else type="info" effect="plain">未发布</el-tag>
             <el-tag v-if="row.disabled" type="warning" effect="plain" class="off">已停用</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="能力/工具" width="90" align="right">
+        <el-table-column label="能力/工具" width="78" align="right">
           <template #default="{ row }">{{ row.driver === 'auth' ? '—' : row.capabilityCount }}</template>
         </el-table-column>
-        <el-table-column prop="pullCount" label="拉取" width="76" align="right">
+        <el-table-column prop="pullCount" label="拉取" min-width="59" align="right">
           <template #header><span :title="`${pullCountHint}，各版本合计`">拉取</span></template>
         </el-table-column>
-        <el-table-column label="客户端" width="76" align="right">
+        <el-table-column label="客户端" min-width="59" align="right">
           <template #header><span :title="pullInstanceCountHint">客户端</span></template>
           <template #default="{ row }">{{ row.pullInstanceCount ?? 0 }}</template>
         </el-table-column>
-        <el-table-column label="待处理" width="76" align="right">
+        <el-table-column label="待处理" min-width="59" align="right">
           <template #default="{ row }">
             <el-tag v-if="(row.openIssueCount ?? 0) > 0" type="warning" size="small" effect="light" round>{{ row.openIssueCount }}</el-tag>
             <span v-else class="hm-muted">0</span>
           </template>
         </el-table-column>
-        <el-table-column label="负责人" width="108" show-overflow-tooltip>
+        <el-table-column label="负责人" min-width="80" show-overflow-tooltip>
           <template #default="{ row }">{{ row.owner ?? '—' }}</template>
         </el-table-column>
-        <el-table-column label="标签" min-width="140">
+        <el-table-column label="标签" min-width="96">
           <template #default="{ row }">
             <el-tag v-for="tag in row.tags" :key="tag" size="small" class="tag">{{ tag }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="发布时间" width="156">
-          <template #default="{ row }">{{ formatTime(row.publishedAt) }}</template>
+        <el-table-column label="发布时间" min-width="99">
+          <template #default="{ row }">
+            <span :title="formatTime(row.publishedAt)">{{ row.publishedAt ? relativeTime(row.publishedAt) : '—' }}</span>
+          </template>
         </el-table-column>
       </el-table>
     </div>
+    <el-pagination
+      v-if="filtered.length > pageSize" class="pager-bottom" size="small"
+      layout="prev, pager, next" :pager-count="5" :page-size="pageSize" :total="filtered.length"
+      :current-page="page" @update:current-page="turnPage"
+    />
   </div>
 </template>
 
 <style scoped>
-.tabs {
-  margin-bottom: 12px;
+.directory {
+  scroll-margin-top: 72px;
+  margin-bottom: 10px;
+}
+
+.pager-bottom {
+  justify-content: center;
+  margin-top: 16px;
 }
 
 .tabs :deep(.el-radio-button__inner) {
@@ -372,7 +417,8 @@ onMounted(load)
   margin-bottom: 12px;
 }
 .search {
-  max-width: 340px;
+  flex: 1 1 250px;
+  max-width: 390px;
 }
 
 .sort-pick {
@@ -390,31 +436,38 @@ onMounted(load)
 }
 
 .conch {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: auto auto 1fr auto auto;
-  gap: 10px 12px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
   color: inherit;
 }
 
-.conch > * {
-  grid-column: 1 / -1;
-  min-width: 0;
-}
-
-.conch > .desc,
-.conch > .tags {
-  grid-column: 1;
-}
-
-.conch > .tags {
-  align-content: flex-start;
-}
-
 .conch > .hm-kind-water {
-  grid-area: 3 / 2 / span 2 / auto;
-  align-self: end;
+  position: absolute;
+  bottom: 88px;
+  right: 18px;
+  opacity: .17;
 }
+
+.identifier {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.version {
+  flex: none;
+  font-size: 12px;
+  max-width: 48%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--el-color-primary);
+}
+
+.conch .kind:empty { display: none; }
 
 .top {
   display: flex;
@@ -428,7 +481,7 @@ onMounted(load)
 }
 
 .top strong {
-  font-size: 15px;
+  font-size: 16px;
 }
 
 /* 卡片上名字和包标识各占一行，放不下的用省略号，全名在 title 里。 */
@@ -448,7 +501,7 @@ onMounted(load)
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  min-height: 40px;
+  padding-right: 34px;
 }
 
 .kind {
@@ -477,10 +530,11 @@ onMounted(load)
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  min-height: 22px;
+  padding-right: 36px;
 }
 
 .foot {
+  margin-top: auto;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -532,7 +586,7 @@ onMounted(load)
   transition: transform 0.15s;
 }
 
-:global(html.dark) .go {
+html.dark .go {
   color: var(--hm-brand-soft);
 }
 
@@ -557,6 +611,30 @@ onMounted(load)
 .loading-label {
   margin: 0 0 12px;
   color: var(--hm-muted);
+}
+
+.directory-table {
+  padding: 12px;
+}
+
+.directory-table :deep(.el-table .cell) {
+  padding-inline: 7px;
+  line-height: 20px;
+}
+
+.directory-table :deep(.el-table td.el-table__cell) {
+  padding-block: 9px;
+}
+
+.row-name strong,
+.row-name .mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row-name strong {
+  color: var(--hm-text);
 }
 
 .row-name {
@@ -589,7 +667,7 @@ onMounted(load)
   cursor: pointer;
 }
 
-.off {
-  margin-left: 6px;
+.el-tag.off {
+  margin-left: 2px;
 }
 </style>

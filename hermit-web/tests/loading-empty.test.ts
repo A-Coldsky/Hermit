@@ -88,6 +88,37 @@ describe('Reef 规则包目录', () => {
     expect(wrapper.text()).not.toContain('还没有规则包')
   })
 
+  it('目录分页共用卡片和表格页码，搜索全量数据，刷新后自动回到有效页', async () => {
+    const rows = Array.from({ length: 26 }, (_, i) => ({ ...reefConch, conch: 'sample_' + i }))
+    reef.conches.mockResolvedValue(rows)
+    const wrapper = await mountPage(ReefConchesView)
+    try {
+      await flushPromises()
+      expect(wrapper.findAll('.conch')).toHaveLength(24)
+      await wrapper.get('[data-test="conch-pages"] .btn-next').trigger('click')
+      await flushPromises()
+      expect(wrapper.router.currentRoute.value.query.page).toBe('2')
+      expect(wrapper.findAll('.conch')).toHaveLength(2)
+      await wrapper.get('[data-test="view-switch"] input[value="table"]').setValue()
+      await flushPromises()
+      expect(wrapper.get('.el-table').text()).toContain('sample_25')
+      expect(wrapper.get('.el-table').text()).not.toContain('sample_14')
+      await wrapper.get('.search input').setValue('sample_14')
+      await flushPromises()
+      expect(wrapper.get('.el-table').text()).toContain('sample_14')
+      expect(wrapper.router.currentRoute.value.query.page).toBeUndefined()
+      expect(reef.conches).toHaveBeenCalledTimes(1)
+    } finally {
+      wrapper.unmount()
+    }
+    reef.conches.mockResolvedValue(rows.slice(0, 2))
+    const restored = await mountPage(ReefConchesView, { path: '/conches?page=2' })
+    await flushPromises()
+    expect(restored.get('.el-table').text()).toContain('sample_0')
+    expect(restored.router.currentRoute.value.query.page).toBeUndefined()
+    restored.unmount()
+  })
+
   it('默认卡片视图在请求返回前显示加载中和骨架，返回后再显示卡片', async () => {
     const pending = deferred<unknown[]>()
     reef.conches.mockReturnValue(pending.promise)
@@ -193,6 +224,50 @@ describe('Reef 规则包目录', () => {
 })
 
 describe('Reef 概览', () => {
+  it('按包合并不同动作的失败，曲线按日汇总并区分零失败和没有调用', async () => {
+    reef.conches.mockResolvedValue([reefConch])
+    reef.alerts.mockResolvedValue({ alerts: [] })
+    reef.tideRollbacks.mockResolvedValue({ events: [] })
+    const first = '2026-12-01T00:00:00'
+    reef.tideSummary.mockResolvedValue({ bucket: 'day', from: first, to: '2026-12-04T00:00:00', series: [
+      { bucketStart: first, conch: 'legacy_oa', action: 'read', success: 7, failure: 3 },
+      { bucketStart: first, conch: 'legacy_oa', action: 'create', success: 2, failure: 2 },
+      { bucketStart: first, conch: 'historical', action: 'read', success: 0, failure: 4 },
+      { bucketStart: '2026-12-03T00:00:00', conch: 'legacy_oa', action: 'read', success: 100, failure: 0 },
+    ] })
+    const wrapper = await mountPage(DashboardView)
+    await flushPromises()
+    const ranks = wrapper.findAll('.rank-item')
+    expect(ranks[0].text()).toContain('5 次')
+    expect(ranks[0].attributes('href')).toBe('/conches/legacy_oa')
+    expect(ranks[1].attributes('href')).toBeUndefined()
+    expect(wrapper.findAll('.day .marker')).toHaveLength(3)
+    await wrapper.get('[data-value="rate"]').trigger('click')
+    const days = wrapper.findAll('.day')
+    expect(days[0].attributes('aria-label')).toContain('失败率 50.0%')
+    expect(days[1].find('.marker').exists()).toBe(false)
+    expect(days[2].attributes('aria-label')).toContain('失败率 0.0%')
+    expect(wrapper.findAll('svg.lines g')).toHaveLength(2)
+    await days[1].trigger('focus')
+    expect(wrapper.get('.caption').text()).toContain('暂无调用')
+    expect(reef.tideSummary).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('没有失败时按调用量排行', async () => {
+    reef.conches.mockResolvedValue([reefConch])
+    reef.alerts.mockResolvedValue({ alerts: [] })
+    reef.tideRollbacks.mockResolvedValue({ events: [] })
+    reef.tideSummary.mockResolvedValue({ series: [
+      { bucketStart: '2026-12-03T00:00:00', conch: 'legacy_oa', action: 'read', success: 12, failure: 0 },
+    ] })
+    const wrapper = await mountPage(DashboardView)
+    await flushPromises()
+    expect(wrapper.get('.ranking').text()).toContain('调用量排行')
+    expect(wrapper.get('.rank-item').text()).toContain('12 次')
+    wrapper.unmount()
+  })
+
   it('加载中不显示「一切正常」，加载完且没有告警才显示', async () => {
     const alerts = deferred<{ alerts: unknown[] }>()
     reef.conches.mockResolvedValue([])

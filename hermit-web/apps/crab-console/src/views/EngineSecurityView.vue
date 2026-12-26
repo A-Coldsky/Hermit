@@ -636,7 +636,7 @@ onMounted(loadAll)
   font-weight: 600;
 }
 
-:global(html.dark) .preset-chip.active {
+html.dark .preset-chip.active {
   color: var(--hm-brand-soft);
 }
 

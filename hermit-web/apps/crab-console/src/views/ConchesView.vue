@@ -17,7 +17,7 @@ import {
   WarningFilled,
 } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import PageHeader from '@shared/components/PageHeader.vue'
 import ConchAvatar from '@shared/components/ConchAvatar.vue'
@@ -53,14 +53,14 @@ import { updateConch } from '../update'
 const router = useRouter()
 const loading = ref(true)
 const loadFailed = ref(false)
-const conches = ref<ConchSummary[]>([])
-const broken = ref<LocalConchEntry[]>([])
+const conches = shallowRef<ConchSummary[]>([])
+const broken = shallowRef<LocalConchEntry[]>([])
 /** 第一层页签：从 Reef 订阅的，还是只在本机的。 */
 const tab = ref<'reef' | 'local'>('reef')
 /** 第二层筛选：三种类型。 */
 const kind = ref<'all' | 'http' | 'mcp' | 'auth'>('all')
 const keyword = ref('')
-const authenticators = ref<AuthenticatorView[]>([])
+const authenticators = shallowRef<AuthenticatorView[]>([])
 /** 第一次读到数据时，订阅是空的而本地有内容就直接落在「本地」。之后不替使用者切换。 */
 let tabChosen = false
 
@@ -1094,8 +1094,8 @@ watch(reefConnectedSeq, () => {
         </div>
         <div class="hm-kind-body">
           <div class="hm-kind-main">
-            <div class="status" :class="row.ruleDisabled || row.switchedOff ? 'bad' : row.needsConfiguration ? 'warn' : row.accountCount ? 'ok' : 'idle'">
-              <el-icon><component :is="row.ruleDisabled || row.switchedOff ? CircleCloseFilled : row.needsConfiguration ? WarningFilled : row.accountCount ? CircleCheckFilled : User" /></el-icon>
+            <div class="status" :class="row.ruleDisabled || row.switchedOff ? 'bad' : row.needsConfiguration || row.loginPaused ? 'warn' : row.accountCount ? 'ok' : 'idle'">
+              <el-icon><component :is="row.ruleDisabled || row.switchedOff ? CircleCloseFilled : row.needsConfiguration || row.loginPaused ? WarningFilled : row.accountCount ? CircleCheckFilled : User" /></el-icon>
               <span v-if="row.ruleDisabled">这版规则暂时不能调用</span>
               <span v-else-if="row.switchedOff" data-test="switched-off-status">本机已停用，不能调用（进入详情可重新启用）</span>
               <span v-else-if="row.loginPaused">有账号暂停自动登录，进入详情恢复</span>
@@ -1117,7 +1117,7 @@ watch(reefConnectedSeq, () => {
               <span>更新于 <TimeText :value="row.updatedAt" /></span>
             </p>
           </div>
-          <KindShell :kind="row.driver" :size="56" class="hm-kind-water" aria-hidden="true" />
+          <KindShell v-if="!compact" :kind="row.driver" :size="30" class="hm-kind-water" aria-hidden="true" />
         </div>
         <div class="foot hm-muted">
           <span v-if="!(row.ruleDisabled && row.capabilityCount === 0)"><b class="num">{{ row.capabilityCount }}</b> 个能力</span>
@@ -1203,7 +1203,7 @@ watch(reefConnectedSeq, () => {
               <span>更新于 <TimeText :value="row.updatedAt" /></span>
             </p>
           </div>
-          <KindShell kind="auth" :size="56" class="hm-kind-water" aria-hidden="true" />
+          <KindShell v-if="!compact" kind="auth" :size="30" class="hm-kind-water" aria-hidden="true" />
         </div>
         <div class="foot hm-muted">
           <span><b class="num">{{ row.accountCount ?? row.accounts.length }}</b> 个账号</span>
@@ -1691,16 +1691,30 @@ watch(reefConnectedSeq, () => {
 
 .cards.compact {
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  gap: 6px;
 }
 
 .compact .conch {
-  padding: 14px 16px;
+  padding: 10px 16px;
+  border-radius: 11px;
   gap: 10px;
 }
 
-.compact .hm-kind-water {
-  display: none;
+/* 只有类型标签时放在标题右侧，异常和来源提示较多时整组另起一行。 */
+.cards:not(.compact) .conch:has(> .marks > .kind-badge:only-child) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto 1fr auto;
+}
+
+.cards:not(.compact) .hm-kind-body,
+.cards:not(.compact) .foot {
+  grid-column: 1 / -1;
+}
+
+.conch .hm-kind-water {
+  opacity: .17;
+  align-self: center;
 }
 
 .compact .status {
@@ -1708,13 +1722,15 @@ watch(reefConnectedSeq, () => {
   padding: 5px 9px;
 }
 
-@media (min-width: 1100px) {
+@media (min-width: 1000px) {
   .compact .conch {
     display: grid;
     align-items: center;
     grid-template-columns: minmax(0, 1.25fr) minmax(108px, .8fr) minmax(0, 1.25fr) minmax(180px, 1fr);
     gap: 16px;
   }
+
+  .compact .name strong { font-size: 14px; }
 
   .compact .top,
   .compact .hm-kind-body,
@@ -1737,7 +1753,7 @@ watch(reefConnectedSeq, () => {
 
 .cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(316px, 100%), 1fr));
   gap: 16px;
 }
 
@@ -1745,7 +1761,8 @@ watch(reefConnectedSeq, () => {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  --hm-kind-gap: 12px;
+  --hm-kind-gap: 8px;
+  min-width: 0;
 }
 
 .top {
@@ -1766,10 +1783,10 @@ watch(reefConnectedSeq, () => {
 }
 
 .name strong {
-  font-size: 15px;
+  font-size: 16px;
 }
 
-/* 卡片上名字只占一行，放不下的用省略号，全名在 title 里；标签另起一行，不跟在名字后面。 */
+/* 包名过长时省略，类型和异常提示保持可见。 */
 .conch .name {
   flex: 1;
 }
@@ -1808,8 +1825,15 @@ watch(reefConnectedSeq, () => {
 }
 
 .status.ok {
-  background: var(--el-color-success-light-9);
-  color: var(--el-color-success-dark-2);
+  padding: 4px 0;
+  color: var(--hm-muted);
+  font-size: 12.5px;
+}
+
+.status.ok .el-icon {
+  color: var(--hm-success);
+  font-size: 15px;
+  flex-shrink: 0;
 }
 
 .status.warn {
@@ -1870,7 +1894,7 @@ watch(reefConnectedSeq, () => {
   font-weight: 500;
 }
 
-:global(html.dark) .manage {
+html.dark .manage {
   color: var(--hm-brand-soft);
 }
 

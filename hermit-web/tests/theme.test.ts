@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { compileStyle, parse } from 'vue/compiler-sfc'
+import avatar from '../shared/components/ConchAvatar.vue?raw'
 import css from '../shared/theme.css?raw'
 
 function block(selector: string): Map<string, string> {
@@ -163,4 +165,14 @@ describe('暗色语义色', () => {
     expect(css).toMatch(/\.hm-kv\s*\{[^}]*grid-template-columns:\s*140px minmax\(0,\s*1fr\);/)
     expect(css).toMatch(/\.hm-kv dd\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/)
   })
+})
+
+it('深色头像样式编译后仍作用于头像，不覆盖整个 html.dark 页面', () => {
+  const filename = 'ConchAvatar.vue'
+  const { descriptor } = parse(avatar, { filename })
+  const style = descriptor.styles[0]
+  const result = compileStyle({ filename, id: 'data-v-test', source: style.content, scoped: style.scoped })
+  expect(result.errors).toEqual([])
+  expect(result.code).toContain('html.dark .avatar[data-v-test]')
+  expect(result.code).not.toMatch(/html[.]dark\s*[{]/)
 })

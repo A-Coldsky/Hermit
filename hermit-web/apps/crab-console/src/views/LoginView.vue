@@ -6,6 +6,7 @@ import { colorMode, toggleColorMode } from '@shared/color-mode'
 import { copyText, errorText } from '@shared/format'
 import { ApiError } from '@shared/http'
 import { IconLock, IconMoon, IconSun } from '@shared/icons'
+import SeaContours from '@shared/components/SeaContours.vue'
 import HermitMark from '@shared/components/HermitMark.vue'
 import HmStatusDot from '@shared/components/HmStatusDot.vue'
 import { api } from '../api'
@@ -48,13 +49,7 @@ async function submit() {
 
 <template>
   <div class="login">
-    <svg class="tidal-backdrop" viewBox="0 0 1200 720" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-      <path d="M-40 520 Q 260 440, 560 510 T 1240 470" />
-      <path d="M-40 580 Q 320 510, 640 575 T 1240 535" />
-      <path d="M-40 640 Q 280 585, 600 635 T 1240 600" />
-      <path d="M760 -20 Q 920 140, 1240 120" />
-      <path d="M840 -20 Q 990 110, 1240 70" />
-    </svg>
+    <SeaContours />
 
     <button
       type="button"
@@ -148,22 +143,6 @@ async function submit() {
   align-items: center;
   justify-content: center;
   padding: 48px 16px;
-  background:
-    radial-gradient(680px 420px at 86% 10%, color-mix(in srgb, var(--hm-brand) 16%, transparent), transparent 64%),
-    radial-gradient(540px 360px at 14% 90%, color-mix(in srgb, var(--hm-accent) 10%, transparent), transparent 62%),
-    var(--hm-bg);
-}
-
-.tidal-backdrop {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  fill: none;
-  stroke: var(--hm-brand);
-  stroke-width: 1.4;
-  opacity: 0.14;
 }
 
 .theme-btn {
@@ -196,25 +175,17 @@ async function submit() {
   z-index: 1;
   overflow: hidden;
   width: 100%;
-  max-width: 408px;
+  max-width: 426px;
   background: var(--hm-surface);
   border: 1px solid var(--hm-border);
-  border-radius: 18px;
-  padding: 34px 32px 26px;
-  box-shadow: var(--hm-shadow-lg), var(--hm-card-highlight);
-}
-
-.form::before {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto;
-  height: 3px;
-  background: linear-gradient(90deg, var(--el-color-primary), var(--hm-brand));
+  border-radius: 20px;
+  padding: 36px 36px 30px;
+  box-shadow: 0 24px 80px -20px rgb(0 10 26 / 52%);
 }
 
 .form-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 16px;
@@ -239,8 +210,8 @@ async function submit() {
 
 .form h2 {
   margin: 0;
-  font-size: 22px;
-  font-weight: 600;
+  font-size: 25px;
+  font-weight: 650;
   letter-spacing: -0.02em;
   color: var(--hm-text);
 }
@@ -260,7 +231,7 @@ async function submit() {
   width: 100%;
   height: 42px;
   margin-top: 4px;
-  font-weight: 600;
+  font-weight: 650;
 }
 
 .foot-row {

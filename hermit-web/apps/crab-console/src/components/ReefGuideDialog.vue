@@ -299,7 +299,7 @@ function onDialogClose() {
   margin-top: 1px;
 }
 
-:global(html.dark) .step-num {
+html.dark .step-num {
   color: #0b1620;
 }
 

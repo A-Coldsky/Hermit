@@ -1,4 +1,4 @@
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import AppLayout from '../shared/components/AppLayout.vue'
 import appLayoutRaw from '../shared/components/AppLayout.vue?raw'
@@ -119,6 +119,40 @@ describe('Phase 1 基础组件与线性图标集', () => {
       expect(svg.attributes('viewBox'), name).toBe('0 0 24 24')
       expect(svg.attributes('stroke-width'), name).toBe('1.75')
       expect(svg.attributes('aria-hidden'), name).toBe('true')
+    }
+  })
+
+  it('快速跳转只搜索已授权菜单，支持快捷键、键盘选择和输入法组合态', async () => {
+    const layout = await mountPage(AppLayout, { attach: true, props: {
+      product: 'Reef', mark: 'reef', subtitle: 'Hermit 管理端',
+      items: [
+        { label: '概览', to: '/', icon: Icons.IconTide },
+        { label: '规则包目录', to: '/conches', icon: Icons.IconConches },
+        { label: '规则提交', to: '/submissions', icon: Icons.IconTasks },
+      ],
+    } })
+    try {
+      const dialog = layout.get('dialog').element as HTMLDialogElement
+      dialog.showModal = () => { dialog.open = true }
+      dialog.close = () => { dialog.open = false; dialog.dispatchEvent(new Event('close')) }
+      expect(layout.find('[role="option"]').exists()).toBe(false)
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, cancelable: true }))
+      await flushPromises()
+      const input = layout.get('dialog input')
+      expect(document.activeElement).toBe(input.element)
+      await input.setValue('用户管理')
+      expect(layout.get('dialog').text()).toContain('没有匹配')
+      await input.setValue('规则')
+      expect(layout.findAll('[role="option"]')).toHaveLength(2)
+      await input.trigger('keydown', { key: 'ArrowDown' })
+      await input.trigger('keydown', { key: 'Enter', isComposing: true })
+      expect(dialog.open).toBe(true)
+      await input.trigger('keydown', { key: 'Enter' })
+      await flushPromises()
+      expect(layout.router.currentRoute.value.path).toBe('/submissions')
+      expect(layout.find('[role="option"]').exists()).toBe(false)
+    } finally {
+      layout.unmount()
     }
   })
 

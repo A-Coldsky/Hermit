@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { Box, CircleCheckFilled, Connection, CopyDocument, List, Refresh, Setting, Warning, WarningFilled } from '@element-plus/icons-vue'
+import { ArrowRight, CircleCheckFilled, Connection, CopyDocument, Refresh, Warning, WarningFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onMounted, ref, shallowReactive, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import PageHeader from '@shared/components/PageHeader.vue'
+import { IconConches, IconTasks, IconCalls } from '@shared/icons'
+import CountdownText from '@shared/components/CountdownText.vue'
+import ConchAvatar from '@shared/components/ConchAvatar.vue'
 import StatCard from '@shared/components/StatCard.vue'
 import TraceId from '@shared/components/TraceId.vue'
 import { ApiError } from '@shared/http'
@@ -107,8 +110,22 @@ defineExpose({ isDownloadLink })
 const callableCapabilities = computed(() =>
   conches.value.filter((s) => !s.ruleDisabled && !s.switchedOff).reduce((n, s) => n + s.capabilityCount, 0),
 )
-const failures = computed(() => calls.value.filter((c) => !c.success).length)
-const recentFailures = computed(() => calls.value.filter((c) => !c.success).slice(0, 8))
+const failedCalls = computed(() => calls.value.filter((c) => !c.success))
+const failures = computed(() => failedCalls.value.length)
+const recentFailures = computed(() => failedCalls.value.slice(0, 8))
+const firstApproval = computed(() => tasks.data?.consoleApprovals?.[0])
+const titles = computed(() => new Map(conches.value.map(row => [row.source + '/' + row.conch, row.title])))
+// 记录按时间倒序返回。图中每条调用占等宽一格，用两条路径绘制，不为每次调用挂载组件。
+const activity = computed(() => {
+  const ok: string[] = []
+  const bad: string[] = []
+  calls.value.forEach((row, i) => {
+    const segment = 'M' + (calls.value.length - 1 - i + 0.5)
+    if (row.success) ok.push(segment + ' 4v20')
+    else bad.push(segment + ' 1v26')
+  })
+  return { ok: ok.join(''), bad: bad.join('') }
+})
 const repairs = computed(() => report.value?.conches.filter((s) => s.kind === 'REPAIR_REQUIRED') ?? [])
 const repairing = ref<string | null>(null)
 const debugBusy = ref(false)
@@ -323,9 +340,9 @@ watch(reefConnectedSeq, () => {
 
 <template>
   <div class="overview">
-    <PageHeader title="概览">
-      <el-button :icon="Refresh" :loading="loading" :disabled="syncing || debugBusy" @click="load">刷新</el-button>
-      <el-button type="primary" :loading="syncing" :disabled="sync.data == null" @click="syncNow">立即同步</el-button>
+    <PageHeader title="工作概览">
+      <el-button :loading="loading" :disabled="syncing || debugBusy" @click="load">刷新</el-button>
+      <el-button type="primary" :icon="Refresh" :loading="syncing" :disabled="sync.data == null" @click="syncNow">立即同步</el-button>
     </PageHeader>
 
     <div v-for="part in summaryErrors" :key="part.label" class="section-error" role="status">
@@ -350,53 +367,66 @@ watch(reefConnectedSeq, () => {
     <el-alert
       v-if="tasksReady && tasksOverview.total > 0"
       :type="tasksOverview.realtime > 0 ? 'error' : 'warning'"
-      show-icon
       :closable="false"
-      class="notice"
+      class="task-banner"
       data-test="overview-tasks-summary"
     >
       <template #title>
         <div class="realtime-banner-row">
-          <span>
-            <strong>{{ tasksOverview.headline }}</strong><span class="task-detail">{{ tasksOverview.parts.join(' · ') }}</span>
-          </span>
-          <el-button
-            :type="tasksOverview.realtime > 0 ? 'danger' : 'warning'"
-            size="small"
-            data-test="overview-tasks-go"
-            @click="router.push('/tasks')"
-          >
-            前往待办事项
+          <span class="task-symbol"><el-icon :size="23"><WarningFilled v-if="tasksOverview.realtime" /><IconTasks v-else /></el-icon></span>
+          <div class="task-copy">
+            <div v-if="firstApproval" class="task-meta">
+              {{ tasksOverview.parts[0] }}
+              <CountdownText :key="firstApproval.id" :expires-at="firstApproval.expiresAt" prefix="剩余 " />
+            </div>
+            <strong v-if="firstApproval">{{ firstApproval.title || firstApproval.conch }} · {{ firstApproval.actionTitle || firstApproval.action }}</strong>
+            <strong v-else>{{ tasksOverview.headline }}</strong>
+            <div class="task-detail">
+              <template v-if="firstApproval">
+                {{ firstApproval.apiKeyName || firstApproval.channel }} · {{ firstApproval.account }}
+                <span v-if="tasksOverview.parts.length > 1"> · {{ tasksOverview.parts.slice(1).join(' · ') }}</span>
+              </template>
+              <template v-else>{{ tasksOverview.parts.join(' · ') }}</template>
+            </div>
+          </div>
+          <el-button type="primary" data-test="overview-tasks-go" @click="router.push('/tasks')">
+            {{ firstApproval ? '核对调用详情' : '前往待办事项' }}<el-icon class="el-icon--right"><ArrowRight /></el-icon>
           </el-button>
         </div>
       </template>
     </el-alert>
 
-    <div class="hm-grid cols-4">
+    <div class="hm-grid overview-metrics">
       <StatCard
-        label="已安装规则包"
-        :value="packages.data ? conches.length : '—'"
-        :hint="packages.data ? `${callableCapabilities} 个可调用的能力` : ''"
-        :icon="Box"
-        to="/conches"
+        label="已安装规则包" :value="packages.data ? conches.length : '—'"
+        :hint="packages.data ? `${callableCapabilities} 个可调用的能力` : ''" :icon="IconConches" to="/conches"
       />
       <StatCard
-        label="待办事项"
-        :value="tasksReady ? tasksOverview.total : '—'"
-        :tone="!tasksReady ? 'default' : tasksOverview.realtime ? 'danger' : tasksOverview.total ? 'warn' : 'ok'"
-        :hint="!tasksReady ? '' : tasksOverview.total ? tasksOverview.parts.slice(0, 2).join('；') : '全部就绪，暂无待处理事项'"
-        :icon="Setting"
-        to="/tasks"
+        label="待办事项" :value="tasksReady ? tasksOverview.total : '—'"
+        :tone="!tasksReady ? 'neutral' : tasksOverview.realtime ? 'danger' : tasksOverview.total ? 'warn' : 'info'"
+        :hint="!tasksReady ? '' : tasksOverview.total ? `实时等待 ${tasksOverview.realtime} · 异常待配置 ${tasksOverview.attention}` : '全部就绪，暂无待处理事项'"
+        :icon="IconTasks" to="/tasks"
       />
-      <StatCard label="最近调用" :value="records.data ? calls.length : '—'" hint="最多显示最近 100 次" :icon="List" to="/calls" />
-      <StatCard
-        label="其中失败"
-        :value="records.data ? failures : '—'"
-        :hint="!records.data ? '' : calls.length ? `失败率 ${percent(failures / calls.length)}` : '暂无调用'"
-        :tone="!records.data ? 'default' : failures ? 'danger' : 'ok'"
-        :icon="WarningFilled"
-        :to="{ path: '/calls', query: { failed: '1' } }"
-      />
+      <div class="hm-card activity">
+        <div class="activity-caption">
+          <span><el-icon :size="16"><IconCalls /></el-icon>调用记录</span>
+          <span class="hm-muted">{{ calls.length ? `最近 ${calls.length} 次 · 从早到晚` : '最多显示 100 次' }}</span>
+        </div>
+        <div class="activity-counts">
+          <router-link class="stat" to="/calls">最近调用 <b class="value">{{ records.data ? calls.length : '—' }}</b></router-link>
+          <router-link class="stat" :class="{ bad: failures }" :to="{ path: '/calls', query: { failed: '1' } }">
+            其中失败 <b class="value">{{ records.data ? failures : '—' }}</b>
+          </router-link>
+          <span v-if="records.data" class="rate">{{ calls.length ? '失败率 ' + percent(failures / calls.length) : '暂无调用' }}</span>
+        </div>
+        <svg v-if="calls.length" :viewBox="`0 0 ${calls.length} 28`" class="strip" preserveAspectRatio="none"
+          :style="{ maxWidth: calls.length * 10 + 'px' }" role="img"
+          :aria-label="`最近 ${calls.length} 次调用，成功 ${calls.length - failures} 次，失败 ${failures} 次`">
+          <path :d="activity.ok" stroke="var(--hm-data-bright)" />
+          <path :d="activity.bad" stroke="var(--hm-chart-bad)" />
+        </svg>
+        <div v-else class="strip empty-strip" :class="{ pending: records.loading }" />
+      </div>
     </div>
 
     <section v-if="recentFailures.length" class="hm-card failures" data-test="recent-failures-card">
@@ -407,7 +437,13 @@ watch(reefConnectedSeq, () => {
       <div v-for="row in recentFailures" :key="row.traceId" class="failure-row">
         <router-link :to="{ path: '/calls', query: { trace: row.traceId } }" class="failure-detail">
           <span class="hm-muted failure-time">{{ relativeTime(row.at) }}</span>
-          <span class="mono failure-name" :title="row.conch + '.' + row.action">{{ row.conch }}.{{ row.action }}</span>
+          <span class="failure-package">
+            <ConchAvatar :size="34" :name="row.conch" :title="titles.get(row.source + '/' + row.conch)" />
+            <span>
+              <strong>{{ titles.get(row.source + '/' + row.conch) || row.conch }}</strong>
+              <span class="mono failure-name" :title="row.conch + '.' + row.action">{{ row.conch }}.{{ row.action }}</span>
+            </span>
+          </span>
           <el-tag type="danger" size="small" effect="light" round :title="row.errorCode ?? ''">
             {{ errorCodeLabels[row.errorCode ?? ''] ?? '调用失败' }}
           </el-tag>
@@ -529,7 +565,11 @@ watch(reefConnectedSeq, () => {
         </div>
         <div class="connect">
           <div class="connect-info">
-            <div>MCP 地址：<span class="mono" data-test="connect-endpoint">{{ mcpEndpoint }}</span></div>
+            <div class="endpoint">
+              <span>MCP</span>
+              <span class="mono" data-test="connect-endpoint">{{ mcpEndpoint }}</span>
+              <el-button link :icon="CopyDocument" aria-label="复制 MCP 地址" title="复制 MCP 地址" @click="copyText(mcpEndpoint, '已复制 MCP 地址')" />
+            </div>
             <div v-if="packages.data && !conches.length" class="hm-muted" data-test="connect-noconch">
               先<router-link to="/catalog">订阅</router-link>或<router-link to="/conches">导入</router-link>规则包，再创建 API Key。
             </div>
@@ -664,7 +704,7 @@ watch(reefConnectedSeq, () => {
   flex: 1;
   display: grid;
   align-items: center;
-  grid-template-columns: 92px minmax(0, 1fr) 112px minmax(0, 1.4fr);
+  grid-template-columns: 86px minmax(0, 1.15fr) minmax(85px, auto) minmax(0, 1.25fr);
   gap: 12px;
   min-width: 0;
   padding: 10px 0;
@@ -707,7 +747,7 @@ watch(reefConnectedSeq, () => {
     grid-row: 1;
   }
 
-  .failure-name {
+  .failure-package {
     grid-column: 1;
     grid-row: 1;
   }
@@ -739,27 +779,69 @@ watch(reefConnectedSeq, () => {
   overflow-wrap: anywhere;
 }
 
-.realtime-banner-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
+.task-banner {
+  --signal: var(--hm-warning);
+  --wash: var(--el-color-warning-light-9);
+  background: linear-gradient(105deg, var(--wash), var(--hm-surface) 80%);
+  border: 1px solid color-mix(in srgb, var(--signal) 24%, var(--hm-border));
+  padding: 16px 20px;
+  border-radius: var(--hm-radius);
 }
 
-.task-detail::before {
-  content: '：';
+.task-banner.el-alert--error {
+  --signal: var(--hm-danger);
+  --wash: var(--el-color-danger-light-9);
 }
 
-@media (max-width: 600px) {
-  .task-detail {
-    display: block;
-    overflow-wrap: anywhere;
-  }
+.task-banner :deep(.el-alert__content),
+.task-banner :deep(.el-alert__title) { width: 100%; padding: 0; }
 
-  .task-detail::before {
-    content: none;
-  }
+.realtime-banner-row,
+.activity-caption,
+.activity-caption > span,
+.activity-counts,
+.failure-package,
+.endpoint { display: flex; align-items: center; gap: 10px; }
+
+.realtime-banner-row { gap: 16px; flex-wrap: wrap; }
+.task-symbol {
+  display: grid;
+  place-items: center;
+  background: var(--hm-surface);
+  border-radius: 13px;
+  color: var(--signal);
+  width: 46px;
+  height: 46px;
+  box-shadow: var(--hm-shadow);
+}
+.task-copy { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; line-height: 1.6; }
+.task-copy strong { color: var(--hm-text); font-size: 17px; font-weight: 650; }
+.task-meta { display: flex; gap: 16px; flex-wrap: wrap; color: var(--signal); font-size: 12px; font-weight: 600; }
+.task-detail { color: var(--hm-muted); font-size: 13px; font-weight: 400; }
+
+.overview-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 2.1fr); }
+.activity { padding: 18px 20px; display: grid; align-content: space-between; gap: 9px; }
+.activity-caption { justify-content: space-between; flex-wrap: wrap; font-size: 13px; font-weight: 550; }
+.activity-caption > span { gap: 6px; }
+.activity-caption .hm-muted, .rate { font-weight: 400; font-size: 12px; }
+.activity-counts { gap: 16px; flex-wrap: wrap; color: var(--hm-muted); }
+.activity-counts .stat { display: flex; gap: 8px; align-items: baseline; color: inherit; font-size: 13px; }
+.activity-counts b { color: var(--hm-text); font-size: 26px; line-height: 1.2; letter-spacing: -.04em; }
+.activity-counts .bad b { color: var(--hm-danger); }
+.activity-counts a:hover { color: var(--hm-data); }
+.rate { margin-left: auto; }
+.strip { width: 100%; height: 27px; display: block; fill: none; stroke-width: .68; }
+.empty-strip { background: var(--hm-subtle); border-radius: 5px; }
+.failure-package > span { min-width: 0; }
+.failure-package strong, .failure-name { display: block; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.failure-name { color: var(--hm-muted); font-size: 11.5px; }
+.endpoint { border-radius: 9px; background: var(--hm-subtle); padding: 8px 11px; }
+.endpoint span:first-child { color: var(--hm-data); font-size: 11px; font-weight: 650; }
+.endpoint .el-button { margin-left: auto; }
+
+@media (max-width: 980px) {
+  .overview-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .activity { grid-column: 1 / -1; }
 }
 
 .pending-list {
@@ -786,7 +868,7 @@ watch(reefConnectedSeq, () => {
   border-color: var(--el-color-primary);
 }
 
-:global(html.dark) .pending {
+html.dark .pending {
   color: var(--hm-brand-soft);
 }
 

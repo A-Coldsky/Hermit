@@ -524,6 +524,40 @@ describe('Crab 控制台「待办事项」与统一红点', () => {
     wrapper.unmount()
   })
 
+  it('概览只显示高风险调用摘要并跳转待办核对，最近调用按时间正序绘制', async () => {
+    crab.tasks.mockResolvedValue({
+      ...emptyTasks(),
+      consoleApprovals: [{
+        id: 'approval-1', conch: 'finance', title: '财务报销', action: 'submit', actionTitle: '提交申请',
+        account: 'work', apiKeyName: '本机助手', expiresAt: futureIso(180), input: { memo: '仅供核对' },
+      }],
+    })
+    crab.calls.mockResolvedValue({ calls: [
+      { success: false, conch: 'erp', action: 'list', traceId: 'trace_11', at: futureIso(0), errorCode: 'TIMEOUT' },
+      { success: true, conch: 'erp', action: 'list', traceId: 'trace_10', at: futureIso(-50) },
+    ] })
+    const wrapper = await mountPage(OverviewView)
+    try {
+      await flushPromises()
+      const summary = wrapper.get('[data-test="overview-tasks-summary"]').text()
+      expect(summary).toContain('财务报销 · 提交申请')
+      expect(summary).toContain('本机助手 · work')
+      expect(summary).toContain('剩余')
+      expect(wrapper.html()).not.toContain('仅供核对')
+      expect(wrapper.get('.strip').attributes('aria-label')).toContain('成功 1 次，失败 1 次')
+      const paths = wrapper.findAll('.strip path')
+      expect(paths[0].attributes('d')).toMatch(/^M0[.]5 /)
+      expect(paths[1].attributes('d')).toMatch(/^M1[.]5 /)
+      expect(crab.calls).toHaveBeenCalledTimes(1)
+      expect(crab.tasks).toHaveBeenCalledTimes(1)
+      await wrapper.get('[data-test="overview-tasks-go"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.router.currentRoute.value.path).toBe('/tasks')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('概览复用待办的授权器更新，失败调用优先展示并可用键盘打开详情', async () => {
     crab.tasks.mockResolvedValue({
       ...emptyTasks(),

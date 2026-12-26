@@ -115,14 +115,14 @@ const imageSrc = computed(() => (!broken.value ? resolvedUrl.value : null))
   display: block;
 }
 
-:global(html.dark) .avatar {
+html.dark .avatar {
   color: var(--hm-text);
   color: color-mix(in srgb, var(--tint) 45%, #ffffff);
   background: var(--hm-surface-2);
   background: color-mix(in srgb, var(--tint) 28%, var(--hm-surface));
 }
 
-:global(html.dark) .avatar.has-image {
+html.dark .avatar.has-image {
   background: var(--hm-surface-2);
   box-shadow: inset 0 0 0 1px var(--hm-border);
 }

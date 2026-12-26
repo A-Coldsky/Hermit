@@ -1708,19 +1708,19 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
   margin-top: 4px;
 }
 
-:global(html.dark) .roadmap-num {
+html.dark .roadmap-num {
   color: #0b1620;
 }
 
-:global(html.dark) .scenario-btn.active .scenario-badge,
-:global(html.dark) .key-pill.reef,
-:global(html.dark) .step-index,
-:global(html.dark) .client-tab.active,
-:global(html.dark) .tip-icon {
+html.dark .scenario-btn.active .scenario-badge,
+html.dark .key-pill.reef,
+html.dark .step-index,
+html.dark .client-tab.active,
+html.dark .tip-icon {
   color: var(--hm-brand-soft);
 }
 
-:global(html.dark) .svg-pill-text {
+html.dark .svg-pill-text {
   fill: var(--hm-brand-soft);
 }
 </style>

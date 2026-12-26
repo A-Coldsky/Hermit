@@ -21,7 +21,7 @@ defineProps<{ title: string; description?: string }>()
 <style scoped>
 .page-header {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
   margin-bottom: 20px;
@@ -37,12 +37,12 @@ defineProps<{ title: string; description?: string }>()
 }
 
 .head {
-  flex: 1 1 280px;
+  flex: 1 1 220px;
 }
 
 h1 {
   margin: 0;
-  font-size: 22px;
+  font-size: clamp(22px, 2vw, 27px);
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.28;
@@ -87,5 +87,17 @@ p {
 
 .actions :deep(.el-button + .el-button) {
   margin-left: 0;
+}
+
+.actions :deep(.el-button:not(.el-button--small, .is-link, .is-text)) {
+  min-height: 36px;
+  font-size: 13px;
+  gap: 3px;
+}
+
+@media (max-width: 580px) {
+  .page-header { gap: 12px; margin-bottom: 16px; }
+  .actions { max-width: 100%; }
+  .actions :deep(.el-button) { padding-inline: 11px; }
 }
 </style>

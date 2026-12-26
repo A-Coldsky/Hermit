@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
+import { Search } from '@element-plus/icons-vue'
+import PageFinder from './PageFinder.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { colorMode, toggleColorMode } from '../color-mode'
@@ -39,6 +41,8 @@ function initialCollapsed(): boolean {
 }
 
 const route = useRoute()
+const finder = ref<InstanceType<typeof PageFinder>>()
+const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'
 const drawerMode = useNarrow(DRAWER_QUERY)
 const collapsed = ref(initialCollapsed())
 /** 窄屏下侧栏是抽屉，和桌面端的折叠状态分开记。 */
@@ -62,7 +66,7 @@ watch(drawerMode, (narrow) => {
 const activeItem = computed(() =>
   [...props.items]
     .sort((a, b) => b.to.length - a.to.length)
-    .find((item) => route.path === item.to || route.path.startsWith(item.to === '/' ? '/__none__' : `${item.to}/`)),
+    .find((item) => route.path === item.to || (item.to !== '/' && route.path.startsWith(`${item.to}/`))),
 )
 const active = computed(() => activeItem.value?.to ?? '')
 
@@ -75,6 +79,13 @@ function toggleSidebar() {
 }
 
 function onKeydown(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.isComposing) return
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
+    if (document.body.classList.contains('el-popup-parent--hidden') || document.querySelector('dialog[open]')) return
+    event.preventDefault()
+    drawerOpen.value = false
+    finder.value?.show()
+  }
   if (event.key === 'Escape' && drawerOpen.value) {
     drawerOpen.value = false
   }
@@ -86,9 +97,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
 <template>
   <div class="layout" :class="{ collapsed, 'drawer-open': drawerOpen }" :data-product="mark">
-    <aside class="sidebar">
+    <aside class="sidebar" :inert="drawerMode && !drawerOpen">
       <div class="brand">
-        <HermitMark :variant="mark" :size="34" class="logo" />
+        <HermitMark :variant="mark" :size="39" class="logo" />
         <div class="brand-text">
           <div class="product-row">
             <span class="product">{{ product }}</span>
@@ -107,25 +118,23 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           >
             <span class="nav-section-label">{{ item.section }}</span>
           </div>
-          <el-tooltip
-            :content="item.label"
-            placement="right"
-            :disabled="!collapsed || drawerOpen || drawerMode"
-            :show-after="200"
+          <RouterLink
+            :to="item.to" class="nav-item" :class="{ active: active === item.to }"
+            :aria-label="item.badge ? item.label + '，' + item.badge + ' 项' : item.label"
+            :title="collapsed && !drawerMode ? item.label : undefined"
           >
-            <RouterLink :to="item.to" class="nav-item" :class="{ active: active === item.to }">
-              <el-icon class="icon"><component :is="item.icon" /></el-icon>
-              <span class="label">{{ item.label }}</span>
-              <span v-if="item.badge" class="badge">{{ item.badge > 99 ? '99+' : item.badge }}</span>
-            </RouterLink>
-          </el-tooltip>
+            <el-icon class="icon"><component :is="item.icon" /></el-icon>
+            <span class="label">{{ item.label }}</span>
+            <span v-if="item.badge" class="badge">{{ item.badge > 99 ? '99+' : item.badge }}</span>
+          </RouterLink>
         </template>
       </nav>
       <!-- 极淡的纯 SVG 潮汐等高线底纹，不占布局与网络请求 -->
       <svg class="tidal-lines" viewBox="0 0 240 90" preserveAspectRatio="none" aria-hidden="true">
-        <path d="M-10 68 Q 55 40, 125 60 T 255 50" />
-        <path d="M-10 80 Q 65 56, 135 72 T 255 64" />
-        <path d="M-10 54 Q 50 28, 120 46 T 255 36" />
+        <path
+          v-for="n in 12" :key="n"
+          :d="`M-15 ${38 + n * 5} C63 ${94 + n}, 117 ${-28 + n * 8}, 260 ${27 + n * 5}`"
+        />
       </svg>
       <div class="sidebar-foot"><slot name="sidebar-foot" /></div>
     </aside>
@@ -143,8 +152,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           <el-icon :size="17"><IconSidebarToggle /></el-icon>
         </button>
         <span class="topbar-sep" aria-hidden="true" />
+        <span v-if="activeItem?.section" class="crumb">{{ activeItem.section }} <span>/</span></span>
         <span class="section">{{ activeItem?.label }}</span>
         <span class="spacer" />
+        <button type="button" class="quick" aria-label="快速跳转" aria-keyshortcuts="Control+k Meta+k" @click="finder?.show()">
+          <el-icon :size="15"><Search /></el-icon>
+          <span>快速跳转</span>
+          <kbd>{{ shortcut }}</kbd>
+        </button>
         <slot name="topbar" />
         <button
           type="button"
@@ -156,6 +171,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           <el-icon :size="16"><IconSun v-if="colorMode === 'dark'" /><IconMoon v-else /></el-icon>
         </button>
       </header>
+      <PageFinder ref="finder" :items="items" />
       <div class="banner-slot"><slot name="banner" /></div>
       <main class="content">
         <RouterView v-slot="{ Component: view, route: current }">
@@ -170,22 +186,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
 <style scoped>
 .layout {
-  --sidebar-width: 236px;
+  --sidebar-width: 222px;
   --product-accent: var(--hm-crab-accent);
-  --product-glow-top: rgba(20, 184, 166, 0.08);
-  --product-glow-bottom: rgba(255, 120, 84, 0.055);
+  --product-glow-top: rgba(19, 139, 132, 0.26);
+  --product-glow-bottom: rgba(33, 133, 153, 0.18);
   display: flex;
   min-height: 100%;
 }
 
 .layout[data-product='reef'] {
   --product-accent: var(--hm-reef-accent);
-  --product-glow-top: rgba(14, 116, 144, 0.09);
-  --product-glow-bottom: rgba(217, 138, 28, 0.05);
+  --product-glow-top: rgba(38, 115, 182, 0.3);
+  --product-glow-bottom: rgba(17, 139, 161, 0.22);
 }
 
 .layout.collapsed {
-  --sidebar-width: 66px;
+  --sidebar-width: 70px;
 }
 
 .sidebar {
@@ -202,7 +218,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   inset: 0 auto 0 0;
   z-index: 30;
   border-right: 1px solid var(--hm-sidebar-line);
-  transition: width 0.2s var(--hm-ease);
+
   overflow: hidden;
 }
 
@@ -210,9 +226,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 28px;
+  bottom: 32px;
   width: 100%;
-  height: 84px;
+  height: 118px;
   pointer-events: none;
   z-index: 0;
   opacity: var(--hm-tidal-opacity);
@@ -221,7 +237,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 .tidal-lines path {
   fill: none;
   stroke: var(--hm-tidal-stroke);
-  stroke-width: 1.25;
+  stroke-width: .75;
 }
 
 .main {
@@ -230,7 +246,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   display: flex;
   flex-direction: column;
   margin-left: var(--sidebar-width);
-  transition: margin-left 0.2s var(--hm-ease);
+
 }
 
 .brand {
@@ -239,7 +255,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   display: flex;
   align-items: center;
   gap: 11px;
-  padding: 15px 15px 14px;
+  padding: 22px 18px;
   white-space: nowrap;
   border-bottom: 1px solid var(--hm-sidebar-line);
 }
@@ -262,7 +278,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 .product {
   color: var(--hm-sidebar-text-strong);
   font-weight: 700;
-  font-size: 15.5px;
+  font-size: 19px;
   letter-spacing: -0.02em;
   line-height: 1.2;
 }
@@ -293,7 +309,7 @@ nav {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 10px 10px 12px;
+  padding: 14px 12px;
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
@@ -302,7 +318,7 @@ nav {
 .nav-section {
   display: flex;
   align-items: center;
-  margin: 11px 6px 4px;
+  margin: 14px 6px 6px;
   padding-top: 9px;
   border-top: 1px solid var(--hm-sidebar-line);
 }
@@ -314,7 +330,7 @@ nav {
 }
 
 .nav-section-label {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.06em;
   color: var(--hm-sidebar-section);
@@ -327,7 +343,7 @@ nav {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 36px;
+  min-height: 39px;
   padding: 0 11px;
   border-radius: 9px;
   border: 1px solid transparent;
@@ -339,7 +355,7 @@ nav {
 }
 
 .nav-item .icon {
-  font-size: 16.5px;
+  font-size: 17px;
   flex-shrink: 0;
   opacity: 0.82;
   transition: transform 0.15s var(--hm-ease), color 0.15s var(--hm-ease), opacity 0.15s var(--hm-ease);
@@ -370,11 +386,11 @@ nav {
 .nav-item.active::before {
   content: '';
   position: absolute;
-  left: -11px;
-  top: 8px;
-  bottom: 8px;
+  left: -1px;
+  top: 10px;
+  bottom: 10px;
   width: 3px;
-  border-radius: 0 3px 3px 0;
+  border-radius: 4px;
   background: var(--hm-sidebar-active-bar);
   box-shadow: var(--hm-sidebar-active-bar-glow);
 }
@@ -455,7 +471,7 @@ nav {
 }
 
 .topbar {
-  height: 52px;
+  height: 58px;
   background: var(--hm-topbar);
   border-bottom: 1px solid var(--hm-border);
   display: flex;
@@ -466,6 +482,58 @@ nav {
   top: 0;
   z-index: 20;
   min-width: 0;
+}
+
+.crumb {
+  color: var(--hm-muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.crumb span {
+  color: var(--hm-hover-border);
+  margin: 0 4px 0 10px;
+}
+
+.quick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 10px;
+  min-height: 33px;
+  border: 1px solid var(--hm-border);
+  border-radius: 9px;
+  color: var(--hm-muted);
+  background: var(--hm-bg);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  margin-right: 6px;
+}
+
+.quick:hover { border-color: var(--hm-hover-border); color: var(--hm-text); }
+.quick kbd {
+  background: var(--hm-surface);
+  margin-left: 24px;
+  padding: 0 5px;
+  border: 1px solid var(--hm-border);
+  border-radius: 5px;
+  font: 11px/17px var(--hm-mono);
+}
+
+@media (max-width: 1080px) {
+  .crumb, .quick span, .quick kbd { display: none; }
+  .quick { background: none; border: none; padding: 8px; margin: 0; }
+}
+
+@media (max-width: 600px) {
+  .quick, .topbar-sep { display: none; }
+}
+
+@media (max-height: 760px) {
+  .nav-item { min-height: 34px; }
+  .nav-section { margin-top: 7px; padding-top: 6px; }
+  .brand { padding-block: 14px; }
 }
 
 .topbar-sep {
@@ -530,7 +598,7 @@ nav {
 }
 
 .content {
-  padding: 22px 28px 44px;
+  padding: 25px clamp(22px, 2.3vw, 36px) 44px;
   max-width: 1480px;
   width: 100%;
   margin: 0 auto;
@@ -559,7 +627,7 @@ nav {
 
   .collapsed .brand {
     justify-content: flex-start;
-    padding: 15px 15px 14px;
+    padding: 22px 18px;
   }
 
   .collapsed .brand-text,
@@ -570,7 +638,7 @@ nav {
   }
 
   .collapsed .nav-section {
-    margin: 11px 6px 4px;
+    margin: 14px 6px 6px;
     padding-top: 9px;
   }
 

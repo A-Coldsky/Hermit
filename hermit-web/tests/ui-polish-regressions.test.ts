@@ -167,8 +167,7 @@ describe('性能与显示缺陷回归', () => {
   })
 
   it('Crab TasksView 无验证码等待时不启动每秒定时器，有等待时启动并在清空后停止', async () => {
-    const setIntervalSpy = vi.spyOn(window, 'setInterval')
-    const clearIntervalSpy = vi.spyOn(window, 'clearInterval')
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
     try {
       crab.tasks.mockResolvedValueOnce({
         loginInputs: [],
@@ -179,10 +178,10 @@ describe('性能与显示缺陷回归', () => {
         updates: [],
         counts: { realtime: 0, attention: 0, updates: 0, badge: 0 },
       })
-      const oneSecCalls = () => setIntervalSpy.mock.calls.filter((args) => args[1] === 1000)
       const wrapper = await mountPage(TasksView)
       await flushPromises()
-      expect(oneSecCalls()).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(vi.getTimerCount()).toBe(0)
 
       crab.tasks.mockResolvedValueOnce({
         loginInputs: [
@@ -207,7 +206,9 @@ describe('性能与显示缺陷回归', () => {
       })
       await wrapper.get('[data-test="tasks-refresh"]').trigger('click')
       await flushPromises()
-      expect(oneSecCalls()).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(wrapper.text()).toContain('还剩 59 秒')
+      expect(vi.getTimerCount()).toBe(1)
 
       crab.tasks.mockResolvedValueOnce({
         loginInputs: [],
@@ -220,11 +221,11 @@ describe('性能与显示缺陷回归', () => {
       })
       await wrapper.get('[data-test="tasks-refresh"]').trigger('click')
       await flushPromises()
-      expect(clearIntervalSpy).toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(vi.getTimerCount()).toBe(0)
       wrapper.unmount()
     } finally {
-      setIntervalSpy.mockRestore()
-      clearIntervalSpy.mockRestore()
+      vi.useRealTimers()
     }
   })
 

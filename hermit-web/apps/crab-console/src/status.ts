@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { reefConnectedSeq } from './reef-guide'
 import { api, type ConsoleTasksResponse, type TaskCounts } from './api'
 
 /**
@@ -14,6 +15,7 @@ export function applyTaskCounts(counts: TaskCounts | null | undefined): void {
   pendingConches.value = counts.badge
 }
 
+let inflightConnection = -1
 let inflightTasks: Promise<ConsoleTasksResponse> | null = null
 let inflightFallback: Promise<void> | null = null
 
@@ -22,15 +24,17 @@ let inflightFallback: Promise<void> | null = null
  * 并发调用共享同一在途请求，消除 App 壳与 Overview / Tasks 首屏并发重复拉取。
  */
 export async function fetchTasks(): Promise<ConsoleTasksResponse> {
-  if (inflightTasks) {
+  const connection = reefConnectedSeq.value
+  if (inflightTasks && inflightConnection === connection) {
     return inflightTasks
   }
   const req = api.tasks().then((result) => {
-    if (result?.counts) {
+    if (connection === reefConnectedSeq.value && result?.counts) {
       applyTaskCounts(result.counts)
     }
     return result
   })
+  inflightConnection = connection
   inflightTasks = req
   try {
     return await req

@@ -76,7 +76,8 @@ function onCommand(command: string) {
 function refreshBadges(initial = false) {
   lastBadgeRefreshAt = Date.now()
   const opts = initial ? { maxAgeMs: 3000 } : undefined
-  void refreshOpenAlerts(undefined, opts)
+  // 概览首屏会读取完整告警列表并同步角标，不再额外请求一次。
+  if (!initial || router.currentRoute.value.name !== 'dashboard') void refreshOpenAlerts(undefined, opts)
   void refreshPendingSubmissions(opts)
 }
 

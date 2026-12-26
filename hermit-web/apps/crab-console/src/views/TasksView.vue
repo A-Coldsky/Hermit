@@ -321,6 +321,7 @@ function syncOverwriteChoices(rows: TaskLocalOverwrite[]) {
 }
 
 function applyResponse(data: ConsoleTasksResponse) {
+  now.value = Date.now()
   consoleApprovals.value = Array.isArray(data.consoleApprovals) ? data.consoleApprovals : []
   loginInputs.value = Array.isArray(data.loginInputs) ? data.loginInputs : []
   const nextOverwrites = Array.isArray(data.localOverwrites) ? data.localOverwrites : []
@@ -349,23 +350,24 @@ function applyResponse(data: ConsoleTasksResponse) {
 }
 
 async function load(silent = false) {
+  const connection = reefConnectedSeq.value
   if (!silent) {
     loading.value = true
     overwriteDropped.value = ''
   }
   try {
     const data = typeof statusStore.fetchTasks === 'function' ? await statusStore.fetchTasks() : await api.tasks()
-    if (!mounted) return
+    if (!mounted || connection !== reefConnectedSeq.value) return
     applyResponse(data)
     loadFailed.value = false
   } catch (error) {
-    if (!mounted) return
+    if (!mounted || connection !== reefConnectedSeq.value) return
     if (!silent) {
       loadFailed.value = true
       notifyError(error)
     }
   } finally {
-    if (!silent) loading.value = false
+    if (!silent && connection === reefConnectedSeq.value) loading.value = false
   }
 }
 
@@ -608,7 +610,18 @@ function formatApprovalInput(input: Record<string, unknown> | null | undefined):
   }
 }
 
+function approvalAvailable(row: TaskConsoleApproval) {
+  return acting.value === null && Date.parse(row.expiresAt) > now.value
+}
+
+// 后台标签页或主线程繁忙时倒计时可能迟到，提交前再按当前时间核对一次。
+function beginApproval(row: TaskConsoleApproval) {
+  now.value = Date.now()
+  return approvalAvailable(row)
+}
+
 async function approveCall(row: TaskConsoleApproval) {
+  if (!beginApproval(row)) return
   const key = `approve:${row.id}`
   acting.value = key
   try {
@@ -630,6 +643,7 @@ async function approveCall(row: TaskConsoleApproval) {
 }
 
 async function rejectCall(row: TaskConsoleApproval) {
+  if (!beginApproval(row)) return
   const key = `reject:${row.id}`
   acting.value = key
   try {
@@ -773,7 +787,7 @@ onUnmounted(() => {
 })
 
 watch(reefConnectedSeq, () => {
-  void load(true)
+  void load()
 })
 </script>
 
@@ -907,7 +921,7 @@ watch(reefConnectedSeq, () => {
                 </div>
                 <div class="task-meta hm-muted">
                   <el-icon><Clock /></el-icon>
-                  <CountdownText :expires-at="row.expiresAt" prefix="审批剩余 " expired-text="已过期" />
+                  <CountdownText :expires-at="row.expiresAt" prefix="审批剩余 " expired-text="已过期" @expired="now = Date.now()" />
                   <span class="dot">·</span>
                   <span>批准后生成 5 分钟有效的一次性放行票据，供调用方原样重试</span>
                 </div>
@@ -917,6 +931,7 @@ watch(reefConnectedSeq, () => {
               <el-button
                 type="danger"
                 :loading="acting === `approve:${row.id}`"
+                :disabled="!approvalAvailable(row)"
                 data-test="task-approval-approve"
                 @click="approveCall(row)"
               >
@@ -924,6 +939,7 @@ watch(reefConnectedSeq, () => {
               </el-button>
               <el-button
                 :loading="acting === `reject:${row.id}`"
+                :disabled="!approvalAvailable(row)"
                 data-test="task-approval-reject"
                 @click="rejectCall(row)"
               >
@@ -1383,6 +1399,10 @@ watch(reefConnectedSeq, () => {
 </template>
 
 <style scoped>
+.tasks-page :deep(.page-header) {
+  margin-bottom: 0;
+}
+
 .tasks-page {
   display: flex;
   flex-direction: column;
@@ -1409,6 +1429,21 @@ watch(reefConnectedSeq, () => {
 @media (max-width: 720px) {
   .tasks-search {
     width: 100%;
+  }
+
+  .tasks-filter-bar :deep(.hm-segmented) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    gap: 4px;
+  }
+
+  .tasks-filter-bar :deep(.hm-seg-btn) {
+    height: auto;
+    min-height: 36px;
+    padding: 6px 4px;
+    white-space: normal;
+    line-height: 1.4;
   }
 }
 

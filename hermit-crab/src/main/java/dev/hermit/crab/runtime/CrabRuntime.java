@@ -30,6 +30,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
@@ -2307,6 +2308,10 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
      * 配置里填了 {@code base_url} 用它，否则用包里的。同名的本地包和正式包只算生效的那一个。
      */
     public Map<String, String> sites() {
+        return sites(conchConfig::all);
+    }
+
+    public Map<String, String> sites(BiFunction<Origin, String, Map<String, String>> config) {
         TreeMap<String, String> sites = new TreeMap<>();
         for (String name : registry.snapshot().keySet()) {
             ConchRegistry.Active active = registry.active(name).orElse(null);
@@ -2314,7 +2319,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
                 continue;
             }
             ConchDoc doc = active.doc();
-            Map<String, String> merged = DeclaredSettings.mergedConfig(doc, conchConfig.all(active.origin(), name));
+            Map<String, String> merged = DeclaredSettings.mergedConfig(doc, config.apply(active.origin(), name));
             String site = SiteAddress.effective(doc, merged.get("base_url"));
             if (site != null) {
                 sites.put(name, site);
@@ -2328,6 +2333,10 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
      * 配置引用按这台 Crab 填的值），不含它自己的站点。没有认证地址的包不在里面。
      */
     public Map<String, List<String>> authOrigins() {
+        return authOrigins(conchConfig::all);
+    }
+
+    public Map<String, List<String>> authOrigins(BiFunction<Origin, String, Map<String, String>> config) {
         TreeMap<String, List<String>> all = new TreeMap<>();
         for (String name : registry.snapshot().keySet()) {
             ConchRegistry.Active active = registry.active(name).orElse(null);
@@ -2335,7 +2344,7 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
                 continue;
             }
             ConchDoc doc = active.doc();
-            Map<String, String> merged = DeclaredSettings.mergedConfig(doc, conchConfig.all(active.origin(), name));
+            Map<String, String> merged = DeclaredSettings.mergedConfig(doc, config.apply(active.origin(), name));
             ArrayList<String> origins = new ArrayList<>(AuthOrigins.effective(doc, merged));
             origins.remove(SiteAddress.effective(doc, merged.get("base_url")));
             if (!origins.isEmpty()) {
@@ -2406,11 +2415,13 @@ public final class CrabRuntime implements AutoCloseable, Invoker.CapabilityGate 
      * 同一对包在几个地址上都告警时只留最近的一条。
      */
     public List<SessionContention.Pair> contention() {
+        List<SessionContention.Pair> candidates = contention.active();
+        if (candidates.isEmpty()) return List.of();
         Map<String, String> sites = sites();
         Map<String, List<String>> auth = authOrigins();
         ArrayList<SessionContention.Pair> pairs = new ArrayList<>();
         HashSet<List<String>> seen = new HashSet<>();
-        for (SessionContention.Pair pair : contention.active()) {
+        for (SessionContention.Pair pair : candidates) {
             if (reaches(pair.first(), pair.site(), sites, auth)
                     && reaches(pair.second(), pair.site(), sites, auth)
                     && seen.add(List.of(pair.first(), pair.second()))) {

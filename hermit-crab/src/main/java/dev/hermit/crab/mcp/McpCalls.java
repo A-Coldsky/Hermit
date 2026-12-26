@@ -1433,11 +1433,12 @@ final class McpCalls {
                 int contentBytes = contentJson.getBytes(StandardCharsets.UTF_8).length;
                 String structuredJson = effectiveStructured == null ? null : ApiJson.write(effectiveStructured);
                 int structuredBytes = structuredJson == null ? 0 : structuredJson.getBytes(StandardCharsets.UTF_8).length;
-                if (attempt.directory()
-                        && effectiveStructured != null
-                        && content != null
-                        && !content.isEmpty()
-                        && contentBytes + structuredBytes > DIRECTORY_STRUCTURED_LIMIT) {
+                // 上游可能只在 text 写摘要。仅在单个文本块逐字包含同一份 JSON 时去重，
+                // 否则独立的结构化明细也必须参与后续的大小判断和文件暂存。
+                if (attempt.directory() && contentBytes + structuredBytes > DIRECTORY_STRUCTURED_LIMIT
+                        && structuredJson != null && content != null && content.size() == 1
+                        && content.get(0) instanceof Map<?, ?> block && "text".equals(block.get("type"))
+                        && structuredJson.equals(block.get("text"))) {
                     effectiveStructured = null;
                     structuredBytes = 0;
                 }

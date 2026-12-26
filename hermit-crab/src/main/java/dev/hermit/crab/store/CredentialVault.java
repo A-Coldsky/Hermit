@@ -66,6 +66,15 @@ public final class CredentialVault {
         }
     }
 
+    boolean fieldReadable(Origin origin, String conch, String account, String field, byte[] ciphertext) {
+        try {
+            cipher.decrypt(origin, conch, account, field, ciphertext);
+            return true;
+        } catch (CredentialDecryptException ex) {
+            return false;
+        }
+    }
+
     /** True when any stored credential blob fails to open. Plaintext is not returned. */
     public boolean anyUnreadable() {
         return Db.transaction(dataSource, connection -> {
@@ -80,14 +89,8 @@ public final class CredentialVault {
                     } catch (IllegalArgumentException ex) {
                         return true;
                     }
-                    try {
-                        cipher.decrypt(
-                                rowOrigin,
-                                resultSet.getString("conch"),
-                                resultSet.getString("account"),
-                                resultSet.getString("field"),
-                                resultSet.getBytes("ciphertext"));
-                    } catch (CredentialDecryptException ex) {
+                    if (!fieldReadable(rowOrigin, resultSet.getString("conch"), resultSet.getString("account"),
+                            resultSet.getString("field"), resultSet.getBytes("ciphertext"))) {
                         return true;
                     }
                 }

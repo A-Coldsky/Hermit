@@ -60,6 +60,7 @@ import dev.hermit.crab.sync.ConchIcons;
 import dev.hermit.crab.sync.ConchSync;
 import dev.hermit.crab.sync.SignatureDamage;
 import dev.hermit.crab.store.Account;
+import dev.hermit.crab.store.ConsoleAccounts;
 import dev.hermit.crab.store.AccountNotFoundException;
 import dev.hermit.crab.store.Actors;
 import dev.hermit.crab.upstream.McpRefresh;
@@ -236,17 +237,16 @@ final class ConsoleApi {
 
     private static void conches(CrabRuntime runtime, Context ctx) {
         Map<String, ConchCatalog.Entry> catalog = catalogByName(runtime);
-        Map<String, String> sites = runtime.sites();
-        Map<String, List<String>> authOrigins = runtime.authOrigins();
+        var packages = runtime.registry().snapshot().keySet().stream()
+                .map(runtime.registry()::active).flatMap(Optional::stream).toList();
+        ConsoleAccounts snapshot = runtime.admin().consoleAccounts(packages);
+        Map<String, String> sites = runtime.sites(snapshot::config);
+        Map<String, List<String>> authOrigins = runtime.authOrigins(snapshot::config);
         ArrayList<Map<String, Object>> rows = new ArrayList<>();
-        for (String name : runtime.registry().snapshot().keySet()) {
-            ConchRegistry.Active active = runtime.registry().active(name).orElse(null);
-            if (active == null) {
-                continue;
-            }
+        for (ConchRegistry.Active active : packages) {
             ConchDoc doc = active.doc();
             Origin source = active.origin();
-            List<Account> accounts = runtime.admin().listAccounts(source, doc.conch());
+            List<Account> accounts = snapshot.accounts(source, doc.conch());
             boolean loginPaused = loginPaused(runtime, source, doc, accounts);
             LinkedHashMap<String, Object> row = new LinkedHashMap<>();
             row.put("conch", doc.conch());
@@ -256,7 +256,7 @@ final class ConsoleApi {
             row.put("capabilityCount", doc.actions().size());
             row.put("subscribed", runtime.subscribed(doc.conch()));
             row.put("accountCount", accounts.size());
-            row.put("needsConfiguration", needsConfiguration(runtime, source, doc, accounts, loginPaused));
+            row.put("needsConfiguration", needsConfiguration(runtime, source, doc, accounts, loginPaused, snapshot));
             row.put("loginPaused", loginPaused);
             row.put("source", sourceLabel(source));
             row.put("switchedOff", runtime.conchSwitchedOff(doc.conch()));
@@ -346,7 +346,7 @@ final class ConsoleApi {
         List<Account> accounts = runtime.admin().listAccounts(source, doc.conch());
         boolean paused = loginPaused(runtime, source, doc, accounts);
         body.put("subscribed", runtime.subscribed(doc.conch()));
-        body.put("needsConfiguration", needsConfiguration(runtime, source, doc, accounts, paused));
+        body.put("needsConfiguration", needsConfiguration(runtime, source, doc, accounts, paused, null));
         body.put("loginPaused", paused);
         body.put("source", sourceLabel(source));
         body.put("switchedOff", runtime.conchSwitchedOff(doc.conch()));
@@ -1011,7 +1011,7 @@ final class ConsoleApi {
             row.put("exports", List.copyOf(doc.auth().exports().keySet()));
             row.put("subscribed", runtime.subscribed(doc.conch()));
             row.put("accountCount", accountList.size());
-            row.put("needsConfiguration", needsConfiguration(runtime, source, doc, accountList, paused));
+            row.put("needsConfiguration", needsConfiguration(runtime, source, doc, accountList, paused, null));
             row.put("loginPaused", paused);
             row.put("switchedOff", runtime.conchSwitchedOff(doc.conch()));
             row.put("ruleDisabled", false);
@@ -3482,18 +3482,24 @@ final class ConsoleApi {
             Origin source,
             ConchDoc doc,
             List<Account> accounts,
-            boolean loginPaused
+            boolean loginPaused,
+            ConsoleAccounts snapshot
     ) {
         if (accounts.isEmpty() || loginPaused) {
             return true;
         }
-        if (!DeclaredSettings.missingConfig(doc, runtime.admin().storedConfig(source, doc.conch())).isEmpty()) {
+        var config = snapshot == null ? runtime.admin().storedConfig(source, doc.conch()) : snapshot.config(source, doc.conch());
+        if (!DeclaredSettings.missingConfig(doc, config).isEmpty()) {
             return true;
         }
         boolean usesAuth = AuthenticatorChecks.uses(doc);
         for (Account account : accounts) {
-            if (!runtime.admin().missingCredentials(source, doc, account.account()).isEmpty()
-                    || runtime.admin().credentialsUnreadable(source, doc.conch(), account.account())) {
+            boolean credentialsMissing = snapshot == null
+                    ? !runtime.admin().missingCredentials(source, doc, account.account()).isEmpty()
+                        || runtime.admin().credentialsUnreadable(source, doc.conch(), account.account())
+                    : !DeclaredSettings.missingCredentials(doc, snapshot.fields(account)).isEmpty()
+                        || snapshot.unreadable(account);
+            if (credentialsMissing) {
                 return true;
             }
             if (usesAuth && runtime.authenticators().bindingProblem(

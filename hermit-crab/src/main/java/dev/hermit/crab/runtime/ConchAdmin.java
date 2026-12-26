@@ -30,6 +30,7 @@ import dev.hermit.crab.store.CreatedApiKey;
 import dev.hermit.crab.secure.CredentialDecryptException;
 import dev.hermit.crab.store.CredentialVault;
 import dev.hermit.crab.store.Origin;
+import dev.hermit.crab.store.ConsoleAccounts;
 import dev.hermit.crab.store.ConchConfigStore;
 import dev.hermit.crab.sync.DisabledConches;
 
@@ -161,6 +162,14 @@ public final class ConchAdmin {
 
     public void setDefault(Origin source, String conch, String name, String actor) {
         accounts.setDefault(source, conch, name, actor);
+    }
+
+    public ConsoleAccounts consoleAccounts(List<ConchRegistry.Active> packages) {
+        Map<String, Origin> sources = new java.util.HashMap<>();
+        for (var active : packages) {
+            sources.put(active.doc().conch(), active.origin());
+        }
+        return ConsoleAccounts.load(dataSource, vault, sources);
     }
 
     public List<Account> listAccounts(String conch) {

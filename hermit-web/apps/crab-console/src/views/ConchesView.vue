@@ -7,6 +7,8 @@ import {
   Delete,
   Download,
   FolderOpened,
+  Grid,
+  List,
   Refresh,
   RefreshLeft,
   Search,
@@ -15,7 +17,7 @@ import {
   WarningFilled,
 } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import PageHeader from '@shared/components/PageHeader.vue'
 import ConchAvatar from '@shared/components/ConchAvatar.vue'
@@ -121,6 +123,50 @@ const shownBroken = computed(() => {
 })
 const shownCount = computed(() =>
   shownConches.value.length + shownAuthenticators.value.length + shownBroken.value.length)
+// 三组共用一套分页，先在完整列表中搜索，再截取当前页。
+const pageSize = 24
+const page = ref(1)
+const pageStart = ref<HTMLElement>()
+async function turnPage(value: number) {
+  page.value = value
+  await nextTick()
+  pageStart.value?.focus({ preventScroll: true })
+  pageStart.value?.scrollIntoView?.({ block: 'start' })
+}
+
+const searchInput = ref<{ focus: () => void }>()
+const layoutKey = 'hermit.crab.conches.layout'
+const layout = ref<'cards' | 'compact' | null>(null)
+const compact = computed(() => layout.value ? layout.value === 'compact' : conches.value.length + authenticators.value.length + broken.value.length > pageSize)
+
+function toggleLayout() {
+  layout.value = compact.value ? 'cards' : 'compact'
+  try {
+    localStorage.setItem(layoutKey, layout.value)
+  } catch {
+    // 禁用本地存储时仍可在当前页面切换。
+  }
+}
+
+function focusSearch(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.key !== '/') return
+  if (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input, textarea, select, [role="dialog"]'))) return
+  if (document.body.classList.contains('el-popup-parent--hidden')) return
+  event.preventDefault()
+  searchInput.value?.focus()
+}
+
+watch([tab, kind, normalizedKeyword], () => { page.value = 1 })
+watch(shownCount, (count) => { page.value = Math.min(page.value, Math.max(1, Math.ceil(count / pageSize))) })
+
+function pageRows<T>(rows: T[], offset: number) {
+  const start = (page.value - 1) * pageSize - offset
+  return rows.slice(Math.max(0, start), Math.max(0, start + pageSize))
+}
+const pageConches = computed(() => pageRows(shownConches.value, 0))
+const pageAuthenticators = computed(() => pageRows(shownAuthenticators.value, shownConches.value.length))
+const pageBroken = computed(() => pageRows(shownBroken.value, shownConches.value.length + shownAuthenticators.value.length))
+
 const sourceCounts = computed(() => {
   let reef = 0
   let local = broken.value.length
@@ -585,7 +631,7 @@ async function emptyTrash() {
   }
 }
 
-async function load() {
+async function load(refreshBadge = true) {
   loading.value = true
   pendingDropped.value = ''
   try {
@@ -624,7 +670,7 @@ async function load() {
     }
     rememberPending(nextPending)
     loadFailed.value = false
-    void refreshPending()
+    if (refreshBadge) void refreshPending()
   } catch (error) {
     loadFailed.value = true
     notifyError(error)
@@ -808,16 +854,27 @@ function offlineTooltip(row: { sourceReefLabel?: string | null }): string {
     : '当前未连接原 Reef：本机验签通过仍可调用，暂不同步与上报'
 }
 
-onMounted(load)
+// 初次进入和切换 Reef 时 App 会刷新待办，仅手动刷新和修改后在本页发起。
+onMounted(() => {
+  try {
+    const saved = localStorage.getItem(layoutKey)
+    if (saved === 'cards' || saved === 'compact') layout.value = saved
+  } catch {
+    // 采用默认布局。
+  }
+  window.addEventListener('keydown', focusSearch)
+  void load(false)
+})
+onBeforeUnmount(() => window.removeEventListener('keydown', focusSearch))
 watch(reefConnectedSeq, () => {
-  void load()
+  void load(false)
 })
 </script>
 
 <template>
   <div>
     <PageHeader title="规则包与账号" description="管理已安装的规则包与账号凭证">
-      <el-button :icon="Refresh" @click="load">刷新</el-button>
+      <el-button :icon="Refresh" @click="load()">刷新</el-button>
       <el-button
         v-if="supportsTrash"
         :icon="Delete"
@@ -840,7 +897,7 @@ watch(reefConnectedSeq, () => {
       :title="conches.length || broken.length ? '规则包列表刷新失败，下面是上一次读到的内容' : '规则包列表读取失败'"
       data-test="conches-load-failed"
     >
-      <el-button size="small" :loading="loading" @click="load">重试</el-button>
+      <el-button size="small" :loading="loading" @click="load()">重试</el-button>
     </el-alert>
 
     <p v-if="pendingDropped" class="pending-conflict pending-dropped" data-test="pending-dropped" role="alert">
@@ -954,12 +1011,36 @@ watch(reefConnectedSeq, () => {
         <el-radio-button value="auth">授权器 {{ authKindCount }}</el-radio-button>
       </el-radio-group>
       <el-input
+        ref="searchInput"
         v-model="keyword"
+        aria-label="搜索规则包或标识"
+        aria-keyshortcuts="/"
         clearable
         :prefix-icon="Search"
         placeholder="搜索规则包或标识…"
         class="search-input"
         data-test="conches-search"
+      >
+        <template #suffix><kbd v-if="!keyword" class="search-key">/</kbd></template>
+      </el-input>
+      <el-button
+        :icon="compact ? Grid : List"
+        data-test="layout-toggle"
+        :aria-label="compact ? '切换到卡片视图' : '切换到紧凑视图'"
+        @click="toggleLayout"
+      >{{ compact ? '卡片' : '紧凑' }}</el-button>
+    </div>
+
+    <div v-if="shownCount > pageSize" ref="pageStart" class="list-pager" tabindex="-1">
+      <span class="hm-muted" aria-live="polite">共 {{ shownCount }} 项</span>
+      <el-pagination
+        v-model:current-page="page"
+        size="small"
+        layout="prev, pager, next"
+        :pager-count="5"
+        :page-size="pageSize"
+        :total="shownCount"
+        data-test="conch-pages"
       />
     </div>
 
@@ -970,9 +1051,9 @@ watch(reefConnectedSeq, () => {
     <div v-if="loading && !conches.length && !broken.length" class="cards">
       <div v-for="n in 2" :key="n" class="hm-card"><el-skeleton :rows="3" animated /></div>
     </div>
-    <div v-else-if="shownCount" class="cards" data-test="conch-cards">
+    <div v-else-if="shownCount" class="cards" :class="{ compact }" data-test="conch-cards">
       <div
-        v-for="row in shownConches"
+        v-for="row in pageConches"
         :key="row.conch"
         class="hm-card conch clickable"
         :class="{ warn: row.needsConfiguration && !row.ruleDisabled, broken: row.ruleDisabled }"
@@ -1020,7 +1101,7 @@ watch(reefConnectedSeq, () => {
               <span v-else-if="row.loginPaused">有账号暂停自动登录，进入详情恢复</span>
               <span v-else-if="!row.accountCount">未建账号：先新建一个账号</span>
               <span v-else-if="row.needsConfiguration">{{ row.usesAuthenticator ? '待配置：账号未绑定授权器或缺少配置' : '待配置：还缺凭证或配置项' }}</span>
-              <span v-else>可用：可以通过 OpenAPI 和 MCP 调用</span>
+              <span v-else>{{ compact ? '可用' : '可用：可以通过 OpenAPI 和 MCP 调用' }}</span>
             </div>
             <p v-if="row.ruleDisabled && disabledReasonOnly(row.message)" class="broken-reason" data-test="rule-message">{{ disabledReasonOnly(row.message) }}</p>
             <p v-if="row.fixHint" class="broken-reason" data-test="fix-hint">{{ row.fixHint }}</p>
@@ -1055,7 +1136,7 @@ watch(reefConnectedSeq, () => {
         </div>
       </div>
       <div
-        v-for="row in shownAuthenticators"
+        v-for="row in pageAuthenticators"
         :key="`${row.source}/${row.conch}`"
         class="hm-card conch clickable"
         :class="{ warn: Boolean(row.needsConfiguration) && !row.ruleDisabled, broken: Boolean(row.ruleDisabled) }"
@@ -1142,7 +1223,7 @@ watch(reefConnectedSeq, () => {
         </div>
       </div>
       <div
-        v-for="row in shownBroken"
+        v-for="row in pageBroken"
         :key="`broken-${row.conch}`"
         class="hm-card conch broken"
         :class="{ clickable: row.ruleDisabled }"
@@ -1234,6 +1315,17 @@ watch(reefConnectedSeq, () => {
       </span>
       <span v-else-if="kind === 'all'" class="hm-muted">可以导入本地规则包</span>
     </HmEmptyState>
+
+    <div v-if="shownCount > pageSize" class="list-pager bottom">
+      <el-pagination
+        :current-page="page"
+        layout="prev, pager, next"
+        :pager-count="5"
+        :page-size="pageSize"
+        :total="shownCount"
+        @update:current-page="turnPage"
+      />
+    </div>
 
     <el-dialog v-model="historyDialog.open" :title="`历史版本 · ${historyDialog.conch}`" width="min(520px, 94vw)" destroy-on-close data-test="broken-history-dialog">
       <LocalHistoryList
@@ -1544,6 +1636,98 @@ watch(reefConnectedSeq, () => {
   height: 7px;
   border-radius: 50%;
   background: var(--el-color-warning);
+}
+
+.search-key {
+  border: 1px solid var(--hm-border);
+  padding: 0 5px;
+  border-radius: 4px;
+  font: 12px/18px monospace;
+}
+
+.list-pager.bottom {
+  margin: 16px 0 0;
+  justify-content: center;
+}
+
+.list-pager {
+  scroll-margin-top: 72px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+@media (max-width: 720px) {
+  .filters {
+    gap: 10px;
+  }
+
+  .filters .search-input {
+    width: auto;
+    flex: 1 1 54%;
+  }
+
+  .filters .kinds {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .kinds :deep(.el-radio-button__inner) {
+    width: 100%;
+    min-height: 32px;
+    justify-content: center;
+  }
+
+  .search-key {
+    display: none;
+  }
+}
+
+.cards.compact {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.compact .conch {
+  padding: 14px 16px;
+  gap: 10px;
+}
+
+.compact .hm-kind-water {
+  display: none;
+}
+
+.compact .status {
+  width: fit-content;
+  padding: 5px 9px;
+}
+
+@media (min-width: 1100px) {
+  .compact .conch {
+    display: grid;
+    align-items: center;
+    grid-template-columns: minmax(0, 1.25fr) minmax(108px, .8fr) minmax(0, 1.25fr) minmax(180px, 1fr);
+    gap: 16px;
+  }
+
+  .compact .top,
+  .compact .hm-kind-body,
+  .compact .hm-kind-main {
+    min-width: 0;
+  }
+
+  .compact .foot {
+    margin: 0;
+    padding: 0;
+    border: none;
+    justify-content: flex-end;
+  }
 }
 
 .tab-hint {

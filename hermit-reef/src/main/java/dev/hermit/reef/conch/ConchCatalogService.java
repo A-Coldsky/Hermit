@@ -15,6 +15,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,6 +32,19 @@ public class ConchCatalogService {
     public static final String DIFF_NEEDS_TWO_VERSIONS = "至少需要两个版本才能对比";
 
     private static final Duration METRICS_WINDOW = Duration.ofDays(7);
+
+    // 仅复用列表展示字段。每次仍经 ConchStorage 检查路径、读取实际内容，文件丢失或同版本
+    // 撤回重传时不能沿用旧数据。上下架、负责人、统计和权限判断均在缓存之外。
+    private record Metadata(String conch, String title, String description, String owner, List<String> tags,
+                            int capabilityCount, McpPackageView.Projection mcp, String authUse) {}
+
+    private final Map<String, Metadata> metadata = Collections.synchronizedMap(
+            new LinkedHashMap<>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Metadata> eldest) {
+                    return size() > 512;
+                }
+            });
 
     private final ConchRepository repository;
     private final ConchAvailabilityRepository availability;
@@ -70,7 +84,7 @@ public class ConchCatalogService {
     }
 
     public List<ConchSummary> list(boolean includeUnpublished) {
-        Map<String, List<VersionRow>> grouped = group(repository.listAll());
+        Map<String, List<VersionRow>> grouped = group(repository.listForCatalog());
         Map<String, AvailabilityRow> flags = availability.all();
         Map<String, Long> pullInstances = repository.pullInstanceCounts();
         Map<String, Long> openIssues = issueReports.openCountsByConch();
@@ -85,10 +99,10 @@ public class ConchCatalogService {
                 continue;
             }
             VersionRow source = current != null ? current : highest(rows);
-            ConchDoc doc = readDoc(source);
+            Metadata doc = readMetadata(source);
             AvailabilityRow flag = flags.get(doc.conch());
             boolean disabled = flag != null && flag.disabled();
-            McpPackageView.Projection mcp = McpPackageView.of(doc);
+            McpPackageView.Projection mcp = doc.mcp();
             ConchRepository.CallStats7d stats = callStats.getOrDefault(doc.conch(), ConchRepository.CallStats7d.ZERO);
             String registeredOwner = owners.get(doc.conch());
             summaries.add(new ConchSummary(
@@ -100,7 +114,7 @@ public class ConchCatalogService {
                     ConchOwnerService.effectiveOwner(registeredOwner, doc.owner()),
                     registeredOwner != null && !registeredOwner.isBlank(),
                     doc.tags(),
-                    doc.actions().size(),
+                    doc.capabilityCount(),
                     latestPublishedAt(rows),
                     disabled,
                     disabled ? flag.disabledAt() : null,
@@ -115,7 +129,7 @@ public class ConchCatalogService {
                     mcp.upstream(),
                     mcp.snapshot(),
                     mcp.tools(),
-                    AuthDependencies.authUse(doc),
+                    doc.authUse(),
                     icons.get(doc.conch()),
                     readmes.get(doc.conch())));
         }
@@ -245,6 +259,23 @@ public class ConchCatalogService {
             throw notFound();
         }
         return repository.listByConch(conch);
+    }
+
+    private Metadata readMetadata(VersionRow row) {
+        try {
+            byte[] yaml = storage.readYaml(row.conch(), row.version());
+            String hash = ConchHashes.sha256(yaml);
+            Metadata cached = metadata.get(hash);
+            if (cached != null) return cached;
+            // 解析放在锁外，避免不同列表请求互相等待。
+            ConchDoc doc = ConchParser.parse(new String(yaml, StandardCharsets.UTF_8));
+            Metadata value = new Metadata(doc.conch(), doc.title(), doc.description(), doc.owner(), doc.tags(),
+                    doc.actions().size(), McpPackageView.of(doc), AuthDependencies.authUse(doc));
+            metadata.put(hash, value);
+            return value;
+        } catch (RuntimeException ex) {
+            throw new ApiException(500, ReefErrorCode.INTERNAL, ReefErrorCode.INTERNAL.message());
+        }
     }
 
     private ConchDoc readDoc(VersionRow row) {

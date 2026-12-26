@@ -1,23 +1,14 @@
 <script setup lang="ts">
 import { Box, CircleCheckFilled, Connection, CopyDocument, List, Refresh, Setting, Warning, WarningFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, shallowReactive, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import PageHeader from '@shared/components/PageHeader.vue'
 import StatCard from '@shared/components/StatCard.vue'
 import TraceId from '@shared/components/TraceId.vue'
 import { ApiError } from '@shared/http'
 import { copyText, errorCodeLabels, formatTime, notifyError, percent, relativeTime } from '@shared/format'
-import {
-  api,
-  type CallSummary,
-  type ConsoleTasksResponse,
-  type CrabRelease,
-  type DebugState,
-  type ConchSummary,
-  type SessionContention,
-  type SyncReport,
-} from '../api'
+import { api } from '../api'
 import { connectPrompt } from '../connect'
 import { outcomeLabels, syncReasonLabels } from '../labels'
 import { clientLeaseState, refreshLease } from '../lease'
@@ -30,24 +21,78 @@ import ShellSwapLoader from '../components/ShellSwapLoader.vue'
 
 const router = useRouter()
 
-const loading = ref(true)
+// 各区块独立提交结果。单独重试、整页刷新和切换 Reef 时，仅接受该区块最后一次请求。
+function section<T>(label: string, fetch: () => Promise<T>) {
+  let generation = 0
+  const state = shallowReactive({
+    label,
+    data: undefined as T | undefined,
+    loading: true,
+    failed: false,
+    set(value: T) {
+      generation++
+      state.data = value
+      state.loading = false
+      state.failed = false
+    },
+    async load() {
+      const current = ++generation
+      state.loading = true
+      state.failed = false
+      state.data = undefined
+      try {
+        const result = await fetch()
+        if (current === generation) state.set(result)
+      } catch {
+        if (current !== generation) return
+        state.failed = true
+        state.loading = false
+      }
+    },
+  })
+  return state
+}
+
+const packages = section('规则包', () => api.conches())
+const records = section('调用记录', () => api.calls({ limit: 100 }))
+const devMode = section('开发者模式状态', () => api.debug())
+const keys = section('API Key 数量', async () =>
+  (await api.apiKeys()).apiKeys.filter((key) => !key.revokedAt).length,
+)
+const tasks = section('待办事项', async () => {
+  if (typeof api.tasks !== 'function') return null
+  if (typeof statusStore.fetchTasks === 'function') return statusStore.fetchTasks()
+  const data = await api.tasks()
+  if (data?.counts) void statusStore.refreshPending(data.counts)
+  return data
+})
+const sync = section('同步状态', async () => {
+  try {
+    return await api.syncStatus()
+  } catch (error) {
+    if (error instanceof ApiError && error.code === 'NOT_CONFIGURED') return null
+    throw error
+  }
+})
+
+const sections = [packages, records, devMode, keys, tasks, sync]
+const loading = computed(() => sections.some((part) => part.loading))
+const summaryErrors = computed(() => [packages, tasks, keys].filter((part) => part.failed))
+const conches = computed(() => packages.data?.conches ?? [])
+const contention = computed(() => packages.data?.contention ?? [])
+const calls = computed(() => records.data?.calls ?? [])
+const debug = computed(() => devMode.data ?? { enabled: false, expiresAt: null })
+const activeKeys = computed(() => keys.data)
+const report = computed(() => sync.data?.report)
+const latestCrab = computed(() => sync.data?.latestCrab)
 const syncing = ref(false)
-const conches = ref<ConchSummary[]>([])
-const contention = ref<SessionContention[]>([])
-const calls = ref<CallSummary[]>([])
-const debug = ref<DebugState>({ enabled: false, expiresAt: null })
-const syncConfigured = ref(true)
-const report = ref<SyncReport | null>(null)
-const latestCrab = ref<CrabRelease | null>(null)
 const syncedAt = ref<string | null>(null)
 
-const loaded = ref(false)
 const pending = computed(() => conches.value.filter((s) => s.needsConfiguration))
 const paused = computed(() => pending.value.filter((s) => s.loginPaused))
 const unconfigured = computed(() => pending.value.filter((s) => !s.loginPaused))
 const disabledInSync = computed(() => report.value?.conches.filter((s) => s.kind === 'DISABLED').map((s) => s.conch) ?? [])
 const removedOnly = computed(() => report.value?.removed.filter((name) => !disabledInSync.value.includes(name)) ?? [])
-const show = (value: number | string) => (loaded.value ? value : '—')
 /** 只有 http/https 才放进 href。javascript: 点下去会在控制台源站执行。 */
 function isDownloadLink(url: string): boolean {
   try {
@@ -71,17 +116,6 @@ const disclaimerOpen = ref(false)
 const disclaimerMode = ref<'confirm' | 'view'>('confirm')
 const mcpEndpoint = `${window.location.origin}/mcp`
 const connectText = computed(() => connectPrompt(mcpEndpoint))
-/** 没吊销的 Key 数。读不到时是 null，卡片不猜。 */
-const activeKeys = ref<number | null>(null)
-
-async function loadKeys() {
-  try {
-    const result = await api.apiKeys()
-    activeKeys.value = result.apiKeys.filter((key) => !key.revokedAt).length
-  } catch {
-    activeKeys.value = null
-  }
-}
 const authoringPrompt = computed(() => {
   const endpoint = `${window.location.origin}/mcp`
   return [
@@ -104,52 +138,20 @@ const changedConches = computed(
         s.kind !== 'UPDATE_AVAILABLE',
     ) ?? [],
 )
-const syncInterval = ref<number | null>(null)
 const syncIntervalText = computed(() => {
-  const seconds = syncInterval.value
+  const seconds = sync.data?.intervalSeconds
   if (!seconds) return ''
   return seconds % 60 === 0 ? `每 ${seconds / 60} 分钟自动同步一次` : `每 ${seconds} 秒自动同步一次`
 })
-/** 有新版本的授权器。它们不在规则包列表里，单独取。 */
-const authUpdates = ref<{ conch: string; latestVersion: string | null }[]>([])
-async function loadAuthUpdates() {
-  try {
-    const result = await api.authenticators()
-    authUpdates.value = (result.authenticators ?? [])
-      .filter((a) => a.updateAvailable)
-      .map((a) => ({ conch: a.conch, latestVersion: a.latestVersion }))
-  } catch {
-    // 读不到授权器不影响概览其它内容
-  }
-}
 const updatable = computed(() => [
   ...conches.value.filter((s) => s.updateAvailable).map((s) => ({ conch: s.conch, latestVersion: s.latestVersion })),
-  ...authUpdates.value,
+  // 待办已包含授权器更新，概览不再请求完整的授权器和账号列表。
+  ...(tasks.data?.updates ?? []).filter((item) => item.isAuthenticator),
 ])
 const unsubscribedCount = computed(() => report.value?.conches.filter((s) => s.kind === 'NOT_SUBSCRIBED').length ?? 0)
 
-async function loadSync() {
-  try {
-    const status = await api.syncStatus()
-    syncConfigured.value = true
-    report.value = status.report
-    latestCrab.value = status.latestCrab
-    syncInterval.value = status.intervalSeconds ?? null
-  } catch (error) {
-    if (error instanceof ApiError && error.code === 'NOT_CONFIGURED') {
-      // 刚断开 Reef 时旧连接的同步结果和升级提示不能留着。
-      syncConfigured.value = false
-      report.value = null
-      latestCrab.value = null
-      syncInterval.value = null
-      syncedAt.value = null
-    } else {
-      throw error
-    }
-  }
-}
-
-const tasksData = ref<ConsoleTasksResponse | null>(null)
+const tasksReady = computed(() => Boolean(tasks.data) ||
+  (tasks.data === null && !!packages.data && sync.data !== undefined))
 
 function formatConchNames(names: string[], limit = 3): string {
   if (!names.length) return ''
@@ -159,7 +161,7 @@ function formatConchNames(names: string[], limit = 3): string {
 
 /** 概览顶部统一待办汇总：优先使用 /console/api/tasks 聚合结果，不可用时无缝回退至本机状态。 */
 const tasksOverview = computed(() => {
-  const t = tasksData.value
+  const t = tasks.data
   const consoleApprovals = t?.consoleApprovals?.length ?? 0
   const loginInputs = t ? t.loginInputs.length : 0
   const localOverwrites = t ? t.localOverwrites.length : 0
@@ -208,57 +210,21 @@ const tasksOverview = computed(() => {
   }
 })
 
-async function loadTasksSummary() {
-  if (typeof api.tasks !== 'function') {
-    tasksData.value = null
-    return
-  }
-  try {
-    tasksData.value = typeof statusStore.fetchTasks === 'function' ? await statusStore.fetchTasks() : await api.tasks()
-    if (tasksData.value?.counts) {
-      void statusStore.refreshPending(tasksData.value.counts)
-    }
-  } catch {
-    // 汇总接口失败时回退到 conches / contention / repairs 计算，不影响概览主体展示
-    tasksData.value = null
-  }
-}
-
 async function load() {
-  loading.value = true
-  try {
-    const [s, c, d] = await Promise.all([
-      api.conches(),
-      api.calls({ limit: 100 }),
-      api.debug(),
-      loadSync(),
-      loadKeys(),
-      loadAuthUpdates(),
-      loadTasksSummary(),
-    ])
-    conches.value = s.conches
-    contention.value = s.contention ?? []
-    calls.value = c.calls
-    debug.value = d
-    loaded.value = true
-  } catch (error) {
-    notifyError(error)
-  } finally {
-    loading.value = false
-  }
+  await Promise.all(sections.map((part) => part.load()))
 }
 
 async function syncNow() {
+  const connection = reefConnectedSeq.value
   syncing.value = true
   try {
-    report.value = await api.sync()
-    latestCrab.value = report.value.latestCrab
+    const result = await api.sync()
+    if (connection !== reefConnectedSeq.value) return
+    sync.set({ report: result, latestCrab: result.latestCrab, intervalSeconds: sync.data?.intervalSeconds })
     syncedAt.value = new Date().toISOString()
-    const installed = report.value.conches.filter((s) => s.kind === 'INSTALLED').length
-    const listed = await api.conches()
-    await Promise.all([loadAuthUpdates(), loadTasksSummary()])
-    conches.value = listed.conches
-    contention.value = listed.contention ?? []
+    const installed = result.conches.filter((s) => s.kind === 'INSTALLED').length
+    await Promise.all([packages.load(), tasks.load()])
+    if (connection !== reefConnectedSeq.value) return
     const waiting = [
       repairs.value.length ? `${repairs.value.length} 个规则包需要修复` : '',
       updatable.value.length ? `${updatable.value.length} 个规则包有新版本待手动更新` : '',
@@ -266,22 +232,17 @@ async function syncNow() {
       .filter(Boolean)
       .map((text) => `，${text}`)
       .join('')
-    const message = report.value.notModified ? `Reef 目录没有变化${waiting}` : `同步完成，安装了 ${installed} 个规则包${waiting}`
+    const message = result.notModified ? `Reef 目录没有变化${waiting}` : `同步完成，安装了 ${installed} 个规则包${waiting}`
     if (repairs.value.length) {
       ElMessage.warning(message)
     } else {
       ElMessage.success(message)
     }
-    if (!tasksData.value?.counts) {
-      void statusStore.refreshPending()
-    }
+    if (!tasks.data?.counts) void statusStore.refreshPending()
   } catch (error) {
+    if (connection !== reefConnectedSeq.value) return
     notifyError(error)
-    try {
-      await loadSync()
-    } catch (statusError) {
-      notifyError(statusError)
-    }
+    await sync.load()
   } finally {
     syncing.value = false
     void refreshLease()
@@ -306,7 +267,7 @@ async function toggleDebug(enabled: string | number | boolean) {
   }
   debugBusy.value = true
   try {
-    debug.value = await api.setDebug(false)
+    devMode.set(await api.setDebug(false))
     ElMessage.success('已关闭开发者模式，追踪已删除')
   } catch (error) {
     notifyError(error)
@@ -319,7 +280,7 @@ async function confirmEnableDebug() {
   if (debugBusy.value) return
   debugBusy.value = true
   try {
-    debug.value = await api.setDebug(true)
+    devMode.set(await api.setDebug(true))
     disclaimerOpen.value = false
     ElMessage.success('已打开开发者模式')
   } catch (error) {
@@ -355,16 +316,22 @@ const showUpgradeBanner = computed(
 
 onMounted(load)
 watch(reefConnectedSeq, () => {
+  syncedAt.value = null
   void load()
 })
 </script>
 
 <template>
-  <div v-loading="loading" class="overview">
+  <div class="overview">
     <PageHeader title="概览">
-      <el-button :icon="Refresh" @click="load">刷新</el-button>
-      <el-button type="primary" :loading="syncing" :disabled="!syncConfigured" @click="syncNow">立即同步</el-button>
+      <el-button :icon="Refresh" :loading="loading" :disabled="syncing || debugBusy" @click="load">刷新</el-button>
+      <el-button type="primary" :loading="syncing" :disabled="sync.data == null" @click="syncNow">立即同步</el-button>
     </PageHeader>
+
+    <div v-for="part in summaryErrors" :key="part.label" class="section-error" role="status">
+      {{ part.label }}加载失败
+      <el-button link type="primary" @click="part.load()">重试</el-button>
+    </div>
 
     <el-alert
       v-if="showUpgradeBanner && latestCrab"
@@ -381,7 +348,7 @@ watch(reefConnectedSeq, () => {
     </el-alert>
 
     <el-alert
-      v-if="tasksOverview.total > 0"
+      v-if="tasksReady && tasksOverview.total > 0"
       :type="tasksOverview.realtime > 0 ? 'error' : 'warning'"
       show-icon
       :closable="false"
@@ -391,7 +358,7 @@ watch(reefConnectedSeq, () => {
       <template #title>
         <div class="realtime-banner-row">
           <span>
-            <strong>{{ tasksOverview.headline }}</strong>：{{ tasksOverview.parts.join(' · ') }}
+            <strong>{{ tasksOverview.headline }}</strong><span class="task-detail">{{ tasksOverview.parts.join(' · ') }}</span>
           </span>
           <el-button
             :type="tasksOverview.realtime > 0 ? 'danger' : 'warning'"
@@ -408,29 +375,47 @@ watch(reefConnectedSeq, () => {
     <div class="hm-grid cols-4">
       <StatCard
         label="已安装规则包"
-        :value="show(conches.length)"
-        :hint="loaded ? `${callableCapabilities} 个可调用的能力` : ''"
+        :value="packages.data ? conches.length : '—'"
+        :hint="packages.data ? `${callableCapabilities} 个可调用的能力` : ''"
         :icon="Box"
         to="/conches"
       />
       <StatCard
         label="待办事项"
-        :value="show(tasksOverview.total)"
-        :tone="!loaded ? 'default' : tasksOverview.realtime ? 'danger' : tasksOverview.total ? 'warn' : 'ok'"
-        :hint="!loaded ? '' : tasksOverview.total ? tasksOverview.parts.slice(0, 2).join('；') : '全部就绪，暂无待处理事项'"
+        :value="tasksReady ? tasksOverview.total : '—'"
+        :tone="!tasksReady ? 'default' : tasksOverview.realtime ? 'danger' : tasksOverview.total ? 'warn' : 'ok'"
+        :hint="!tasksReady ? '' : tasksOverview.total ? tasksOverview.parts.slice(0, 2).join('；') : '全部就绪，暂无待处理事项'"
         :icon="Setting"
         to="/tasks"
       />
-      <StatCard label="最近调用" :value="show(calls.length)" hint="最多显示最近 100 次" :icon="List" to="/calls" />
+      <StatCard label="最近调用" :value="records.data ? calls.length : '—'" hint="最多显示最近 100 次" :icon="List" to="/calls" />
       <StatCard
         label="其中失败"
-        :value="show(failures)"
-        :hint="!loaded ? '' : calls.length ? `失败率 ${percent(failures / calls.length)}` : '暂无调用'"
-        :tone="!loaded ? 'default' : failures ? 'danger' : 'ok'"
+        :value="records.data ? failures : '—'"
+        :hint="!records.data ? '' : calls.length ? `失败率 ${percent(failures / calls.length)}` : '暂无调用'"
+        :tone="!records.data ? 'default' : failures ? 'danger' : 'ok'"
         :icon="WarningFilled"
         :to="{ path: '/calls', query: { failed: '1' } }"
       />
     </div>
+
+    <section v-if="recentFailures.length" class="hm-card failures" data-test="recent-failures-card">
+      <div class="hm-card-title">
+        <span>最近失败</span>
+        <router-link :to="{ path: '/calls', query: { failed: '1' } }" class="small">查看全部失败</router-link>
+      </div>
+      <div v-for="row in recentFailures" :key="row.traceId" class="failure-row">
+        <router-link :to="{ path: '/calls', query: { trace: row.traceId } }" class="failure-detail">
+          <span class="hm-muted failure-time">{{ relativeTime(row.at) }}</span>
+          <span class="mono failure-name" :title="row.conch + '.' + row.action">{{ row.conch }}.{{ row.action }}</span>
+          <el-tag type="danger" size="small" effect="light" round :title="row.errorCode ?? ''">
+            {{ errorCodeLabels[row.errorCode ?? ''] ?? '调用失败' }}
+          </el-tag>
+          <span class="failure-message" :title="row.errorMessage ?? ''">{{ row.errorMessage }}</span>
+        </router-link>
+        <TraceId :value="row.traceId" :to="{ path: '/calls', query: { trace: row.traceId } }" />
+      </div>
+    </section>
 
     <div class="hm-grid cols-2">
       <div class="hm-card" data-test="sync-card">
@@ -442,7 +427,12 @@ watch(reefConnectedSeq, () => {
         <p v-if="syncIntervalText" class="hm-muted small sync-interval" data-test="sync-interval">
           {{ syncIntervalText }}
         </p>
-        <template v-if="report">
+        <div v-if="sync.failed" class="section-error" role="status">
+          同步状态加载失败
+          <el-button link type="primary" @click="sync.load()">重试</el-button>
+        </div>
+        <div v-else-if="sync.loading" class="hm-muted">正在加载同步状态…</div>
+        <template v-else-if="report">
           <el-alert
             v-if="report.error"
             type="error"
@@ -483,7 +473,7 @@ watch(reefConnectedSeq, () => {
               <div class="hm-muted">本机保留的版本仍可调用，但不会再更新。</div>
             </div>
           </div>
-          <div v-else-if="report.notModified && !report.error && !updatable.length && !repairs.length" class="state ok">
+          <div v-else-if="report.notModified && !report.error && !updatable.length && !repairs.length && packages.data && tasksReady" class="state ok">
             <el-icon :size="22"><CircleCheckFilled /></el-icon>
             <div>
               <strong>已是最新</strong>
@@ -516,14 +506,14 @@ watch(reefConnectedSeq, () => {
             class="notice"
           />
         </template>
-        <div v-else-if="!loading && !syncConfigured" class="state">
+        <div v-else-if="sync.data === null" class="state">
           <el-icon :size="22"><Connection /></el-icon>
           <div>
             <strong>未连接 Reef，仅使用本地规则包</strong>
             <div class="hm-muted">在「<router-link to="/settings/reef">系统设置 → 连接 Reef</router-link>」导入初始化 JSON 即可连接，无需重启。</div>
           </div>
         </div>
-        <div v-else-if="!loading" class="state">
+        <div v-else class="state">
           <el-icon :size="22"><Connection /></el-icon>
           <div>
             <strong>本次启动后尚未同步</strong>
@@ -540,7 +530,7 @@ watch(reefConnectedSeq, () => {
         <div class="connect">
           <div class="connect-info">
             <div>MCP 地址：<span class="mono" data-test="connect-endpoint">{{ mcpEndpoint }}</span></div>
-            <div v-if="loaded && !conches.length" class="hm-muted" data-test="connect-noconch">
+            <div v-if="packages.data && !conches.length" class="hm-muted" data-test="connect-noconch">
               先<router-link to="/catalog">订阅</router-link>或<router-link to="/conches">导入</router-link>规则包，再创建 API Key。
             </div>
             <div v-else-if="activeKeys === 0" class="hm-muted" data-test="connect-nokey">
@@ -563,38 +553,13 @@ watch(reefConnectedSeq, () => {
       </div>
     </div>
 
-    <div class="hm-card" data-test="recent-failures-card">
-      <div class="hm-card-title">
-        <span>最近失败</span>
-        <router-link to="/calls" class="small">全部调用</router-link>
+    <div v-if="!recentFailures.length" class="hm-card call-status" data-test="recent-failures-card">
+      <div v-if="records.failed" class="section-error" role="status">
+        调用记录加载失败
+        <el-button link type="primary" @click="records.load()">重试</el-button>
       </div>
-      <el-table
-        :data="recentFailures"
-        row-key="traceId"
-        row-class-name="clickable"
-        @row-click="(row: CallSummary) => router.push({ path: '/calls', query: { trace: row.traceId } })"
-      >
-        <template #empty>{{ loading ? '' : '最近没有失败的调用' }}</template>
-        <el-table-column label="时间" width="120">
-          <template #default="{ row }">{{ relativeTime(row.at) }}</template>
-        </el-table-column>
-        <el-table-column label="能力" min-width="200">
-          <template #default="{ row }"><span class="mono">{{ row.conch }}.{{ row.action }}</span></template>
-        </el-table-column>
-        <el-table-column label="错误" width="150">
-          <template #default="{ row }">
-            <el-tag type="danger" size="small" effect="light" round :title="row.errorCode ?? ''">
-              {{ errorCodeLabels[row.errorCode ?? ''] ?? '调用失败' }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="errorMessage" label="信息" min-width="220" show-overflow-tooltip />
-        <el-table-column label="traceId" width="150">
-          <template #default="{ row }">
-            <TraceId :value="row.traceId" :to="{ path: '/calls', query: { trace: row.traceId } }" />
-          </template>
-        </el-table-column>
-      </el-table>
+      <span v-else class="hm-muted">{{ records.loading ? '正在加载调用记录…' : '最近没有失败的调用' }}</span>
+      <router-link to="/calls" class="small">全部调用</router-link>
     </div>
 
     <div class="hm-card dev-card" :class="{ active: debug.enabled }" data-test="dev-mode-card">
@@ -610,6 +575,7 @@ watch(reefConnectedSeq, () => {
         <div class="dev-title-actions">
           <el-button link type="info" size="small" data-test="view-dev-disclaimer" @click="viewDisclaimer">查看免责声明</el-button>
           <el-switch
+            v-if="devMode.data"
             :model-value="debug.enabled"
             :loading="debugBusy"
             active-text="开启"
@@ -618,7 +584,12 @@ watch(reefConnectedSeq, () => {
           />
         </div>
       </div>
-      <div class="debug">
+      <div v-if="devMode.failed" class="section-error" role="status">
+        开发者模式状态加载失败
+        <el-button link type="primary" @click="devMode.load()">重试</el-button>
+      </div>
+      <div v-else-if="devMode.loading" class="hm-muted">正在加载开发者模式状态…</div>
+      <div v-else class="debug">
         <p class="hm-muted">
           普通日常使用者无需开启。开启后仅对本机本地规则包记录脱敏请求与响应，支持试跑、刷新工具及 MCP 写规则；正式规则包与调用记录不受影响。
         </p>
@@ -664,6 +635,98 @@ watch(reefConnectedSeq, () => {
   gap: 16px;
 }
 
+.overview :deep(.page-header) {
+  margin-bottom: 0;
+}
+
+.call-status,
+.failure-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.call-status {
+  flex-wrap: wrap;
+}
+
+.failures .hm-card-title {
+  margin-bottom: 6px;
+}
+
+.failure-row + .failure-row {
+  border-top: 1px solid var(--hm-border);
+}
+
+.failure-detail {
+  flex: 1;
+  display: grid;
+  align-items: center;
+  grid-template-columns: 92px minmax(0, 1fr) 112px minmax(0, 1.4fr);
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 0;
+  color: var(--hm-text);
+}
+
+.failure-detail:hover {
+  color: var(--el-color-primary);
+}
+
+.failure-detail .el-tag {
+  justify-self: start;
+  max-width: 100%;
+}
+
+.failure-name,
+.failure-message {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 1000px) {
+  .failure-row {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px 0;
+  }
+
+  .failure-detail {
+    padding: 0;
+    width: 100%;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+  }
+
+  .failure-time {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .failure-name {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .failure-message {
+    grid-column: 1 / -1;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+.section-error {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--el-color-danger);
+  font-size: 13px;
+}
+
 .overview .hm-card + .hm-card {
   margin-top: 0;
 }
@@ -682,6 +745,21 @@ watch(reefConnectedSeq, () => {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
+}
+
+.task-detail::before {
+  content: '：';
+}
+
+@media (max-width: 600px) {
+  .task-detail {
+    display: block;
+    overflow-wrap: anywhere;
+  }
+
+  .task-detail::before {
+    content: none;
+  }
 }
 
 .pending-list {

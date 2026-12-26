@@ -293,6 +293,43 @@ describe('Crab 可订阅规则包：规则包 / 授权器页签', () => {
 })
 
 describe('Crab 规则包与账号：先分订阅 / 本地，再分类型', () => {
+  it('超过 24 项时按完整筛选结果分页，授权器跨页可见，搜索和视图切换不丢项', async () => {
+    localStorage.removeItem('hermit.crab.conches.layout')
+    const rows = Array.from({ length: 25 }, (_, index) =>
+      entry({ conch: `demo_${index}`, source: 'REEF', accountCount: 1 }),
+    )
+    crab.conches.mockResolvedValue({ conches: rows })
+    crab.authenticators.mockResolvedValue({ authenticators: [authenticator()] })
+    const wrapper = await mountPage(CrabConchesView, { attach: true })
+    try {
+      await flushPromises()
+      const cards = () => wrapper.findAll('.hm-card.conch')
+      expect(cards()).toHaveLength(24)
+      expect(wrapper.get('[data-test="conch-cards"]').classes()).toContain('compact')
+      await wrapper.get('[data-test="conch-pages"] .btn-next').trigger('click')
+      await flushPromises()
+      expect(cards()).toHaveLength(2)
+      expect(cards()[0].text()).toContain('demo_24')
+      expect(cards()[1].text()).toContain('corp_sso')
+      await wrapper.get('[data-test="layout-toggle"]').trigger('click')
+      expect(wrapper.get('[data-test="conch-cards"]').classes()).not.toContain('compact')
+      expect(localStorage.getItem('hermit.crab.conches.layout')).toBe('cards')
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', cancelable: true }))
+      const search = wrapper.get('input[data-test="conches-search"]')
+      expect(document.activeElement).toBe(search.element)
+      await search.setValue('demo_11')
+      expect(cards()).toHaveLength(1)
+      expect(cards()[0].text()).toContain('demo_11')
+      expect(wrapper.find('[data-test="conch-pages"]').exists()).toBe(false)
+      await search.setValue('')
+      expect(cards()[0].text()).toContain('demo_0')
+      expect(crab.conches).toHaveBeenCalledTimes(1)
+    } finally {
+      wrapper.unmount()
+      localStorage.removeItem('hermit.crab.conches.layout')
+    }
+  })
+
   it('同名的本地包和订阅包并存时两个页签都显示，并标出哪一份在生效', async () => {
     const row = (over: Record<string, unknown>) => ({
       conch: 'oa', version: '1.0.0', title: 'OA', capabilityCount: 1, subscribed: true, accountCount: 0,

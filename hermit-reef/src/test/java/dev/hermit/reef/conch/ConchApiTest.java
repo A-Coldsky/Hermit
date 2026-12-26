@@ -126,6 +126,27 @@ class ConchApiTest {
     }
 
     @Test
+    void catalogReadsCurrentBytesAndMetricsEvenAfterWarmingMetadata() throws Exception {
+        assertThat(json(upload(sample())).get("success").asBoolean()).isTrue();
+        String url = "/api/admin/conches";
+        mockMvc.perform(get(url).header(HttpHeaders.AUTHORIZATION, bearer()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].description").value(SAMPLE_DESCRIPTION));
+        jdbc.update("UPDATE hermit_conch_versions SET pull_count = 42 WHERE conch = 'legacy_oa'");
+        mockMvc.perform(get(url).header(HttpHeaders.AUTHORIZATION, bearer()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].pullCount").value(42));
+        Path yaml = versionFile("legacy_oa", "1.0.0", "conch.yaml");
+        Files.writeString(yaml, Files.readString(yaml).replace(SAMPLE_DESCRIPTION, "更新的包说明"));
+        mockMvc.perform(get(url).header(HttpHeaders.AUTHORIZATION, bearer()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].description").value("更新的包说明"));
+        Files.delete(yaml);
+        mockMvc.perform(get(url).header(HttpHeaders.AUTHORIZATION, bearer()))
+                .andExpect(status().isInternalServerError());
+    }
+
+    @Test
     void rejectsEveryIllegalCommonFixture() throws Exception {
         List<Path> fixtures = illegalFixtures();
         assertThat(fixtures).extracting(path -> path.getFileName().toString())

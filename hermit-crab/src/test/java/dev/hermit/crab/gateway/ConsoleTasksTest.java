@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import dev.hermit.common.model.ConchDoc;
+import dev.hermit.common.parse.ConchParser;
 import dev.hermit.common.pkg.Ed25519Keys;
 import dev.hermit.crab.config.CrabConfig;
 import dev.hermit.crab.runtime.CrabRuntime;
@@ -65,6 +66,73 @@ class ConsoleTasksTest {
         }
         if (executor != null) {
             executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void accountChecksBatchQueriesAndRespectTheSelectedSource() throws Exception {
+        try (CrabRuntime runtime = CrabRuntime.open(new CrabPaths(temp), CrabConfig.defaults(), key -> null);
+             var connection = runtime.dataSource().getConnection();
+             var statement = connection.createStatement()) {
+            for (int i = 0; i < 25; i++) {
+                String name = "demo_" + i;
+                var doc = ConchParser.parse(configOnlyConchYaml(name, "https://example.invalid"));
+                runtime.registry().put(doc, Origin.OFFICIAL);
+                runtime.admin().createAccount(Origin.OFFICIAL, name, "alice", Actors.CONSOLE);
+                runtime.admin().putConfig(Origin.OFFICIAL, doc, "tenant_id", "official", Actors.CONSOLE);
+            }
+            var local = ConchParser.parse(configOnlyConchYaml("demo_0", "https://example.invalid"));
+            runtime.registry().put(local, Origin.LOCAL);
+            runtime.admin().createAccount(Origin.LOCAL, "demo_0", "alice", Actors.CONSOLE);
+            assertThat(ConsoleTasks.build(runtime).get("accountIssues")).isEqualTo(List.of());
+            runtime.registry().activate("demo_0", Origin.LOCAL);
+            statement.execute("SET QUERY_STATISTICS TRUE");
+            var tasks = JSON.valueToTree(ConsoleTasks.build(runtime));
+            try (var counts = statement.executeQuery("""
+                    SELECT SUM(EXECUTION_COUNT) FROM INFORMATION_SCHEMA.QUERY_STATISTICS
+                    WHERE UPPER(TRIM(SQL_STATEMENT)) LIKE 'SELECT%'
+                    AND UPPER(SQL_STATEMENT) NOT LIKE '%INFORMATION_SCHEMA%'
+                    """)) {
+                assertThat(counts.next()).isTrue();
+                assertThat(counts.getLong(1)).isBetween(1L, 5L);
+            } finally {
+                statement.execute("SET QUERY_STATISTICS FALSE");
+            }
+            assertThat(tasks.path("accountIssues")).hasSize(1);
+            assertThat(tasks.at("/accountIssues/0/source").asText()).isEqualTo("LOCAL");
+            assertThat(tasks.at("/accountIssues/0/reasons/0").asText()).isEqualTo("MISSING_CONFIG");
+            runtime.admin().putConfig(Origin.LOCAL, local, "tenant_id", "local", Actors.CONSOLE);
+            assertThat(ConsoleTasks.build(runtime).get("accountIssues")).isEqualTo(List.of());
+        }
+    }
+
+    @Test
+    void batchSeparatesMissingCredentialsFromUnreadableCredentialsByOrigin() throws Exception {
+        try (CrabRuntime runtime = CrabRuntime.open(new CrabPaths(temp), CrabConfig.defaults(), key -> null);
+             var connection = runtime.dataSource().getConnection();
+             var statement = connection.createStatement()) {
+            ConchDoc doc = ConchParser.parse(captchaConchYaml("shared", "https://example.invalid"));
+            for (Origin source : Origin.values()) {
+                runtime.registry().put(doc, source);
+                runtime.admin().createAccount(source, "shared", "alice", Actors.CONSOLE);
+            }
+            runtime.admin().writeCredentials(Origin.OFFICIAL, doc, "alice",
+                    Map.of("username", "alice", "password", PASSWORD), Actors.CONSOLE);
+            assertThat(ConsoleTasks.build(runtime).get("accountIssues")).isEqualTo(List.of());
+            runtime.registry().activate("shared", Origin.LOCAL);
+            var missing = JSON.valueToTree(ConsoleTasks.build(runtime));
+            assertThat(strings(missing.at("/accountIssues/0/reasons"))).containsExactly("MISSING_CREDENTIALS");
+            runtime.admin().writeCredentials(Origin.LOCAL, doc, "alice",
+                    Map.of("username", "alice", "password", PASSWORD), Actors.CONSOLE);
+            assertThat(statement.executeUpdate("""
+                    UPDATE credentials SET ciphertext = X'00'
+                    WHERE origin = 'LOCAL' AND conch = 'shared' AND field = 'password'
+                    """)).isOne();
+            var broken = JSON.valueToTree(ConsoleTasks.build(runtime));
+            assertThat(strings(broken.at("/accountIssues/0/reasons"))).containsExactly("CREDENTIALS_UNREADABLE");
+            assertThat(broken.toString()).doesNotContain(PASSWORD);
+            runtime.registry().activate("shared", Origin.OFFICIAL);
+            assertThat(ConsoleTasks.build(runtime).get("accountIssues")).isEqualTo(List.of());
         }
     }
 

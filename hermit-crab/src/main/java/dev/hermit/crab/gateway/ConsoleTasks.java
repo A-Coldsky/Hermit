@@ -16,6 +16,7 @@ import dev.hermit.crab.engine.SessionKey;
 import dev.hermit.crab.runtime.CrabRuntime;
 import dev.hermit.crab.runtime.DeclaredSettings;
 import dev.hermit.crab.store.Account;
+import dev.hermit.crab.store.ConsoleAccounts;
 import dev.hermit.crab.store.Origin;
 import dev.hermit.crab.sync.ConchCatalog;
 import dev.hermit.crab.sync.ConchOutcome;
@@ -159,11 +160,14 @@ final class ConsoleTasks {
 
     private static List<Map<String, Object>> collectAccountIssues(CrabRuntime runtime) {
         ArrayList<Map<String, Object>> rows = new ArrayList<>();
-        for (String name : runtime.registry().snapshot().keySet()) {
-            runtime.registry().active(name).ifPresent(active -> maybeAddAccountIssue(runtime, active, rows));
-        }
-        for (String name : runtime.registry().authenticators().keySet()) {
-            runtime.registry().authenticator(name).ifPresent(active -> maybeAddAccountIssue(runtime, active, rows));
+        var packages = runtime.registry().installed().keySet().stream()
+                .filter(name -> !runtime.conchSwitchedOff(name))
+                .map(runtime.registry()::installed)
+                .flatMap(java.util.Optional::stream)
+                .toList();
+        ConsoleAccounts snapshot = runtime.admin().consoleAccounts(packages);
+        for (var active : packages) {
+            maybeAddAccountIssue(runtime, active, snapshot, rows);
         }
         rows.sort(Comparator
                 .comparing((Map<String, Object> r) -> Boolean.TRUE.equals(r.get("loginPaused")) ? 0 : 1)
@@ -174,29 +178,27 @@ final class ConsoleTasks {
     private static void maybeAddAccountIssue(
             CrabRuntime runtime,
             ConchRegistry.Active active,
+            ConsoleAccounts snapshot,
             List<Map<String, Object>> out
     ) {
         ConchDoc doc = active.doc();
         Origin source = active.origin();
-        if (runtime.conchSwitchedOff(doc.conch())) {
-            return;
-        }
-        List<Account> accounts = runtime.admin().listAccounts(source, doc.conch());
+        List<Account> accounts = snapshot.accounts(source, doc.conch());
         boolean paused = ConsoleApi.loginPaused(runtime, source, doc, accounts);
         LinkedHashSet<String> reasons = new LinkedHashSet<>();
 
         if (accounts.isEmpty()) {
             reasons.add("NO_ACCOUNT");
         }
-        if (!DeclaredSettings.missingConfig(doc, runtime.admin().storedConfig(source, doc.conch())).isEmpty()) {
+        if (!DeclaredSettings.missingConfig(doc, snapshot.config(source, doc.conch())).isEmpty()) {
             reasons.add("MISSING_CONFIG");
         }
         boolean usesAuth = AuthenticatorChecks.uses(doc);
         for (Account account : accounts) {
-            if (!runtime.admin().missingCredentials(source, doc, account.account()).isEmpty()) {
+            if (!DeclaredSettings.missingCredentials(doc, snapshot.fields(account)).isEmpty()) {
                 reasons.add("MISSING_CREDENTIALS");
             }
-            if (runtime.admin().credentialsUnreadable(source, doc.conch(), account.account())) {
+            if (snapshot.unreadable(account)) {
                 reasons.add("CREDENTIALS_UNREADABLE");
             }
             if (usesAuth && runtime.authenticators().bindingProblem(

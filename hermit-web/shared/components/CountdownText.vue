@@ -15,56 +15,45 @@ const props = withDefaults(
   },
 )
 
+const emit = defineEmits<{ expired: [] }>()
 const now = ref(Date.now())
-let timer: ReturnType<typeof setInterval> | null = null
+let timer: number | null = null
 
 const targetMs = computed(() => (props.expiresAt ? Date.parse(props.expiresAt) : Number.NaN))
 const remainingSec = computed(() => {
   if (!Number.isFinite(targetMs.value)) return null
-  return Math.max(0, Math.floor((targetMs.value - now.value) / 1000))
+  return Math.max(0, Math.ceil((targetMs.value - now.value) / 1000))
 })
 
 function syncTimer() {
-  const active = Number.isFinite(targetMs.value) && (remainingSec.value ?? 0) > 0 && document.visibilityState !== 'hidden'
-  if (active && timer === null) {
-    now.value = Date.now()
-    timer = window.setInterval(() => {
-      now.value = Date.now()
-      if ((remainingSec.value ?? 0) <= 0) {
-        stopTimer()
-      }
-    }, 1000)
-  } else if (!active && timer !== null) {
-    stopTimer()
+  stopTimer()
+  now.value = Date.now()
+  const remaining = targetMs.value - now.value
+  if (!Number.isFinite(remaining)) return
+  if (remaining <= 0) {
+    emit('expired')
+  } else if (!document.hidden) {
+    // 对齐下一次秒数变化，最后一次在截止时刻触发。
+    timer = window.setTimeout(syncTimer, remaining % 1000 || 1000)
   }
 }
 
 function stopTimer() {
   if (timer !== null) {
-    window.clearInterval(timer)
+    window.clearTimeout(timer)
     timer = null
   }
 }
 
-function onVisibility() {
-  if (document.visibilityState === 'visible') {
-    now.value = Date.now()
-  }
-  syncTimer()
-}
-
-watch(() => props.expiresAt, () => {
-  now.value = Date.now()
-  syncTimer()
-})
+watch(() => props.expiresAt, syncTimer)
 
 onMounted(() => {
-  document.addEventListener('visibilitychange', onVisibility)
+  document.addEventListener('visibilitychange', syncTimer)
   syncTimer()
 })
 
 onBeforeUnmount(() => {
-  document.removeEventListener('visibilitychange', onVisibility)
+  document.removeEventListener('visibilitychange', syncTimer)
   stopTimer()
 })
 

@@ -81,7 +81,10 @@ async function load() {
     const [s, t, a, r, n, issues] = await Promise.all([
       api.conches(),
       api.tideSummary({ from, bucket: 'day' }),
-      api.alerts('open'),
+      api.alerts('open').then((data) => {
+        void refreshOpenAlerts(data.alerts.length)
+        return data
+      }),
       api.tideRollbacks({ from }),
       typeof api.announcements === 'function' ? api.announcements().catch(() => [] as Announcement[]) : Promise.resolve([] as Announcement[]),
       typeof api.issueReports === 'function'
@@ -96,8 +99,7 @@ async function load() {
     openIssues.value = issues.items
     openIssueTotal.value = issues.openCount ?? issues.total
     loadFailed.value = false
-    void refreshOpenAlerts(a.alerts.length)
-    void refreshPendingSubmissions()
+    void refreshPendingSubmissions({ maxAgeMs: 3000 })
   } catch (error) {
     loadFailed.value = true
     notifyError(error)

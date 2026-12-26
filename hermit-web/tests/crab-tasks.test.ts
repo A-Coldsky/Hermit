@@ -2,7 +2,8 @@ import { flushPromises } from '@vue/test-utils'
 import { ElMessageBox } from 'element-plus'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../shared/http'
-import { mountPage } from './helpers'
+import { deferred, mountPage } from './helpers'
+import { notifyReefChanged } from '../apps/crab-console/src/reef-guide'
 
 const crab = vi.hoisted(() => ({
   tasks: vi.fn(),
@@ -521,6 +522,36 @@ describe('Crab 控制台「待办事项」与统一红点', () => {
     const updateText = wrapper.get('[data-test="task-update"] .task-title-row').text()
     expect(updateText.match(/授权器/g)).toHaveLength(1)
     wrapper.unmount()
+  })
+
+  it('概览复用待办的授权器更新，失败调用优先展示并可用键盘打开详情', async () => {
+    crab.tasks.mockResolvedValue({
+      ...emptyTasks(),
+      updates: [{ conch: 'sso', isAuthenticator: true, latestVersion: '1.2.0' }],
+    })
+    crab.syncStatus.mockResolvedValue({ report: { notModified: true, conches: [], removed: [], credentialChanges: [] } })
+    crab.calls.mockResolvedValue({ calls: [
+      { success: false, conch: 'crm', action: 'list', traceId: 'trace_10', at: futureIso(0), errorCode: 'TIMEOUT' },
+    ] })
+    const wrapper = await mountPage(OverviewView)
+    await flushPromises()
+    expect(crab.authenticators).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-test="updatable"]').text()).toContain('sso')
+    expect(wrapper.get('.failure-detail').attributes('href')).toContain('trace=trace_10')
+    expect(wrapper.html().indexOf('recent-failures-card')).toBeLessThan(wrapper.html().indexOf('sync-card'))
+    wrapper.unmount()
+  })
+
+  it('切换 Reef 时重新请求待办，上一连接的慢响应不覆盖新角标', async () => {
+    const wait = deferred<ReturnType<typeof emptyTasks>>()
+    crab.tasks.mockReturnValueOnce(wait.promise)
+    const pending = refreshPending()
+    notifyReefChanged()
+    await refreshPending()
+    expect(crab.tasks).toHaveBeenCalledTimes(2)
+    wait.resolve({ ...emptyTasks(), counts: { badge: 4, realtime: 4, attention: 0, updates: 0 } })
+    await pending
+    expect(pendingConches.value).toBe(0)
   })
 
   it('概览页将实时等待与各类异常收拢为单条统一待办汇总条，不堆叠多条横幅', async () => {

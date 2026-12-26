@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.sun.net.httpserver.HttpServer;
@@ -518,6 +519,87 @@ class ChunkedUploadAndLargeOutputTest {
             assertThat(degraded.has("fileId")).isFalse();
             assertThat(degraded.path("spillError").asText()).contains("上限");
             assertThat(degraded.path("preview").asText()).endsWith("...");
+        } finally {
+            upstream.stop(0);
+        }
+    }
+
+    @Test
+    void directoryForwardingOnlyDeduplicatesActualCopiesAndSpillsIndependentDetails() throws Exception {
+        var result = new AtomicReference<Map<String, Object>>();
+        HttpServer upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        upstream.createContext("/mcp", exchange -> {
+            JsonNode request = ApiJson.tree(exchange.getRequestBody().readAllBytes());
+            if (!request.has("id")) {
+                exchange.sendResponseHeaders(202, -1);
+                exchange.close();
+                return;
+            }
+            Object body = switch (request.path("method").asText()) {
+                case "initialize" -> Map.of("protocolVersion", "2025-11-25", "capabilities", Map.of("tools", Map.of()),
+                        "serverInfo", Map.of("name", "reports", "version", "1.0"));
+                case "tools/call" -> result.get();
+                default -> Map.of();
+            };
+            replyJson(exchange, ApiJson.write(Map.of("jsonrpc", "2.0", "id", request.get("id"), "result", body)));
+        });
+        upstream.start();
+        CrabConfig config = CrabConfig.defaults().withListen("127.0.0.1", 0).withMcpDirectLimit(0);
+        try (CrabRuntime runtime = CrabRuntime.open(new CrabPaths(temp), config, name -> null);
+             CrabHttpServer http = new CrabHttpServer(runtime)) {
+            String yaml = """
+                    conch: reports
+                    version: 1.0.0
+                    driver: mcp
+                    min_crab_version: 1.1.0
+                    title: 报表
+                    description: 报表演示。
+                    credentials: {}
+                    upstream:
+                      url: http://127.0.0.1:%d/mcp
+                      transport: streamable_http
+                      auth: {type: headers}
+                    actions:
+                      read_report:
+                        tool: getReport
+                        title: 读取报表
+                        description: 返回摘要和报表明细。
+                        input_schema: {type: object}
+                        mcp: {read_only: true}
+                    """.formatted(upstream.getAddress().getPort());
+            runtime.localConches().importBytes(yaml.getBytes(StandardCharsets.UTF_8), Actors.CONSOLE, true);
+            runtime.admin().createAccount("reports", "alice", Actors.CONSOLE);
+            CreatedApiKey key = runtime.admin().createApiKey(
+                    "reader", new ApiKeyScope(Set.of(), Set.of(), true), Actors.CONSOLE);
+            http.start();
+            HttpClient client = HttpClient.newHttpClient();
+            String url = "http://127.0.0.1:" + http.port() + "/mcp";
+            String session = initSession(client, url, key.plaintext());
+            String tool = "reports__read_report";
+            var summary = List.of(Map.of("type", "text", "text", "报告已生成"));
+            var details = Map.of("report", "明细".repeat(4000));
+            result.set(Map.of("content", summary, "structuredContent", details));
+            JsonNode medium = callDirectory(client, url, key.plaintext(), session, 2, tool);
+            assertThat(medium.at("/content/0/text").asText()).isEqualTo("报告已生成");
+            assertThat(medium.at("/structuredContent/report").asText()).isEqualTo(details.get("report"));
+
+            String copy = ApiJson.write(details);
+            result.set(Map.of("content", List.of(Map.of("type", "text", "text", copy)), "structuredContent", details));
+            JsonNode repeated = callDirectory(client, url, key.plaintext(), session, 3, tool);
+            assertThat(repeated.at("/content/0/text").asText()).isEqualTo(copy);
+            assertThat(repeated.has("structuredContent")).isFalse();
+
+            var large = Map.of("report", "明细".repeat(25000));
+            result.set(Map.of("content", summary, "structuredContent", large));
+            JsonNode response = callDirectory(client, url, key.plaintext(), session, 4, tool);
+            JsonNode spilled = ApiJson.tree(response.at("/content/0/text").asText());
+            assertThat(spilled.path("truncated").asBoolean()).isTrue();
+            assertThat(runtime.fileStage().find(spilled.path("fileId").asText(), key.id())).isPresent();
+            HttpResponse<String> downloaded = client.send(
+                    HttpRequest.newBuilder(URI.create(spilled.path("downloadUrl").asText())).GET().build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            assertThat(downloaded.statusCode()).isEqualTo(200);
+            assertThat(ApiJson.tree(downloaded.body())).isEqualTo(ApiJson.tree(ApiJson.write(result.get())));
         } finally {
             upstream.stop(0);
         }

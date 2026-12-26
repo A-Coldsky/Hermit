@@ -60,6 +60,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   document.body.innerHTML = ''
 })
 
@@ -116,6 +117,49 @@ describe('高风险能力控制台强确认（mcp.console_confirm）', () => {
     expect(wrapper.find('[data-test="tasks-empty"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="tasks-filter-bar"]').exists()).toBe(false)
     expect(pendingConches.value).toBe(0)
+    wrapper.unmount()
+  })
+
+  it('审批到期即禁用两个操作，其他审批单仍可处理', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    const first = { ...sampleApproval('short'), expiresAt: new Date(Date.now() + 1500).toISOString() }
+    crab.tasks.mockResolvedValue({
+      ...emptyTasks(),
+      consoleApprovals: [first, sampleApproval('valid')],
+      counts: { realtime: 2, attention: 0, updates: 0, badge: 2 },
+    })
+    const wrapper = await mountPage(TasksView, { path: '/tasks' })
+    await flushPromises()
+    const [short, valid] = wrapper.findAll('[data-test="task-console-approval"]')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(short.text()).not.toContain('已过期')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(short.text()).toContain('已过期')
+    for (const op of ['approve', 'reject']) {
+      const selector = `[data-test="task-approval-${op}"]`
+      expect(short.get(selector).attributes('disabled')).toBeDefined()
+      expect(valid.get(selector).attributes('disabled')).toBeUndefined()
+      await short.get(selector).trigger('click')
+    }
+    expect(crab.approveConsoleCall).not.toHaveBeenCalled()
+    expect(crab.rejectConsoleCall).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('定时器尚未执行时也会在点击时复核审批有效期', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    crab.tasks.mockResolvedValue({
+      ...emptyTasks(),
+      consoleApprovals: [sampleApproval()],
+      counts: { realtime: 1, attention: 0, updates: 0, badge: 1 },
+    })
+    const wrapper = await mountPage(TasksView, { path: '/tasks' })
+    await flushPromises()
+    vi.setSystemTime(Date.now() + 300_000)
+    await wrapper.get('[data-test="task-approval-reject"]').trigger('click')
+    await wrapper.get('[data-test="task-approval-approve"]').trigger('click')
+    expect(crab.approveConsoleCall).not.toHaveBeenCalled()
+    expect(crab.rejectConsoleCall).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 

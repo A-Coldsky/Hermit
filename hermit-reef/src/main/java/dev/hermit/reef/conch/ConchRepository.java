@@ -45,10 +45,11 @@ class ConchRepository {
         this.jdbc = jdbc;
     }
 
-    List<VersionRow> listAll() {
+    /** 列表只做版本选择与统计，避免加载所有历史版本的校验报告和差异正文。 */
+    List<VersionRow> listForCatalog() {
         return jdbc.query(
                 "SELECT id, conch, version, sha256, min_crab_version, package_path, status, uploaded_by, uploaded_at, "
-                        + "published_by, published_at, is_current, validation_json, diff_json, pull_count, auth_use "
+                        + "published_by, published_at, is_current, NULL AS validation_json, NULL AS diff_json, pull_count, auth_use "
                         + "FROM hermit_conch_versions ORDER BY conch, id",
                 ROWS);
     }

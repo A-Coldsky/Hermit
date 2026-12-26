@@ -114,18 +114,70 @@ describe('Crab 概览', () => {
     expect(unknown.text()).toContain('暂无调用')
   })
 
-  it('加载中不显示 0 和「暂无调用」', async () => {
+  it('调用记录未返回时只占位调用统计，已加载的规则包可直接查看', async () => {
     const calls = deferred<{ calls: unknown[] }>()
+    crab.conches.mockResolvedValue({ conches: [summary({})] })
     crab.calls.mockReturnValue(calls.promise)
     const wrapper = await mountPage(OverviewView)
     await flushPromises()
 
     expect(wrapper.text()).not.toContain('暂无调用')
-    expect(wrapper.findAll('.stat .value').map((v) => v.text())).not.toContain('0')
+    expect(wrapper.findAll('.stat .value').map((v) => v.text())).toEqual(['1', '0', '—', '—'])
 
     calls.resolve({ calls: [] })
     await flushPromises()
     expect(wrapper.text()).toContain('暂无调用')
+  })
+
+  it('调用记录失败时保留其它区域，单独重试成功后才展示空态', async () => {
+    crab.conches.mockResolvedValue({ conches: [summary({ needsConfiguration: true })] })
+    crab.calls.mockRejectedValueOnce(new Error('unavailable'))
+    crab.syncStatus.mockResolvedValue({ report: report({}), latestCrab: null })
+    const wrapper = await mountPage(OverviewView)
+    await flushPromises()
+    const stats = () => wrapper.findAll('.stat .value').map((v) => v.text())
+    expect(stats()).toEqual(['1', '1', '—', '—'])
+    expect(wrapper.text()).toContain('已是最新')
+    expect(wrapper.text()).not.toContain('暂无调用')
+    const card = wrapper.get('[data-test="recent-failures-card"]')
+    expect(card.text()).toContain('调用记录加载失败')
+    expect(card.text()).not.toContain('最近没有失败的调用')
+    await card.get('button').trigger('click')
+    await flushPromises()
+    expect(crab.calls).toHaveBeenCalledTimes(2)
+    expect(crab.conches).toHaveBeenCalledTimes(1)
+    expect(stats()).toEqual(['1', '1', '0', '0'])
+    expect(card.text()).toContain('最近没有失败的调用')
+    wrapper.unmount()
+  })
+
+  it('加载失败的规则包、同步和开发者状态不冒充未安装、未同步或已关闭', async () => {
+    crab.conches.mockRejectedValueOnce(new Error('unavailable'))
+    crab.syncStatus.mockRejectedValueOnce(new Error('unavailable'))
+    crab.debug.mockRejectedValueOnce(new Error('unavailable'))
+    const wrapper = await mountPage(OverviewView)
+    await flushPromises()
+    expect(wrapper.findAll('.stat .value').map((v) => v.text())).toEqual(['—', '—', '0', '0'])
+    expect(wrapper.find('[data-test="connect-noconch"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('全部就绪')
+    expect(wrapper.text()).not.toContain('本次启动后尚未同步')
+    expect(wrapper.text()).toContain('同步状态加载失败')
+    expect(wrapper.text()).toContain('开发者模式状态加载失败')
+    expect(wrapper.find('[data-test="debug-switch"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('切换 Reef 后旧的慢响应不能覆盖新统计', async () => {
+    const old = deferred<{ conches: unknown[] }>()
+    crab.conches.mockReturnValueOnce(old.promise)
+    const wrapper = await mountPage(OverviewView)
+    await flushPromises()
+    notifyReefChanged()
+    await flushPromises()
+    old.resolve({ conches: [summary({})] })
+    await flushPromises()
+    expect(wrapper.findAll('.stat .value')[0].text()).toBe('0')
+    wrapper.unmount()
   })
 
   it('只是账号暂停时不说缺凭证或配置，并通过统一待办汇总条引导至待办页', async () => {

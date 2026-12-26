@@ -242,7 +242,7 @@ public final class AccountStore {
         }
     }
 
-    private static Account read(ResultSet resultSet) throws SQLException {
+    static Account read(ResultSet resultSet) throws SQLException {
         return new Account(
                 Origin.valueOf(resultSet.getString("origin")),
                 resultSet.getString("conch"),

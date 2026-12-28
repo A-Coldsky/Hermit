@@ -1323,7 +1323,7 @@ final class McpCatalog {
                 "description", "可选。按通配符批量设置能力权限与分组（单个对象或数组）：[{ match: 'list_*', readOnly: true, destructive: false, consoleConfirm?: false, group: 'query' }]"));
         properties.put("actions", Map.of(
                 "type", "object",
-                "description", "可选。按本地能力名精细覆盖：{ 能力名: { title?, description?, manual?, group?, expose?, readOnly?, destructive?, consoleConfirm?, notes?, related? } }（manual 为面向人类在页面查看的 Markdown 说明，不注入 MCP；consoleConfirm 仅用于极端高风险敏感能力）"));
+                "description", "可选。按本地能力名精细覆盖：{ 能力名: { title?, description?, manual?, group?, expose?, readOnly?, destructive?, consoleConfirm?, notes?, related? } }（notes 会注入 MCP 给调用方 AI 看，写简短调用约束；manual 仅在页面「使用说明」抽屉给人类看，绝不注入 MCP；consoleConfirm 仅用于极端高风险敏感能力）"));
         LinkedHashMap<String, Object> schema = objectSchema(properties);
         schema.put("required", List.of("conch"));
         schema.put("additionalProperties", false);

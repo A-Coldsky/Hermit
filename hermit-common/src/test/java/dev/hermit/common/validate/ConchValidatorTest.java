@@ -624,6 +624,10 @@ class ConchValidatorTest {
                 ValidationCodes.MISSING_EXAMPLES);
         assertThat(result.warnings()).extracting(ValidationIssue::code)
                 .contains(ValidationCodes.MISSING_NOTES, ValidationCodes.MISSING_RELATED);
+        assertThat(result.warnings()).anyMatch(issue ->
+                ValidationCodes.MISSING_NOTES.equals(issue.code())
+                        && issue.message().contains("MCP")
+                        && issue.message().contains("manual"));
         assertThat(result.errors()).anyMatch(issue -> issue.path().equals("actions.Bad.input.page"));
 
         ValidationResult sameVersion = ConchValidator.validate(

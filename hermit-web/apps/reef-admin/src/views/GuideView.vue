@@ -36,6 +36,7 @@ import shotCrabTasksConfirm from '../assets/guide/crab_tasks_confirm.webp'
 import shotDashboard from '../assets/guide/reef_dashboard_notice.webp'
 import shotApproval from '../assets/guide/reef_rule_approval.webp'
 import shotCrabRecorder from '../assets/guide/crab_browser_recorder.webp'
+import shotCrabManualDrawer from '../assets/guide/crab_manual_drawer.webp'
 
 type TabKey = 'quickstart' | 'subscribe' | 'authoring' | 'intranet'
 type AgentClientKey = 'claude' | 'opencode' | 'cursor' | 'codex' | 'curl'
@@ -65,6 +66,7 @@ const allScreenshots = [
   shotDashboard,
   shotApproval,
   shotCrabRecorder,
+  shotCrabManualDrawer,
 ]
 
 const tabs: { key: TabKey; badge: string; title: string; subtitle: string }[] = [
@@ -268,7 +270,10 @@ actions:
     title: 查询待办审批
     description: 获取当前账号待处理的审批单。
     manual: |
-      只读查询能力，可在日常只读 API Key 下直接调用，用于排查待办状态。
+      帮你按页码查看当前账号下的待办审批单据列表。
+
+      - **适用场景**：每日巡检待办、查找需要处理的报销单编号。
+      - **操作影响**：只读查询，不会审批或修改任何数据。
     input:
       page: { type: integer, default: 1, minimum: 1, description: 页码 }
     steps:
@@ -283,8 +288,8 @@ actions:
     examples:
       - input: { page: 1 }
         output: { items: [{ id: "OA-1024", title: "示例报销单审批" }] }
-    notes: 只读接口，不会修改业务数据。
-    related: []
+    notes: 返回空数组表示当前暂无待办；需要审批单号时先调用本能力再调用 approve_expense。
+    related: [approve_expense]
     idempotent: true
     mcp: { read_only: true }
 
@@ -292,7 +297,10 @@ actions:
     title: 批准大额报销单
     description: 通过指定编号的大额报销审批单。
     manual: |
-      仅在核对发票编号、收款方与金额后放行。已开启控制台强确认，调用时会在 Crab「待办事项」等待人工批准。
+      核对发票编号、收款方与预算归属无误后，正式批准指定编号的大额报销单。
+
+      - **操作影响**：不可逆写操作，提交后直接进入财务打款流程。
+      - **强确认保护**：已开启控制台强确认，调用时需在 Crab「待办事项」核对参数并人工放行。
     input:
       bill_id: { type: string, required: true, description: 报销单编号 }
     steps:
@@ -307,7 +315,7 @@ actions:
     examples:
       - input: { bill_id: "OA-1024" }
         output: { status: "APPROVED" }
-    notes: 高风险操作，需在 Crab 控制台二次放行。
+    notes: 不可逆操作，调用前先用 list_todo 核实 bill_id，并附带 reason 说明金额与单号供控制台人工放行。
     related: [list_todo]
     idempotent: false
     mcp:
@@ -633,8 +641,8 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
             <h3>在 Crab 订阅规则包并配置业务账号</h3>
           </div>
           <ol class="action-list">
-            <li>在 Crab 左侧进入 <strong>「规则与身份 → 可订阅规则包」</strong>，找到所需系统并点 <strong>「订阅」</strong>（自动验签安装；带人工说明的包可先点「查看说明」阅读负责人注意事项）。</li>
-            <li>进入 <strong>「规则包与账号」</strong>（支持卡片 / 紧凑视图切换与 <kbd>/</kbd> 快捷键检索），点击对应规则包的 <strong>「管理」</strong>。</li>
+            <li>在 Crab 左侧进入 <strong>「规则与身份 → 可订阅规则包」</strong>，找到所需系统并点 <strong>「订阅」</strong>（自动验签安装；带包级说明的可先点 <strong>「使用说明」</strong> 打开抽屉阅读接入注意事项）。</li>
+            <li>进入 <strong>「规则包与账号」</strong>（支持卡片 / 紧凑视图切换与 <kbd>/</kbd> 快捷键检索），点击对应规则包的 <strong>「管理」</strong>；在「能力」页签点击能力旁的 <strong>「使用说明」</strong> 胶囊（或直接点击整行）即可打开纯人工阅读抽屉。</li>
             <li>点 <strong>「新建账号」</strong>（如 <code class="mono">work</code>），填写业务系统用户名、密码或令牌并保存（敏感字段仅加密存于本机）。</li>
             <li>点击 <strong>「测试登录」</strong> 验证连通（声明了 <code class="mono">health_check</code> 的包还可点 <strong>「健康检查」</strong> 一键校验只读能力；遇内网自签证书见「企业内网进阶场景速查」）。</li>
           </ol>
@@ -1056,15 +1064,37 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
         <article class="hm-card step-block">
           <div class="step-header">
             <span class="step-index is-crab">步骤 2 · 调试与完善</span>
-            <h3>本机试跑、补充人工说明与健康检查（误删支持 3 天回收站恢复）</h3>
+            <h3>本机试跑、区分给 AI 与给人看的说明（误删支持 3 天回收站恢复）</h3>
           </div>
           <p class="step-text">
             在 Crab「规则包与账号」进入本地包详情可上传自定义图标、配置测试账号并试跑查看追踪，若声明了 <code class="mono">health_check</code> 还可一键执行健康检查（误删本地包 3 天内可在「回收站」恢复）。
-            建议在能力上填写给人类阅读的轻量 Markdown <code class="mono">manual</code>（仅在 Reef / Crab 页面点击抽屉查看，绝不注入 MCP 污染上下文），并在高风险写入能力上加 <code class="mono">mcp.console_confirm: true</code>。
-            验证无误后可点击「提交到 Reef 审批」或「导出 YAML」手动上传。
+            编写能力说明时注意区分面向 <strong>AI</strong> 与面向 <strong>人类</strong> 的两套字段：
           </p>
+          <ul class="bullet-list">
+            <li><strong>给 AI 看（进 MCP 与检索）：</strong><code class="mono">description</code> 写业务语义与同义词；<code class="mono">notes</code> 用一两句话写调用前约束、前置能力顺序或空结果含义（勿把给规则作者看的 YAML 备注写进 <code class="mono">notes</code>）。</li>
+            <li><strong>给人类看 · 能力抽屉（绝不进 MCP）：</strong>写在 YAML 里的 <code class="mono">actions.&lt;name&gt;.manual</code>（支持轻量 Markdown，单条上限 4,000 字符 / 8 KiB；<code class="mono">min_crab_version &gt;= 1.19.0</code> 省略会给 <code class="mono">MISSING_MANUAL</code> 警告），在 Reef 与 Crab 规则包详情的「能力」页签点击 <strong>「使用说明」</strong> 打开抽屉阅读（未填的存量能力不展示入口）。</li>
+            <li><strong>给人类看 · 整包说明（绝不进 MCP）：</strong>不写在 YAML 里，而是在 Reef 规则包详情页在线编辑，或在 Crab / Reef 提交审批弹窗的「使用说明」栏附带（上限 32,000 字符 / 64 KiB），适合写 VPN、账号格式与权限申请指引。</li>
+          </ul>
+          <figure class="shot-card single">
+            <el-image
+              :src="shotCrabManualDrawer"
+              :preview-src-list="allScreenshots"
+              :initial-index="10"
+              fit="cover"
+              lazy
+              class="shot-img shot-img-std"
+              alt="Crab 规则包详情点击使用说明打开能力 manual 抽屉截图"
+            />
+            <figcaption>
+              <span class="shot-caption-text">
+                <span class="shot-env is-crab">Crab 控制台</span>
+                <span>规则包详情「能力」页签：点能力旁的「使用说明」（或点击整行）打开纯人工阅读抽屉，顶部可展开整包说明</span>
+              </span>
+              <el-icon class="shot-zoom"><ZoomIn /></el-icon>
+            </figcaption>
+          </figure>
           <p class="step-tip">
-            提示：「提交到 Reef 审批」需使用 Reef「我的令牌」生成的个人连接令牌（静态共享令牌无归属用户，无法直接提交）。
+            提示：高风险写入能力建议加上 <code class="mono">mcp.console_confirm: true</code>；验证无误后可点「提交到 Reef 审批」（需使用 Reef「我的令牌」生成的个人连接令牌，静态共享令牌无归属用户，无法直接提交）或「导出 YAML」手动上传。
           </p>
           <div class="code-card">
             <div class="code-head">
@@ -1083,7 +1113,7 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
             <h3>在 Reef 提交审批并由管理员一键签发</h3>
           </div>
           <p class="step-text">
-            进入 Reef 左侧 <strong>「工作台 → 规则提交 / 规则审批」</strong>，点击右上角「提交规则包」上传 YAML 或 ZIP，可一并上传自定义图标与包级 Markdown 人工说明并填写变更说明。
+            进入 Reef 左侧 <strong>「工作台 → 规则提交 / 规则审批」</strong>，点击右上角「提交规则包」上传 YAML 或 ZIP，可一并上传自定义图标与包级 Markdown 使用说明并填写变更说明。
             若规则存在语法或安全错误（如明文密码、未声明凭证），Reef 会直接标出行号提示修改；
             校验通过后管理员会在右侧抽屉中看到版本差异（含「新增/移除控制台确认」高亮提示与健康检查变更）、附带说明、安全警告与 YAML 原文，一键「批准并发布」即可用 Reef 私钥签名上线。
           </p>
@@ -1187,12 +1217,12 @@ const submissionLabel = computed(() => (isAdmin.value ? '前往规则审批' : '
 
         <article class="hm-card tip-card">
           <div class="tip-icon is-reef"><el-icon :size="20"><Document /></el-icon></div>
-          <h3>5. 按需健康检查 &amp; 纯人工 Markdown 说明</h3>
+          <h3>5. 按需健康检查 &amp; 纯人工「使用说明」抽屉</h3>
           <p class="step-text">
             需要给业务使用方写清「何时调用、找谁申请权限」又不想增加 AI 的 Token 开销，或希望在页面一键巡检账号可用性？
           </p>
           <ul class="bullet-list">
-            <li><strong>人工使用说明</strong>（v1.19.0+）：规则包级 <code class="mono">readme</code> 与能力级 <code class="mono">actions.&lt;name&gt;.manual</code> 均支持轻量 Markdown，仅在 Reef / Crab 页面的抽屉向人类展示，与 MCP / OpenAPI 物理隔离。</li>
+            <li><strong>纯人工使用说明</strong>（v1.19.0+）：能力级 <code class="mono">actions.&lt;name&gt;.manual</code>（≤ 4,000 字符 / 8 KiB，写在 YAML）与整包级 <code class="mono">readme</code>（≤ 32,000 字符 / 64 KiB，在 Reef / Crab 页面填写）均支持轻量 Markdown，在页面点击 <strong>「使用说明」</strong> 打开抽屉查看，与给 AI 看的 <code class="mono">description</code> / <code class="mono">notes</code> 及 MCP / OpenAPI 物理隔离。</li>
             <li><strong>按需健康检查</strong>（v1.20.0+）：在规则包顶层声明 <code class="mono">health_check</code>（仅限只读能力），可在 Crab 规则包详情页按指定账号一键逐项验收，结果不污染 Tide 指标。</li>
           </ul>
         </article>

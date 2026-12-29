@@ -2174,6 +2174,17 @@ export interface ConsoleApprovalDecision {
   expiresAt: string
 }
 
+export interface TaskTlsIssue {
+  host: string
+  port: number
+  kind: string
+  message: string
+  at: string
+  subject?: string
+  issuer?: string
+  notAfter?: string | null
+}
+
 export interface TaskCounts {
   realtime: number
   attention: number
@@ -2188,6 +2199,7 @@ export interface ConsoleTasksResponse {
   accountIssues: TaskAccountIssue[]
   conchIssues: TaskConchIssue[]
   contentions: SessionContention[]
+  tlsIssues?: TaskTlsIssue[]
   updates: TaskUpdate[]
   counts: TaskCounts
 }

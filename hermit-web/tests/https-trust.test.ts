@@ -36,8 +36,13 @@ const crab = vi.hoisted(() => ({
   runLocal: vi.fn(),
 }))
 
+const statusMock = vi.hoisted(() => ({
+  refreshPending: vi.fn(),
+  pendingConches: { value: 0 },
+}))
+
 vi.mock('../apps/crab-console/src/api', () => ({ api: crab }))
-vi.mock('../apps/crab-console/src/status', () => ({ refreshPending: vi.fn(), pendingConches: { value: 0 } }))
+vi.mock('../apps/crab-console/src/status', () => statusMock)
 
 import App from '../apps/crab-console/src/App.vue'
 import AccountsPanel from '../apps/crab-console/src/components/AccountsPanel.vue'
@@ -306,6 +311,7 @@ describe('HTTPS 信任页', () => {
     await document.body.querySelector<HTMLButtonElement>('[data-test="pin-confirm"]')!.click()
     await flushPromises()
     expect(crab.trustTlsHost).toHaveBeenCalledWith('newmail.dev.bos', 443, 'ab12')
+    expect(statusMock.refreshPending).toHaveBeenCalled()
     wrapper.unmount()
   })
 
@@ -392,6 +398,7 @@ describe('HTTPS 信任页', () => {
     await wrapper.get('[data-test="ca-import"]').trigger('click')
     await flushPromises()
     expect(crab.importTlsCa).toHaveBeenCalledWith('bos-root.pem', PEM.trim())
+    expect(statusMock.refreshPending).toHaveBeenCalled()
     wrapper.unmount()
   })
 
@@ -402,6 +409,7 @@ describe('HTTPS 信任页', () => {
     await wrapper.get('[data-test="import-issuer"]').trigger('click')
     await flushPromises()
     expect(crab.importTlsCa).toHaveBeenCalledWith('www.bosc.cn.pem', PEM)
+    expect(statusMock.refreshPending).toHaveBeenCalled()
     wrapper.unmount()
   })
 

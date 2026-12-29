@@ -31,8 +31,8 @@ import dev.hermit.crab.upstream.McpOAuth;
  * 控制台「待办事项」聚合视图（{@code GET /console/api/tasks}）。
  * 零数据库迁移，全部从内存与现有本机状态实时只读汇总：
  * <ol>
- *   <li>实时等待（{@code realtime}）：待输入验证码（含业务包与授权器）、开发模式待确认本地包覆盖；</li>
- *   <li>异常与待配置（{@code attention}）：账号/授权器待配置或暂停、需修复/校验停用/损坏包、同站登录互踢；</li>
+ *   <li>实时等待（{@code realtime}）：高风险调用强确认、待输入验证码（含业务包与授权器）、开发模式待确认本地包覆盖；</li>
+ *   <li>异常与待配置（{@code attention}）：账号/授权器待配置或暂停、需修复/校验停用/损坏包、同站登录互踢、待信任 HTTPS 证书；</li>
  *   <li>可选更新（{@code updates}）：有新版本的已订阅规则包与授权器（不计入侧栏红点 {@code badge}）。</li>
  * </ol>
  */
@@ -50,10 +50,11 @@ final class ConsoleTasks {
         List<Map<String, Object>> accountIssues = collectAccountIssues(runtime);
         List<Map<String, Object>> conchIssues = collectConchIssues(runtime, catalog);
         List<Map<String, Object>> contentions = ConsoleApi.contention(runtime);
+        List<Map<String, Object>> tlsIssues = collectTlsIssues(runtime);
         List<Map<String, Object>> updates = collectUpdates(runtime, catalog);
 
         int realtime = consoleApprovals.size() + loginInputs.size() + localOverwrites.size();
-        int attention = accountIssues.size() + conchIssues.size() + contentions.size();
+        int attention = accountIssues.size() + conchIssues.size() + contentions.size() + tlsIssues.size();
         int updateCount = updates.size();
 
         LinkedHashMap<String, Object> counts = new LinkedHashMap<>();
@@ -69,9 +70,17 @@ final class ConsoleTasks {
         body.put("accountIssues", accountIssues);
         body.put("conchIssues", conchIssues);
         body.put("contentions", contentions);
+        body.put("tlsIssues", tlsIssues);
         body.put("updates", updates);
         body.put("counts", counts);
         return body;
+    }
+
+    private static List<Map<String, Object>> collectTlsIssues(CrabRuntime runtime) {
+        if (runtime.tlsTrust() == null) {
+            return List.of();
+        }
+        return runtime.tlsTrust().pendingTrustIssues();
     }
 
     static List<Map<String, Object>> collectConsoleApprovals(CrabRuntime runtime) {

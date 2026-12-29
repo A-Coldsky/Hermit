@@ -79,7 +79,7 @@ final class DelegatingTrustManager extends X509ExtendedTrustManager {
             throw missingEndpoint();
         }
         TrustSnapshot current = snapshot.get();
-        HandshakeRecord record = HandshakeRecord.capture(chain, socket, engine, current.anchorSubjects());
+        HandshakeRecord record = HandshakeRecord.capture(chain, authType, socket, engine, current.anchorSubjects());
         try {
             X509ExtendedTrustManager delegate = current.manager();
             if (engine != null) {
@@ -87,9 +87,11 @@ final class DelegatingTrustManager extends X509ExtendedTrustManager {
             } else {
                 delegate.checkServerTrusted(chain, authType, socket);
             }
+            TlsMemory.noteSuccess(record.peerHost(), record.peerPort());
         } catch (CertificateException ex) {
             HandshakeRecord.attach(ex, record);
             if (acceptPin(current, chain, record)) {
+                TlsMemory.noteSuccess(record.peerHost(), record.peerPort());
                 return;
             }
             throw ex;

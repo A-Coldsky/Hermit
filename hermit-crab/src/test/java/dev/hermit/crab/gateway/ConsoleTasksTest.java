@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.PublicKey;
+import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -38,7 +39,13 @@ import dev.hermit.crab.runtime.CrabRuntime;
 import dev.hermit.crab.store.Actors;
 import dev.hermit.crab.store.CrabPaths;
 import dev.hermit.crab.store.Origin;
+import dev.hermit.crab.sync.LocalConchBehaviorTest;
 import dev.hermit.crab.testing.FakeReef;
+import dev.hermit.crab.testing.LabCertificates;
+import dev.hermit.crab.testing.LocalHttps;
+import dev.hermit.crab.tls.OutboundTls;
+import dev.hermit.crab.tls.TransportFailure;
+import dev.hermit.crab.tls.TrustCert;
 
 /**
  * 控制台「待办事项」聚合接口 {@code GET /console/api/tasks} 的行为与边界测试。
@@ -303,6 +310,133 @@ class ConsoleTasksTest {
                 assertThat(data.path("counts").path("badge").asInt()).isEqualTo(0);
             }
         }
+    }
+
+    @Test
+    void pendingTlsTrustIssuesSurfaceInTasksAndAutoClearWhenResolved() throws Exception {
+        LabCertificates.Material certs = LabCertificates.generate(temp.resolve("tls-certs"));
+        LabCertificates.Material unrelated = LabCertificates.generate(temp.resolve("tls-other"));
+        CrabConfig config = CrabConfig.defaults().withListen("127.0.0.1", 0);
+        try (TestServer server = TestServer.open(temp.resolve("tls-tasks"), PASSWORD, config);
+             LocalHttps untrusted = LocalHttps.start(new X509Certificate[] {certs.leaf()}, certs.leafKey());
+             LocalHttps missingInter = LocalHttps.start(new X509Certificate[] {certs.intermediateLeaf()}, certs.intermediateLeafKey());
+             LocalHttps wrongHost = LocalHttps.start(new X509Certificate[] {certs.wrongName()}, certs.wrongKey());
+             LocalHttps expired = LocalHttps.start(new X509Certificate[] {certs.expired()}, certs.leafKey());
+             LocalHttps foreign = LocalHttps.start(new X509Certificate[] {unrelated.leaf()}, unrelated.leafKey())) {
+            server.configureAccount("alice");
+            registerHttpsConch(server, "tls_untrusted", untrusted.url());
+            registerHttpsConch(server, "tls_inter", missingInter.url());
+            registerHttpsConch(server, "tls_wrong", wrongHost.url());
+            registerHttpsConch(server, "tls_expired", expired.url());
+            // foreign 不注册到任何规则包，不应出现在待办中
+
+            // 1) 触发四类 TLS 失败：不受信任、缺少中间证书、过期、非允许地址
+            triggerTlsFailure(untrusted.url(), untrusted.port());
+            triggerTlsFailure(missingInter.url(), missingInter.port());
+            triggerTlsFailure(expired.url(), expired.port());
+            triggerTlsFailure(foreign.url(), foreign.port());
+
+            JsonNode initial = tasks(server);
+            assertThat(portsOf(initial.path("tlsIssues"))).containsExactlyInAnyOrder(untrusted.port(), missingInter.port());
+            assertThat(initial.path("counts").path("attention").asInt()).isEqualTo(2);
+            assertThat(initial.path("counts").path("badge").asInt()).isEqualTo(2);
+            JsonNode untrustedRow = findTlsByPort(initial.path("tlsIssues"), untrusted.port());
+            assertThat(untrustedRow).isNotNull();
+            assertThat(untrustedRow.path("host").asText()).isEqualTo("127.0.0.1");
+            assertThat(untrustedRow.path("kind").asText()).isEqualTo("TLS_UNTRUSTED");
+            assertThat(untrustedRow.path("issuer").asText()).contains("Hermit Lab Root");
+            assertThat(untrustedRow.path("notAfter").asText()).isNotBlank();
+
+            // 2) 导入不相关 CA 不能消除任何待办
+            TestServer.Reply badCa = server.console(
+                    "POST", "/console/api/tls/ca",
+                    JSON.writeValueAsString(Map.of("name", "other.pem", "pem", TrustCert.pem(unrelated.root()))), true);
+            assertThat(badCa.status()).as(badCa.body()).isEqualTo(200);
+            assertThat(portsOf(tasks(server).path("tlsIssues")))
+                    .containsExactlyInAnyOrder(untrusted.port(), missingInter.port());
+
+            // 3) 导入签发根 CA：离线校验自动消除 untrusted（无需二次请求），但 missingInter 仍缺中间证书继续保留
+            TestServer.Reply rootCa = server.console(
+                    "POST", "/console/api/tls/ca",
+                    JSON.writeValueAsString(Map.of("name", "lab-root.pem", "pem", TrustCert.pem(certs.root()))), true);
+            assertThat(rootCa.status()).as(rootCa.body()).isEqualTo(200);
+            JsonNode afterRoot = tasks(server);
+            assertThat(portsOf(afterRoot.path("tlsIssues"))).containsExactly(missingInter.port());
+            assertThat(afterRoot.path("counts").path("badge").asInt()).isEqualTo(1);
+
+            // 4) 根 CA 已信任时触发主机名不符（TLS_HOSTNAME）：应进入待办，且导入中间 CA 不能误消 TLS_HOSTNAME
+            triggerTlsFailure(wrongHost.url(), wrongHost.port());
+            JsonNode withWrongHost = tasks(server);
+            assertThat(portsOf(withWrongHost.path("tlsIssues")))
+                    .containsExactlyInAnyOrder(missingInter.port(), wrongHost.port());
+            assertThat(findTlsByPort(withWrongHost.path("tlsIssues"), wrongHost.port()).path("kind").asText())
+                    .isEqualTo("TLS_HOSTNAME");
+
+            TestServer.Reply interCa = server.console(
+                    "POST", "/console/api/tls/ca",
+                    JSON.writeValueAsString(Map.of("name", "lab-inter.pem", "pem", TrustCert.pem(certs.intermediate()))), true);
+            assertThat(interCa.status()).as(interCa.body()).isEqualTo(200);
+            JsonNode afterInter = tasks(server);
+            assertThat(portsOf(afterInter.path("tlsIssues"))).containsExactly(wrongHost.port());
+
+            // 5) 单站指纹信任 wrongHost 后立即消账，待办与红点全部归零
+            TestServer.Reply probed = server.console(
+                    "POST", "/console/api/tls/probe",
+                    JSON.writeValueAsString(Map.of("host", "127.0.0.1", "port", wrongHost.port())), true);
+            assertThat(probed.status()).as(probed.body()).isEqualTo(200);
+            String wrongSha = probed.json().path("data").path("chain").get(0).path("sha256").asText();
+            TestServer.Reply pinned = server.console(
+                    "POST", "/console/api/tls/trusted-hosts",
+                    JSON.writeValueAsString(Map.of("host", "127.0.0.1", "port", wrongHost.port(), "sha256", wrongSha)), true);
+            assertThat(pinned.status()).as(pinned.body()).isEqualTo(200);
+
+            JsonNode cleared = tasks(server);
+            assertThat(cleared.path("tlsIssues")).isEmpty();
+            assertThat(cleared.path("counts").path("attention").asInt()).isEqualTo(0);
+            assertThat(cleared.path("counts").path("badge").asInt()).isEqualTo(0);
+        }
+    }
+
+    private static void registerHttpsConch(TestServer server, String name, String url) {
+        String yaml = LocalConchBehaviorTest.ping(name, "1.0.0")
+                .replace("base_url: http://127.0.0.1:9/", "base_url: " + url);
+        server.runtime.registry().put(ConchParser.parse(yaml));
+        server.runtime.admin().createAccount(Origin.OFFICIAL, name, "default", Actors.CONSOLE);
+    }
+
+    private static void triggerTlsFailure(String url, int port) {
+        HttpClient caller = OutboundTls.current().httpClientBuilder()
+                .connectTimeout(Duration.ofSeconds(5))
+                .version(HttpClient.Version.HTTP_1_1)
+                .build();
+        try {
+            caller.send(
+                    HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(5)).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            throw new AssertionError("expected TLS failure for " + url);
+        } catch (AssertionError ex) {
+            throw ex;
+        } catch (Exception ex) {
+            TransportFailure.View view = TransportFailure.observe(ex, "127.0.0.1", port);
+            assertThat(view.kind().name()).startsWith("TLS_");
+        }
+    }
+
+    private static List<Integer> portsOf(JsonNode tlsIssues) {
+        ArrayList<Integer> ports = new ArrayList<>();
+        for (JsonNode row : tlsIssues) {
+            ports.add(row.path("port").asInt());
+        }
+        return ports;
+    }
+
+    private static JsonNode findTlsByPort(JsonNode tlsIssues, int port) {
+        for (JsonNode row : tlsIssues) {
+            if (row.path("port").asInt() == port) {
+                return row;
+            }
+        }
+        return null;
     }
 
     private JsonNode tasks(TestServer server) throws Exception {

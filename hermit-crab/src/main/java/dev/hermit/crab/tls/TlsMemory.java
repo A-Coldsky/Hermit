@@ -1,5 +1,6 @@
 package dev.hermit.crab.tls;
 
+import java.security.cert.X509Certificate;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -7,8 +8,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 
 /**
  * 最近的 TLS 失败，以及最近一小时内实际见过的 leaf。只在内存里。
@@ -47,6 +48,13 @@ final class TlsMemory {
         }
     }
 
+    static void noteSuccess(String host, int port) {
+        TlsMemory memory = CURRENT.get();
+        if (memory != null) {
+            memory.clearFailure(host, port);
+        }
+    }
+
     void record(Throwable failure, TransportFailure.View view) {
         if (view == null || view.kind() == null || !view.kind().name().startsWith("TLS_")) {
             return;
@@ -58,6 +66,8 @@ final class TlsMemory {
         }
         HandshakeRecord record = HandshakeRecord.find(failure);
         List<TrustCert> chain = record == null ? List.of() : record.chain();
+        List<X509Certificate> rawChain = record == null ? List.of() : record.rawChain();
+        String authType = record == null ? null : record.authType();
         String key = key(host, port);
         synchronized (lock) {
             remember(key, chain);
@@ -68,10 +78,31 @@ final class TlsMemory {
                     view.kind().name(),
                     view.message() == null ? "" : view.message(),
                     clock.instant(),
-                    chain));
+                    chain,
+                    rawChain,
+                    authType));
             while (failures.size() > MAX_FAILURES) {
                 failures.remove(failures.keySet().iterator().next());
             }
+        }
+    }
+
+    void clearFailure(String host, int port) {
+        if (host == null || host.isBlank() || port < 1 || port > 65535) {
+            return;
+        }
+        String key = key(host, port);
+        synchronized (lock) {
+            failures.remove(key);
+        }
+    }
+
+    void removeFailuresIf(Predicate<Failure> predicate) {
+        if (predicate == null) {
+            return;
+        }
+        synchronized (lock) {
+            failures.values().removeIf(predicate);
         }
     }
 
@@ -120,7 +151,7 @@ final class TlsMemory {
         }
     }
 
-    private static TrustCert leaf(List<TrustCert> chain) {
+    static TrustCert leaf(List<TrustCert> chain) {
         if (chain == null || chain.isEmpty()) {
             return null;
         }
@@ -146,7 +177,9 @@ final class TlsMemory {
             String kind,
             String message,
             Instant at,
-            List<TrustCert> chain
+            List<TrustCert> chain,
+            List<X509Certificate> rawChain,
+            String authType
     ) {
     }
 

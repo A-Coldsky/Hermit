@@ -659,4 +659,62 @@ describe('Crab 控制台「待办事项」与统一红点', () => {
     await refreshPending()
     expect(pendingConches.value).toBe(2)
   })
+
+  it('待信任的 HTTPS 证书归入异常与待配置，支持筛选、搜索、概览汇总并一键跳去信任页', async () => {
+    const tlsPayload = {
+      ...emptyTasks(),
+      tlsIssues: [
+        {
+          host: 'oa.corp.internal',
+          port: 8443,
+          kind: 'TLS_UNTRUSTED',
+          message: '上游证书不受信任：颁发者 CN=Corp Root CA',
+          at: new Date().toISOString(),
+          subject: 'CN=oa.corp.internal',
+          issuer: 'CN=Corp Root CA',
+          notAfter: futureIso(86400),
+        },
+      ],
+      counts: { realtime: 0, attention: 1, updates: 0, badge: 1 },
+    }
+    crab.tasks.mockResolvedValue(tlsPayload)
+
+    const wrapper = await mountPage(TasksView)
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="section-attention"]').exists()).toBe(true)
+    const card = wrapper.get('[data-test="task-tls-issue"]')
+    expect(card.text()).toContain('HTTPS 证书待信任')
+    expect(card.text()).toContain('oa.corp.internal:8443')
+    expect(card.text()).toContain('证书不受信任')
+    expect(card.text()).toContain('CN=Corp Root CA')
+    expect(pendingConches.value).toBe(1)
+
+    // 关键词搜索支持按站点、颁发者与「证书」匹配
+    await wrapper.get('input[data-test="tasks-search"]').setValue('Corp Root')
+    await flushPromises()
+    expect(wrapper.findAll('[data-test="task-tls-issue"]')).toHaveLength(1)
+
+    await wrapper.get('input[data-test="tasks-search"]').setValue('unrelated-host')
+    await flushPromises()
+    expect(wrapper.findAll('[data-test="task-tls-issue"]')).toHaveLength(0)
+    expect(wrapper.find('[data-test="tasks-filter-empty"]').exists()).toBe(true)
+
+    await wrapper.get('[data-test="tasks-clear-filter"]').trigger('click')
+    await flushPromises()
+
+    // 点「前往信任」直达 /settings/trust?host=...&port=...
+    await wrapper.get('[data-test="task-tls-go"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.vm.$route.path).toBe('/settings/trust')
+    expect(wrapper.vm.$route.query).toEqual({ host: 'oa.corp.internal', port: '8443' })
+    wrapper.unmount()
+
+    // 概览页顶部汇总横幅也同步计入待信任 HTTPS 证书
+    const overview = await mountPage(OverviewView)
+    await flushPromises()
+    const banner = overview.get('[data-test="overview-tasks-summary"]')
+    expect(banner.text()).toContain('1 个站点 HTTPS 证书待信任（oa.corp.internal:8443）')
+    overview.unmount()
+  })
 })

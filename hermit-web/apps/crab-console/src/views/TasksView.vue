@@ -29,6 +29,7 @@ import {
   type TaskConsoleApproval,
   type TaskLocalOverwrite,
   type TaskLoginInput,
+  type TaskTlsIssue,
   type TaskUpdate,
 } from '../api'
 import { disabledReasonOnly } from '../disabled'
@@ -36,6 +37,7 @@ import { syncReasonLabels } from '../labels'
 import { reefConnectedSeq } from '../reef-guide'
 import { notifySameSite } from '../same-site'
 import * as statusStore from '../status'
+import { plainFailure, transportKindLabels } from '../tls'
 import { repairConch, updateConch } from '../update'
 
 const router = useRouter()
@@ -62,6 +64,7 @@ const localOverwrites = ref<TaskLocalOverwrite[]>([])
 const accountIssues = ref<TaskAccountIssue[]>([])
 const conchIssues = ref<TaskConchIssue[]>([])
 const contentions = ref<SessionContention[]>([])
+const tlsIssues = ref<TaskTlsIssue[]>([])
 const updates = ref<TaskUpdate[]>([])
 const counts = ref({ realtime: 0, attention: 0, updates: 0, badge: 0 })
 
@@ -96,6 +99,7 @@ const hasAnyTask = computed(
     accountIssues.value.length > 0 ||
     conchIssues.value.length > 0 ||
     contentions.value.length > 0 ||
+    tlsIssues.value.length > 0 ||
     updates.value.length > 0,
 )
 
@@ -163,6 +167,23 @@ const filteredContentions = computed(() =>
   contentions.value.filter((pair) => matchesKeyword([pair.site, ...pair.conches])),
 )
 
+const filteredTlsIssues = computed(() =>
+  tlsIssues.value.filter((row) =>
+    matchesKeyword([
+      row.host,
+      `${row.host}:${row.port}`,
+      row.kind,
+      transportKindLabels[row.kind],
+      row.issuer,
+      row.subject,
+      row.message,
+      'https',
+      'tls',
+      '证书',
+    ]),
+  ),
+)
+
 const filteredUpdates = computed(() =>
   updates.value.filter((row) =>
     matchesKeyword([
@@ -179,7 +200,11 @@ const realtimeTotal = computed(
   () => consoleApprovals.value.length + loginInputs.value.length + localOverwrites.value.length,
 )
 const attentionTotal = computed(
-  () => accountIssues.value.length + conchIssues.value.length + contentions.value.length,
+  () =>
+    accountIssues.value.length +
+    conchIssues.value.length +
+    contentions.value.length +
+    tlsIssues.value.length,
 )
 const updatesTotal = computed(() => updates.value.length)
 const allTotal = computed(() => realtimeTotal.value + attentionTotal.value + updatesTotal.value)
@@ -216,7 +241,8 @@ const filteredAttentionCount = computed(
   () =>
     filteredAccountIssues.value.length +
     filteredConchIssues.value.length +
-    filteredContentions.value.length,
+    filteredContentions.value.length +
+    filteredTlsIssues.value.length,
 )
 const filteredUpdatesCount = computed(() => filteredUpdates.value.length)
 
@@ -330,10 +356,15 @@ function applyResponse(data: ConsoleTasksResponse) {
   accountIssues.value = Array.isArray(data.accountIssues) ? data.accountIssues : []
   conchIssues.value = Array.isArray(data.conchIssues) ? data.conchIssues : []
   contentions.value = Array.isArray(data.contentions) ? data.contentions : []
+  tlsIssues.value = Array.isArray(data.tlsIssues) ? data.tlsIssues : []
   updates.value = Array.isArray(data.updates) ? data.updates : []
   const nextCounts = data.counts ?? {
     realtime: consoleApprovals.value.length + loginInputs.value.length + localOverwrites.value.length,
-    attention: accountIssues.value.length + conchIssues.value.length + contentions.value.length,
+    attention:
+      accountIssues.value.length +
+      conchIssues.value.length +
+      contentions.value.length +
+      tlsIssues.value.length,
     updates: updates.value.length,
     badge:
       consoleApprovals.value.length +
@@ -341,7 +372,8 @@ function applyResponse(data: ConsoleTasksResponse) {
       localOverwrites.value.length +
       accountIssues.value.length +
       conchIssues.value.length +
-      contentions.value.length,
+      contentions.value.length +
+      tlsIssues.value.length,
   }
   counts.value = nextCounts
   if (typeof statusStore.applyTaskCounts === 'function') {
@@ -822,7 +854,7 @@ watch(reefConnectedSeq, () => {
       v-if="!loading && !loadFailed && !hasAnyTask"
       scene="calm"
       title="全部就绪，当前没有需要处理的事项"
-      description="高风险调用强确认、登录验证码、账号异常与规则包更新都会实时汇总到这里。"
+      description="高风险调用强确认、登录验证码、账号异常、HTTPS 证书待信任与规则包更新都会实时汇总到这里。"
       data-test="tasks-empty"
     >
       <el-button @click="router.push('/')">返回概览</el-button>
@@ -846,7 +878,7 @@ watch(reefConnectedSeq, () => {
         v-model="keyword"
         clearable
         :prefix-icon="Search"
-        placeholder="搜索规则包、能力、账号或说明…"
+        placeholder="搜索规则包、能力、账号、站点或说明…"
         class="tasks-search"
         data-test="tasks-search"
       />
@@ -1236,6 +1268,47 @@ watch(reefConnectedSeq, () => {
               @click="router.push('/identities')"
             >
               前往授权与身份
+            </el-button>
+          </div>
+        </article>
+
+        <!-- 待信任的 HTTPS 证书 -->
+        <article
+          v-for="row in filteredTlsIssues"
+          :key="`tls:${row.host}:${row.port}`"
+          class="hm-card task-card warn"
+          data-test="task-tls-issue"
+        >
+          <div class="task-main">
+            <div class="task-body">
+              <div class="task-title-row">
+                <strong>HTTPS 证书待信任</strong>
+                <span class="mono">{{ row.port === 443 ? row.host : `${row.host}:${row.port}` }}</span>
+                <el-tag type="warning" effect="light" size="small">
+                  {{ transportKindLabels[row.kind] ?? row.kind }}
+                </el-tag>
+              </div>
+              <div class="task-detail">
+                {{ plainFailure({ kind: row.kind, host: row.host }) }}
+              </div>
+              <div class="task-meta hm-muted">
+                <template v-if="row.issuer">
+                  <span>颁发者：{{ row.issuer }}</span>
+                  <span class="dot">·</span>
+                </template>
+                <span>最近失败：{{ formatTime(row.at) }}</span>
+              </div>
+            </div>
+          </div>
+          <div class="task-actions">
+            <el-button
+              type="warning"
+              plain
+              data-test="task-tls-go"
+              @click="router.push({ path: '/settings/trust', query: { host: row.host, port: String(row.port) } })"
+            >
+              前往信任
+              <el-icon class="el-icon--right"><ArrowRight /></el-icon>
             </el-button>
           </div>
         </article>

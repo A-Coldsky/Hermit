@@ -267,6 +267,7 @@ class AuthoringGuideTest {
                 dev.hermit.common.validate.ValidationCodes.DUPLICATE_KEY,
                 dev.hermit.common.validate.ValidationCodes.INPUT_SCHEMA,
                 dev.hermit.common.validate.ValidationCodes.MISSING_TITLE,
+                dev.hermit.common.validate.ValidationCodes.MISSING_NOTES,
                 dev.hermit.common.validate.ValidationCodes.MISSING_MANUAL,
                 dev.hermit.common.validate.ValidationCodes.ACTION_MANUAL,
                 dev.hermit.common.validate.ValidationCodes.MISSING_CREDENTIALS,
@@ -291,6 +292,17 @@ class AuthoringGuideTest {
                 dev.hermit.common.validate.ValidationCodes.HOSTNAME,
                 dev.hermit.common.validate.ValidationCodes.DUPLICATE_ACTION,
                 dev.hermit.common.validate.ValidationCodes.MCP_UPSTREAM);
+        // 起步模板的 notes 只写给下游调用方 AI，不混入写给规则作者的 YAML 备注
+        String authUseNotes = AuthoringGuide.starterAuthUseTemplate().lines()
+                .filter(line -> line.trim().startsWith("notes:"))
+                .findFirst()
+                .orElseThrow();
+        assertThat(authUseNotes).doesNotContain("auth.exchange").doesNotContain("{{auth.");
+        assertThat(AuthoringGuide.workflow().toString()).contains("notes").contains("manual").contains("使用说明");
+        AuthoringCalls.Recovery missingNotesRec = AuthoringCalls.recoveryFor(List.of(
+                new ValidationIssue(dev.hermit.common.validate.ValidationCodes.MISSING_NOTES, "actions.a.notes", "缺少 notes")));
+        assertThat(missingNotesRec.fixHints().toString()).contains("MCP").contains("manual");
+        assertThat(missingNotesRec.suggestedSections()).contains("discoverability", "能力与入参字段");
         for (String code : allCodes) {
             AuthoringCalls.Recovery recovery = AuthoringCalls.recoveryFor(
                     List.of(new ValidationIssue(code, "path", "msg")));

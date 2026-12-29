@@ -520,7 +520,10 @@ public final class ConchValidator {
             errors.add(issue(ValidationCodes.MISSING_EXAMPLES, path + ".examples", "缺少 examples"));
         }
         if (blank(action.notes())) {
-            warnings.add(issue(ValidationCodes.MISSING_NOTES, path + ".notes", "缺少 notes"));
+            warnings.add(issue(
+                    ValidationCodes.MISSING_NOTES,
+                    path + ".notes",
+                    "缺少给调用方 AI 看的 notes（会注入 MCP 工具说明并参与搜索；建议简明写前置条件、边界或调用约束，勿与面向人类的 manual 重复）"));
         }
         checkRelated(action, doc, path, warnings);
     }
@@ -2935,7 +2938,10 @@ public final class ConchValidator {
             warnings.add(issue(ValidationCodes.MISSING_EXAMPLES, path + ".examples", "缺少 examples"));
         }
         if (blank(action.notes())) {
-            warnings.add(issue(ValidationCodes.MISSING_NOTES, path + ".notes", "缺少 notes"));
+            warnings.add(issue(
+                    ValidationCodes.MISSING_NOTES,
+                    path + ".notes",
+                    "缺少给调用方 AI 看的 notes（会注入 MCP 工具说明并参与搜索；建议简明写前置条件、边界或调用约束，勿与面向人类的 manual 重复）"));
         }
         checkRelated(action, doc, path, warnings);
     }

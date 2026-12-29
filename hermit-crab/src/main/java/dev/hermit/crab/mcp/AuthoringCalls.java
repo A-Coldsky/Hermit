@@ -2159,9 +2159,14 @@ final class AuthoringCalls {
                     sections.add("fields");
                 }
                 case ValidationCodes.ACTION_MANUAL, ValidationCodes.MISSING_MANUAL -> {
-                    hints.add("actions.<name>.manual 是仅在管理页面展示给人类看的轻量 Markdown 说明（绝不注入 MCP）：需为非空字符串、不超过 4000 字符且不超过 8 KiB、不能含非法控制字符；写清该能力做什么、适用场景、会不会改数据及需要准备的信息，暂不填写请省略该字段。");
+                    hints.add("actions.<name>.manual 是仅在管理页面「使用说明」抽屉展示给人类看的轻量 Markdown 说明（绝不注入 MCP，不要与给调用方 AI 看的 notes 混写）：需为非空字符串、不超过 4000 字符且不超过 8 KiB、不能含非法控制字符；写清该能力做什么、适用场景、会不会改数据及需要准备的信息，暂不填写请省略该字段。");
                     sections.add("能力与入参字段");
                     sections.add(AuthoringGuide.STARTER_SECTION);
+                }
+                case ValidationCodes.MISSING_NOTES -> {
+                    hints.add("actions.<name>.notes 会直接注入 MCP 工具说明并参与检索，是写给下游调用方 AI 看的简短注意（如前置能力顺序、空结果含义或调用前确认边界）；面向人类在页面抽屉阅读的详细说明请写在 manual，两者不要互相照抄，也不要把给规则作者看的开发注释写进 notes。");
+                    sections.add("discoverability");
+                    sections.add("能力与入参字段");
                 }
                 case ValidationCodes.MISSING_CREDENTIALS -> {
                     hints.add("顶层必须显式声明 credentials 字段；无需登录或凭证时请写 credentials: {}。");

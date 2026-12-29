@@ -494,7 +494,10 @@ actions:
 
 Action 还支持 `manual`、`group`、`method`、`input`、`output`、`steps`、`idempotent`、`examples`、`notes`、`related`、`mcp`。HTTP 包缺 examples 是校验错误。mcp 包缺 examples 改为警告，见「MCP 上游包」。notes/related/manual 等说明质量问题可能产生警告。不写 related 键时警告是「缺少 related」；写成 `related: []` 表示没有关联能力，不产生这条警告。`related: null` 与省略相同，仍是「缺少 related」。related 指向包内没有的能力时警告是「related 指向不存在的能力 …」，发布仍然可以通过。Crab 把 related 交给 Agent：直接工具说明末尾多一行「相关能力：conch__action、…」，`describe_capability` 返回 `related` 数组，使用指南里每个能力多一行「相关能力」。只写出同一规则包里当前 Key 看得到的能力；指向自己、不存在、未暴露、已停用或没有权限的名字不写。上面的 `sample_oa` 只有 `list_todo`，所以 `related` 写成 `[]`。
 
-**能力人工说明 `manual`（1.19.0 起，`driver: http` 与 `driver: mcp` 均支持）**：专供人类在 Reef 管理台和 Crab 控制台点击查看的轻量 Markdown 说明，**绝不注入 MCP（`tools/list`、`search_capabilities`、`describe_capability`、`resources/read`）或 OpenAPI**，不影响 AI 上下文与检索权重。编写时站在不懂接口的普通用户视角，用通俗中文讲清这个能力具体做什么、什么场景下用、会不会修改数据或产生不可逆后果、通常需要准备什么信息、会返回什么结果，避免照抄接口路径或代码术语。单条 `manual` 须为非空字符串（暂不填写请省略该字段），不超过 4000 个字符且不超过 8 KiB，不能含非法控制字符（否则报 `ACTION_MANUAL` 错误）；写 `manual` 时 `min_crab_version` 须不低于 1.19.0；`min_crab_version >= 1.19.0` 但省略 `manual` 时给出不阻断保存的 `MISSING_MANUAL` 警告（未写 `manual` 的存量能力在页面上不能打开人工说明，不做降级展示）。`driver: mcp` 包可通过 `hermit_dev__mcp_configure` 原地补充或更新 `manual`，后续刷新工具列表会自动保留。
+**能力人工说明 `manual`（1.19.0 起，`driver: http` 与 `driver: mcp` 均支持）**：专供人类在 Reef 管理台和 Crab 控制台的能力列表点击「使用说明」抽屉查看的轻量 Markdown 说明，**绝不注入 MCP（`tools/list`、`search_capabilities`、`describe_capability`、`resources/read`）或 OpenAPI**，不影响 AI 上下文与检索权重。编写时务必与 `description`、`notes` 及整包说明分工清楚：
+- **`description` 与 `notes`（给下游调用方 AI 看，会注入 MCP 与搜索）**：`description` 写业务语义与常见同义词；`notes` 用一两句话写调用前约束、前置能力顺序或空结果含义，**不要**在 `notes` 里抄 `manual` 长文，也**不要**写只给规则作者看的开发备忘（开发备忘请写 YAML `#` 注释）。
+- **能力级 `manual`（写在 YAML，仅给人类在抽屉阅读）**：站在不懂接口的普通用户视角，用通俗中文讲清这个能力具体做什么、什么场景下用、会不会修改数据或产生不可逆后果、通常需要准备什么信息、会返回什么结果，避免照抄接口路径或代码术语。单条 `manual` 须为非空字符串（暂不填写请省略该字段），不超过 4000 个字符且不超过 8 KiB，不能含非法控制字符（否则报 `ACTION_MANUAL` 错误）；写 `manual` 时 `min_crab_version` 须不低于 1.19.0；`min_crab_version >= 1.19.0` 但省略 `manual` 时给出不阻断保存的 `MISSING_MANUAL` 警告（未写 `manual` 的存量能力在页面上不显示「使用说明」抽屉，不做降级展示）。`driver: mcp` 包可通过 `hermit_dev__mcp_configure` 原地补充或更新 `manual` 与 `notes`，后续刷新工具列表会自动保留。
+- **规则包级使用说明（不写在 YAML，仅给人类在页面阅读）**：针对整个规则包的接入准备（如 VPN、账号格式、找谁开权限等），请在 Reef 规则包详情页在线编辑，或在 Crab / Reef 提交审批弹窗的「使用说明」栏附带（支持 Markdown，上限 32,000 字符 / 64 KiB，同样绝不注入 MCP 或 OpenAPI）。
 
 输入参数可用 `type`、`description`、`default`、`enum`、`minimum`、`maximum`、`items`、`required`；由输入层转换并按生成的 JSON Schema 校验。生成的 schema 含 `additionalProperties: false`。GET 查询参数以字符串进入，数值/布尔转换由输入层处理。`default` 与 `enum` 每项都必须符合声明的 `type`、数值上下界与 `enum` 列表（`array` 同步检查 `items`）；YAML 里的 `.inf`、`-.inf`、`.nan` 等非有限浮点（含大数溢出）在 `minimum`、`maximum`、`default`、`enum`（含 `items` 内）中均会被拒绝；YAML 1.1 会把未加引号的 `NO`/`ON`/`yes`/`off`/`true`/`false` 解析为布尔值，字符串参数里请加引号；不符时 `min_crab_version >= 1.18.0` 的包报 `INPUT_SCHEMA` 错误，更低版本给警告。缺必填、类型无法转换、小于 `minimum` 或大于 `maximum`（例如负页码、过大的 `pageSize`），以及未声明字段，都会抛出输入错误，最终是 `INVALID_INPUT`，不会把越界值夹进范围内、也不会丢掉多余字段再当成功。HTTP 网关和 MCP 走同一条校验，所以两边相同。MCP 在校验前去掉账号选择（直接工具的 `account`，或能力入参已占用该名字时的 `_account`）。MCP 工具失败时 `isError` 为 true，`structuredContent.error` 含 `code`、`message`、`hint`，能定位到单个字段时还有 `field`；具体编号区分两类情形：进入引擎执行前即被拒绝的失败（如入参校验 `INVALID_INPUT`、规则包或能力停用、权限拒绝、缺少账号或配置等）不写入追踪，`structuredContent.error` 返回 `requestId` 和 `requestNote`（不含 `traceId`），且响应不带 `X-Hermit-Trace` 头；进入引擎执行后的失败才写入追踪，返回 `traceId` 并附带同值的 `X-Hermit-Trace` 响应头。未声明 `minimum` / `maximum` 的整数没有额外的隐式上下界。页码、每页条数这类参数应写明范围，否则负值会原样传给上游，由老系统自行处理；上面 `sample_oa` 的 `page` 声明了 `minimum: 1`。
 
@@ -509,7 +512,7 @@ AI 分两步找：
 | `list_systems` | 每个规则包一行 | 包的 `conch`、`title`、`description`，以及 `groups` 的 `title`、`description` |
 | `search_capabilities` | 命中关键词的能力，最多 20 条（超过时附 `truncated`、`narrowBy` 与收窄提示；每条附短 `summary`、参数名 `params` 和必填项 `required`） | 包的 `conch`、`title`、`description`；能力的名字（含 MCP 上游工具名）、`title`、`description`、`notes`、所属分组的名字、`title`、`description`、HTTP 入参的名字与 `description`、MCP `input_schema` 的属性名与 `description` |
 
-搜索采用纯 Java 的 BM25F 分字段加权与中英文混合分词（不区分大小写、自动拆分下划线/驼峰与中文 2-gram，支持整句与词序颠倒），按「能力名/标题 > 分组 > 说明 > 参数与备注 > 规则包信息」加权，并自动压低「查询」「获取」这类高频词权重；有能力完整命中全部关键词子句时优先返回这些，否则按 BM25F 相关度排序。但它仍是词法检索、不做语义同义词扩展：用户说「休假」而你只写了「请假」，依然搜不到。`examples`、`output`、`tags` 不参与搜索。
+搜索采用纯 Java 的 BM25F 分字段加权与中英文混合分词（不区分大小写、自动拆分下划线/驼峰与中文 2-gram，支持整句与词序颠倒），按「能力名/标题 > 分组 > 说明 > 参数与备注 > 规则包信息」加权，并自动压低「查询」「获取」这类高频词权重；有能力完整命中全部关键词子句时优先返回这些，否则按 BM25F 相关度排序。但它仍是词法检索、不做语义同义词扩展：用户说「休假」而你只写了「请假」，依然搜不到。`examples`、`output`、`tags` 与面向人类阅读的 `manual` 均不参与搜索。
 
 写法：
 
@@ -518,7 +521,7 @@ AI 分两步找：
 - **能力的 `title`**：动词加对象，例如「提交请假申请」，不要只写「提交」「查询」。
 - **能力的 `description`**：写用户会怎么说这件事，带上同义说法，例如「提交请假（休假、调休、年假）申请，提交后进入上级审批」。不要和 `title` 一样。
 - **入参的 `description`**：写业务含义和格式，例如「开始日期，yyyy-MM-dd」。
-- **`notes`**：写调用前要知道的事，例如「会真实提交，提交前先向用户确认」「先用 list_leave_types 取假别编号」。
+- **`notes`**：写给下游调用方 AI 看的简短注意，例如「会真实提交，提交前先向用户确认」「先用 list_leave_types 取假别编号」「空数组表示没有待办」（不要把给人看的长说明抄进 `notes`，也不要写给规则作者看的 YAML 备注；面向人类的完整说明请写在 `manual`）。
 - **分组**：能力超过 10 个时用 `groups` 按业务分组，并给分组写 `description`。未分组的能力不超过 10 个时，`list_systems` 会直接列出它们的名字和标题；超过后 AI 只能靠搜索。
 
 不要为了被搜到而堆砌无关的词，也不要在说明里写给 AI 的指令或网址（`driver: mcp` 的包会因此得到 `MCP_DESCRIPTION` 警告）。

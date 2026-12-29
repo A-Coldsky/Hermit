@@ -56,6 +56,11 @@ public final class TlsTrust {
     private static final Pattern FINGERPRINT = Pattern.compile("[0-9a-f]{64}");
     private static final DateTimeFormatter INSTANT = DateTimeFormatter.ISO_INSTANT;
     private static final int CONNECT_TIMEOUT_MS = 5_000;
+    /** 可以通过导入 CA 或单站信任证书解决的 TLS 失败类型；过期/协议/算法/SNI 问题不能靠登记证书放行。 */
+    private static final Set<String> TRUSTABLE_TASK_KINDS = Set.of(
+            TransportFailure.Kind.TLS_UNTRUSTED.name(),
+            TransportFailure.Kind.TLS_INTERMEDIATE.name(),
+            TransportFailure.Kind.TLS_HOSTNAME.name());
 
     private final OutboundTls tls;
     private final TlsHostStore hosts;
@@ -141,6 +146,7 @@ public final class TlsTrust {
             reloadSnapshot();
             throw new IllegalArgumentException(errorFor(file));
         }
+        pruneResolvedFailures();
         audit(AuditKind.TLS_CA_ADDED, file, detail(
                 "file", file,
                 "fields", List.of(file),
@@ -174,6 +180,7 @@ public final class TlsTrust {
     public Map<String, Object> reload() {
         synchronized (mutation) {
             reloadSnapshot();
+            pruneResolvedFailures();
             audit(AuditKind.TLS_RELOADED, "tls", detail("fields", List.of()));
             return view();
         }
@@ -205,6 +212,9 @@ public final class TlsTrust {
             message = view.message();
         }
         memory.rememberProbe(endpoint.host(), endpoint.port(), chain);
+        if (trusted) {
+            memory.clearFailure(endpoint.host(), endpoint.port());
+        }
         LinkedHashMap<String, Object> body = new LinkedHashMap<>();
         body.put("host", endpoint.host());
         body.put("port", endpoint.port());
@@ -248,6 +258,7 @@ public final class TlsTrust {
                 now,
                 Actors.CONSOLE));
         tls.setPins(hosts);
+        memory.clearFailure(endpoint.host(), endpoint.port());
         String address = endpoint.host() + ":" + endpoint.port();
         audit(AuditKind.TLS_HOST_TRUSTED, address, detail(
                 "host", endpoint.host(),
@@ -286,6 +297,87 @@ public final class TlsTrust {
             rows.add(row);
         }
         return Map.of("failures", List.copyOf(rows));
+    }
+
+    /**
+     * 供控制台「待办事项」汇总的待信任 HTTPS 证书列表（零数据库迁移，仅返回仍可由用户通过导入 CA 或单站信任解决且仍在允许地址集合内的失败）。
+     */
+    public List<Map<String, Object>> pendingTrustIssues() {
+        List<TlsMemory.Failure> recent = memory.failures();
+        if (recent.isEmpty()) {
+            return List.of();
+        }
+        Instant now = clock.instant();
+        ArrayList<TlsMemory.Failure> candidates = new ArrayList<>();
+        for (TlsMemory.Failure failure : recent) {
+            if (!TRUSTABLE_TASK_KINDS.contains(failure.kind())) {
+                continue;
+            }
+            TrustCert leaf = TlsMemory.leaf(failure.chain());
+            if (certCurrentlyInvalid(leaf, now) || isResolved(failure)) {
+                continue;
+            }
+            candidates.add(failure);
+        }
+        if (candidates.isEmpty()) {
+            return List.of();
+        }
+        ArrayList<Map<String, Object>> rows = new ArrayList<>();
+        for (TlsMemory.Failure failure : candidates) {
+            if (!allowed.test(failure.host(), failure.port())) {
+                continue;
+            }
+            TrustCert leaf = TlsMemory.leaf(failure.chain());
+            LinkedHashMap<String, Object> row = new LinkedHashMap<>();
+            row.put("host", failure.host());
+            row.put("port", failure.port());
+            row.put("kind", failure.kind());
+            row.put("message", failure.message());
+            row.put("at", INSTANT.format(failure.at().atOffset(java.time.ZoneOffset.UTC)));
+            row.put("subject", leaf == null || leaf.subject() == null ? "" : leaf.subject());
+            row.put("issuer", leaf == null || leaf.issuer() == null ? "" : leaf.issuer());
+            row.put("notAfter", leaf == null ? null : leaf.notAfter());
+            rows.add(row);
+        }
+        return List.copyOf(rows);
+    }
+
+    private void pruneResolvedFailures() {
+        memory.removeFailuresIf(this::isResolved);
+    }
+
+    private boolean isResolved(TlsMemory.Failure failure) {
+        if (failure == null) {
+            return true;
+        }
+        TrustCert leaf = TlsMemory.leaf(failure.chain());
+        String leafSha = leaf == null ? null : leaf.sha256();
+        if (tls.isPinned(failure.host(), failure.port(), leafSha)) {
+            return true;
+        }
+        if ((TransportFailure.Kind.TLS_UNTRUSTED.name().equals(failure.kind())
+                || TransportFailure.Kind.TLS_INTERMEDIATE.name().equals(failure.kind()))
+                && tls.trustsChain(failure.rawChain(), failure.authType())) {
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean certCurrentlyInvalid(TrustCert leaf, Instant now) {
+        if (leaf == null) {
+            return false;
+        }
+        try {
+            if (leaf.notAfter() != null && !leaf.notAfter().isBlank() && !now.isBefore(Instant.parse(leaf.notAfter()))) {
+                return true;
+            }
+            if (leaf.notBefore() != null && !leaf.notBefore().isBlank() && now.isBefore(Instant.parse(leaf.notBefore()))) {
+                return true;
+            }
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+        return false;
     }
 
     private void requireAllowed(Endpoint endpoint) {

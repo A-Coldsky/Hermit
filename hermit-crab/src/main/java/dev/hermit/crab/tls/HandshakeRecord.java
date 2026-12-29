@@ -23,12 +23,23 @@ final class HandshakeRecord {
             Collections.synchronizedMap(new WeakHashMap<>());
 
     private final List<TrustCert> chain;
+    private final List<X509Certificate> rawChain;
+    private final String authType;
     private final Set<String> anchorSubjects;
     private final String peerHost;
     private final int peerPort;
 
-    private HandshakeRecord(List<TrustCert> chain, Set<String> anchorSubjects, String peerHost, int peerPort) {
+    private HandshakeRecord(
+            List<TrustCert> chain,
+            List<X509Certificate> rawChain,
+            String authType,
+            Set<String> anchorSubjects,
+            String peerHost,
+            int peerPort
+    ) {
         this.chain = chain;
+        this.rawChain = rawChain == null ? List.of() : List.copyOf(rawChain);
+        this.authType = authType;
         this.anchorSubjects = anchorSubjects == null ? Set.of() : Set.copyOf(anchorSubjects);
         this.peerHost = peerHost;
         this.peerPort = peerPort;
@@ -36,15 +47,18 @@ final class HandshakeRecord {
 
     static HandshakeRecord capture(
             X509Certificate[] certificates,
+            String authType,
             SSLSocket socket,
             SSLEngine engine,
             Set<String> anchorSubjects
     ) {
         ArrayList<TrustCert> chain = new ArrayList<>();
+        ArrayList<X509Certificate> raw = new ArrayList<>();
         if (certificates != null) {
             for (X509Certificate certificate : certificates) {
                 if (certificate != null) {
                     chain.add(TrustCert.of(certificate));
+                    raw.add(certificate);
                 }
             }
         }
@@ -59,13 +73,15 @@ final class HandshakeRecord {
                 port = socket.getPort();
             }
         }
-        return new HandshakeRecord(List.copyOf(chain), anchorSubjects, host, port);
+        return new HandshakeRecord(List.copyOf(chain), List.copyOf(raw), authType, anchorSubjects, host, port);
     }
 
     /** 测试和分类器用。不经过一次真实握手。 */
     static HandshakeRecord of(List<TrustCert> chain, Set<String> anchorSubjects, String host, int port) {
         return new HandshakeRecord(
                 List.copyOf(chain),
+                List.of(),
+                null,
                 anchorSubjects == null ? Set.of() : Set.copyOf(anchorSubjects),
                 host,
                 port);
@@ -103,6 +119,14 @@ final class HandshakeRecord {
 
     List<TrustCert> chain() {
         return chain;
+    }
+
+    List<X509Certificate> rawChain() {
+        return rawChain;
+    }
+
+    String authType() {
+        return authType;
     }
 
     Set<String> anchorSubjects() {

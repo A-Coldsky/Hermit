@@ -15,6 +15,7 @@ import {
   type TlsTrustView,
 } from '../api'
 import CertChain from '../components/CertChain.vue'
+import { refreshPending } from '../status'
 import {
   CA_NAME,
   CA_NAME_ERROR,
@@ -108,6 +109,7 @@ async function reloadTrust() {
   try {
     await api.reloadTls()
     await load()
+    void refreshPending()
     ElMessage.success('已重新加载')
   } catch (error) {
     notifyError(error)
@@ -175,6 +177,7 @@ async function submitCa() {
     draft.pem = ''
     ElMessage.success('已导入')
     await load()
+    void refreshPending()
   } catch (error) {
     notifyError(error)
   } finally {
@@ -216,6 +219,7 @@ async function importIssuer(chain: TlsCertificate[]) {
     await api.importTlsCa(certificateFileName(cert.subject), cert.pem)
     ElMessage.success('已导入')
     await load()
+    void refreshPending()
   } catch (error) {
     notifyError(error)
   }
@@ -274,6 +278,10 @@ async function beginTrust(host: string, port: number) {
     const result = await api.probeTls(host, port)
     if (seq !== probeSeq) return
     pin.probe = result
+    if (result.trusted) {
+      await load()
+      void refreshPending()
+    }
   } catch (error) {
     if (seq !== probeSeq) return
     pin.error = errorText(error)
@@ -301,6 +309,7 @@ async function confirmPin() {
     ElMessage.success(`已信任 ${pin.host}`)
     pin.open = false
     await load()
+    void refreshPending()
   } catch (error) {
     notifyError(error)
   } finally {

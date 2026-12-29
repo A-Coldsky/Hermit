@@ -192,7 +192,13 @@ const tasksOverview = computed(() => {
     : unconfigured.value.map((s) => s.conch)
   const conchIssuesCount = t ? t.conchIssues.length : repairs.value.length
   const contentionList = t ? t.contentions : contention.value
-  const attention = pausedList.length + unconfiguredList.length + conchIssuesCount + contentionList.length
+  const tlsIssuesList = t?.tlsIssues ?? []
+  const attention =
+    pausedList.length +
+    unconfiguredList.length +
+    conchIssuesCount +
+    contentionList.length +
+    tlsIssuesList.length
   const total = realtime + attention
 
   const parts: string[] = []
@@ -217,6 +223,17 @@ const tasksOverview = computed(() => {
   if (contentionList.length > 0) {
     const pairs = contentionList.slice(0, 2).map((p) => p.conches.join(' / ')).join('；')
     parts.push(`${contentionList.length} 组同站疑似登录互踢（${pairs}）`)
+  }
+  if (tlsIssuesList.length > 0) {
+    const hosts = tlsIssuesList
+      .slice(0, 2)
+      .map((item) => (item.port === 443 ? item.host : `${item.host}:${item.port}`))
+      .join('、')
+    parts.push(
+      tlsIssuesList.length > 2
+        ? `${tlsIssuesList.length} 个站点 HTTPS 证书待信任（${hosts} 等）`
+        : `${tlsIssuesList.length} 个站点 HTTPS 证书待信任（${hosts}）`,
+    )
   }
   return {
     realtime,

@@ -133,11 +133,16 @@ class IntranetTlsAcceptanceTest {
         JsonNode remembered = failure(intranet.port());
         assertThat(remembered.path("kind").asText()).isEqualTo("TLS_UNTRUSTED");
         assertThat(remembered.path("chain").get(0).path("sha256").asText()).isEqualTo(leafSha);
+        JsonNode tasksBeforeCa = consoleOk("GET", "/console/api/tasks", null).path("data");
+        assertThat(hasTlsTask(tasksBeforeCa.path("tlsIssues"), intranet.port())).isTrue();
+        assertThat(tasksBeforeCa.path("counts").path("badge").asInt()).isGreaterThanOrEqualTo(1);
 
         String pem = TrustCert.pem(certs.root());
         JsonNode imported = consoleOk("POST", "/console/api/tls/ca",
                 JSON.writeValueAsString(Map.of("name", CA_FILE, "pem", pem)));
         assertThat(names(imported.path("data").path("caFiles"), "name")).contains(CA_FILE);
+        assertThat(hasTlsTask(consoleOk("GET", "/console/api/tasks", null).path("data").path("tlsIssues"), intranet.port()))
+                .isFalse();
         assertThat(callOk(HTTP_CONCH).path("ok").asBoolean()).isTrue();
         assertThat(intranet.pings()).isEqualTo(1);
         assertThat(callOk(MCP_CONCH).path("ok").asBoolean()).isTrue();
@@ -181,6 +186,8 @@ class IntranetTlsAcceptanceTest {
         JsonNode trusted = consoleOk("POST", "/console/api/tls/trusted-hosts", pinBody(pinned.port(), pinSha));
         assertThat(trusted.path("data").path("sha256").asText()).isEqualTo(pinSha);
         assertThat(trusted.path("data").path("createdBy").asText()).isEqualTo("console");
+        assertThat(hasTlsTask(consoleOk("GET", "/console/api/tasks", null).path("data").path("tlsIssues"), pinned.port()))
+                .isFalse();
         assertThat(callOk(PIN_CONCH).path("ok").asBoolean()).isTrue();
         assertThat(pinned.pings()).isEqualTo(1);
 
@@ -189,6 +196,17 @@ class IntranetTlsAcceptanceTest {
         assertThat(unpinned.path("data").path("deleted").asBoolean()).isTrue();
         assertUntrusted(call(PIN_CONCH), pinned.port(), pinSha, "localhost");
         assertThat(pinned.pings()).isEqualTo(1);
+        assertThat(hasTlsTask(consoleOk("GET", "/console/api/tasks", null).path("data").path("tlsIssues"), pinned.port()))
+                .isTrue();
+    }
+
+    private static boolean hasTlsTask(JsonNode tlsIssues, int port) {
+        for (JsonNode row : tlsIssues) {
+            if ("127.0.0.1".equals(row.path("host").asText()) && row.path("port").asInt() == port) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void apiKeyCannotReachTls(X509Certificate root, int pinPort) throws Exception {

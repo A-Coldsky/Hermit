@@ -168,6 +168,48 @@ public final class OutboundTls {
         }
     }
 
+    /** 仅查内存快照，无网络或数据库访问：判断该站点（及指定 leaf 指纹）是否已按站点信任。 */
+    boolean isPinned(String host, int port, String sha256) {
+        if (host == null || host.isBlank() || port < 1 || port > 65535) {
+            return false;
+        }
+        HostPins.Pin pin = snapshot.get().pins().find(TlsTrust.normalizeHost(host), port);
+        if (pin == null) {
+            return false;
+        }
+        if (sha256 == null || sha256.isBlank()) {
+            return true;
+        }
+        return pin.sha256().equalsIgnoreCase(sha256.strip());
+    }
+
+    /** 仅用当前信任库快照在本地离线校验已捕获证书链是否已被 CA 信任（不校验主机名，无网络 I/O）。 */
+    boolean trustsChain(List<java.security.cert.X509Certificate> rawChain, String authType) {
+        if (rawChain == null || rawChain.isEmpty()) {
+            return false;
+        }
+        java.security.cert.X509Certificate[] chain = rawChain.toArray(java.security.cert.X509Certificate[]::new);
+        String effectiveAuthType = (authType != null && !authType.isBlank()) ? authType : defaultAuthType(chain[0]);
+        try {
+            snapshot.get().manager().checkServerTrusted(chain, effectiveAuthType);
+            return true;
+        } catch (java.security.cert.CertificateException | RuntimeException ex) {
+            return false;
+        }
+    }
+
+    private static String defaultAuthType(java.security.cert.X509Certificate leaf) {
+        if (leaf == null || leaf.getPublicKey() == null) {
+            return "UNKNOWN";
+        }
+        String alg = leaf.getPublicKey().getAlgorithm();
+        return switch (alg == null ? "" : alg) {
+            case "RSA" -> "RSA";
+            case "EC" -> "ECDHE_ECDSA";
+            default -> alg == null || alg.isBlank() ? "UNKNOWN" : alg;
+        };
+    }
+
     private static boolean removedTrust(TrustSnapshot previous, TrustSnapshot next) {
         if (previous == null || next == null) {
             return false;

@@ -299,6 +299,7 @@ class AuthoringGuideTest {
                 .orElseThrow();
         assertThat(authUseNotes).doesNotContain("auth.exchange").doesNotContain("{{auth.");
         assertThat(AuthoringGuide.workflow().toString()).contains("notes").contains("manual").contains("使用说明");
+        assertThat(AuthoringGuide.pitfalls().toString()).contains("idempotent: false").contains("supportsIdempotencyKey");
         AuthoringCalls.Recovery missingNotesRec = AuthoringCalls.recoveryFor(List.of(
                 new ValidationIssue(dev.hermit.common.validate.ValidationCodes.MISSING_NOTES, "actions.a.notes", "缺少 notes")));
         assertThat(missingNotesRec.fixHints().toString()).contains("MCP").contains("manual");

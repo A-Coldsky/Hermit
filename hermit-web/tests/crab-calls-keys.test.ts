@@ -199,6 +199,8 @@ describe('Crab API Keys', () => {
     expect(text).toContain('不要拿占位符测试连接')
     expect(text).toContain('只读 Key 只会出现 call_capability')
     expect(text).toContain('supportsIdempotencyKey')
+    expect(text).toContain('首次调用就主动生成一个唯一随机 idempotencyKey')
+    expect(text).toContain('切勿复用固定常量')
     expect(text).toContain('不要向我索要 Key，也不要让我把 Key 发到对话里')
     expect(text).toContain('占位符 <API Key> 在其中的哪个位置')
     expect(text).toContain('Crab 控制台的「API Key」页')

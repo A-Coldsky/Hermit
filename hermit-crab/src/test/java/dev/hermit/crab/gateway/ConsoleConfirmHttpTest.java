@@ -499,6 +499,103 @@ class ConsoleConfirmHttpTest {
         }
     }
 
+    @Test
+    void consoleConfirmWithIdempotencyKeyReplaysCompletedResultWithoutDuplicateApproval() throws Exception {
+        try (TestServer server = TestServer.open(temp, PASSWORD, CrabConfig.defaults().withListen("127.0.0.1", 0))) {
+            byte[] yaml = highRiskConchYaml("1.0.0").getBytes(StandardCharsets.UTF_8);
+            server.runtime.localConches().importBytes(yaml, Actors.CONSOLE);
+            assertThat(server.console("POST", "/console/api/conches/finance_ops/accounts",
+                    "{\"name\":\"treasury\"}", true).status()).isEqualTo(200);
+            assertThat(server.console("PUT", "/console/api/conches/finance_ops/accounts/treasury/credentials",
+                    "{\"api_secret\":\"SuperSecretToken999\"}", true).status()).isEqualTo(200);
+
+            // --- A) HTTP 网关：Idempotency-Key + console_confirm ---
+            String payload = "{\"recipient\":\"Acme\",\"amount\":50000}";
+            TestServer.Reply first = server.call(
+                    "POST", "/api/finance_ops/wire_transfer", server.apiKey.plaintext(), "treasury", "wire-key-1", payload);
+            assertThat(first.status()).isEqualTo(409);
+            assertThat(first.json().path("error").path("code").asText()).isEqualTo("CONSOLE_CONFIRM_REQUIRED");
+            String approvalId = first.json().path("data").path("approvalId").asText();
+
+            assertThat(server.console("POST", "/console/api/approvals/" + approvalId + "/approve", "{}", true).status())
+                    .isEqualTo(200);
+
+            TestServer.Reply executed = server.call(
+                    "POST", "/api/finance_ops/wire_transfer", server.apiKey.plaintext(), "treasury", "wire-key-1", payload);
+            assertThat(executed.status()).isEqualTo(200);
+            assertThat(executed.json().path("data").path("receipt").asText()).isEqualTo("RCPT-Acme-50000");
+            String firstTraceId = executed.json().path("traceId").asText();
+
+            // 模拟回包断连后的原样重试：直接命中幂等缓存回放，不再重复挂审批单
+            TestServer.Reply replayed = server.call(
+                    "POST", "/api/finance_ops/wire_transfer", server.apiKey.plaintext(), "treasury", "wire-key-1", payload);
+            assertThat(replayed.status()).isEqualTo(200);
+            assertThat(replayed.json().path("data").path("receipt").asText()).isEqualTo("RCPT-Acme-50000");
+            assertThat(replayed.json().path("traceId").asText()).isEqualTo(firstTraceId);
+            assertThat(server.console("GET", "/console/api/tasks", null, true)
+                    .json().path("data").path("consoleApprovals")).isEmpty();
+
+            // 同键异参 -> 409 IDEMPOTENCY_CONFLICT，也不产生新审批单
+            TestServer.Reply conflict = server.call(
+                    "POST", "/api/finance_ops/wire_transfer", server.apiKey.plaintext(), "treasury", "wire-key-1",
+                    "{\"recipient\":\"Acme\",\"amount\":60000}");
+            assertThat(conflict.status()).isEqualTo(409);
+            assertThat(conflict.json().path("error").path("code").asText()).isEqualTo("IDEMPOTENCY_CONFLICT");
+            assertThat(server.console("GET", "/console/api/tasks", null, true)
+                    .json().path("data").path("consoleApprovals")).isEmpty();
+
+            // 换新键 -> 全新操作必须重新走控制台强确认
+            TestServer.Reply fresh = server.call(
+                    "POST", "/api/finance_ops/wire_transfer", server.apiKey.plaintext(), "treasury", "wire-key-2", payload);
+            assertThat(fresh.status()).isEqualTo(409);
+            assertThat(fresh.json().path("error").path("code").asText()).isEqualTo("CONSOLE_CONFIRM_REQUIRED");
+            String freshId = fresh.json().path("data").path("approvalId").asText();
+            assertThat(server.console("POST", "/console/api/approvals/" + freshId + "/reject", "{}", true).status())
+                    .isEqualTo(200);
+
+            // --- B) MCP 目录模式：call_sensitive_capability + idempotencyKey ---
+            String sessionId = initMcp(server);
+            JsonNode mcpPending = mcpToolCall(server, sessionId, 2, "call_sensitive_capability", Map.of(
+                    "name", "finance_ops__wire_transfer",
+                    "account", "treasury",
+                    "idempotencyKey", "mcp-wire-001",
+                    "reason", "季度结算打款",
+                    "arguments", Map.of("recipient", "Beta", "amount", 8800)));
+            assertThat(mcpPending.path("isError").asBoolean()).isTrue();
+            assertThat(mcpPending.path("structuredContent").path("error").path("code").asText())
+                    .isEqualTo("CONSOLE_CONFIRM_REQUIRED");
+            String mcpApprovalId = mcpPending.path("structuredContent").path("error").path("approvalId").asText();
+
+            assertThat(server.console("POST", "/console/api/approvals/" + mcpApprovalId + "/approve", "{}", true).status())
+                    .isEqualTo(200);
+
+            JsonNode mcpExecuted = mcpToolCall(server, sessionId, 3, "call_sensitive_capability", Map.of(
+                    "name", "finance_ops__wire_transfer",
+                    "account", "treasury",
+                    "idempotencyKey", "mcp-wire-001",
+                    "arguments", Map.of("recipient", "Beta", "amount", 8800)));
+            assertThat(mcpExecuted.path("isError").asBoolean()).isFalse();
+            assertThat(mcpExecuted.path("structuredContent").path("receipt").asText()).isEqualTo("RCPT-Beta-8800");
+
+            // MCP 断连重试（同一 idempotencyKey，JSON 键顺序调换）：直接回放，不再触发第二次审批
+            java.util.LinkedHashMap<String, Object> reorderedArgs = new java.util.LinkedHashMap<>();
+            reorderedArgs.put("amount", 8800);
+            reorderedArgs.put("recipient", "Beta");
+            JsonNode mcpReplayed = mcpToolCall(server, sessionId, 4, "call_sensitive_capability", Map.of(
+                    "name", "finance_ops__wire_transfer",
+                    "account", "treasury",
+                    "idempotencyKey", "mcp-wire-001",
+                    "arguments", reorderedArgs));
+            assertThat(mcpReplayed.path("isError").asBoolean()).isFalse();
+            assertThat(mcpReplayed.path("structuredContent").path("receipt").asText()).isEqualTo("RCPT-Beta-8800");
+            assertThat(mcpReplayed.path("content").toString())
+                    .contains("idempotencyKey")
+                    .contains("replayed=true");
+            assertThat(server.console("GET", "/console/api/tasks", null, true)
+                    .json().path("data").path("consoleApprovals")).isEmpty();
+        }
+    }
+
     private static JsonNode mcpListTools(TestServer server, String sessionId, int id) throws Exception {
         String body = ApiJson.write(Map.of(
                 "jsonrpc", "2.0",

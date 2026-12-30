@@ -469,18 +469,18 @@ public final class Invoker {
         } catch (InvalidInput ex) {
             return requestOnly(traceId, ErrorCode.INVALID_INPUT, ex.getMessage());
         }
-        if (capability.mcp().consoleConfirm()) {
+        boolean consoleConfirmRequired = capability.mcp().consoleConfirm();
+        if (consoleConfirmRequired) {
             if (recorded == CallChannel.HTTP) {
                 String presented = presentedConfirmToken(confirmToken);
                 if (presented != null && !presented.equals(snapshotToken(doc))) {
                     return requestOnly(traceId, ErrorCode.CONFLICT, CHANGED_AFTER_CONFIRM);
                 }
             }
-            InvokeOutcome pending = consoleConfirm(
-                    principal, doc, origin, capability, resolved, rawInput, secrets, recorded,
-                    consoleConfirmReason, traceId);
-            if (pending != null) {
-                return pending;
+            try {
+                ConsoleApprovals.normalizeReason(consoleConfirmReason);
+            } catch (IllegalArgumentException ex) {
+                return requestOnly(traceId, ErrorCode.INVALID_INPUT, ex.getMessage());
             }
         } else if (recorded == CallChannel.HTTP) {
             InvokeOutcome confirm = httpConfirm(doc, capability, httpConfirmed, confirmToken, traceId);
@@ -491,10 +491,18 @@ public final class Invoker {
         if (CapabilityHttp.method(capability) == HttpMethod.POST && idempotencyKey != null && idempotencyKey.isPresent()) {
             return replayOrExecute(
                     principal, doc, origin, action, rawInput, resolved, secrets, merged,
-                    idempotencyKey.get(), bodySha256, recorded, traceId);
+                    idempotencyKey.get(), bodySha256, recorded, consoleConfirmRequired, consoleConfirmReason, traceId);
+        }
+        if (consoleConfirmRequired) {
+            InvokeOutcome pending = consoleConfirm(
+                    principal, doc, origin, capability, resolved, rawInput, secrets, recorded,
+                    consoleConfirmReason, traceId);
+            if (pending != null) {
+                return pending;
+            }
         }
         // 文件入参放在确认之后处理：要确认的调用不提前占暂存区；
-        // 幂等路径会先核对 fileId 归属再查缓存，data URI 在缓存未命中后才落盘。
+        // 幂等路径会先核对 fileId 归属再查缓存，data URI 在缓存未命中且确认放行后才落盘。
         try {
             rawInput = stageFileInputs(capability, rawInput);
         } catch (FileStageException ex) {
@@ -515,6 +523,8 @@ public final class Invoker {
             String key,
             String bodySha256,
             CallChannel channel,
+            boolean consoleConfirmRequired,
+            String consoleConfirmReason,
             String traceId
     ) {
         Action capability = doc.actions().get(action);
@@ -560,6 +570,16 @@ public final class Invoker {
                             stored.get().mcpPayload(),
                             lockId,
                             "mcp".equals(doc.driver()));
+                }
+            }
+            // 未命中已完成缓存（或下载产物失效需重跑）时才走控制台强确认；
+            // 已批准执行完后回包断连的同键同参重试会在上方直接命中缓存回放，不重复挂审批单。
+            if (consoleConfirmRequired) {
+                InvokeOutcome pending = consoleConfirm(
+                        principal, doc, origin, capability, account, input, secrets, channel,
+                        consoleConfirmReason, traceId);
+                if (pending != null) {
+                    return pending;
                 }
             }
             Map<String, Object> staged;

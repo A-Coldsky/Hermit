@@ -603,5 +603,71 @@ class McpCatalogTest {
         assertThat(McpCatalog.matchPrefixedDevTool("mcp__hermit__hermit_dev__save_local")).isEqualTo(McpCatalog.SAVE_LOCAL);
         assertThat(McpCatalog.matchPrefixedDevTool("other_hermit_dev__guide")).isNull();
         assertThat(McpCatalog.matchPrefixedDevTool("hermit_dev__guide")).isNull();
+
+        // 敏感写操作在指令、工具描述与参数 Schema 中均明确引导首次调用就带唯一随机 idempotencyKey
+        assertThat(McpCatalog.INSTRUCTIONS)
+                .contains("敏感写操作")
+                .contains("首次调用")
+                .contains("UUID")
+                .contains("idempotencyKey");
+        assertThat(desc.get(McpCatalog.CALL_SENSITIVE))
+                .contains("首次调用")
+                .contains("idempotencyKey");
+        McpSchema.Tool sensitiveTool = toolsOn.stream()
+                .filter(t -> McpCatalog.CALL_SENSITIVE.equals(t.name()))
+                .findFirst().orElseThrow();
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, Object> sensitiveProps = (java.util.Map<String, Object>)
+                sensitiveTool.inputSchema().get("properties");
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, Object> sensitiveIdem = (java.util.Map<String, Object>)
+                sensitiveProps.get("idempotencyKey");
+        assertThat(String.valueOf(sensitiveIdem.get("description")))
+                .contains("强烈建议填写")
+                .contains("首次调用")
+                .contains("切勿复用固定常量");
+
+        ConchRegistry directReg = new ConchRegistry();
+        directReg.put(ConchParser.parse("""
+                conch: ops
+                version: 1.0.0
+                driver: http
+                min_crab_version: 1.10.0
+                base_url: http://127.0.0.1:9
+                title: 运维系统
+                description: 测试直接模式敏感能力幂等键指引
+                credentials: {}
+                actions:
+                  purge:
+                    title: 清理数据
+                    description: 不可逆删除
+                    method: POST
+                    mcp: {expose: true, destructive: true}
+                    input:
+                      id: {type: string, required: true, description: 目标编号}
+                    steps:
+                      - set: {ok: "yes"}
+                    output:
+                      ok: {type: string, description: 结果, value: "{{ok}}"}
+                    examples: [{input: {id: "1"}, output: {ok: "yes"}}]
+                    notes: 不可逆
+                    related: []
+                """));
+        McpCatalog directCatalog = new McpCatalog(directReg, (c, a) -> false, () -> false, 20);
+        McpSchema.Tool directSensitive = directCatalog.tools(ALL_KEY, "2025-11-25").stream()
+                .filter(t -> "ops__purge".equals(t.name()))
+                .findFirst().orElseThrow();
+        assertThat(directSensitive.description()).contains("首次调用").contains("UUID");
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, Object> directProps = (java.util.Map<String, Object>)
+                directSensitive.inputSchema().get("properties");
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, Object> directIdem = (java.util.Map<String, Object>)
+                directProps.get("idempotencyKey");
+        assertThat(String.valueOf(directIdem.get("description")))
+                .contains("强烈建议填写")
+                .contains("首次调用")
+                .doesNotContain("describe_capability")
+                .doesNotContain("supportsIdempotencyKey");
     }
 }

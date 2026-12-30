@@ -101,9 +101,9 @@ final class McpCatalog {
                     + "确认方法：工具列表里有 list_systems 时，先用它看有哪些系统（Key 勾选开发者工具时，内置写规则工具包 hermit_dev 也会出现在这里；调用其工具前需在控制台打开开发者模式），再用 search_capabilities 找能力、"
                     + "describe_capability 看参数和类别，最后用它返回的 callWith 指明的工具调用："
                     + "只读用 call_capability，会修改数据用 call_write_capability，敏感操作用 call_sensitive_capability。"
-                    + "调用敏感操作前，先向用户说明要做什么和参数，得到明确同意；若能力标记了 consoleConfirm: true，可在调用时附带简要 reason（直接模式若与业务入参同名则为 hermit_reason）说明本次调用原因供人工审核，发起后会返回 CONSOLE_CONFIRM_REQUIRED 与审批单号，需请用户在 Crab 控制台「待办事项」核对入参并手动批准后，再用完全相同的参数重试（非 consoleConfirm 的日常调用请勿传 reason）。"
+                    + "调用敏感操作前，先向用户说明要做什么和参数，得到明确同意；若能力标记了 consoleConfirm: true，可在调用时附带简要 reason（直接模式若与业务入参同名则为 hermit_reason）说明本次调用原因供人工审核，发起后会返回 CONSOLE_CONFIRM_REQUIRED 与审批单号，需请用户在 Crab 控制台「待办事项」核对入参并手动批准后，再用完全相同的参数和同一 idempotencyKey（如有）重试（非 consoleConfirm 的日常调用请勿传 reason）。"
                     + "注意：客户端可能会在会话工具名前自动加上服务前缀（如 hermit_list_systems 或 mcp__hermit__call_capability），但协议原始工具名与传给 name 参数的能力名（形如「系统__能力」）都不带服务前缀；所有业务能力和内置开发者工具都必须按当前模式的入口调用，不要绕过目录工具直调能力名，也无需另写脚本直连 /mcp。"
-                    + "describe_capability 返回 supportsIdempotencyKey 为 true 的写操作或敏感操作可传可选 idempotencyKey（没收到结果就超时或断连时，用同一个随机键重试以防重复提交；已经收到失败结果后要重新执行就换新键；新操作换新键或省略）；为 false 的不要传。"
+                    + "describe_capability 返回 supportsIdempotencyKey 为 true 的写操作或敏感操作支持幂等键 idempotencyKey（特别是敏感写操作，强烈建议首次调用就先生成一个唯一随机串如 UUID 传入，以防超时断连、并发误触或重试导致重复提交；没收到结果就超时或断连时，用同一个随机键重试，控制台强确认批准后也原样复用同一个键；已经收到失败结果后要重新执行就换新键，发起全新操作时也要换新键，切勿复用固定常量）；supportsIdempotencyKey 为 false 的不要传。"
                     + "没有 list_systems 时，工具列表里的每个工具就是一个能力，名字是「系统__能力」，直接调用（内置开发者工具通过入口工具 hermit_dev 调用，调用前需在控制台打开开发者模式）。\n"
                     + "文件收发约定：能力返回带 url 和 fileId 的暂存文件时，"
                     + "交给用户查看或保存请直接把 url 发给用户点击下载（有效期内免 API Key），"
@@ -909,6 +909,7 @@ final class McpCatalog {
                     writeCallSchema(), null, false, false, false));
             tools.add(tool(CALL_SENSITIVE, "调用敏感能力（kind 为 sensitive）：做了撤不回、涉及钱、影响别人或一次影响很多条。"
                     + "调用前必须先向用户说明要做什么、用哪些参数，得到用户明确同意后再调用；用户没同意就不要调用。" + WRITE_CALL_ARGS
+                    + "若目标能力 supportsIdempotencyKey 为 true，强烈建议首次调用就主动生成一个唯一随机 idempotencyKey（如 UUID）传入，避免超时断连、并发误触或重试导致重复执行（超时或控制台强确认批准后重试原样复用同一键，全新操作必须换新键）。"
                     + "仅当能力标记了 consoleConfirm: true（需控制台强确认）时可额外传顶层 reason 简要说明调用原因供审核，日常调用请勿传 reason。",
                     sensitiveCallSchema(), null, false, false, true));
         }
@@ -1657,9 +1658,9 @@ final class McpCatalog {
         return LOCAL_PREFIX + (text == null ? "" : text);
     }
 
-    static final String SENSITIVE_NOTE = "敏感操作：调用前先向用户说明要做什么和参数，得到同意后再调用。";
+    static final String SENSITIVE_NOTE = "敏感操作：调用前先向用户说明要做什么和参数，得到同意后再调用；若该工具提供 idempotencyKey / _idempotency_key，强烈建议首次调用就传入唯一随机串（如 UUID）以防超时断连或重试造成重复提交，全新操作务必换新键。";
     static final String CONSOLE_CONFIRM_NOTE =
-            "高风险强确认：调用后会返回 CONSOLE_CONFIRM_REQUIRED 并在 Crab 控制台「待办事项」生成审批单，须由真人在控制台核对入参并手动批准后，再用完全相同的业务参数重试。调用时可填 reason（若与业务参数同名则为 hermit_reason）简要说明调用原因供人工审核。";
+            "高风险强确认：调用后会返回 CONSOLE_CONFIRM_REQUIRED 并在 Crab 控制台「待办事项」生成审批单，须由真人在控制台核对入参并手动批准后，再用完全相同的业务参数和同一幂等键（如有）重试。调用时可填 reason（若与业务参数同名则为 hermit_reason）简要说明调用原因供人工审核。";
     static final String DOWNLOAD_FILE_NOTE =
             "下载文件约定：返回对象含 url 和 fileId。交给用户查看或保存请直接发 url 让用户点击下载（有效期内免 API Key）；"
                     + "转给另一个上传能力请直接传 fileId（不要传 url）；除非用户明确要求分析文件内容或指定本地保存路径，否则不要自行下载或静默写入用户本地磁盘。";
@@ -1810,7 +1811,7 @@ final class McpCatalog {
         if (directSupportsIdempotency(action)) {
             properties.put(
                     hasIdempotencyKeyParam(action) ? "_idempotency_key" : "idempotencyKey",
-                    directIdempotencyKeySchema());
+                    directIdempotencyKeySchema(action.kind() == CapabilityKind.SENSITIVE));
         }
         if (action.mcp().consoleConfirm()) {
             properties.put(directReasonField(action), directReasonSchema());
@@ -1855,26 +1856,31 @@ final class McpCatalog {
         return schema;
     }
 
-    private static Map<String, Object> idempotencyKeySchema() {
+    private static Map<String, Object> idempotencyKeySchema(boolean sensitive) {
         LinkedHashMap<String, Object> schema = new LinkedHashMap<>();
         schema.put("type", "string");
         schema.put("minLength", 1);
         schema.put("maxLength", dev.hermit.crab.runtime.IdempotencyKeys.MAX_LENGTH);
-        schema.put("description",
-                "可选。只有 describe_capability 返回 supportsIdempotencyKey 为 true 的能力才能传，其它能力传了返回 INVALID_INPUT。"
-                        + "1–128 个可见 ASCII 字符的幂等键，用于没收到结果就超时或断连时防止重复提交："
-                        + "这时重试同一笔操作复用同一个随机键；已经收到失败结果后要重新执行就换新键，不同操作换新键或省略。");
+        schema.put("description", sensitive
+                ? "强烈建议填写（仅当 describe_capability 返回 supportsIdempotencyKey 为 true 时可传，为 false 传了返回 INVALID_INPUT）。"
+                        + "1–128 个可见 ASCII 字符的唯一随机幂等键（如 UUID）：敏感写操作首次调用就应主动生成并传入，避免超时断连、并发误触或重试造成重复执行；"
+                        + "超时断连或控制台强确认批准后重试时原样复用同一键；已收到失败结果后要重新执行或发起全新操作时必须换新键，切勿复用固定常量。"
+                : "可选。只有 describe_capability 返回 supportsIdempotencyKey 为 true 的能力才能传，其它能力传了返回 INVALID_INPUT。"
+                        + "1–128 个可见 ASCII 字符的唯一随机幂等键（如 UUID），建议不可重复的写操作首次调用就主动传入，以防超时断连、并发误触或重试导致重复提交："
+                        + "超时断连重试原样复用同一键；已收到失败结果后要重新执行或发起全新操作时必须换新键，切勿复用固定常量。");
         return schema;
     }
 
-    private static Map<String, Object> directIdempotencyKeySchema() {
+    private static Map<String, Object> directIdempotencyKeySchema(boolean sensitive) {
         LinkedHashMap<String, Object> schema = new LinkedHashMap<>();
         schema.put("type", "string");
         schema.put("minLength", 1);
         schema.put("maxLength", dev.hermit.crab.runtime.IdempotencyKeys.MAX_LENGTH);
-        schema.put("description",
-                "可选。1–128 个可见 ASCII 字符的幂等键，用于没收到结果就超时或断连时防止重复提交："
-                        + "这时重试同一笔操作复用同一个随机键；已经收到失败结果后要重新执行就换新键，不同操作换新键或省略。");
+        schema.put("description", sensitive
+                ? "强烈建议填写。1–128 个可见 ASCII 字符的唯一随机幂等键（如 UUID）：敏感写操作首次调用就应主动生成并传入，避免超时断连、并发误触或重试造成重复执行；"
+                        + "超时断连或控制台强确认批准后重试时原样复用同一键；已收到失败结果后要重新执行或发起全新操作时必须换新键，切勿复用固定常量。"
+                : "可选。1–128 个可见 ASCII 字符的唯一随机幂等键（如 UUID），建议不可重复的写操作首次调用就主动传入，以防超时断连、并发误触或重试导致重复提交："
+                        + "超时断连重试原样复用同一键；已收到失败结果后要重新执行或发起全新操作时必须换新键，切勿复用固定常量。");
         return schema;
     }
 
@@ -1944,7 +1950,7 @@ final class McpCatalog {
         properties.put("name", Map.of("type", "string", "description", "能力名，形如 conch__action"));
         properties.put("arguments", Map.of("type", "object", "description", ARGUMENTS_DESCRIPTION));
         properties.put("account", accountSchema("可选。选择命名账号，覆盖请求头 X-Hermit-Account。账号选择只写在这里，不放进 arguments。"));
-        properties.put("idempotencyKey", idempotencyKeySchema());
+        properties.put("idempotencyKey", idempotencyKeySchema(false));
         LinkedHashMap<String, Object> schema = objectSchema(properties);
         schema.put("required", List.of("name"));
         schema.put("additionalProperties", false);
@@ -1956,7 +1962,7 @@ final class McpCatalog {
         properties.put("name", Map.of("type", "string", "description", "能力名，形如 conch__action"));
         properties.put("arguments", Map.of("type", "object", "description", ARGUMENTS_DESCRIPTION));
         properties.put("account", accountSchema("可选。选择命名账号，覆盖请求头 X-Hermit-Account。账号选择只写在这里，不放进 arguments。"));
-        properties.put("idempotencyKey", idempotencyKeySchema());
+        properties.put("idempotencyKey", idempotencyKeySchema(true));
         properties.put("reason", reasonSchema());
         LinkedHashMap<String, Object> schema = objectSchema(properties);
         schema.put("required", List.of("name"));
